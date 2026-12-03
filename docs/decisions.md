@@ -397,6 +397,8 @@ The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, a
 
 **An identity hit ends the attempt.** A term in the commit, the diff or the writer's summary, or in the branch name or title, gives the cause `identity_leak` before anything is pushed (D-022).
 
+**The commit that is inspected is the commit that is pushed.** The workflow keeps the head the runner reported after its inspection, refuses to go on when the check ran on any other commit, sends that commit with the push so that the runner refuses to push a head that differs, and compares the pushed commit with it once more. An automated review of the first version of the workflow pointed out that nothing tied the three together.
+
 **CI decides between a pull request and a draft.** The pull request is opened whatever CI concluded, and as a draft unless the conclusion is success. Its evidence table quotes the check on the clean copy, the CI conclusion with a link, and the size of the change. Nothing in it names a model or a cost.
 
 **Configuration reaches n8n through a data table.** `scripts/push-loop-config.py` posts the generated file to a small workflow, `Store loop configuration`, which is published only while the script runs and keeps one row in the `Loop configuration` table. The main workflow reads that row at the start of each execution and writes its hash into the run log row, so a row says which configuration produced it.

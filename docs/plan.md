@@ -231,16 +231,18 @@ Still with the owner:
 ```
 docs/            plan.md, decisions.md, ideas.md, sandbox.md
 CHANGELOG.md  README.md  LICENSE  CLAUDE.md  compose.yaml  .env.example
-config/          loop.yaml (targets and caps), models.yaml, pseudonyms.yaml, routing.yaml
+config/          loop.yaml (targets and caps), models.yaml, pseudonyms.yaml, seeds.yaml, routing.yaml, generated/
 policy/          policy.yaml and its schema
 schemas/         gate verdict, plan, route, review verdict, run log row
 services/        control/, runner/, egress/
 harness/         writer image and Agent SDK entry point
-workflows/       exported n8n workflows with credentials stripped
+workflows/       src/ with the workflow sources, and exported n8n workflows with credentials stripped
+prompts/         the texts the loop gives its agents
 subjects/met-norway/   spec/, issues/, fixtures/, planner-additions/, tasks/, rulesets/
 eval/            datasets/, results/
 records/         pulled from the loop's store and committed in a session
-scripts/         export-workflow, capture-canvas, seed-linear, apply-rulesets, file-issues, stop-all, results
+scripts/         build-loop-config, push-loop-config, check-backlog, file-issues, sync-subject, record-met,
+                 export-workflow, capture-canvas, apply-rulesets, stop-all, results
 .claude/         settings.json, skills/
 .github/workflows/ci.yml
 ```

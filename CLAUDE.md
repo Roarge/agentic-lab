@@ -28,6 +28,8 @@ The specification, the recorded responses and the issue texts have their origina
 
 The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts.
 
+The generated file reaches n8n through `scripts/push-loop-config.py`, which needs the n8n workflow `Store loop configuration` published while it runs. A run log row carries the hash of the configuration that produced it.
+
 ## Commits
 
 One identity makes every commit, issue and pull request here, with no co-author line and no generated-by footer. CI enforces this.
@@ -50,7 +52,9 @@ Build and read through n8n's MCP server. The stored credentials are `GitHub App 
 
 The MCP server cannot start an evaluation run or delete an execution. For those, build a small workflow that calls `http://localhost:5678/api/v1` with the `n8n account` credential and start it through MCP. The key stays inside n8n.
 
-Do not read execution data of a node that returns a raw API response. Responses can carry tokens, and GitHub's repository object does. Have the workflow keep the few fields it needs, and check a credential by its status code.
+Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table.
+
+The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together.
 
 ## What the owner has delegated
 

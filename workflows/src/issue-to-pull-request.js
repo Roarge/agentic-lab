@@ -458,6 +458,7 @@ const assessChecks = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const verify = $('Verify change').first().json;
+const assessed = $('Assess run').first().json.head_sha;
 const scan = $input.first().json;
 const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
 const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
@@ -466,6 +467,8 @@ let detail = '';
 if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + String(v.error || '').slice(0, 300); }
 else if (v.timed_out) { cause = 'check_timed_out'; }
 else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
+// The commit that was checked has to be the commit that was inspected.
+else if (v.head_sha !== assessed) { cause = 'head_moved'; detail = 'checked another commit than the one inspected'; }
 else if (scan.statusCode !== 200) { cause = 'scan_error'; detail = 'status ' + scan.statusCode; }
 else if ((s.findings || []).length > 0 || (s.mixed_script || []).length > 0) {
   cause = 'identity_leak';
@@ -478,7 +481,7 @@ return [{ json: {
   verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
   verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
   verify_sha: v.head_sha || '',
-  push_body: { branch: $('Pick one issue').first().json.branch },
+  push_body: { branch: $('Pick one issue').first().json.branch, expect_sha: assessed },
 } }];`
     }
   }
@@ -526,12 +529,15 @@ const checkPush = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const res = $input.first().json;
+const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const ok = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+// The runner refuses to push any other commit. This is the second check of the same thing.
+const ok = accepted && body.sha === expected;
 return [{ json: {
   ok,
-  cause: ok ? '' : 'push_refused',
-  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  cause: ok ? '' : (accepted ? 'pushed_other_commit' : 'push_refused'),
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -724,6 +730,8 @@ const reasons = {
   verify_error: 'the change could not be checked',
   check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',
   check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',
+  head_moved: 'the change moved while it was being checked',
+  pushed_other_commit: 'the pushed commit was not the one that was checked',
   scan_error: 'the texts for the pull request could not be checked',
   push_refused: 'the branch could not be pushed',
   pull_request_refused: 'the pull request could not be opened',
