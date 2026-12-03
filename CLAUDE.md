@@ -4,7 +4,7 @@ A loop that turns a Linear issue into a reviewed pull request in another reposit
 
 ## Three layers
 
-You build the loop. The loop's agents build the node, in `n8n-nodes-met-norway`. You also write what the loop works from, under `subjects/`. Do not write the node's implementation, even where that would be quicker, because the project measures what the loop's agents can do.
+You build the loop. The loop's agents build the node, in `n8n-nodes-metno`. You also write what the loop works from, under `subjects/`. Do not write the node's implementation, even where that would be quicker, because the project measures what the loop's agents can do.
 
 Loop work is a GitHub issue here. Node work is a Linear issue.
 

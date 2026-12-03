@@ -31,14 +31,14 @@ Read on 3 December 2026 from current documentation, from source, and from one li
 | Open-weights models are the cheap writers | Claude Haiku 5.5 costs USD 0.10 in and 0.50 out per million tokens, below almost every open model on Fireworks. GLM 5.3 Flash is 0.15 and 0.50, DeepSeek V4.1 Flash 0.30 and 1.20, GLM 5.3 1.40 and 4.40, Kimi K3 3.00 and 15.00 | An open model has to earn its place on pass rate, because few win on price |
 | MET Norway's terms | Last revised 5 November 2026. No key. Every request carries a User-Agent with an application name and contact details, and generic ones are answered with 403. At most 20 requests a second per application in total. Honour `Expires` and ask again with `If-Modified-Since`. At most four decimals in coordinates, and newer products answer five or more with 403. HTTPS only. Status 203 marks a deprecated or beta product and has to be surfaced. The word "Yr" may not appear in a service name. Data is under CC BY 4.0 and NLOD 2.0 with the credit "Data from MET Norway" | All of it goes into the specification and the issues |
 | n8n's rules for verified community nodes | Name starts with `n8n-nodes-`, keyword `n8n-community-node-package`, MIT, TypeScript, no runtime dependencies, no access to environment variables or the file system, English only, published from a GitHub Action with a provenance statement, Node 24, the community-nodes lint and the package scan must pass. Triggers are written in the programmatic style. The official scaffold ships no test runner | The specification carries these. Caching state has to use n8n's own static data. A test runner is part of the bootstrap |
-| No n8n node exists for this API | None found on npm for MET, metno or Yr. The name `n8n-nodes-met-norway` is free | That is the package and repository name |
+| No n8n node exists for this API | None found on npm for MET, metno or Yr. The names `n8n-nodes-metno` and `n8n-nodes-met-norway` are both free | The owner's repository is `n8n-nodes-metno`, and the package takes the same name |
 
 Not yet verified, and checked in step 1 before anything depends on it: Data Tables on the Community edition, API key scopes on the Community edition (two n8n pages disagree), whether n8n sends a predefined credential to an internal host, a waiting execution surviving a restart, and Docker access from a sandboxed Claude Code session.
 
 ## Architecture
 
 ```
- agentic-lab (private, the loop)                          n8n-nodes-met-norway (private, the subject)
+ agentic-lab (private, the loop)                          n8n-nodes-metno (private, the subject)
 
  n8n 3.4.3   one workflow, two triggers                   GitHub App: branches, pull requests, checks
    |         every credential lives here       ------------------------------------------------------>
@@ -200,9 +200,9 @@ Skills under `.claude/skills` are written when the work has shown what each one 
 ## What the owner provides
 
 - An n8n owner account, the free registration, MCP access switched on, and an n8n API key with `workflow:read`, `workflow:list`, `execution:read`, `execution:list`, `testRun:create` and `testRun:list`, and no credential scopes.
-- The repository `n8n-nodes-met-norway`, private and empty.
+- The repository `n8n-nodes-metno`, private and empty. It exists already.
 - A GitHub App installed on that repository only, with Contents read and write, Pull requests read and write, Checks read, Commit statuses read, Actions read and Metadata read. No Workflows permission and no Administration permission.
-- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers, a Fireworks key, and a fine-grained token on this repository with Issues read and write only.
+- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers and a Fireworks key. From step 3, a fine-grained token on this repository with Issues read and write only, which the workflow uses to open an issue here when the loop misbehaves or a new model appears. n8n runs in a container and holds no other credential for this repository.
 - Approval of the development dependency set, the list of requests to record, and the sandbox design.
 - The agent label on each confirmed issue, and the word before anything is published to npm or made public.
 
