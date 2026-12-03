@@ -1,0 +1,19 @@
+# Response fixtures
+
+Every file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses will be added later, in their own files, and named as recordings.
+
+Sources used:
+
+- Anthropic Messages API reference, for the fields of `usage` in a response, in `message_start` and in `message_delta`: https://platform.claude.com/docs/en/api/messages/create
+- Anthropic streaming guide, for the event order and the statement that `message_delta` usage is cumulative: https://platform.claude.com/docs/en/build-with-claude/streaming
+- Fireworks Anthropic compatibility page, for usage on its endpoint: `message_start` carries zeros, the one final `message_delta` carries the real counts, and `cache_creation_input_tokens` is always 0: https://docs.fireworks.ai/tools-sdks/anthropic-compatibility
+
+| File | Shape it stands for |
+|---|---|
+| `anthropic-stream.sse` | Anthropic stream with input counts in `message_start`, two `message_delta` events with cumulative output counts, a ping, and text with multi-byte characters |
+| `anthropic-stream-cache.sse` | Anthropic stream with cache writes split by lifetime in `message_start` and a final `message_delta` that repeats the input counts with larger values, as in the documented server tool example |
+| `fireworks-stream.sse` | Fireworks stream with zeros in `message_start` and the counts in the final `message_delta` |
+| `anthropic-message.json` | Anthropic non-streaming response with the full `usage` object |
+| `fireworks-message.json` | Fireworks non-streaming response |
+
+The model id `accounts/fireworks/models/example-open-model` is a placeholder and not a real model.

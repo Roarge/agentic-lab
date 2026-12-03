@@ -1,0 +1,15 @@
+{
+  "id": "msg_constructed_05",
+  "type": "message",
+  "role": "assistant",
+  "model": "accounts/fireworks/models/example-open-model",
+  "content": [{ "type": "text", "text": "Hei!" }],
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "input_tokens": 812,
+    "output_tokens": 64,
+    "cache_read_input_tokens": 4096,
+    "cache_creation_input_tokens": 0
+  }
+}
