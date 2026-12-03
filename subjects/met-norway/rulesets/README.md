@@ -35,3 +35,5 @@ scripts/apply-rulesets.sh [--dry-run] <owner/repo> <app-id>
 ```
 scripts/apply-rulesets.sh --dry-run Roarge/n8n-nodes-metno <app-id>
 ```
+
+Both required checks in `main.json` are pinned to the GitHub Actions app (`integration_id` 15368, read from `GET /apps/github-actions` on 3 December 2026). Without the pin, a status of the same name posted by anything with write access to commit statuses would satisfy the rule.
