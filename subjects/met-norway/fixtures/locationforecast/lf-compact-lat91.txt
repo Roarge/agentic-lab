@@ -1,0 +1,5 @@
+400 Bad Request
+Invalid parameter 'lat': Illegal latitude value 
+Specified parameters:
+  * lat = 91
+  * lon = 5.3221

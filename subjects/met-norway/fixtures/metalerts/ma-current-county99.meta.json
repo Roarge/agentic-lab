@@ -1,0 +1,28 @@
+{
+  "fixture": "ma-current-county99",
+  "request": {
+    "method": "GET",
+    "path": "/metalerts/2.0/current.json?county=99",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:20:00Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:21:09 GMT",
+      "content-encoding": "gzip",
+      "content-length": "101",
+      "last-modified": "Thu, 03 Dec 2026 21:20:00 GMT",
+      "content-type": "application/json;charset=UTF-8",
+      "date": "Thu, 03 Dec 2026 21:20:00 GMT"
+    }
+  },
+  "body_file": "ma-current-county99.json",
+  "note": "Invalid county, expect 400",
+  "conditional_source": null
+}

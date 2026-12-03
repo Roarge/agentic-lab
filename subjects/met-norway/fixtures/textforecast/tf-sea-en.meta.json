@@ -1,0 +1,29 @@
+{
+  "fixture": "tf-sea-en",
+  "request": {
+    "method": "GET",
+    "path": "/textforecast/3.0/sea_en.json",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:51:36Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:56:51 GMT",
+      "content-encoding": "gzip",
+      "content-length": "6066",
+      "last-modified": "Thu, 03 Dec 2026 21:40:30 GMT",
+      "content-type": "application/json;charset=UTF-8;name=\"sea_en.json\"",
+      "date": "Thu, 03 Dec 2026 21:51:35 GMT"
+    }
+  },
+  "contact_kind": "profile link",
+  "body_file": "tf-sea-en.json",
+  "note": "Sea forecast in English",
+  "conditional_source": null
+}

@@ -1,0 +1,2 @@
+400 Bad Request
+Invalid parameter 'harbor': Value 'narnia' not allowed, possible values are andenes|bergen|bodø|bruravik|bøfjorden|ekofisk|eydehavn|hammerfest|harstad|heidrun|heimsjø|helgeroa|honningsvåg|kabelvåg|kaupanger|kristiansund|leirvik|mausund|måløy|narvik|ny-ålesund|oscarsborg|oslo|rørvik|sandnes|sirevåg|solumstrand|stavanger|tregde|tromsø|trondheim|træna|vardø|viker|ålesund 

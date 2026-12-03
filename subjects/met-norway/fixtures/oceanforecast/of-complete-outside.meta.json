@@ -1,0 +1,27 @@
+{
+  "fixture": "of-complete-outside",
+  "request": {
+    "method": "GET",
+    "path": "/oceanforecast/2.0/complete?lat=1&lon=1",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:05Z"
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "age": "0",
+      "expires": "Thu, 03 Dec 2026 21:21:05 GMT",
+      "x-errorclass": "Outsidegeographicarea",
+      "content-length": "237",
+      "content-type": "text/plain;charset=UTF-8",
+      "cache-control": "private, max-age=0, no-cache, no-store, must-revalidate",
+      "date": "Thu, 03 Dec 2026 21:21:05 GMT"
+    }
+  },
+  "body_file": "of-complete-outside.txt",
+  "note": "Outside model area, expect 422",
+  "conditional_source": null
+}

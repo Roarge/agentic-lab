@@ -1,0 +1,28 @@
+{
+  "fixture": "nc-complete-bergen",
+  "request": {
+    "method": "GET",
+    "path": "/nowcast/2.0/complete?lat=60.3913&lon=5.3221",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:19:16Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "140",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:19:54 GMT",
+      "content-encoding": "gzip",
+      "content-length": "492",
+      "last-modified": "Thu, 03 Dec 2026 21:16:54 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:19:15 GMT"
+    }
+  },
+  "body_file": "nc-complete-bergen.json",
+  "note": "Nordic nowcast",
+  "conditional_source": null
+}

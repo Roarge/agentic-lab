@@ -1,0 +1,8 @@
+422 Unprocessable Entity
+The location is outside the geographic area supported by the product.
+  latitude:   1
+  longitude:   1
+  Oceanforecast is only available for Northern/Western Europe 
+Specified parameters:
+  * lon = 1
+  * lat = 1

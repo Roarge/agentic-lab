@@ -1,0 +1,28 @@
+{
+  "fixture": "aq-point-bergen",
+  "request": {
+    "method": "GET",
+    "path": "/airqualityforecast/0.1/?lat=60.3913&lon=5.3221&areaclass=grunnkrets",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:10Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:26:42 GMT",
+      "content-encoding": "gzip",
+      "content-length": "9344",
+      "last-modified": "Thu, 03 Dec 2026 21:21:10 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:21:10 GMT"
+    }
+  },
+  "body_file": "aq-point-bergen.json",
+  "note": "Point query",
+  "conditional_source": null
+}

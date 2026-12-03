@@ -5,7 +5,7 @@ kind: Feature
 requester: Maintainer
 depends_on: [h01]
 requirements: [R-CA-06, R-CA-07, R-CA-08, R-CA-09]
-fixtures: [locationforecast/lf-compact-bergen.json, locationforecast/lf-compact-bergen-ims.json, locationforecast/lf-compact-bergen-ims.meta.json, locationforecast/lf-complete-bergen.json]
+fixtures: [locationforecast/lf-compact-bergen.json, locationforecast/lf-compact-bergen-ims.json, locationforecast/lf-compact-bergen-ims.meta.json, locationforecast/lf-complete-bergen.json, textforecast/tf-landoverview-ims.json, textforecast/tf-landoverview-ims.meta.json]
 ---
 
 ## What is wanted
@@ -25,7 +25,7 @@ Background:
   And the next allowed time for the URL is therefore 2026-12-03T21:48:53Z
 ```
 
-The 304 responses below are described in the scenarios and are not recorded. No recorded response with status 304 exists.
+The 304 responses below are described in the scenarios and are not recorded, because MET answered the recorded repeat of this request with 200 and new data. One real 304 was recorded, for a text forecast. It is listed under Recorded responses as an example of what MET sends with a 304.
 
 ### 1. A repeat before the next allowed time comes from the store [R-CA-06]
 
@@ -133,6 +133,7 @@ Scenario: Deprecated or beta versions are not revalidated
 - `test/fixtures/locationforecast/lf-compact-bergen.json`: the first Bergen compact forecast, 200, `Last-Modified` "Thu, 03 Dec 2026 21:18:28 GMT", `Expires` 21:48:52, `Date` 21:18:28, received 21:18:29 UTC.
 - `test/fixtures/locationforecast/lf-compact-bergen-ims.json`: the conditional repeat of that request, sent with `If-Modified-Since: Thu, 03 Dec 2026 21:18:28 GMT`, which MET answered 200 with new data and `Last-Modified` "Thu, 03 Dec 2026 21:51:47 GMT".
 - `test/fixtures/locationforecast/lf-complete-bergen.json`: the Complete forecast for the same point, a different URL.
+- `test/fixtures/textforecast/tf-landoverview-ims.json` and its `.meta.json`: a 304 from MET, for `/textforecast/3.0/landoverview.json` sent with `If-Modified-Since: Thu, 03 Dec 2026 21:09:08 GMT`. The body is empty. The response carried `Last-Modified` with the value that was sent, a new `Expires` "Thu, 03 Dec 2026 22:46:42 GMT" and `Date` "Thu, 03 Dec 2026 22:40:58 GMT". No scenario here uses it.
 
 ## Depends on
 

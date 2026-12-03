@@ -1,0 +1,395 @@
+{
+  "generated_by": "scripts/build-loop-config.py",
+  "inputs_sha256": "606ce69f8c146c86386c114c00d8e88d109ccbff8ba6fb33be970dca1b595489",
+  "target": {
+    "repository": "Roarge/n8n-nodes-metno",
+    "default_branch": "main",
+    "branch_prefix": "issue/",
+    "required_check": "Lint, type check, build and test"
+  },
+  "linear": {
+    "poll_minutes": 5,
+    "team_id": "652844d6-7b88-418b-8d11-236fa88d2c24",
+    "team_key": "ROA",
+    "states": {
+      "Backlog": "580f5496-006f-41f7-9c45-74bb090859e9",
+      "Todo": "fd9f2afa-5529-4ca2-b5c0-1646bd5d051b",
+      "In Progress": "6806bd12-27ed-485b-849d-d65c2e0021f7",
+      "In Review": "d30a0c97-94be-4e03-abe5-01cc8be357c1",
+      "Done": "a22bfd7e-896b-4873-af81-3d89253df431",
+      "Canceled": "87da412f-fdbb-43cc-91a2-3f1d2159f3f7"
+    },
+    "label_ready": "a1d98b2f-ad47-413b-918b-a024ada06de2"
+  },
+  "runner": {
+    "url": "http://runner-api:8090"
+  },
+  "run": {
+    "effort": "medium",
+    "max_output_tokens": 32000,
+    "disable_experimental_betas": true,
+    "allowed_betas": [
+      "claude-code-20250219",
+      "effort-2025-11-24",
+      "interleaved-thinking-2025-05-14"
+    ],
+    "drop_system_blocks": [
+      "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+    ],
+    "caps": {
+      "cost_usd": 1.0,
+      "requests": 400,
+      "max_in_flight": 4,
+      "wall_clock_s": 1800,
+      "max_turns": 80
+    }
+  },
+  "change_limits": {
+    "allowed_paths": [
+      "**"
+    ],
+    "forbidden_paths": [
+      ".github/**",
+      "test/support/**",
+      "test/fixtures/**",
+      "test/acceptance/**",
+      "scripts/check.sh",
+      "AGENTS.md",
+      "vitest.config.mts",
+      "tsconfig.json",
+      "tsconfig.typecheck.json",
+      "package-lock.json",
+      "docs/specification.md",
+      "docs/requirements.md"
+    ],
+    "max_files": 40,
+    "max_changed_lines": 4000
+  },
+  "identity_terms": [
+    "alibaba",
+    "anthropic",
+    "chatglm",
+    "claude",
+    "claude-haiku-5-5",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "deepseek",
+    "deepseek-v4p1-flash-1017",
+    "fireworks",
+    "glm",
+    "glm-5p3",
+    "glm-5p3-flash",
+    "haiku",
+    "hunyuan",
+    "hy4",
+    "hy4-flash",
+    "kimi",
+    "kimi-k3",
+    "kimi-k3p1-pro",
+    "minimax",
+    "minimax-m3",
+    "moonshot",
+    "opus",
+    "qwen",
+    "qwen4",
+    "qwen4-max",
+    "sonnet",
+    "tencent",
+    "tongyi",
+    "z.ai",
+    "zai",
+    "zhipu"
+  ],
+  "models": {
+    "claude-opus-5-5": {
+      "provider": "anthropic",
+      "api_model": "claude-opus-5-5",
+      "status": "candidate",
+      "upstream": "https://api.anthropic.com",
+      "auth_header": "x-api-key",
+      "credential": "Anthropic account",
+      "prices": {
+        "input": 4,
+        "output": 20,
+        "cache_read": 0.2,
+        "cache_write_5m": 5,
+        "cache_write_1h": 8
+      },
+      "pseudonym": {
+        "name": "Maren Holt",
+        "email": "maren.holt@contributors.invalid"
+      },
+      "identity_terms": [
+        "anthropic",
+        "claude",
+        "claude-opus-5-5",
+        "opus"
+      ]
+    },
+    "claude-sonnet-5-5": {
+      "provider": "anthropic",
+      "api_model": "claude-sonnet-5-5",
+      "status": "candidate",
+      "upstream": "https://api.anthropic.com",
+      "auth_header": "x-api-key",
+      "credential": "Anthropic account",
+      "prices": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.1,
+        "cache_write_5m": 2.5,
+        "cache_write_1h": 4
+      },
+      "pseudonym": {
+        "name": "Tobias Wren",
+        "email": "tobias.wren@contributors.invalid"
+      },
+      "identity_terms": [
+        "anthropic",
+        "claude",
+        "claude-sonnet-5-5",
+        "sonnet"
+      ]
+    },
+    "claude-haiku-5-5": {
+      "provider": "anthropic",
+      "api_model": "claude-haiku-5-5",
+      "status": "candidate",
+      "upstream": "https://api.anthropic.com",
+      "auth_header": "x-api-key",
+      "credential": "Anthropic account",
+      "prices": {
+        "input": 0.1,
+        "output": 0.5,
+        "cache_read": 0.01,
+        "cache_write_5m": 0.125,
+        "cache_write_1h": 0.2
+      },
+      "pseudonym": {
+        "name": "Ines Calder",
+        "email": "ines.calder@contributors.invalid"
+      },
+      "identity_terms": [
+        "anthropic",
+        "claude",
+        "claude-haiku-5-5",
+        "haiku"
+      ],
+      "long_prompt": {
+        "threshold_tokens": 100000,
+        "input": 0.5,
+        "output": 2.5,
+        "cache_read": 0.05,
+        "cache_write_5m": 0.625,
+        "cache_write_1h": 1
+      }
+    },
+    "kimi-k3": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/kimi-k3",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 3,
+        "output": 15,
+        "cache_read": 0.3,
+        "cache_write_5m": 3,
+        "cache_write_1h": 3
+      },
+      "pseudonym": {
+        "name": "Daniel Okafor",
+        "email": "daniel.okafor@contributors.invalid"
+      },
+      "identity_terms": [
+        "fireworks",
+        "kimi",
+        "kimi-k3",
+        "moonshot"
+      ]
+    },
+    "kimi-k3p1-pro": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/kimi-k3p1-pro",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 2,
+        "output": 10,
+        "cache_read": 0.2,
+        "cache_write_5m": 2,
+        "cache_write_1h": 2
+      },
+      "pseudonym": {
+        "name": "Sofia Lindqvist",
+        "email": "sofia.lindqvist@contributors.invalid"
+      },
+      "identity_terms": [
+        "fireworks",
+        "kimi",
+        "kimi-k3p1-pro",
+        "moonshot"
+      ]
+    },
+    "glm-5p3": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/glm-5p3",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 1.4,
+        "output": 4.4,
+        "cache_read": 0.26,
+        "cache_write_5m": 1.4,
+        "cache_write_1h": 1.4
+      },
+      "pseudonym": {
+        "name": "Jonas Pettersen",
+        "email": "jonas.pettersen@contributors.invalid"
+      },
+      "identity_terms": [
+        "chatglm",
+        "fireworks",
+        "glm",
+        "glm-5p3",
+        "z.ai",
+        "zai",
+        "zhipu"
+      ]
+    },
+    "glm-5p3-flash": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/glm-5p3-flash",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 0.15,
+        "output": 0.5,
+        "cache_read": 0.03,
+        "cache_write_5m": 0.15,
+        "cache_write_1h": 0.15
+      },
+      "pseudonym": {
+        "name": "Amara Nwosu",
+        "email": "amara.nwosu@contributors.invalid"
+      },
+      "identity_terms": [
+        "chatglm",
+        "fireworks",
+        "glm",
+        "glm-5p3-flash",
+        "z.ai",
+        "zai",
+        "zhipu"
+      ]
+    },
+    "deepseek-v4p1-flash-1017": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.006,
+        "cache_write_5m": 0.3,
+        "cache_write_1h": 0.3
+      },
+      "pseudonym": {
+        "name": "Lukas Brandt",
+        "email": "lukas.brandt@contributors.invalid"
+      },
+      "identity_terms": [
+        "deepseek",
+        "deepseek-v4p1-flash-1017",
+        "fireworks"
+      ]
+    },
+    "minimax-m3": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/minimax-m3",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 0.3,
+        "output": 1.2,
+        "cache_read": 0.06,
+        "cache_write_5m": 0.3,
+        "cache_write_1h": 0.3
+      },
+      "pseudonym": {
+        "name": "Hana Kovac",
+        "email": "hana.kovac@contributors.invalid"
+      },
+      "identity_terms": [
+        "fireworks",
+        "minimax",
+        "minimax-m3"
+      ]
+    },
+    "hy4-flash": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/hy4-flash",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 0.07,
+        "output": 0.281,
+        "cache_read": 0.003,
+        "cache_write_5m": 0.07,
+        "cache_write_1h": 0.07
+      },
+      "pseudonym": {
+        "name": "Mateo Serrano",
+        "email": "mateo.serrano@contributors.invalid"
+      },
+      "identity_terms": [
+        "fireworks",
+        "hunyuan",
+        "hy4",
+        "hy4-flash",
+        "tencent"
+      ]
+    },
+    "qwen4-max": {
+      "provider": "fireworks",
+      "api_model": "accounts/fireworks/models/qwen4-max",
+      "status": "candidate",
+      "upstream": "https://api.fireworks.ai/inference",
+      "auth_header": "bearer",
+      "credential": "Bearer Auth account",
+      "prices": {
+        "input": 1.5,
+        "output": 4.5,
+        "cache_read": 0.075,
+        "cache_write_5m": 1.5,
+        "cache_write_1h": 1.5
+      },
+      "pseudonym": {
+        "name": "Priya Raman",
+        "email": "priya.raman@contributors.invalid"
+      },
+      "identity_terms": [
+        "alibaba",
+        "fireworks",
+        "qwen",
+        "qwen4",
+        "qwen4-max",
+        "tongyi"
+      ]
+    }
+  }
+}

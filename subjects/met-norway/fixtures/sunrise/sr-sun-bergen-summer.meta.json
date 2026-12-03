@@ -1,0 +1,28 @@
+{
+  "fixture": "sr-sun-bergen-summer",
+  "request": {
+    "method": "GET",
+    "path": "/sunrise/3.0/sun?lat=60.3913&lon=5.3221&date=2026-06-21&offset=%2B02:00",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:20:45Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:27:38 GMT",
+      "content-encoding": "gzip",
+      "content-length": "324",
+      "last-modified": "Thu, 03 Dec 2026 21:20:45 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:20:45 GMT"
+    }
+  },
+  "body_file": "sr-sun-bergen-summer.json",
+  "note": "Midsummer",
+  "conditional_source": null
+}

@@ -1,0 +1,29 @@
+{
+  "fixture": "ma-cap-first-alert",
+  "request": {
+    "method": "GET",
+    "path": "/metalerts/2.0/current?cap=2.49.0.1.578.0.261203220000.0847_1_0",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:51:01Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "540",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:58:12 GMT",
+      "content-encoding": "gzip",
+      "content-length": "1317",
+      "last-modified": "Thu, 03 Dec 2026 21:40:31 GMT",
+      "content-type": "application/xml;name=\"autoCAP-261203220000.0847_1_0.v3.cap.xml\"",
+      "date": "Thu, 03 Dec 2026 21:51:00 GMT"
+    }
+  },
+  "contact_kind": "profile link",
+  "body_file": "ma-cap-first-alert.xml",
+  "note": "CAP XML of the first alert in ma-current-en",
+  "conditional_source": null
+}

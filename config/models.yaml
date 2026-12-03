@@ -1,0 +1,117 @@
+# The models the loop may use, what they cost and what would give them away.
+#
+# Prices are USD per million tokens. Each entry says where its prices were
+# read and when. Nothing here is a result: what a run cost is in the run log.
+#
+# `scan_terms` are the words that would tell a reader which model, or whose
+# model, wrote a change (D-022). The scan list is generated from this file:
+# every model's id, its scan terms and its provider's scan terms. A model with
+# no scan terms fails the build, so a new model is covered the day it is added.
+# Words that say nothing alone (pro, max, flash, a bare number) are left out.
+# A term that turns out to be unneeded costs little, so doubtful ones stay in.
+#
+# `status` is `candidate` until a model has passed the harness probe through
+# the runner, and `in_use` once the routing table may choose it.
+
+providers:
+  anthropic:
+    upstream: https://api.anthropic.com
+    auth_header: x-api-key
+    credential: Anthropic account
+    scan_terms: [anthropic, claude]
+  fireworks:
+    upstream: https://api.fireworks.ai/inference
+    auth_header: bearer
+    credential: Bearer Auth account
+    model_prefix: accounts/fireworks/models/
+    scan_terms: [fireworks]
+
+# Anthropic prices: the Claude API reference bundled with Claude Code 2.1.335
+# (its model table is dated 2026-11-03), read 2026-12-03. Cache reads are
+# 0.05 times input on Opus 5.5 and Sonnet 5.5 and 0.1 times on Haiku 5.5.
+# Haiku 5.5 has a second price set for a prompt over 100,000 tokens, which
+# then applies to the whole request.
+#
+# Fireworks prices: fireworks.ai/pricing, and the model's own page for Hy4
+# Flash and Qwen4 Max, read 2026-12-03 (records/probes/2026-12-03-fireworks-endpoint.md).
+# Fireworks caches prompt prefixes without being asked and reported no cache
+# writes in the probe. The cache write prices below are set to the input price
+# so that a write, if one is ever reported, is not counted as free.
+
+models:
+  claude-opus-5-5:
+    provider: anthropic
+    status: candidate
+    context_tokens: 1000000
+    max_output_tokens: 128000
+    prices: { input: 4, output: 20, cache_read: 0.2, cache_write_5m: 5, cache_write_1h: 8 }
+    scan_terms: [opus]
+
+  claude-sonnet-5-5:
+    provider: anthropic
+    status: candidate
+    context_tokens: 1000000
+    max_output_tokens: 128000
+    prices: { input: 2, output: 10, cache_read: 0.1, cache_write_5m: 2.5, cache_write_1h: 4 }
+    scan_terms: [sonnet]
+
+  claude-haiku-5-5:
+    provider: anthropic
+    status: candidate
+    context_tokens: 1000000
+    max_output_tokens: 128000
+    prices: { input: 0.1, output: 0.5, cache_read: 0.01, cache_write_5m: 0.125, cache_write_1h: 0.2 }
+    long_prompt:
+      threshold_tokens: 100000
+      prices: { input: 0.5, output: 2.5, cache_read: 0.05, cache_write_5m: 0.625, cache_write_1h: 1 }
+    scan_terms: [haiku]
+
+  kimi-k3:
+    provider: fireworks
+    status: candidate
+    prices: { input: 3, output: 15, cache_read: 0.3, cache_write_5m: 3, cache_write_1h: 3 }
+    scan_terms: [kimi, moonshot]
+
+  kimi-k3p1-pro:
+    provider: fireworks
+    status: candidate
+    prices: { input: 2, output: 10, cache_read: 0.2, cache_write_5m: 2, cache_write_1h: 2 }
+    scan_terms: [kimi, moonshot]
+
+  glm-5p3:
+    provider: fireworks
+    status: candidate
+    prices: { input: 1.4, output: 4.4, cache_read: 0.26, cache_write_5m: 1.4, cache_write_1h: 1.4 }
+    scan_terms: [glm, zhipu, chatglm, z.ai, zai]
+
+  glm-5p3-flash:
+    provider: fireworks
+    status: candidate
+    prices: { input: 0.15, output: 0.5, cache_read: 0.03, cache_write_5m: 0.15, cache_write_1h: 0.15 }
+    scan_terms: [glm, zhipu, chatglm, z.ai, zai]
+
+  deepseek-v4p1-flash-1017:
+    provider: fireworks
+    status: candidate
+    prices: { input: 0.3, output: 1.2, cache_read: 0.006, cache_write_5m: 0.3, cache_write_1h: 0.3 }
+    scan_terms: [deepseek]
+
+  minimax-m3:
+    provider: fireworks
+    status: candidate
+    prices: { input: 0.3, output: 1.2, cache_read: 0.06, cache_write_5m: 0.3, cache_write_1h: 0.3 }
+    scan_terms: [minimax]
+
+  hy4-flash:
+    provider: fireworks
+    status: candidate
+    prices: { input: 0.07, output: 0.281, cache_read: 0.003, cache_write_5m: 0.07, cache_write_1h: 0.07 }
+    # Fireworks' page names Tencent as the maker (config/seeds.yaml). hunyuan
+    # is not confirmed from that page and stays because an unneeded term costs little.
+    scan_terms: [hy4, hunyuan, tencent]
+
+  qwen4-max:
+    provider: fireworks
+    status: candidate
+    prices: { input: 1.5, output: 4.5, cache_read: 0.075, cache_write_5m: 1.5, cache_write_1h: 1.5 }
+    scan_terms: [qwen, qwen4, alibaba, tongyi]

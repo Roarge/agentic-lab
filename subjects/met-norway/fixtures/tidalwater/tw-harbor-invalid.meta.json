@@ -1,0 +1,27 @@
+{
+  "fixture": "tw-harbor-invalid",
+  "request": {
+    "method": "GET",
+    "path": "/tidalwater/1.1/?harbor=narnia",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:35Z"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "age": "0",
+      "expires": "Thu, 03 Dec 2026 21:21:34 GMT",
+      "x-errorclass": "Parameter",
+      "content-length": "402",
+      "content-type": "text/plain;charset=UTF-8",
+      "cache-control": "private, max-age=0, no-cache, no-store, must-revalidate",
+      "date": "Thu, 03 Dec 2026 21:21:34 GMT"
+    }
+  },
+  "body_file": "tw-harbor-invalid.txt",
+  "note": "Invalid harbour, expect 400 with list",
+  "conditional_source": null
+}

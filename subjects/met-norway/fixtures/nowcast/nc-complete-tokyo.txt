@@ -1,0 +1,8 @@
+422 Unprocessable Entity
+The location is outside the geographic area supported by the product.
+  latitude:  35
+  longitude: 139
+  Nowcast is only available for the Nordic area 
+Specified parameters:
+  * lat = 35.6762
+  * lon = 139.6503

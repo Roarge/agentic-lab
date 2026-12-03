@@ -1,0 +1,28 @@
+{
+  "fixture": "tf-available",
+  "request": {
+    "method": "GET",
+    "path": "/textforecast/3.0/available.json",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:51:41Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept-Encoding",
+      "content-encoding": "gzip",
+      "content-length": "178",
+      "content-type": "application/json;charset=UTF-8",
+      "cache-control": "no-cache",
+      "date": "Thu, 03 Dec 2026 21:51:41 GMT"
+    }
+  },
+  "contact_kind": "profile link",
+  "body_file": "tf-available.json",
+  "note": "Forecast types on offer",
+  "conditional_source": null
+}

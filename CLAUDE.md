@@ -18,6 +18,16 @@ Each writer commits in the node's repository under a pseudonym from `config/pseu
 
 This is enforced by checks and not by instructions. The names to scan for are generated from `config/models.yaml`. The runner scans commits, diff and the writer's summary before pushing, the workflow scans the branch name and the pull request text through the runner's `identity-scan` route, and the review request is built from an allow list and scanned before it is sent. Nothing from planning that names the writer's model may reach the review step: no route, no routing table, no run log row. A hit ends the attempt with the cause `identity_leak` and counts against the writer.
 
+## The subject and the backlog
+
+The specification, the recorded responses and the issue texts have their originals under `subjects/met-norway/`. Change them there, never in Linear or in the node's repository. Then run `scripts/check-backlog.py`, file the change with `scripts/file-issues.py` and copy documents and recordings with `scripts/sync-subject.py`. The filing script needs the n8n workflow `File backlog issues in Linear` published for as long as it runs. Unpublish it afterwards.
+
+`subjects/met-norway/tasks/grading.yaml` and the backlog ids in it (s01, m03 and so on) never leave this repository. Linear and the node's repository know an issue only by its key.
+
+`config/models.yaml` and `config/pseudonyms.yaml` are the source of prices, pseudonyms and identity terms. After changing either, run `scripts/build-loop-config.py`. CI fails on a stale `config/generated/loop-config.json`.
+
+The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts.
+
 ## Commits
 
 One identity makes every commit, issue and pull request here, with no co-author line and no generated-by footer. CI enforces this.

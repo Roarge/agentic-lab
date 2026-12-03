@@ -1,0 +1,2 @@
+400 Bad Request
+Mandatory parameter 'lat' missing in call to Metno::WeatherAPI::Controller::Product::try {...} 

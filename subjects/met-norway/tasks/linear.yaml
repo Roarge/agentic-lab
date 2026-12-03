@@ -1,8 +1,17 @@
+# Where the backlog lives in Linear. Written by scripts/file-issues.py.
+# The ids name a team, statuses, labels and issues. None of them is a secret.
 workspace:
   team: Roarge
   team_key: ROA
   team_id: 652844d6-7b88-418b-8d11-236fa88d2c24
   state_backlog: 580f5496-006f-41f7-9c45-74bb090859e9
+  states:
+    Backlog: 580f5496-006f-41f7-9c45-74bb090859e9
+    Todo: fd9f2afa-5529-4ca2-b5c0-1646bd5d051b
+    In Progress: 6806bd12-27ed-485b-849d-d65c2e0021f7
+    In Review: d30a0c97-94be-4e03-abe5-01cc8be357c1
+    Done: a22bfd7e-896b-4873-af81-3d89253df431
+    Canceled: 87da412f-fdbb-43cc-91a2-3f1d2159f3f7
   labels:
     Feature: 3bec3450-ba55-4d75-ada7-389448f33bca
     Bug: 3e8ba4dc-3805-4de7-95cb-3815761aaf36

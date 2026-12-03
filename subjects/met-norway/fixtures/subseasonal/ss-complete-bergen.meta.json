@@ -1,0 +1,28 @@
+{
+  "fixture": "ss-complete-bergen",
+  "request": {
+    "method": "GET",
+    "path": "/subseasonal/1.0/complete?lat=60.3913&lon=5.3221&altitude=12",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:49Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:52:04 GMT",
+      "content-encoding": "gzip",
+      "content-length": "1933",
+      "last-modified": "Thu, 03 Dec 2026 21:21:49 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:21:49 GMT"
+    }
+  },
+  "body_file": "ss-complete-bergen.json",
+  "note": "Subseasonal Nordic",
+  "conditional_source": null
+}

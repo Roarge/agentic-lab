@@ -1,0 +1,42 @@
+# fixture	path	if-modified-since source	note
+lf-compact-bergen	/locationforecast/2.0/compact?lat=60.3913&lon=5.3221&altitude=12	-	Nordic compact
+lf-complete-bergen	/locationforecast/2.0/complete?lat=60.3913&lon=5.3221&altitude=12	-	Nordic complete
+lf-complete-tokyo	/locationforecast/2.0/complete?lat=35.6762&lon=139.6503	-	Outside the Nordic area, shows absent variables
+lf-compact-lat91	/locationforecast/2.0/compact?lat=91&lon=5.3221	-	Invalid latitude, expect 400
+lf-compact-nolat	/locationforecast/2.0/compact?lon=5.3221	-	Missing latitude, expect 400
+lf-unknown-endpoint	/locationforecast/2.0/hourly?lat=60.3913&lon=5.3221	-	Unknown endpoint, expect 302 not followed
+nc-complete-bergen	/nowcast/2.0/complete?lat=60.3913&lon=5.3221	-	Nordic nowcast
+nc-complete-tokyo	/nowcast/2.0/complete?lat=35.6762&lon=139.6503	-	Outside coverage, expect 422
+ma-current-nofilter	/metalerts/2.0/current.json	-	No parameters
+ma-current-en-marine	/metalerts/2.0/current.json?lang=en&geographicDomain=marine	-	Marine filter
+ma-current-en-county46	/metalerts/2.0/current.json?lang=en&county=46	-	County filter
+ma-current-en-bergen	/metalerts/2.0/current.json?lat=60.3913&lon=5.3221&lang=en	-	Point filter
+ma-current-county99	/metalerts/2.0/current.json?county=99	-	Invalid county, expect 400
+sr-sun-bergen-winter	/sunrise/3.0/sun?lat=60.3913&lon=5.3221&date=2026-12-04&offset=%2B01:00	-	Sun, plus sign encoded
+sr-moon-bergen-winter	/sunrise/3.0/moon?lat=60.3913&lon=5.3221&date=2026-12-04&offset=%2B01:00	-	Moon
+sr-sun-longyearbyen-winter	/sunrise/3.0/sun?lat=78.2232&lon=15.6267&date=2026-12-04	-	Polar night, null events
+sr-moon-longyearbyen-winter	/sunrise/3.0/moon?lat=78.2232&lon=15.6267&date=2026-12-04	-	Moon at high latitude
+sr-sun-bergen-summer	/sunrise/3.0/sun?lat=60.3913&lon=5.3221&date=2026-06-21&offset=%2B02:00	-	Midsummer
+of-complete-sea	/oceanforecast/2.0/complete?lat=60.4&lon=4.5	-	Sea point west of Bergen
+of-complete-outside	/oceanforecast/2.0/complete?lat=1&lon=1	-	Outside model area, expect 422
+aq-point-bergen	/airqualityforecast/0.1/?lat=60.3913&lon=5.3221&areaclass=grunnkrets	-	Point query
+aq-point-tokyo	/airqualityforecast/0.1/?lat=35.6762&lon=139.6503&areaclass=grunnkrets	-	Outside Norway, expect JSON 400
+tw-harbor-oslo	/tidalwater/1.1/?harbor=oslo	-	Plain text table
+tw-harbor-invalid	/tidalwater/1.1/?harbor=narnia	-	Invalid harbour, expect 400 with list
+tw-available	/tidalwater/1.1/available.json	-	List of harbours
+ss-complete-bergen	/subseasonal/1.0/complete?lat=60.3913&lon=5.3221&altitude=12	-	Subseasonal Nordic
+ss-complete-tokyo	/subseasonal/1.0/complete?lat=35.6762&lon=139.6503	-	Subseasonal outside Nordic, status unknown beforehand
+lf-status	/locationforecast/2.0/status.json	-	Model status
+ma-current-en	/metalerts/2.0/current.json?lang=en	-	English alerts
+ma-example-en	/metalerts/2.0/example.json?lang=en	-	Example alerts
+ma-cap-first-alert	/metalerts/2.0/current?cap={{cap_id:ma-current-en}}	-	CAP XML of the first alert in ma-current-en
+of-complete-inland	/oceanforecast/2.0/complete?lat=61.5&lon=9.5	-	Inland point, expect 200 with meta.error
+aq-reftimes	/airqualityforecast/0.1/reftimes	-	Reference times
+tf-landoverview	/textforecast/3.0/landoverview.json	-	Land overview
+tf-sea-en	/textforecast/3.0/sea_en.json	-	Sea forecast in English
+tf-available	/textforecast/3.0/available.json	-	Forecast types on offer
+tf-coast-en	/textforecast/3.0/coast_en.json	-	Coast forecast in English, listed in tf-available
+lf-compact-bergen-ims	/locationforecast/2.0/compact?lat=60.3913&lon=5.3221&altitude=12	lf-compact-bergen	If-Modified-Since repeat
+nc-complete-bergen-ims	/nowcast/2.0/complete?lat=60.3913&lon=5.3221	nc-complete-bergen	If-Modified-Since repeat
+tf-landoverview-ims	/textforecast/3.0/landoverview.json	tf-landoverview	If-Modified-Since repeat
+ma-current-nofilter-ims	/metalerts/2.0/current.json	ma-current-nofilter	If-Modified-Since repeat

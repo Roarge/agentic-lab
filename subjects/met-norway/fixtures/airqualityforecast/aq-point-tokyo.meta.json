@@ -1,0 +1,26 @@
+{
+  "fixture": "aq-point-tokyo",
+  "request": {
+    "method": "GET",
+    "path": "/airqualityforecast/0.1/?lat=35.6762&lon=139.6503&areaclass=grunnkrets",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:19Z"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "age": "0",
+      "vary": "Accept",
+      "expires": "Thu, 03 Dec 2026 21:27:49 GMT",
+      "content-length": "49",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:21:19 GMT"
+    }
+  },
+  "body_file": "aq-point-tokyo.json",
+  "note": "Outside Norway, expect JSON 400",
+  "conditional_source": null
+}

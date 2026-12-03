@@ -322,6 +322,8 @@ Addition to D-011, the same day: the rulesets for the node's repository (issue 9
 
 Addition to D-011, the same day. The node's specification was drafted by a Claude Opus 5.5 subagent at high effort from a research document of about 11,600 words (224,000 tokens for the draft, 359,000 for the research), and checked against that document and the recorded responses by a second Opus subagent that had not seen the brief. The recorder was written by Claude Sonnet 5.5 at medium effort (123,000 tokens). Its validation of the contact followed an ambiguous sentence in the brief and refused a web address, which was corrected in the main session. A compatibility probe of the Fireworks endpoint was built and run in n8n by an Opus subagent at medium effort (186,000 tokens, 71 requests, below USD 0.05), with results in `records/probes/`.
 
+**Outcome.** Three runs on 3 December 2026 made 42 requests and kept 41 responses: 32 with status 200, four 400, three 422, one 302 and one 304. No 403, 429 or server fault came back, so nothing in the fixtures shows one. One response was lost. The second run sent a conditional request at 22:07:41 UTC and the recorder failed on a reply without a body before it had written the status down. The recorder now creates the body file before the request. The same request was sent once more at 22:40:58 UTC, after the response's `Expires` time, and MET answered 304 with `Expires`, `Date` and `Last-Modified` and no body. That is the only 304 in the set. The issue text on conditional requests said none existed and was corrected in the repository and in Linear.
+
 ## D-025 The node's specification, how it was checked, and how the backlog is graded
 
 *2026-12-03*
@@ -352,5 +354,33 @@ One `also_verifies` entry has no dependency path to its owner: the text forecast
 
 Linear rewrites a description as it stores it: it escapes square brackets and swaps list markers. The read-back check undoes exactly those changes outside code fences and compares every character inside them. All 33 matched. None has the ready label yet, because the specification and the recorded responses they refer to are not in the node's repository.
 
+
+## D-027 One generated file carries the configuration into the loop
+
+*2026-12-03*
+
+**Decision.** `scripts/build-loop-config.py` reads `config/loop.yaml`, `config/models.yaml`, `config/pseudonyms.yaml` and the Linear ids, and writes `config/generated/loop-config.json`. The workflow is given that one file. For each model it holds the id the provider expects, the prices in the shape the egress proxy is armed with, the pseudonym and the identity terms. A CI job fails when the file is stale.
+
+**Why.** No container mounts this repository (D-013), so the loop cannot read YAML from it, and prices or scan terms typed into a workflow by hand would drift from the files that are reviewed. D-022 asked for the scan list to be built from configuration so that a new model is covered the day it is added. The build stops on a model with no scan terms of its own, with no pseudonym, with a pseudonym shared with another model, or with a pseudonym that contains an identity term.
+
+**Identity terms.** A model's terms are its id, each part of the id that is a word of its own, its own `scan_terms` and its provider's. Parts that say nothing alone, such as "pro", "max" and "flash", are left out because they would hit ordinary prose. The first build gave 33 terms for 11 models. Maker names were checked against the makers' own pages while the published figures were collected (D-028). "hunyuan" is not confirmed from Fireworks' page and stays, since an unneeded term costs a false alarm at worst.
+
+**One request shape for every writer.** `config/loop.yaml` sets effort, output limit, the beta flags allowed through and the caps of one run, and they are the same for every model. A model tuned by hand would make the comparison between models a comparison between configurations. The values are a starting point (medium effort, 32,000 output tokens, USD 1.00 and 30 minutes per run) and will be revisited once a run has been measured.
+
+**Change limits are not the safety policy.** `change_limits` in `loop.yaml` repeats the node repository's own pull request guard so that a change the guard would refuse is caught before a push. Which tasks may run at all is the owner's file, `policy/policy.yaml`, which does not exist yet.
+
+A second script, `scripts/check-backlog.py`, runs in the same CI job. It is the check the backlog was written against in D-026, kept in the repository and extended to the grading: one owner per requirement, ten tasks per tier split six and four, no cycle, and a dependency path from a task to the owner of anything else it verifies.
+
+## D-028 Published figures for the eleven candidate models
+
+*2026-12-03*
+
+**Decision.** `config/seeds.yaml` holds the figures the routing table will start from (D-023): 69 figures for 11 models, each with the page it was read on, the conditions the source states and the date. One Claude Opus 5.5 agent collected them at medium effort with about 38 page reads (167,000 tokens). None is a result of this project.
+
+**What the figures allow.** Less than hoped. No maker reports SWE-bench Verified. The makers report four versions of Terminal-Bench, which are different task sets. Makers also disagree about each other: one puts Claude Opus 5.5 at 59.6 on Terminal-Bench 4.0 where Anthropic reports 66.4%. Several print bare numbers without a unit.
+
+The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, and it is the yardstick the seeds will use. Even there the rows are not alike. Eight were run in Claude Code at maximum effort. MiniMax M3 and Hy4 Flash were run in mini-swe-agent with reasoning off, and Qwen4 Max in mini-swe-agent at its highest effort. So the 7.6% and 11.8% of the first two say little about how they would do in the harness this loop uses, and they are seeded as unknown and not as weak.
+
+**Open.** How a figure becomes a starting weight is decided with the routing table, once the cost of a run has been measured. Fireworks' page for Qwen4 Max links to a model card with another name. Which weights that endpoint serves is not established, and the model stays a candidate until it is.
 
 Addition to D-011, the same day: the backlog workflow of ten Opus 5.5 agents used 1.61 million tokens and ran for 19 minutes. Its second stage paid for itself: the checkers changed few values but found the gaps in the grading that D-026 lists. Applying the agreed corrections to the issue texts took one more Opus agent at medium effort (194,000 tokens), with a script of its own that had to pass before it reported. The runner's follow-up cost 324,000 tokens and its independent review 220,000 at high effort. That review confirmed five defects in code whose own tests all passed, the worst being that commits a writer made and then undid were pushed without being inspected.

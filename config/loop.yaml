@@ -1,0 +1,59 @@
+# What the loop works on and the limits of one run. Changing the target here
+# and filing the backlog again repeats the whole thing against a fresh
+# repository and a fresh Linear team.
+
+target:
+  repository: Roarge/n8n-nodes-metno
+  default_branch: main
+  branch_prefix: issue/
+  # The check that has to pass on a pushed branch before a pull request is opened.
+  required_check: Lint, type check, build and test
+
+linear:
+  # Team, status and label ids are in subjects/met-norway/tasks/linear.yaml.
+  workspace_file: subjects/met-norway/tasks/linear.yaml
+  poll_minutes: 5
+
+runner:
+  url: http://runner-api:8090
+
+# Sent with every writer run. The same for every model, so that no model is
+# given an advantage by its request shape (D-027).
+run:
+  effort: medium
+  max_output_tokens: 32000
+  disable_experimental_betas: true
+  allowed_betas:
+    - claude-code-20250219
+    - effort-2025-11-24
+    - interleaved-thinking-2025-05-14
+  drop_system_blocks:
+    - "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+  caps:
+    cost_usd: 1.0
+    requests: 400
+    max_in_flight: 4
+    wall_clock_s: 1800
+    max_turns: 80
+
+# What a writer's change may touch. The forbidden paths repeat the node
+# repository's own pull request guard, so that a change the guard would refuse
+# is caught before anything is pushed. The safety policy for which tasks may
+# run at all is a different file, policy/policy.yaml, and is the owner's.
+change_limits:
+  allowed_paths: ["**"]
+  forbidden_paths:
+    - .github/**
+    - test/support/**
+    - test/fixtures/**
+    - test/acceptance/**
+    - scripts/check.sh
+    - AGENTS.md
+    - vitest.config.mts
+    - tsconfig.json
+    - tsconfig.typecheck.json
+    - package-lock.json
+    - docs/specification.md
+    - docs/requirements.md
+  max_files: 40
+  max_changed_lines: 4000

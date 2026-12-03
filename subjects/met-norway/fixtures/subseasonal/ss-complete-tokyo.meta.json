@@ -1,0 +1,27 @@
+{
+  "fixture": "ss-complete-tokyo",
+  "request": {
+    "method": "GET",
+    "path": "/subseasonal/1.0/complete?lat=35.6762&lon=139.6503",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:21:56Z"
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "age": "0",
+      "expires": "Thu, 03 Dec 2026 21:21:55 GMT",
+      "x-errorclass": "Outsidegeographicarea",
+      "content-length": "240",
+      "content-type": "text/plain;charset=UTF-8",
+      "cache-control": "private, max-age=0, no-cache, no-store, must-revalidate",
+      "date": "Thu, 03 Dec 2026 21:21:55 GMT"
+    }
+  },
+  "body_file": "ss-complete-tokyo.txt",
+  "note": "Subseasonal outside Nordic, status unknown beforehand",
+  "conditional_source": null
+}

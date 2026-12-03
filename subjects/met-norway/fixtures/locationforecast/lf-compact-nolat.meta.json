@@ -1,0 +1,27 @@
+{
+  "fixture": "lf-compact-nolat",
+  "request": {
+    "method": "GET",
+    "path": "/locationforecast/2.0/compact?lon=5.3221",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:19:01Z"
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "age": "0",
+      "expires": "Thu, 03 Dec 2026 21:19:00 GMT",
+      "x-errorclass": "Parameter",
+      "content-length": "112",
+      "content-type": "text/plain;charset=UTF-8",
+      "cache-control": "private, max-age=0, no-cache, no-store, must-revalidate",
+      "date": "Thu, 03 Dec 2026 21:19:00 GMT"
+    }
+  },
+  "body_file": "lf-compact-nolat.txt",
+  "note": "Missing latitude, expect 400",
+  "conditional_source": null
+}

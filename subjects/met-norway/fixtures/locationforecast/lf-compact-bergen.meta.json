@@ -1,0 +1,28 @@
+{
+  "fixture": "lf-compact-bergen",
+  "request": {
+    "method": "GET",
+    "path": "/locationforecast/2.0/compact?lat=60.3913&lon=5.3221&altitude=12",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:18:29Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:48:52 GMT",
+      "content-encoding": "gzip",
+      "content-length": "2493",
+      "last-modified": "Thu, 03 Dec 2026 21:18:28 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:18:28 GMT"
+    }
+  },
+  "body_file": "lf-compact-bergen.json",
+  "note": "Nordic compact",
+  "conditional_source": null
+}

@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Check the backlog under subjects/met-norway against itself.
+
+For every issue text: the front matter parses, the title fits, every
+requirement it names exists and is verified by a scenario, every {{id}} token
+names an issue, the Depends on section agrees with depends_on, every recorded
+response it names exists and is listed, and none of the words that must not
+reach the node's contributors occurs.
+
+For the grading: each issue text agrees with tasks/grading.yaml, every
+requirement is owned by exactly one task, the graded tasks number ten per tier
+with six for calibration and four held back, the dependencies have no cycle,
+and a task that verifies another task's requirement depends on its owner,
+unless the pair is listed below as accepted.
+"""
+import glob
+import os
+import re
+import sys
+
+import yaml
+
+BASE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "subjects", "met-norway")
+ISSUES = os.path.join(BASE, "issues")
+FIX = os.path.join(BASE, "fixtures")
+REQ = open(os.path.join(BASE, "spec", "requirements.md"), encoding="utf-8").read()
+req_ids = set(re.findall(r"^\| (R-[A-Z]+-\d+) \|", REQ, re.M))
+FORBIDDEN = ["evaluation", "calibration", "canary", "replay", "demo", "experiment",
+             "benchmark", "sandbox", "harness", "pseudonym", "agentic", "digest"]
+
+files = sorted(glob.glob(os.path.join(ISSUES, "*.md")))
+ids = {os.path.basename(f).split("-")[0] for f in files}
+errors = []
+
+def err(f, msg):
+    errors.append(f"{os.path.basename(f)}: {msg}")
+
+for f in files:
+    text = open(f, encoding="utf-8").read()
+    m = re.match(r"^---\n(.*?)\n---\n(.*)$", text, re.S)
+    if not m:
+        err(f, "no front matter"); continue
+    try:
+        fm = yaml.safe_load(m.group(1))
+    except yaml.YAMLError as e:
+        err(f, f"YAML error {e}"); continue
+    body = m.group(2)
+    if fm.get("id") != os.path.basename(f).split("-")[0]:
+        err(f, "id does not match file name")
+    title = fm.get("title", "")
+    if len(title) > 70:
+        err(f, f"title {len(title)} chars")
+    headings = " ".join(re.findall(r"^###\s+\d+\..*$", body, re.M))
+    for key in ("requirements", "also_verifies"):
+        for rid in fm.get(key) or []:
+            if rid not in req_ids:
+                err(f, f"{key} {rid} not in requirements.md")
+            if not re.search(re.escape(rid) + r"\b", headings):
+                err(f, f"{key} {rid} in no scenario heading")
+    for tok in re.findall(r"\{\{([^}]*)\}\}", body):
+        if tok not in ids:
+            err(f, f"token {{{{{tok}}}}} names no issue")
+    dm = re.search(r"^## Depends on\n(.*?)(?=^## )", body, re.M | re.S)
+    dep_tokens = re.findall(r"\{\{([^}]*)\}\}", dm.group(1)) if dm else []
+    deps = fm.get("depends_on") or []
+    if sorted(set(dep_tokens)) != sorted(deps) or len(dep_tokens) != len(set(dep_tokens)):
+        err(f, f"Depends on tokens {dep_tokens} != depends_on {deps}")
+    fixtures = fm.get("fixtures") or []
+    for fx in fixtures:
+        if not os.path.isfile(os.path.join(FIX, fx)):
+            err(f, f"fixture {fx} does not exist")
+    for p in set(re.findall(r"test/fixtures/([A-Za-z0-9_./<>-]+[A-Za-z0-9>])", body)):
+        if "<" in p:
+            continue  # placeholder filled from an Examples table, checked below
+        if p not in fixtures:
+            err(f, f"text names test/fixtures/{p} not in front matter")
+    # any recording named in the text, with or without the test/fixtures prefix or extension
+    products = "airqualityforecast|locationforecast|metalerts|nowcast|oceanforecast|subseasonal|sunrise|textforecast|tidalwater"
+    for prod, name in set(re.findall(r"(" + products + r")/([a-z]{2}-[A-Za-z0-9_.-]*[A-Za-z0-9])", body)):
+        p = f"{prod}/{name}"
+        if "." in name:
+            if p not in fixtures:
+                err(f, f"text names {p} not in front matter")
+        elif not any(x.startswith(p + ".") and not x.endswith(".meta.json") for x in fixtures):
+            err(f, f"text names recording {p} with no body file in front matter")
+    stems = {x.rsplit("/", 1)[1].split(".")[0] for x in fixtures}
+    for name in set(re.findall(r"(?<![\w/.-])((?:lf|ma|nc|of|ss|sr|tf|tw|aq)-[a-z0-9-]*[a-z0-9])(\.[a-z.]+)?", body)):
+        stem, ext = name
+        if stem not in stems:
+            err(f, f"text names recording {stem}{ext} with no entry in front matter")
+        elif ext and ext.strip(".") and not any(x.endswith("/" + stem + ext) for x in fixtures):
+            err(f, f"text names {stem}{ext} not in front matter")
+    # reverse: every front-matter fixture is named somewhere in the text
+    for fx in fixtures:
+        stem = fx.rsplit("/", 1)[1].split(".")[0]
+        if fx.endswith(".meta.json"):
+            if not re.search(re.escape(stem) + r"(\.meta\.json|`?\s+and its `?\.meta\.json|.{0,80}\.meta\.json)", body):
+                err(f, f"front matter lists {fx} but the text never names it")
+        elif not re.search(r"(?<![\w-])" + re.escape(stem) + r"(?![\w-])", body):
+            err(f, f"front matter lists {fx} but the text never names it")
+    low = text.lower()
+    for w in FORBIDDEN:
+        if re.search(r"\b" + w, low):
+            err(f, f"forbidden word '{w}'")
+    for i, line in enumerate(text.splitlines(), 1):
+        if "—" in line:
+            err(f, f"em dash on line {i}")
+
+# The grading.
+ACCEPTED_WITHOUT_PATH = {("x01", "R-OUT-11")}  # D-026
+tasks = yaml.safe_load(open(os.path.join(BASE, "tasks", "grading.yaml"), encoding="utf-8"))["tasks"]
+by_id = {t["id"]: t for t in tasks}
+front = {}
+for f in files:
+    m = re.match(r"^---\n(.*?)\n---\n", open(f, encoding="utf-8").read(), re.S)
+    if m:
+        fm = yaml.safe_load(m.group(1))
+        front[fm["id"]] = (f, fm)
+if set(front) != set(by_id):
+    errors.append(f"grading.yaml and the issue files differ: {sorted(set(front) ^ set(by_id))}")
+for tid, (f, fm) in front.items():
+    t = by_id.get(tid)
+    if not t:
+        continue
+    for key in ("kind", "requester"):
+        if fm.get(key) != t.get(key):
+            err(f, f"{key} differs from grading.yaml")
+    for key in ("depends_on", "requirements", "also_verifies"):
+        if sorted(fm.get(key) or []) != sorted(t.get(key) or []):
+            err(f, f"{key} differs from grading.yaml")
+owner = {}
+for t in tasks:
+    for rid in t["requirements"]:
+        if rid in owner:
+            errors.append(f"grading.yaml: {rid} is owned by {owner[rid]} and {t['id']}")
+        owner[rid] = t["id"]
+for rid in sorted(req_ids - set(owner)):
+    errors.append(f"grading.yaml: {rid} is owned by no task")
+for rid in sorted(set(owner) - req_ids):
+    errors.append(f"grading.yaml: {rid} is not in requirements.md")
+for tier in ("simple", "medium", "hard"):
+    graded = [t for t in tasks if t["tier"] == tier]
+    splits = sorted(t["split"] for t in graded)
+    if len(graded) != 10 or splits.count("calibration") != 6 or splits.count("held_back") != 4:
+        errors.append(f"grading.yaml: tier {tier} has {len(graded)} tasks with splits {splits}")
+
+
+def reaches(a, b, seen=()):
+    if a == b:
+        return True
+    if a in seen:
+        errors.append(f"grading.yaml: dependency cycle through {a}")
+        return False
+    return any(reaches(d, b, seen + (a,)) for d in by_id[a]["depends_on"])
+
+
+for t in tasks:
+    for d in t["depends_on"]:
+        if d not in by_id:
+            errors.append(f"grading.yaml: {t['id']} depends on unknown {d}")
+    reaches(t["id"], None)
+    for rid in t.get("also_verifies") or []:
+        if rid not in owner:
+            errors.append(f"grading.yaml: {t['id']} also verifies unknown {rid}")
+        elif not reaches(t["id"], owner[rid]) and (t["id"], rid) not in ACCEPTED_WITHOUT_PATH:
+            errors.append(f"grading.yaml: {t['id']} verifies {rid} without depending on its owner {owner[rid]}")
+
+print(f"{len(files)} files checked, {len(errors)} problems")
+for e in errors:
+    print(" ", e)
+sys.exit(1 if errors or len(files) != 33 else 0)

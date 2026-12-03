@@ -1,0 +1,28 @@
+{
+  "fixture": "sr-sun-longyearbyen-winter",
+  "request": {
+    "method": "GET",
+    "path": "/sunrise/3.0/sun?lat=78.2232&lon=15.6267&date=2026-12-04",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:20:26Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "0",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:26:57 GMT",
+      "content-encoding": "gzip",
+      "content-length": "308",
+      "last-modified": "Thu, 03 Dec 2026 21:20:26 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:20:26 GMT"
+    }
+  },
+  "body_file": "sr-sun-longyearbyen-winter.json",
+  "note": "Polar night, null events",
+  "conditional_source": null
+}

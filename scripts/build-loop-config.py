@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Build config/generated/loop-config.json from config/loop.yaml,
+config/models.yaml, config/pseudonyms.yaml and the Linear ids.
+
+  scripts/build-loop-config.py           write the file
+  scripts/build-loop-config.py --check   fail if the file is missing or stale
+
+The loop cannot read this repository, so the workflow is given this one file.
+For each model it holds the id the provider expects, the prices in the shape
+the egress proxy is armed with, the pseudonym its commits carry, and the
+identity terms: the words that would tell a reader which model wrote a
+change. `identity_terms` at the top is every model's terms together, which is
+what is scanned before a reviewer sees anything (D-022).
+
+A model without scan terms of its own, without a pseudonym, or with a
+pseudonym that is itself an identity term stops the build. That is the check
+that a new model is covered the day it is added.
+"""
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+MODELS = ROOT / "config" / "models.yaml"
+PSEUDONYMS = ROOT / "config" / "pseudonyms.yaml"
+LOOP = ROOT / "config" / "loop.yaml"
+OUT = ROOT / "config" / "generated" / "loop-config.json"
+
+# Parts of a model id that say nothing alone.
+GENERIC = {"pro", "max", "flash", "mini", "lite", "plus", "turbo", "fast", "preview", "latest"}
+PRICE_KEYS = ["input", "output", "cache_read", "cache_write_5m", "cache_write_1h"]
+TERM = re.compile(r"^[a-z0-9]+(?:[ .-][a-z0-9]+)*$")
+
+
+def fail(message):
+    sys.exit(f"build-loop-config: {message}")
+
+
+def prices(block, where):
+    if sorted(block) != sorted(PRICE_KEYS):
+        fail(f"{where}: prices must have exactly {', '.join(PRICE_KEYS)}")
+    for key, value in block.items():
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            fail(f"{where}: price {key} is not a number of zero or more")
+    return {key: block[key] for key in PRICE_KEYS}
+
+
+def id_terms(model_id):
+    """The id itself, and each part of it that is a word of its own."""
+    terms = {model_id}
+    for part in model_id.split("-"):
+        if len(part) >= 3 and part not in GENERIC and re.search(r"[a-z]{3}", part):
+            terms.add(part)
+    return terms
+
+
+def build():
+    models_doc = yaml.safe_load(MODELS.read_text())
+    pseudonyms = yaml.safe_load(PSEUDONYMS.read_text())["pseudonyms"]
+    providers = models_doc["providers"]
+    out_models, every_term, seen_names = {}, set(), {}
+
+    for name, provider in providers.items():
+        if not provider.get("scan_terms"):
+            fail(f"provider {name} has no scan_terms")
+
+    for model_id, model in models_doc["models"].items():
+        provider = providers.get(model.get("provider"))
+        if provider is None:
+            fail(f"{model_id}: unknown provider")
+        own = model.get("scan_terms") or []
+        if not own:
+            fail(f"{model_id}: no scan_terms, so nothing would catch a change that names it")
+        if model.get("status") not in ("candidate", "in_use", "retired"):
+            fail(f"{model_id}: status must be candidate, in_use or retired")
+        api_model = provider.get("model_prefix", "") + model_id
+        pseudonym = pseudonyms.get(api_model)
+        if pseudonym is None:
+            fail(f"{model_id}: no pseudonym for {api_model}")
+        if pseudonym["name"] in seen_names:
+            fail(f"{model_id}: shares its pseudonym with {seen_names[pseudonym['name']]}")
+        seen_names[pseudonym["name"]] = model_id
+        if not pseudonym["email"].endswith(".invalid"):
+            fail(f"{model_id}: the pseudonym's address must be under .invalid")
+
+        terms = id_terms(model_id) | {t.lower() for t in own} | {t.lower() for t in provider["scan_terms"]}
+        for term in terms:
+            if not TERM.match(term):
+                fail(f"{model_id}: term {term!r} has characters the scan does not take")
+        every_term |= terms
+
+        entry = {
+            "provider": model["provider"],
+            "api_model": api_model,
+            "status": model["status"],
+            "upstream": provider["upstream"],
+            "auth_header": provider["auth_header"],
+            "credential": provider["credential"],
+            "prices": prices(model["prices"], model_id),
+            "pseudonym": {"name": pseudonym["name"], "email": pseudonym["email"]},
+            "identity_terms": sorted(terms),
+        }
+        if "long_prompt" in model:
+            entry["long_prompt"] = {
+                "threshold_tokens": int(model["long_prompt"]["threshold_tokens"]),
+                **prices(model["long_prompt"]["prices"], f"{model_id} long_prompt"),
+            }
+        out_models[model_id] = entry
+
+    # A pseudonym must not itself give a model away.
+    for entry in out_models.values():
+        words = set(re.split(r"[^a-z0-9]+", (entry["pseudonym"]["name"] + " " + entry["pseudonym"]["email"]).lower()))
+        clash = words & every_term
+        if clash:
+            fail(f"pseudonym {entry['pseudonym']['name']} contains an identity term")
+
+    loop = yaml.safe_load(LOOP.read_text())
+    linear_file = ROOT / loop["linear"]["workspace_file"]
+    workspace = yaml.safe_load(linear_file.read_text())["workspace"]
+    for limit in ("max_files", "max_changed_lines"):
+        if not isinstance(loop["change_limits"][limit], int) or loop["change_limits"][limit] < 1:
+            fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
+    if not loop["runner"]["url"].startswith("http://runner-api:"):
+        fail("loop.yaml: the runner is reached by its name on the loop network only")
+
+    digest = hashlib.sha256(
+        b"\0".join(f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file))
+    ).hexdigest()
+    return {
+        "generated_by": "scripts/build-loop-config.py",
+        "inputs_sha256": digest,
+        "target": loop["target"],
+        "linear": {
+            "poll_minutes": loop["linear"]["poll_minutes"],
+            "team_id": workspace["team_id"],
+            "team_key": workspace["team_key"],
+            "states": workspace["states"],
+            "label_ready": workspace["labels"]["ready"],
+        },
+        "runner": loop["runner"],
+        "run": loop["run"],
+        "change_limits": loop["change_limits"],
+        "identity_terms": sorted(every_term),
+        "models": out_models,
+    }
+
+
+def main():
+    text = json.dumps(build(), indent=2, sort_keys=False) + "\n"
+    if "--check" in sys.argv:
+        if not OUT.is_file() or OUT.read_text() != text:
+            fail("config/generated/loop-config.json is missing or stale. Run scripts/build-loop-config.py")
+        print("loop-config.json is up to date")
+        return
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(text)
+    doc = json.loads(text)
+    print(f"models: {len(doc['models'])}, identity terms: {len(doc['identity_terms'])}")
+
+
+if __name__ == "__main__":
+    main()

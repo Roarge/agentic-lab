@@ -31,6 +31,11 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The node's specification and 134 requirements under `subjects/met-norway/spec/`, checked by a second agent against the research and the recorded responses (D-025).
 - `subjects/met-norway/tasks/grading.yaml` with the tier, split, dependencies and requirements of each backlog task, and `config/pseudonyms.yaml`.
 - The backlog as 33 issue texts under `subjects/met-norway/issues/`, written and checked by separate agents, and filed in Linear as ROA-5 to ROA-37 with 59 blocking relations by `scripts/file-issues.py` (D-026).
+- `config/models.yaml` with the candidate models, their looked-up prices and the words that would give each away, `config/loop.yaml` with the target and the limits of one run, and `scripts/build-loop-config.py`, which builds the one file the workflow is given (D-027).
+- `config/seeds.yaml`, published benchmark figures for the eleven candidate models with their sources (D-028).
+- `scripts/check-backlog.py` and a CI job that runs it and fails on a stale generated configuration.
+- `scripts/sync-subject.py`, which copies the specification and the recorded responses into the node's repository, and first drafts of the texts a writer is given, in `prompts/`.
+- 41 responses recorded from api.met.no under `subjects/met-norway/fixtures/`, with the list of every request made (D-024).
 
 ### Changed
 

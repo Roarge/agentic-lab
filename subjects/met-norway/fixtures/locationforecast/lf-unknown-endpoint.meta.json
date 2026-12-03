@@ -1,0 +1,24 @@
+{
+  "fixture": "lf-unknown-endpoint",
+  "request": {
+    "method": "GET",
+    "path": "/locationforecast/2.0/hourly?lat=60.3913&lon=5.3221",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:19:10Z"
+  },
+  "response": {
+    "status": 302,
+    "headers": {
+      "age": "0",
+      "location": "https://api.met.no/weatherapi/locationforecast/2.0/documentation",
+      "content-length": "0",
+      "date": "Thu, 03 Dec 2026 21:19:10 GMT"
+    }
+  },
+  "body_file": "lf-unknown-endpoint.body",
+  "note": "Unknown endpoint, expect 302 not followed",
+  "conditional_source": null
+}

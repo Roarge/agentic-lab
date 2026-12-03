@@ -1,0 +1,29 @@
+{
+  "fixture": "aq-reftimes",
+  "request": {
+    "method": "GET",
+    "path": "/airqualityforecast/0.1/reftimes",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate"
+    },
+    "time_utc": "2026-12-03T21:51:19Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "138",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:54:44 GMT",
+      "content-encoding": "gzip",
+      "content-length": "139",
+      "last-modified": "Thu, 03 Dec 2026 21:49:01 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:51:19 GMT"
+    }
+  },
+  "contact_kind": "profile link",
+  "body_file": "aq-reftimes.json",
+  "note": "Reference times",
+  "conditional_source": null
+}

@@ -1,0 +1,29 @@
+{
+  "fixture": "nc-complete-bergen-ims",
+  "request": {
+    "method": "GET",
+    "path": "/nowcast/2.0/complete?lat=60.3913&lon=5.3221",
+    "headers": {
+      "Accept": "*/*",
+      "Accept-Encoding": "gzip, deflate",
+      "If-Modified-Since": "Thu, 03 Dec 2026 21:16:54 GMT"
+    },
+    "time_utc": "2026-12-03T21:22:04Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "age": "129",
+      "vary": "Accept, Accept-Encoding",
+      "expires": "Thu, 03 Dec 2026 21:22:54 GMT",
+      "content-encoding": "gzip",
+      "content-length": "490",
+      "last-modified": "Thu, 03 Dec 2026 21:19:54 GMT",
+      "content-type": "application/json",
+      "date": "Thu, 03 Dec 2026 21:22:04 GMT"
+    }
+  },
+  "body_file": "nc-complete-bergen-ims.json",
+  "note": "If-Modified-Since repeat",
+  "conditional_source": "nc-complete-bergen"
+}

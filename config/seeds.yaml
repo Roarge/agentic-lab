@@ -1,0 +1,510 @@
+# Published figures used to seed the routing table. Collected 2026-12-03.
+# None of these is a result of this project.
+#
+# Reading guide
+# - value is copied as the source prints it. Several makers print bare numbers
+#   with no unit. Those are kept bare and the conditions say so.
+# - Terminal-Bench exists here in four versions (2.1, 3.0, 4.0, 4.1). They are
+#   different task sets and their scores must not be compared across versions.
+# - Within one version, harness and effort still differ between rows. The
+#   Terminal-Bench 4.1 leaderboard rows are the closest thing to a common
+#   yardstick, but even there some entries ran Claude Code at max effort and
+#   others ran mini-swe-agent with reasoning off.
+# - Figures one maker reports about another maker's model are marked
+#   third_party and kept only where they disagree with, or fill a gap left by,
+#   the primary source.
+# - SWE-bench Verified does not appear for any of the eleven models. No maker
+#   reported it in the pages read.
+
+models:
+
+  claude-opus-5-5:
+    public_name: Claude Opus 5.5
+    maker: Anthropic
+    identity_source: https://www.anthropic.com/news/claude-opus-5-5
+    figures:
+      - benchmark: SWE-bench Pro
+        value: "89.9%"
+        conditions: "Adaptive thinking at max effort, default sampling, average over five trials. Scaffold not stated. Benchmark version not stated. Read in the system card PDF (served from https://anthropic.com/claude-opus-5-5-system-card by redirect)."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multilingual
+        value: "93.9%"
+        conditions: "300 problems across nine languages. Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multimodal
+        value: "61.4%"
+        conditions: "Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "74.2%"
+        conditions: "113 long-horizon tasks, average over five trials. Max effort per the card's standard configuration. Harness not stated."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: FrontierCode v1.1 (Main)
+        value: "54.4%"
+        conditions: "Max effort. Run by Cognition in Claude Code, mean@5. The card gives 54.6% at medium effort, which is the model's best, and notes scores fall above medium effort."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "66.36%"
+        conditions: "Claude Code in --bare mode, xhigh effort (64.8% at max). Five trials per task, 330 trials, standard error 2.6 points. Safeguards on, flagged requests answered by a fallback model (2.5% of requests, 10% of trials). The summary table and the release post round this to 66.4%."
+        source: https://assets.claude.com/fc1b44717c85dc068bc6ba5024219938094694bd.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "65.8% ± 3.1%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column (labelled release date) 2026-09-22. Trial count not shown on the page."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "59.6"
+        conditions: "Reported by the Qwen team in a comparison chart in the Qwen4-Max post. Harness and effort for this bar not stated. Disagrees with Anthropic's own 66.4%."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: third_party
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified figure in the release post or the system card. Vals.ai says it no longer runs SWE-bench Verified on new releases. The Scale SWE-bench Pro public leaderboard (labs.scale.com) has no Claude 5.5 entry."
+
+  claude-sonnet-5-5:
+    public_name: Claude Sonnet 5.5
+    maker: Anthropic
+    identity_source: https://www.anthropic.com/news/claude-sonnet-5-5
+    figures:
+      - benchmark: SWE-bench Pro
+        value: "81.3%"
+        conditions: "Adaptive thinking at max effort, default sampling, average over five trials. Scaffold not stated. Read in the system card PDF (served from https://www.anthropic.com/claude-sonnet-5-5-system-card by redirect)."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multilingual
+        value: "90.3%"
+        conditions: "Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multimodal
+        value: "54.3%"
+        conditions: "Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "71.0%"
+        conditions: "Average over five trials. Max effort per the card's standard configuration. Harness not stated."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: FrontierCode v1.1 (Main)
+        value: "46.2%"
+        conditions: "Max effort. Run by Cognition in Claude Code. The same card gives 52.1% at xhigh effort, the model's best. The release post explains that at max effort the model more often ran a review skill with subagents, which caused timeouts."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "70.6%"
+        conditions: "Claude Code in --bare mode, max effort. Five trials per task, 330 trials, standard error 2.5 points. No internet egress (resources cached in advance). Safeguards on, fallback model answered 1.2% of requests (1.5% of trials)."
+        source: https://assets.claude.com/870c8f525702625d2c62fc6dd04c857e3250bec1.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "63.9% ± 3.0%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-09-28. Lower than the maker's 4.0 figure, but 4.0 and 4.1 are different versions."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified figure in the release post or the system card. No entry on the Scale SWE-bench Pro public leaderboard."
+
+  claude-haiku-5-5:
+    public_name: Claude Haiku 5.5
+    maker: Anthropic
+    identity_source: https://www.anthropic.com/news/claude-haiku-5-5
+    figures:
+      - benchmark: SWE-bench Pro
+        value: "64.8%"
+        conditions: "Adaptive thinking at max effort, default sampling, average over five trials. Scaffold not stated. Read in the system card PDF (served from https://www.anthropic.com/claude-haiku-5-5-system-card by redirect)."
+        source: https://assets.claude.com/e1080d6bf5ae2018ea3c2f414064be03232f5be5.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multilingual
+        value: "83.7%"
+        conditions: "Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/e1080d6bf5ae2018ea3c2f414064be03232f5be5.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-bench Multimodal
+        value: "30.7%"
+        conditions: "Max effort, average over five trials. Scaffold not stated."
+        source: https://assets.claude.com/e1080d6bf5ae2018ea3c2f414064be03232f5be5.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: FrontierCode 1.1 (Main)
+        value: "46.4%"
+        conditions: "Max effort, the model's best. 45.8% at xhigh. Run by Cognition in Claude Code, mean of five runs per task. Main is the 100 hardest of 150 tasks."
+        source: https://assets.claude.com/e1080d6bf5ae2018ea3c2f414064be03232f5be5.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "39.2%"
+        conditions: "Claude Code in --bare mode, max effort. Ten trials per task, 660 trials, standard error 1.9 points. No fallback model, so 12 trials stopped by safeguards counted as failures. No internet egress."
+        source: https://assets.claude.com/e1080d6bf5ae2018ea3c2f414064be03232f5be5.pdf
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "40.0% ± 3.6%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-10-07."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified, tau-bench or MCP Atlas figure in the release post or the system card. No DeepSWE figure in the Haiku card, unlike the Opus and Sonnet cards. No entry on the Scale SWE-bench Pro public leaderboard."
+
+  kimi-k3:
+    public_name: Kimi K3
+    maker: Moonshot AI
+    identity_source: https://fireworks.ai/models/fireworks/kimi-k3
+    figures:
+      - benchmark: Terminal-Bench 2.1
+        value: "88.3"
+        conditions: "No unit given. Kimi Code harness, reasoning effort max, temperature 1.0. Run count not stated."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "67.5"
+        conditions: "No unit given. Table figure, reasoning effort max. The harness for the table figure is not named. A footnote on the same page gives 67.3 with the mini-SWE-agent harness."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "67.3"
+        conditions: "mini-SWE-agent harness, stated in a footnote of the release post as the official leaderboard figure. The post's benchmark table did not render as text, so only footnote figures could be read there."
+        source: https://www.kimi.ai/blog/kimi-k3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-Marathon
+        value: "42.0"
+        conditions: "No unit given. Claude Code harness, on an H20-calibrated branch of the official tasks before the final v1.1 release. Reasoning effort max."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: ProgramBench
+        value: "77.8"
+        conditions: "No unit given and metric not named. Kimi Code harness, effort max. Other makers report ProgramBench scores between 6 and 33 for models of this class, so this is probably a different metric from their Almost Solved score. Treat as not comparable."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: FrontierSWE
+        value: "81.2"
+        conditions: "No unit given. Kimi Code harness. Z.ai describes FrontierSWE results as a dominance score, not a pass rate. The release post says FrontierSWE scores are current as of 2026-07-16."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Kimi Code Bench 2.0
+        value: "72.9"
+        conditions: "Moonshot's own benchmark. Kimi Code harness, max effort. 73.7 with the Claude Code harness per the same footnote."
+        source: https://huggingface.co/moonshotai/Kimi-K3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 3.0
+        value: "17.4"
+        conditions: "Reported by Z.ai in the GLM-5.3 model card comparison table. Z.ai's footnote describes its own runs (Claude Code 2.1.207, max effort, avg@3), but does not say whether the Kimi K3 figure was run the same way or cited."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "23.0% ± 3.7%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-07-16."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified, SWE-bench Pro or LiveCodeBench figure in the Hugging Face card or the release post."
+
+  kimi-k3p1-pro:
+    public_name: Kimi K3.1 Pro
+    maker: Moonshot AI
+    identity_source: https://fireworks.ai/models/fireworks/kimi-k3p1-pro
+    figures:
+      - benchmark: Terminal-Bench 4.0
+        value: "65.7"
+        conditions: "No unit given. Claude Code harness, reasoning effort max, temperature 1.0, top-p 0.95. Run count not stated."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "75.5"
+        conditions: "No unit given. Claude Code harness, effort max."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE Marathon v1.1
+        value: "51.7"
+        conditions: "No unit given. Claude Code harness, effort max."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench-Science 0.1
+        value: "38.1"
+        conditions: "No unit given. Claude Code harness, effort max."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Program Bench
+        value: "31.5"
+        conditions: "No unit given and metric not named. Harness not stated for this row. Effort max."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Kimi Code Bench 2.0 (Internal)
+        value: "77.1"
+        conditions: "Moonshot's internal benchmark. Claude Code harness. The card also gives 61.2 on Kimi Code Bench 3.0 Long-horizon (Internal)."
+        source: https://huggingface.co/moonshotai/Kimi-K3.1-Pro
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "59.7% ± 4.2%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-10-24."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "67.2"
+        conditions: "Reported by the Qwen team in the Qwen4-Max comparison chart for a model labelled Kimi K3.1 (not K3.1 Pro). Conditions not stated. Disagrees with Moonshot's 65.7 if the label means K3.1 Pro."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: ProgramBench
+        value: "25.0"
+        conditions: "Same Qwen chart, same Kimi K3.1 label caveat. Conditions not stated. Disagrees with Moonshot's 31.5."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: third_party
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified, SWE-bench Pro or LiveCodeBench figure on the Hugging Face card. The card links a release post at https://www.kimi.ai/blog/kimi-k3-1-pro, which was not read. The card gives no release date."
+
+  glm-5p3:
+    public_name: GLM-5.3
+    maker: Z.ai
+    identity_source: https://fireworks.ai/models/fireworks/glm-5p3
+    figures:
+      - benchmark: Terminal-Bench 2.1
+        value: "88.2"
+        conditions: "No unit given. Claude Code 2.1.207, temperature 1.0, top_p 1, max_new_tokens 65536, 6 hour timeout. Run count not stated."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 3.0
+        value: "28.3"
+        conditions: "No unit given. Claude Code 2.1.207, reasoning effort max, 400K context, 128K max output, avg@3, 600 turn cap, 10 hour timeout, Tool Search disabled. The Z.ai guide at https://docs.z.ai/guides/llm/glm-5.3 gives the same 28.3."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "66.9"
+        conditions: "No unit given. mini-swe-agent harness, temperature 0.95, top_p 1.0, 6 hour timeout, 400K context. The Z.ai guide gives the same 66.9."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-Marathon v1.1
+        value: "42.5"
+        conditions: "No unit given. Claude Code 2.1.207, max effort, 1M context. Z.ai removed some anti-cheat checks on one task and patched image builds on two others, per its footnote."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: ProgramBench (Almost Solved)
+        value: "19.0"
+        conditions: "No unit given. Harness not stated for this row."
+        source: https://huggingface.co/zai-org/GLM-5.3/raw/main/README.md
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "41.2% ± 3.3%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-08-14."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "No SWE-bench Verified or SWE-bench Pro figure in the model card or the Z.ai guide. Z.ai Code Bench is private and reported mainly as a 50% relative gain over GLM-5.2."
+
+  glm-5p3-flash:
+    public_name: GLM-5.3-Flash
+    maker: Z.ai
+    identity_source: https://fireworks.ai/models/fireworks/glm-5p3-flash
+    figures:
+      - benchmark: Terminal-Bench 2.1
+        value: "84.3"
+        conditions: "No unit given. Read from the benchmark chart image embedded in the Hugging Face card (https://huggingface.co/zai-org/GLM-5.3-Flash). Claude Code 2.1.207, temperature 1.0, top_p 1, max_new_tokens 65536, 6 hour timeout. The card advises keeping the default max reasoning effort for benchmark reproduction."
+        source: https://raw.githubusercontent.com/zai-org/GLM-5/refs/heads/main/resources/bench_53.png
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "63.4"
+        conditions: "No unit given. Same chart. mini-swe-agent harness, temperature 0.95, top_p 1.0, 6 hour timeout, 400K context."
+        source: https://raw.githubusercontent.com/zai-org/GLM-5/refs/heads/main/resources/bench_53.png
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "67.8"
+        conditions: "Reported by Tencent in the Hy4 flash card table. mini-SWE-agent, sandbox 8 CPU and 16 GB, highest available reasoning setting. Disagrees with Z.ai's own 63.4."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "35.4"
+        conditions: "Reported by Tencent in the same table. Claude Code harness, up to 500 turns, 13 hour timeout per trial, 16 CPU and 32 GB, one H100 for three GPU tasks. Z.ai publishes no 4.0 figure for this model."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "37.0% ± 3.6%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-08-26."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "The Hugging Face card gives its coding scores only in a chart image. No SWE-bench figure of any kind found. The Fireworks page shows no benchmark figures."
+
+  deepseek-v4p1-flash-1017:
+    public_name: DeepSeek V4.1 Flash 1017
+    maker: DeepSeek
+    identity_source: https://fireworks.ai/models/deepseek-ai/deepseek-v4p1-flash-1017
+    figures:
+      - benchmark: Terminal-Bench 4.0
+        value: "42.3"
+        conditions: "No unit given. Claude Code harness. Thinking mode and run count not stated. The same table gives 31.2 for the earlier V4.1 Flash."
+        source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "77.0"
+        conditions: "No unit given. Mini-SWE-V2 harness. Thinking mode and run count not stated."
+        source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: ProgramBench
+        value: "29.1"
+        conditions: "No unit given, metric and harness not stated."
+        source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: NL2Repo-Bench
+        value: "68.2"
+        conditions: "No unit given, harness not stated."
+        source: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: DeepSWE v1.1
+        value: "73.8"
+        conditions: "Reported by Tencent in the Hy4 flash card table. mini-SWE-agent, 8 CPU and 16 GB sandbox, highest available reasoning setting. Disagrees with DeepSeek's own 77.0."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "40.0"
+        conditions: "Reported by Tencent in the same table. Claude Code harness, up to 500 turns, 13 hour timeout, 16 CPU and 32 GB. Disagrees with DeepSeek's own 42.3."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: third_party
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "38.5% ± 3.8%"
+        conditions: "Public leaderboard entry, Claude Code harness, max effort. Date column 2026-10-17."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "The Fireworks page named in the brief (https://fireworks.ai/models/fireworks/deepseek-v4p1-flash-1017) returns 404. The model lives under /models/deepseek-ai/ instead. No SWE-bench figure on the Hugging Face card. The card links a technical report for the earlier V4.1 Flash, which was not read."
+
+  minimax-m3:
+    public_name: MiniMax-M3
+    maker: MiniMax
+    identity_source: https://fireworks.ai/models/fireworks/minimax-m3
+    figures:
+      - benchmark: SWE-bench Pro
+        value: "59.0%"
+        conditions: "Claude Code as scaffold, on MiniMax's internal infrastructure with testing logic aligned to the official evaluation. Thinking setting and run count not stated. The Fireworks page repeats 59.0% as self-reported."
+        source: https://www.minimax.io/blog/minimax-m3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 2.1
+        value: "66.0%"
+        conditions: "Terminus 2 scaffold, 8 CPU and 16 GB sandbox, 2 hour timeout, 128K max output, via official API. Run count not stated."
+        source: https://www.minimax.io/blog/minimax-m3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: SWE-fficiency
+        value: "34.8%"
+        conditions: "Claude Code scaffold, 1 CPU and 2 GB sandbox, 2 hour timeout, internal testing."
+        source: https://www.minimax.io/blog/minimax-m3
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "7.6% ± 2.8%"
+        conditions: "Public leaderboard entry, mini-swe-agent harness, effort listed as none. Date column 2026-06-01. Not comparable with the Claude Code entries at max effort."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "The release post (2026-06-01) describes a SWE-bench Verified method (four runs averaged) but gives no M3 score for it. No entry on the Scale SWE-bench Pro public leaderboard."
+
+  hy4-flash:
+    public_name: Hy4 flash
+    maker: Tencent
+    identity_source: https://fireworks.ai/models/fireworks/hy4-flash
+    figures:
+      - benchmark: DeepSWE v1.1
+        value: "64.6"
+        conditions: "No unit given. Read from the full benchmark table image in the Hugging Face card (https://huggingface.co/tencent/Hy4-flash). mini-SWE-agent, sandbox 8 CPU and 16 GB, highest available reasoning setting. Run count not stated."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "19.2"
+        conditions: "No unit given. Claude Code harness, up to 500 turns and 13 hour timeout per trial, 16 CPU and 32 GB, one H100 for the three GPU tasks. Highest available reasoning setting."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: ProgramBench (almost solved)
+        value: "16.0"
+        conditions: "No unit given. Almost Solved score with mini-SWE-agent."
+        source: https://huggingface.co/tencent/Hy4-flash/resolve/main/assets/benchmark.png
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "11.8% ± 2.8%"
+        conditions: "Public leaderboard entry, mini-swe-agent harness, effort listed as none. Date column 2026-11-16. Not comparable with the maker's Claude Code run at the highest reasoning setting."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "All agent figures on the card are in images only. No SWE-bench figure of any kind. The card gives no evaluation date."
+
+  qwen4-max:
+    public_name: Qwen4 Max
+    maker: Qwen (Alibaba)
+    identity_source: https://fireworks.ai/models/fireworks/qwen4-max
+    figures:
+      - benchmark: DeepSWE v1.1
+        value: "75.7"
+        conditions: "No unit given. Read from the comparison chart image in the release post, rendered in a headless browser because the page is built by script. Harness, effort and run count not stated in the footnotes."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.0
+        value: "48.5"
+        conditions: "No unit given. Same chart. Harness, effort and run count not stated."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: ProgramBench
+        value: "31.5"
+        conditions: "No unit given, metric not named. Same chart. Harness not stated."
+        source: https://qwen.ai/blog?id=qwen4-max
+        source_kind: maker
+        read: 2026-12-03
+      - benchmark: Terminal-Bench 4.1
+        value: "45.2% ± 3.5%"
+        conditions: "Public leaderboard entry, mini-swe-agent harness, xhigh effort. Date column 2026-11-16."
+        source: https://www.tbench.ai/leaderboard
+        source_kind: benchmark
+        read: 2026-12-03
+    not_found: "Identity caveat. The Fireworks page names Qwen4 Max but its Hugging Face metadata link points to Qwen/Qwen3.8-Flash-Next, a different model that Tencent benchmarks separately. Confirm which weights Fireworks actually serves before trusting these seeds. No SWE-bench figure in the release post or the Alibaba Cloud community post (https://www.alibabacloud.com/blog/alibaba-unveils-qwen4-max-new-ai-teammate-for-work-creativity-and-discovery_603783), which gives no numeric coding scores."

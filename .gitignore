@@ -19,3 +19,6 @@ data/
 .claude/settings.local.json
 .remember/
 .DS_Store
+
+# Python
+__pycache__/
