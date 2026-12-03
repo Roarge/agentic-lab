@@ -1,0 +1,64 @@
+# n8n for the loop. Self-hosted Community edition, reachable from this machine only.
+#
+#   scripts/init-env.sh        create .env with generated instance secrets (once)
+#   docker compose up -d       start
+#   docker compose down        stop, keeping the data volume
+#
+# The n8n and runners images must carry the same version.
+
+name: agentic-lab
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:?set N8N_VERSION in .env}
+    restart: unless-stopped
+    ports:
+      # Bound to loopback. n8n is never exposed to the network.
+      - "127.0.0.1:5678:5678"
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: http
+      N8N_EDITOR_BASE_URL: http://localhost:5678
+      GENERIC_TIMEZONE: ${TZ:-Europe/Oslo}
+      TZ: ${TZ:-Europe/Oslo}
+      # Encrypts the credential store. Generated locally, never committed.
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?run scripts/init-env.sh}
+      # Code nodes run in the sidecar below. Internal mode is deprecated in 3.0.
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?run scripts/init-env.sh}
+      # No usage data leaves the machine.
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      # No workflow timeout: time spent waiting for a person counts against it.
+      EXECUTIONS_TIMEOUT: "-1"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    networks:
+      - loop
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  n8n-runners:
+    image: n8nio/runners:${N8N_VERSION:?set N8N_VERSION in .env}
+    restart: unless-stopped
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:?run scripts/init-env.sh}
+      TZ: ${TZ:-Europe/Oslo}
+    depends_on:
+      n8n:
+        condition: service_healthy
+    networks:
+      - loop
+
+volumes:
+  n8n_data:
+
+networks:
+  # n8n and the loop's own services. Writer containers are never attached to it.
+  loop:
