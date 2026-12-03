@@ -28,6 +28,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `scripts/record-met.sh`, which records real responses from api.met.no under rules it enforces in code (D-024).
 - Results of a compatibility probe of the Fireworks Messages endpoint with eight open models, in `records/probes/`.
 - Labels in Linear: `agent-ready`, a Requester group with Maintainer and User, Documentation and Maintenance.
+- The node's specification and 134 requirements under `subjects/met-norway/spec/`, checked by a second agent against the research and the recorded responses (D-025).
+- `subjects/met-norway/tasks/grading.yaml` with the tier, split, dependencies and requirements of each backlog task, and `config/pseudonyms.yaml`.
 
 ### Changed
 

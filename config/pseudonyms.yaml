@@ -1,0 +1,50 @@
+# Which pseudonym is which model. This file exists only in agentic-lab until
+# the node's repository is released (D-021, D-022).
+#
+# One model keeps one pseudonym for the whole project. The names were made up
+# on 3 December 2026 and belong to nobody known to the project. The addresses
+# are under .invalid, a reserved domain that cannot deliver mail.
+#
+# The planning and routing stage works with model ids. The workflow turns the
+# chosen id into the name and address below when it starts a writer, and the
+# harness sets them as git author and committer. Nothing else about the model
+# goes with them.
+#
+# A model listed here is not thereby a writer. Which models write is decided
+# in models.yaml. An entry is never reused for another model and never removed
+# once a commit carries its name.
+
+pseudonyms:
+  claude-opus-5-5:
+    name: Maren Holt
+    email: maren.holt@contributors.invalid
+  claude-sonnet-5-5:
+    name: Tobias Wren
+    email: tobias.wren@contributors.invalid
+  claude-haiku-5-5:
+    name: Ines Calder
+    email: ines.calder@contributors.invalid
+  accounts/fireworks/models/kimi-k3:
+    name: Daniel Okafor
+    email: daniel.okafor@contributors.invalid
+  accounts/fireworks/models/kimi-k3p1-pro:
+    name: Sofia Lindqvist
+    email: sofia.lindqvist@contributors.invalid
+  accounts/fireworks/models/glm-5p3:
+    name: Jonas Pettersen
+    email: jonas.pettersen@contributors.invalid
+  accounts/fireworks/models/glm-5p3-flash:
+    name: Amara Nwosu
+    email: amara.nwosu@contributors.invalid
+  accounts/fireworks/models/deepseek-v4p1-flash-1017:
+    name: Lukas Brandt
+    email: lukas.brandt@contributors.invalid
+  accounts/fireworks/models/minimax-m3:
+    name: Hana Kovac
+    email: hana.kovac@contributors.invalid
+  accounts/fireworks/models/hy4-flash:
+    name: Mateo Serrano
+    email: mateo.serrano@contributors.invalid
+  accounts/fireworks/models/qwen4-max:
+    name: Priya Raman
+    email: priya.raman@contributors.invalid
