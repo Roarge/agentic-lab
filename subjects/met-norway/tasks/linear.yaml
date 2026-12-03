@@ -1,0 +1,233 @@
+workspace:
+  team: Roarge
+  team_key: ROA
+  team_id: 652844d6-7b88-418b-8d11-236fa88d2c24
+  state_backlog: 580f5496-006f-41f7-9c45-74bb090859e9
+  labels:
+    Feature: 3bec3450-ba55-4d75-ada7-389448f33bca
+    Bug: 3e8ba4dc-3805-4de7-95cb-3815761aaf36
+    Improvement: ce3663f2-9676-42b2-9838-7e0b8a49452f
+    Documentation: 9d354bdc-da15-4c6e-87cb-62ffbf88dadd
+    Maintenance: bac9b615-6771-4d5e-bc9b-f477f402856b
+    Maintainer: 3254a6fe-1fbf-4bae-9e65-b938851b8c55
+    User: 748ec9f0-9223-464e-ad76-5b08180c6ee7
+    ready: a1d98b2f-ad47-413b-918b-a024ada06de2
+issues:
+  s03:
+    key: ROA-5
+    uuid: 56585698-0279-458e-ad8f-d3cd409516f4
+  s04:
+    key: ROA-6
+    uuid: b58541ad-887c-43fb-9929-c263e9eaab2c
+  m01:
+    key: ROA-7
+    uuid: db752958-869d-4937-930c-44357774d461
+  m02:
+    key: ROA-8
+    uuid: 2b013a0f-ebad-4f15-9acc-e7cfb6a16373
+  s01:
+    key: ROA-9
+    uuid: 554d7001-bd60-4af7-960e-e3408ffa847a
+  s02:
+    key: ROA-10
+    uuid: 3251d0a1-b682-43dc-a35f-2d0cd48647bf
+  m03:
+    key: ROA-11
+    uuid: 38a3e9d3-e9f0-48fd-baec-a760e0393d20
+  m04:
+    key: ROA-12
+    uuid: 17879328-c410-43e4-b823-2e9ae2407fdd
+  m10:
+    key: ROA-13
+    uuid: 9817c3a8-edd6-4fe8-a2c7-578839d8fa03
+  m06:
+    key: ROA-14
+    uuid: b51f0170-66a8-40ed-ae03-4a8e3e9a10c9
+  s06:
+    key: ROA-15
+    uuid: 7773bd46-9828-4660-b3cc-839d74b5617c
+  s07:
+    key: ROA-16
+    uuid: b8655e99-3340-4fa5-ac14-6918e9709a45
+  s05:
+    key: ROA-17
+    uuid: e49456e2-e2b1-441c-a9e2-26950da9b29c
+  m07:
+    key: ROA-18
+    uuid: 49dfe367-5e23-41d8-af0b-de83a89ee2bc
+  s08:
+    key: ROA-19
+    uuid: 37cf5ad6-cd6d-4813-a8b1-e2eda6f5174e
+  x01:
+    key: ROA-20
+    uuid: 1c8fd54d-17b8-4f34-bc5e-3d1865add93f
+  m05:
+    key: ROA-21
+    uuid: ff88d91c-26a4-41e0-8943-6eaad9fa104e
+  h08:
+    key: ROA-22
+    uuid: c6cc55fa-9d40-4f1f-858c-831a6c665023
+  m08:
+    key: ROA-23
+    uuid: 6b4fe1e3-3701-4dbc-9b20-b68d7c06096a
+  s09:
+    key: ROA-24
+    uuid: 8a059809-5f34-40d4-98d2-49bc517afdf2
+  h01:
+    key: ROA-25
+    uuid: fb258dee-4b53-4434-9f5f-76203f17827c
+  h02:
+    key: ROA-26
+    uuid: 78b8e4e1-6a35-436e-8112-17e811833539
+  h04:
+    key: ROA-27
+    uuid: 8223b700-ac4c-4484-998a-8089b2e52bfc
+  h03:
+    key: ROA-28
+    uuid: bfaa47cd-1327-4c7f-a2e7-1d006dd5186c
+  h05:
+    key: ROA-29
+    uuid: 1eb82167-37f2-454e-b320-809242b9336d
+  m09:
+    key: ROA-30
+    uuid: 4799b782-d170-4947-9f4c-1c7b26956678
+  s10:
+    key: ROA-31
+    uuid: 67aa19e6-1f7f-40f7-aa1b-dbfec88914f9
+  h09:
+    key: ROA-32
+    uuid: 99e7b40f-30fe-434c-b480-4f33e6d3bf96
+  h06:
+    key: ROA-33
+    uuid: f92c072f-2d9e-4559-b2b8-e2a024394ca1
+  h07:
+    key: ROA-34
+    uuid: fd768d9e-f33c-437c-97af-40381c192166
+  h10:
+    key: ROA-35
+    uuid: 5606527e-585c-429e-aa80-4f463953b429
+  x02:
+    key: ROA-36
+    uuid: ad90f803-4759-4b3d-8893-a594666048dd
+  x03:
+    key: ROA-37
+    uuid: d1d4fd1a-ebe6-4a63-8aec-1ec27f256d7b
+relations:
+- - h01
+  - h02
+- - h01
+  - h03
+- - h01
+  - h04
+- - h02
+  - h07
+- - h04
+  - h03
+- - h05
+  - h09
+- - h06
+  - h07
+- - h09
+  - h10
+- - h10
+  - x02
+- - m01
+  - m03
+- - m02
+  - h08
+- - m02
+  - m03
+- - m03
+  - h01
+- - m03
+  - h05
+- - m03
+  - m04
+- - m03
+  - m05
+- - m03
+  - m06
+- - m03
+  - m07
+- - m03
+  - x01
+- - m03
+  - x03
+- - m04
+  - m08
+- - m04
+  - m09
+- - m04
+  - m10
+- - m04
+  - s09
+- - m04
+  - s10
+- - m05
+  - h03
+- - m05
+  - h05
+- - m05
+  - h08
+- - m05
+  - m08
+- - m05
+  - m09
+- - m05
+  - s09
+- - m05
+  - s10
+- - m06
+  - h01
+- - m06
+  - h04
+- - m06
+  - h06
+- - m06
+  - h09
+- - m06
+  - s06
+- - m06
+  - s07
+- - m07
+  - h09
+- - m07
+  - s08
+- - m08
+  - h09
+- - m09
+  - h09
+- - m10
+  - h01
+- - m10
+  - m08
+- - m10
+  - s08
+- - s01
+  - m03
+- - s01
+  - s02
+- - s02
+  - m03
+- - s03
+  - m01
+- - s03
+  - s04
+- - s04
+  - m01
+- - s04
+  - m02
+- - s05
+  - m07
+- - s06
+  - h06
+- - s07
+  - h06
+- - s09
+  - h01
+- - s09
+  - h09
+- - s10
+  - h09
+- - x01
+  - h10

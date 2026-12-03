@@ -30,6 +30,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Labels in Linear: `agent-ready`, a Requester group with Maintainer and User, Documentation and Maintenance.
 - The node's specification and 134 requirements under `subjects/met-norway/spec/`, checked by a second agent against the research and the recorded responses (D-025).
 - `subjects/met-norway/tasks/grading.yaml` with the tier, split, dependencies and requirements of each backlog task, and `config/pseudonyms.yaml`.
+- The backlog as 33 issue texts under `subjects/met-norway/issues/`, written and checked by separate agents, and filed in Linear as ROA-5 to ROA-37 with 59 blocking relations by `scripts/file-issues.py` (D-026).
 
 ### Changed
 
@@ -41,3 +42,5 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Who may know which model wrote a change, after the owner's correction: the planner and the writer itself, never the reviewer. The plan now names the scan that enforces it and what a hit costs the writer (D-022).
 - Training runs are spent only where a routing choice is still open after seeding the table from published figures. The full grid is an upper bound (D-023).
 - `CLAUDE.md` carries the rules decided on 3 December 2026: who may know which model wrote a change, seeded routing, how MET is called, and which model does which building work.
+- The specification settles seven points found while the issue texts were written, among them the path of the credential test and what a fourth redirect is reported as. `grading.yaml` gains dependencies for seven tasks and `also_verifies` for six.
+- `scripts/record-met.sh` stores a response that has no body. The first one it met was lost.

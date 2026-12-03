@@ -336,3 +336,21 @@ Where MET's documentation is silent the specification makes a stated choice and 
 
 **What is not settled.** n8n's documentation as read does not say when workflow static data is saved, so the store's behaviour in manual executions is marked to be confirmed. Three requirements still rest on the research alone because no response with status 304 had been recorded when the specification was revised.
 
+## D-026 The backlog: how the issue texts were written, checked and filed
+
+*2026-12-03*
+
+**Decision.** Each of the 33 tasks in `grading.yaml` has an issue text under `subjects/met-norway/issues/`. The front matter (id, dependencies, requirements, recorded responses) stays in this repository. The body is what Linear holds: what is wanted, acceptance criteria as numbered Gherkin scenarios that each name the requirements they verify, the recorded responses to use, dependencies, what is out of scope, and references into the specification. A scenario has to be decidable without the live API, from pure inputs, a named recorded response or a response described in the scenario. The texts say nothing of tier, split, size or who will do the work.
+
+**How they were written.** A workflow of ten Claude Opus 5.5 agents: five wrote one group of related issues each at high effort, and five others checked a group each at medium effort against the specification and the recorded responses, recomputing every expected value and correcting in place. The writers were given neither tier nor split. 1.61 million tokens in all.
+
+**What the check found beyond wrong values.** Three kinds of gap in the grading itself, which no single author could see. Seven tasks needed an operation that their dependencies did not provide, so their scenarios could not have run. Six requirements could only be verified in part by the task that owns them, because the rest shows only once another operation exists. Those tasks now carry `also_verifies`, which names requirements owned elsewhere that they verify for their own operation, and a script checks that the owner is among their dependencies. And seven places where the specification was silent or contradicted a recorded response, each now settled in the specification.
+
+One `also_verifies` entry has no dependency path to its owner: the text forecast task verifies the geometry option that the alert list task owns. Both depend on the node itself and neither needs the other, so it is left.
+
+**Filing.** `scripts/file-issues.py` creates the issues through a workflow in the local n8n that accepts four fixed Linear operations and attaches the stored credential, so the texts reach Linear byte for byte and no token enters a session. The workflow is published only while the script runs. Issues are created in dependency order, with ties broken by the order of the specification, so the keys read as a maintainer would have filed them and say nothing about tier. Dependencies are also set as blocking relations, which the gate can read. Keys are in `subjects/met-norway/tasks/linear.yaml`.
+
+Linear rewrites a description as it stores it: it escapes square brackets and swaps list markers. The read-back check undoes exactly those changes outside code fences and compares every character inside them. All 33 matched. None has the ready label yet, because the specification and the recorded responses they refer to are not in the node's repository.
+
+
+Addition to D-011, the same day: the backlog workflow of ten Opus 5.5 agents used 1.61 million tokens and ran for 19 minutes. Its second stage paid for itself: the checkers changed few values but found the gaps in the grading that D-026 lists. Applying the agreed corrections to the issue texts took one more Opus agent at medium effort (194,000 tokens), with a script of its own that had to pass before it reported. The runner's follow-up cost 324,000 tokens and its independent review 220,000 at high effort. That review confirmed five defects in code whose own tests all passed, the worst being that commits a writer made and then undid were pushed without being inspected.

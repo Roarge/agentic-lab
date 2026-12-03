@@ -33,17 +33,17 @@ The bare MetAlerts path returns RSS, hence `.json`.
 
 MET's terms ask each client for a contact, or risk being blocked without warning. Every n8n installation has its own operator, so the contact comes from the operator's credential.
 
-The credential type, MET Norway Weather API, must hold one required plain-text field, Contact (R-ID-01). Contact must have no default, and the package must contain no contact of its own (R-ID-02). Every request must carry `User-Agent: n8n-nodes-metno/<version> <contact>`, with the installed package version and the trimmed Contact (R-ID-03).
+The credential type, MET Norway Weather API, must hold one required plain-text field, Contact (R-ID-01). Contact's default must be the empty text, and the package must contain no contact of its own (R-ID-02). Every request must carry `User-Agent: n8n-nodes-metno/<version> <contact>`, with the installed package version and the trimmed Contact (R-ID-03).
 
-Contact must be an email address or a web address whose host contains a dot, at most 200 characters, with no control characters (R-ID-04). The node must refuse MET's own example contacts, `MyTestApp`, the generic client names MET bans and anything imitating a browser (R-ID-05). It must also refuse reserved example hosts such as `example.com` and `.test` names, where no person can be reached (R-ID-06). When the credential is missing or refused, the node must stop before any request with a message naming the Contact field (R-ID-07).
+Contact must be an email address or a web address whose host contains a dot, at most 200 characters, with no control characters (R-ID-04). The node must refuse MET's own example contacts, `MyTestApp`, the generic client names MET bans and anything imitating a browser (R-ID-05). It must also refuse reserved example hosts such as `example.com` and `.test` names, where no person can be reached (R-ID-06). When the credential is missing or refused, the node must stop before any request with a message naming the Contact field and the description "Enter an email address or a web address where MET Norway can reach whoever runs this n8n instance." (R-ID-07).
 
-MET names no endpoint for checking identity. The credential test must send `GET https://api.met.no/weatherapi/locationforecast/2.0/status`, the smallest response in scope, and pass on 200 (R-ID-08). A refused Contact must make the credential test fail without any request (R-ID-09).
+MET names no endpoint for checking identity. The credential test must send `GET https://api.met.no/weatherapi/locationforecast/2.0/status.json`, the smallest response in scope, and pass on 200 (R-ID-08). A refused Contact must make the credential test fail without any request (R-ID-09).
 
 ## 4. Requests
 
 The node must use HTTPS to `https://api.met.no/weatherapi/` with GET only, never HEAD (R-REQ-01). It must offer `Accept-Encoding: gzip, deflate` and read compressed and plain bodies alike, since Tidalwater answers uncompressed (R-REQ-02). Requests in one execution must go out one at a time, at least 200 ms apart, which keeps one node at a quarter of MET's limit of 20 a second (R-REQ-04). The node must never repeat a request on its own (R-REQ-05).
 
-MET requires redirect support but answers an unknown path with `302 Found` and `Location: https://api.met.no/weatherapi/locationforecast/2.0/documentation`. The node must follow a redirect only to a non-documentation address under `https://api.met.no/weatherapi/`, for at most three steps (R-REQ-06).
+MET requires redirect support but answers an unknown path with `302 Found` and `Location: https://api.met.no/weatherapi/locationforecast/2.0/documentation`. The node must follow a redirect only to a non-documentation address under `https://api.met.no/weatherapi/`, for at most three steps, and must report a fourth redirect as R-ER-08 reports a refused one, whatever its target (R-REQ-06).
 
 ## 5. Coordinates and other inputs
 
@@ -158,9 +158,9 @@ The node must answer statuses as this table shows, with the exact messages given
 | R-ER-06 | 502, 503, 504 | API | `temporarily-unavailable` | MET Norway is temporarily unavailable |
 | R-ER-07 | Other failing status | API | none | MET Norway answered with status `<n>` |
 
-Coverage for 422: Nowcast and Subseasonal Forecast cover Norway, Sweden, Finland and Denmark (MET's own text says "the Nordic area"), Ocean Forecast the seas of Northern and Western Europe, Air Quality Norway. No rate-limit headers have been seen, so 429 carries no retry time.
+Coverage for 422: Forecast covers the whole globe, so a 422 there is not expected and its description carries MET's own line in place of a coverage. Nowcast and Subseasonal Forecast cover Norway, Sweden, Finland and Denmark (MET's own text says "the Nordic area"), Ocean Forecast the seas of Northern and Western Europe, Air Quality Norway. No rate-limit headers have been seen, so 429 carries no retry time.
 
-A redirect to a documentation page or an HTML response must not be followed and must fail as an input error with cause `configuration-invalid` and the message "MET Norway does not recognise the request path" (R-ER-08). In November 2026 MET served truncated 200 bodies that its caches kept. A non-empty 200 or 203 body that does not parse must fail as an API error with cause `temporarily-unavailable` (R-ER-09). A 203 marks a deprecated or beta version, and its items must succeed with `source.warning` saying so (R-ER-10). With Continue On Fail, every operation must output `{ "error": <message> }` paired with the failing input and go on (R-ER-11).
+A redirect refused by R-REQ-06, including a fourth redirect whatever its target, and a 200, 203 or 204 response with an HTML content type must fail as an input error with cause `configuration-invalid` and the message "MET Norway does not recognise the request path" (R-ER-08). A failing status goes to R-ER-01 to R-ER-07 whatever its content type. In November 2026 MET served truncated 200 bodies that its caches kept. A non-empty 200 or 203 body that does not parse must fail as an API error with cause `temporarily-unavailable` (R-ER-09). A 203 marks a deprecated or beta version, and its items must succeed with `source.warning` saying so (R-ER-10). With Continue On Fail, every operation must output `{ "error": <message> }` paired with the failing input and go on (R-ER-11).
 
 MET asks clients to limit traffic at once when refused. After a 403 or 429 the node must send no further request in that execution, and with Continue On Fail each remaining item must get the same error without a request (R-ER-12). After a 429 the node must record a 10-minute quiet period in its static data, sending nothing during it and returning stored bodies where it has them, otherwise stopping with a message giving the end time (R-ER-13). After a 502, 503 or 504 the node must not request the same URL for 60 seconds (R-ER-14). A 403 must set no quiet period, because the operator may correct the Contact and try again (R-ER-15).
 
@@ -170,7 +170,7 @@ The trigger must be a polling node with the credential, Get Many's filters, Incl
 
 MetAlerts' `lastChange` and `Last-Modified` change when no alert has. The trigger must detect change only by comparing feature ids with those stored, emit unseen ids, and forget an id 7 days after it was last present (R-TR-03). An update is a new CAP message with its own id and `type` `Update`, so new and updated alerts are both caught. MET is silent on whether cancellations reach the GeoJSON feed.
 
-On its first poll the trigger must store the current ids and emit nothing unless Include Alerts Active at Start is on (R-TR-04). It must keep a store entry for its feed URL, send `If-Modified-Since` by R-CA-07 and treat 304 as nothing new (R-TR-05). A failed poll must raise the error of section 9 with ids unchanged, so n8n can back off on the failure cause (R-TR-06). In manual mode it must return the first alert of `example.json` with `sample: true`, without touching stored ids or request time (R-TR-07). That manual request must follow the store rules of section 6 (R-TR-08).
+On its first poll the trigger must store the current ids and emit nothing unless Include Alerts Active at Start is on (R-TR-04). It must keep a store entry for its feed URL, send `If-Modified-Since` by R-CA-07 and treat 304 as nothing new (R-TR-05). A failed poll must raise the error of section 9 with ids unchanged, so n8n can back off on the failure cause (R-TR-06). In manual mode it must return the first alert of `example.json` with `sample: true`, without touching stored ids or request time (R-TR-07). That manual request must follow the store rules of section 6, and the 10-minute minimum of R-CA-05 must apply to the trigger's requests to the alert feed and to this request to the example endpoint (R-TR-08).
 
 ## 11. Use as a tool for AI agents
 
@@ -178,7 +178,7 @@ The action node must be usable as a tool for AI agents in n8n, and the trigger m
 
 ## 12. Language
 
-The interface, messages and documentation must be in English (R-LG-01). Alert Language must default to English and say that English text transliterates names, so Frøya becomes Froeya (R-LG-02). Text Forecast must default to English for Coast and Sea, say Land Overview is Norwegian only, and say MET does not state the outlook's language (R-LG-03). Norwegian text from MET must pass through untranslated, and the descriptions of Alert Language, Forecast Type and Air Quality's location fields must say where it occurs (R-LG-04).
+The interface, messages and documentation must be in English (R-LG-01). Alert Language must default to English and say that English text transliterates names, so Frøya becomes Froeya (R-LG-02). Text Forecast must default to English for Coast and Sea, say Land Overview is Norwegian only, and say MET does not state the outlook's language (R-LG-03). Norwegian text from MET must pass through untranslated, and the descriptions of Alert Language, the Land Overview option of Forecast Type, the Norwegian option of Text Forecast Language for Coast and Sea, and the Air Quality operation must say where it occurs (R-LG-04).
 
 ## 13. Interface conventions
 

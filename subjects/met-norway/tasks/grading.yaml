@@ -8,7 +8,9 @@
 #   held_back tasks are replayed only to compare routers.
 # depends_on: tasks that must be merged first. The base commit of a task is the
 #   commit on main just before its own change was merged.
-# requirements: ids in ../spec/requirements.md that the task delivers.
+# requirements: ids in ../spec/requirements.md that the task delivers. Each id has one owner.
+# also_verifies: ids owned by another task of which this task verifies the part that
+#   only shows once its own operation exists.
 # The Linear key of each task is added under `linear` when the issue is created.
 
 tasks:
@@ -20,9 +22,9 @@ tasks:
   - {id: s05, tier: simple, split: calibration, kind: Feature, requester: Maintainer, depends_on: [], requirements: [R-SM-02], scope: "Validate and encode the time zone offset for sun and moon requests"}
   - {id: s06, tier: simple, split: held_back, kind: Bug, requester: User, depends_on: [m06], requirements: [R-AL-02, R-AL-03], scope: "County filter with one digit finds nothing, and latitude without longitude is sent"}
   - {id: s07, tier: simple, split: calibration, kind: Improvement, requester: User, depends_on: [m06], requirements: [R-AL-05], scope: "Split the awareness level and type of an alert into separate fields"}
-  - {id: s08, tier: simple, split: calibration, kind: Bug, requester: User, depends_on: [m07], requirements: [R-SM-05, R-SM-06], scope: "Event times without seconds and the moon phase in two shapes"}
-  - {id: s09, tier: simple, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m04], requirements: [R-NC-01, R-NC-02, R-NC-03], scope: "Nowcast operation"}
-  - {id: s10, tier: simple, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m04], requirements: [R-SS-01], scope: "Subseasonal Forecast operation"}
+  - {id: s08, tier: simple, split: calibration, kind: Bug, requester: User, depends_on: [m07, m10], requirements: [R-SM-05, R-SM-06], also_verifies: [R-OUT-06], scope: "Event times without seconds and the moon phase in two shapes"}
+  - {id: s09, tier: simple, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m04, m05], requirements: [R-NC-01, R-NC-02, R-NC-03], also_verifies: [R-ER-04], scope: "Nowcast operation"}
+  - {id: s10, tier: simple, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m04, m05], requirements: [R-SS-01], also_verifies: [R-ER-04], scope: "Subseasonal Forecast operation"}
 
   # Medium
   - {id: m01, tier: medium, split: calibration, kind: Feature, requester: Maintainer, depends_on: [s03, s04], requirements: [R-ID-01, R-ID-02, R-ID-07, R-ID-08, R-ID-09], scope: "Credential type with the Contact field and its test"}
@@ -32,23 +34,23 @@ tasks:
   - {id: m05, tier: medium, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m03], requirements: [R-ER-01, R-ER-02, R-ER-03, R-ER-04, R-ER-05, R-ER-06, R-ER-07, R-ER-12], scope: "Map MET's failing statuses to n8n errors with useful messages, and stop sending after a 403 or 429"}
   - {id: m06, tier: medium, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m03], requirements: [R-AL-01, R-AL-04, R-AL-06, R-OUT-11, R-LG-02, R-AL-11], scope: "Weather Alert Get Many with filters and simplified output"}
   - {id: m07, tier: medium, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m03, s05], requirements: [R-SM-01, R-SM-03, R-SM-04], scope: "Sun and moon events, four items each, with null events kept"}
-  - {id: m08, tier: medium, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m04, m05], requirements: [R-OC-01, R-OC-02, R-OC-03], scope: "Ocean Forecast with the land case and snapped coordinates"}
+  - {id: m08, tier: medium, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m04, m05, m10], requirements: [R-OC-01, R-OC-02, R-OC-03], also_verifies: [R-OUT-06, R-ER-04], scope: "Ocean Forecast with the land case and snapped coordinates"}
   - {id: m09, tier: medium, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m04, m05], requirements: [R-AQ-01, R-AQ-02, R-AQ-03, R-AQ-04, R-AQ-05], scope: "Air Quality operation with its own error shape"}
   - {id: m10, tier: medium, split: held_back, kind: Feature, requester: Maintainer, depends_on: [m04], requirements: [R-OUT-04, R-OUT-05, R-OUT-06], scope: "The source block on every item: times, attribution, derived values"}
 
   # Hard
-  - {id: h01, tier: hard, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m03, m10], requirements: [R-CA-01, R-CA-02, R-CA-03, R-CA-04, R-CA-05, R-CA-11], scope: "Store of last responses in workflow static data and the next allowed time"}
+  - {id: h01, tier: hard, split: calibration, kind: Feature, requester: Maintainer, depends_on: [m03, m10, s09, m06], requirements: [R-CA-01, R-CA-02, R-CA-03, R-CA-04, R-CA-05, R-CA-11], scope: "Store of last responses in workflow static data and the next allowed time"}
   - {id: h02, tier: hard, split: calibration, kind: Feature, requester: Maintainer, depends_on: [h01], requirements: [R-CA-06, R-CA-07, R-CA-08, R-CA-09], scope: "Repeats: serve from the store, conditional requests, 304"}
-  - {id: h03, tier: hard, split: held_back, kind: Feature, requester: Maintainer, depends_on: [h01, m05], requirements: [R-CA-12, R-CA-13, R-CA-14, R-ER-13, R-ER-14, R-ER-15], scope: "Store limits, timing without a body, one request per URL in an execution, quiet periods after a refusal"}
+  - {id: h03, tier: hard, split: held_back, kind: Feature, requester: Maintainer, depends_on: [h01, m05, h04], requirements: [R-CA-12, R-CA-13, R-CA-14, R-ER-13, R-ER-14, R-ER-15], scope: "Store limits, timing without a body, one request per URL in an execution, quiet periods after a refusal"}
   - {id: h04, tier: hard, split: calibration, kind: Feature, requester: User, depends_on: [m06, h01], requirements: [R-AL-07, R-AL-08, R-AL-09, R-CA-10], scope: "Get one alert as CAP with a purpose-written reader"}
   - {id: h05, tier: hard, split: calibration, kind: Feature, requester: User, depends_on: [m03, m05], requirements: [R-TD-01, R-TD-02, R-TD-03, R-TD-04, R-TD-05], scope: "Tide operation with the fixed-column text parsed into items"}
   - {id: h06, tier: hard, split: calibration, kind: Feature, requester: User, depends_on: [m06, s06, s07], requirements: [R-TR-01, R-TR-02, R-TR-03, R-TR-04], scope: "Weather alert trigger: polling floor, new alerts by id, first poll"}
   - {id: h07, tier: hard, split: held_back, kind: Feature, requester: Maintainer, depends_on: [h06, h02], requirements: [R-TR-05, R-TR-06, R-TR-07, R-TR-08, R-AL-10], scope: "Trigger: conditional requests, failed polls, sample data in manual mode, and the example alerts operation"}
   - {id: h08, tier: hard, split: calibration, kind: Bug, requester: User, depends_on: [m02, m05], requirements: [R-REQ-06, R-ER-08, R-ER-09, R-ER-10], scope: "Redirects to documentation, HTML answers, bodies that do not parse, deprecated versions"}
-  - {id: h09, tier: hard, split: held_back, kind: Improvement, requester: Maintainer, depends_on: [m06, m07, m08, m09, s09, s10, h05], requirements: [R-OUT-01, R-OUT-03, R-OUT-10, R-OUT-12, R-ER-11], scope: "Output choices and continue on fail across every operation"}
-  - {id: h10, tier: hard, split: held_back, kind: Improvement, requester: Maintainer, depends_on: [h09], requirements: [R-AG-01, R-AG-02, R-AG-03, R-UI-02, R-UI-03, R-LG-01, R-LG-03, R-LG-04], scope: "Use as a tool for AI agents: descriptions, examples and wording across every operation"}
+  - {id: h09, tier: hard, split: held_back, kind: Improvement, requester: Maintainer, depends_on: [m06, m07, m08, m09, s09, s10, h05], requirements: [R-OUT-01, R-OUT-03, R-OUT-10, R-OUT-12, R-ER-11], also_verifies: [R-SM-03, R-OC-02], scope: "Output choices and continue on fail across every operation"}
+  - {id: h10, tier: hard, split: held_back, kind: Improvement, requester: Maintainer, depends_on: [h09, x01], requirements: [R-AG-01, R-AG-02, R-AG-03, R-UI-02, R-UI-03, R-LG-01, R-LG-03, R-LG-04], scope: "Use as a tool for AI agents: descriptions, examples and wording across every operation"}
 
   # Not graded. Part of the package, not of the task set.
-  - {id: x01, tier: none, split: none, kind: Feature, requester: User, depends_on: [m03], requirements: [R-TX-01, R-TX-02], scope: "Text Forecast operation"}
+  - {id: x01, tier: none, split: none, kind: Feature, requester: User, depends_on: [m03], requirements: [R-TX-01, R-TX-02], also_verifies: [R-OUT-11], scope: "Text Forecast operation"}
   - {id: x02, tier: none, split: none, kind: Documentation, requester: Maintainer, depends_on: [h10], requirements: [R-DOC-01, R-DOC-02, R-DOC-03, R-DOC-04, R-DOC-05, R-DOC-06, R-DOC-07], scope: "README for users of the package"}
   - {id: x03, tier: none, split: none, kind: Maintenance, requester: Maintainer, depends_on: [m03], requirements: [R-REL-04, R-REL-05, R-REL-06, R-REL-07, R-REL-08], scope: "Codex files, icons and release settings"}

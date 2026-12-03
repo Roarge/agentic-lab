@@ -236,6 +236,9 @@ record_one() {
     reqhdrs="$(jq -c --arg v "$ims" '. + {"If-Modified-Since": $v}' <<<"$reqhdrs")"
   fi
 
+  # A response without a body, such as a 304, leaves no output file. Create it
+  # first so that an empty body is stored and the response is not lost.
+  : >"$tmp/b"
   throttle
   reqtime="$(iso_now)"
   echo "$reqtime GET $path"
