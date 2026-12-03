@@ -9,7 +9,8 @@ code in the export, character for character. A difference means the file and
 the workflow in n8n were not changed together, or the export is old.
 
 Every export is also held to the rules of scripts/export-workflow.py: only
-the allow-listed fields, a credential by name alone, no webhook path.
+the allow-listed fields, a credential by name alone, no webhook path, and
+nothing shaped like an address, a key or a token.
 """
 import json
 import re
@@ -18,6 +19,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_TOP = {"name", "description", "nodes", "connections", "nodeGroups", "settings"}
+SUSPECT = [
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}"), "an email address"),
+    (re.compile(r"\b(sk-ant-|lin_api_|ghp_|ghs_|github_pat_|fw_)[A-Za-z0-9_-]{8,}"), "something shaped like a key"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{20,}"), "a bearer token"),
+    (re.compile(r"/webhook(-test)?/[A-Za-z0-9-]{16,}"), "a webhook path"),
+]
 CODE_NODE = re.compile(
     r"name: '([^']+)',\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
     re.S,
@@ -35,7 +43,11 @@ def main():
     problems = []
     exports = sorted((ROOT / "workflows").glob("*.json"))
     for path in exports:
-        definition = json.loads(path.read_text())
+        text = path.read_text()
+        definition = json.loads(text)
+        for pattern, what in SUSPECT:
+            if pattern.search(text):
+                problems.append(f"{path.name}: holds {what}")
         extra = set(definition) - ALLOWED_TOP
         if extra:
             problems.append(f"{path.name}: fields outside the allow list: {sorted(extra)}")
