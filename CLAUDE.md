@@ -1,0 +1,37 @@
+# agentic-lab
+
+A loop that turns a Linear issue into a reviewed pull request in another repository, and an evaluation of which model should do which stage. `docs/plan.md` has the design and the order of work.
+
+## Three layers
+
+You build the loop. The loop's agents build the node, in `n8n-nodes-met-norway`. You also write what the loop works from, under `subjects/`. Do not write the node's implementation, even where that would be quicker, because the project measures what the loop's agents can do.
+
+Loop work is a GitHub issue here. Node work is a Linear issue.
+
+## What the loop's agents may read
+
+The node's repository, its Linear issues, branch names, labels, commit messages and every prompt the workflow sends are read by the loop's agents. Keep the words evaluation, calibration, canary, replay and demo, and any link to this repository, out of all of them. The agents are told nothing false. The measurement is simply left out.
+
+## Commits
+
+One identity makes every commit, issue and pull request here, with no co-author line and no generated-by footer. CI enforces this.
+
+Merge locally and push. A merge made on GitHub records GitHub as the committer and fails CI.
+
+Changes to `policy/` and to the routing rules in `config/routing.yaml` are opened as pull requests and left for the owner to merge. Everything else you may merge once CI is green.
+
+## Public text
+
+The README, issues, commit messages, pull requests and documents, here and in the node's repository, are in plain UK English with no em dashes and no semicolons. They do not quote the private brief. Every number comes from a run that happened, with the model id and the date.
+
+## Records
+
+Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
+
+## Secrets
+
+No key or token is typed, pasted or printed in a session. Credentials live in n8n's credential store and are referred to by name.
+
+## Done
+
+A change is done when CI is green, the change log has its line, and any decision it embodies is in the decision log. Commands for tests, type checking and lint will be listed here when the first service exists.
