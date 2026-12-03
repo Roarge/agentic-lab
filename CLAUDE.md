@@ -52,7 +52,7 @@ Build and read through n8n's MCP server. The stored credentials are `GitHub App 
 
 The MCP server cannot start an evaluation run or delete an execution. For those, build a small workflow that calls `http://localhost:5678/api/v1` with the `n8n account` credential and start it through MCP. The key stays inside n8n.
 
-Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table.
+Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table. The exception is a test run in which every HTTP Request node had a simulated answer, because nothing real is stored.
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together.
 
