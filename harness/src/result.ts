@@ -23,6 +23,38 @@ export interface InitReport {
   output_style: string | null;
 }
 
+/**
+ * What the harness applied to shape the requests, recorded with every run
+ * so that runs can be compared on it.
+ */
+export interface Applied {
+  model: string;
+  effort: string;
+  max_output_tokens: number;
+  max_turns: number;
+  disable_experimental_betas: boolean;
+  permission_mode: string;
+  tools: string[];
+  allowed_tools: string[];
+  denied_tools: string[];
+  setting_sources: string[];
+  inline_settings: unknown;
+  /** The agent's environment with the key and the proxy URL left out. */
+  environment: Record<string, string>;
+}
+
+/** The variables of the agent's environment that are not recorded by value. */
+const UNRECORDED = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL']);
+
+export function recordedEnvironment(env: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(env).sort()) {
+    const value = env[name];
+    if (value !== undefined) out[name] = UNRECORDED.has(name) ? '(set, not recorded)' : value;
+  }
+  return out;
+}
+
 /** The parts of the SDK's result message that are copied as reported. */
 export interface ResultReport {
   subtype: string;
@@ -59,6 +91,8 @@ export interface RunResult {
    * report. The loaded hooks, skills and servers are reported below.
    */
   setting_sources_requested: string[];
+  /** What the harness applied. Null when the run stopped before the task was read. */
+  applied: Applied | null;
   tools: string[] | null;
   loaded: {
     mcp_servers: unknown[] | null;
@@ -148,6 +182,7 @@ export interface ResultInputs {
   systemPrompt: string | null;
   sdkVersion: string | null;
   settingSources: string[];
+  applied: Applied | null;
   init: InitReport | null;
   result: ResultReport | null;
   /** A failure seen by the harness itself, which wins over the SDK's outcome. */
@@ -179,6 +214,7 @@ export function buildResult(inputs: ResultInputs): RunResult {
     duration_ms: inputs.finished.getTime() - inputs.started.getTime(),
     system_prompt_sha256: inputs.systemPrompt === null ? null : sha256(inputs.systemPrompt),
     setting_sources_requested: inputs.settingSources,
+    applied: inputs.applied,
     tools: init?.tools ?? null,
     loaded: {
       mcp_servers: init?.mcp_servers ?? null,

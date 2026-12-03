@@ -10,6 +10,9 @@ const task = validateTask({
   prompt: 'Add a helper.',
   max_turns: 5,
   git_author: { name: 'Test Author', email: 'author@example.invalid' },
+  effort: 'high',
+  max_output_tokens: 32000,
+  disable_experimental_betas: false,
 });
 
 const SOURCE = {
@@ -34,6 +37,7 @@ describe('agent environment', () => {
       'GIT_COMMITTER_EMAIL',
       ...Object.keys(QUIET_SWITCHES),
       ...MODEL_VARIABLES,
+      'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
     ]);
     assert.deepEqual(new Set(Object.keys(env)), expected);
   });
@@ -64,6 +68,18 @@ describe('agent environment', () => {
     const env = agentEnv(task, SOURCE);
     assert.equal(env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'], '1');
     assert.equal(env['DISABLE_TELEMETRY'], '1');
+  });
+
+  it('sets the output limit and leaves out the attribution block', () => {
+    const env = agentEnv(task, SOURCE);
+    assert.equal(env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '32000');
+    assert.equal(env['CLAUDE_CODE_ATTRIBUTION_HEADER'], '0');
+  });
+
+  it('switches the experimental betas off only when the task asks', () => {
+    assert.ok(!('CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS' in agentEnv(task, SOURCE)));
+    const off = agentEnv({ ...task, disable_experimental_betas: true }, SOURCE);
+    assert.equal(off['CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'], '1');
   });
 
   it('refuses to start without a proxy URL or placeholder', () => {

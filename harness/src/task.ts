@@ -16,12 +16,26 @@ export interface Task {
   prompt: string;
   max_turns: number;
   git_author: GitAuthor;
-  effort?: Effort;
+  effort: Effort;
+  max_output_tokens: number;
+  disable_experimental_betas: boolean;
 }
 
 export const MAX_TURNS_LIMIT = 1000;
+// Claude Code caps the output limit at 128000 for a model id it does not
+// know, and lowers a value above a known model's cap to that cap.
+export const MAX_OUTPUT_TOKENS_LIMIT = 128000;
 
-const TASK_FIELDS = new Set(['model', 'system_prompt', 'prompt', 'max_turns', 'git_author', 'effort']);
+const TASK_FIELDS = new Set([
+  'model',
+  'system_prompt',
+  'prompt',
+  'max_turns',
+  'git_author',
+  'effort',
+  'max_output_tokens',
+  'disable_experimental_betas',
+]);
 const AUTHOR_FIELDS = new Set(['name', 'email']);
 
 // Model ids at Anthropic and at Fireworks use letters, digits and . _ - / : @
@@ -74,22 +88,30 @@ export function validateTask(input: unknown): Task {
   const email = nonEmptyString(author, 'email', 'git_author.email');
   if (!AUTHOR_EMAIL.test(email)) throw new TaskError('git_author.email is not a valid email address');
 
-  const task: Task = {
+  const effort = input['effort'];
+  if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
+    throw new TaskError(`effort must be one of ${EFFORT_LEVELS.join(', ')}`);
+  }
+
+  const maxOutput = input['max_output_tokens'];
+  if (typeof maxOutput !== 'number' || !Number.isInteger(maxOutput)) throw new TaskError('max_output_tokens must be an integer');
+  if (maxOutput < 1 || maxOutput > MAX_OUTPUT_TOKENS_LIMIT) {
+    throw new TaskError(`max_output_tokens must be between 1 and ${String(MAX_OUTPUT_TOKENS_LIMIT)}`);
+  }
+
+  const disableBetas = input['disable_experimental_betas'];
+  if (typeof disableBetas !== 'boolean') throw new TaskError('disable_experimental_betas must be true or false');
+
+  return {
     model,
     system_prompt: systemPrompt,
     prompt,
     max_turns: maxTurns,
     git_author: { name, email },
+    effort: effort as Effort,
+    max_output_tokens: maxOutput,
+    disable_experimental_betas: disableBetas,
   };
-
-  const effort = input['effort'];
-  if (effort !== undefined) {
-    if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
-      throw new TaskError(`effort must be one of ${EFFORT_LEVELS.join(', ')}`);
-    }
-    task.effort = effort as Effort;
-  }
-  return task;
 }
 
 /** Parses the raw bytes of the task file and validates them. */

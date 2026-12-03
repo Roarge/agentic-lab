@@ -22,6 +22,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - n8n holds a key to its own public API as a stored credential, used from inside a workflow to start evaluation runs and delete executions (D-019).
 - `harness`, the writer image and its entry point on the Claude Agent SDK 0.3.335. Tested in a locked-down container against a scripted stand-in for a model: nothing in the workspace is loaded as settings, hooks, skills or MCP servers, only the run's model is requested, and the only address contacted is the proxy.
 - The egress proxy can drop named system blocks, limits structural characters before parsing and holds content blocks to closed key lists. Three request bodies captured from the Agent SDK are kept as fixtures (D-020). 116 tests.
+- The harness sets effort and the output token limit for every run from the task file, so no run depends on the Agent SDK's defaults, which differ by model. `result.json` records what was applied. 45 unit tests and 128 integration checks against the proxy image (D-020).
+- The node's repository has its tooling, CI and pull request guard. The guard failed a throwaway pull request that changed a workflow file and added a skipped test.
 
 ### Changed
 

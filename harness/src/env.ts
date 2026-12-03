@@ -7,7 +7,8 @@ import type { Task } from './task.js';
 export const AGENT_HOME = '/home/agent';
 export const AGENT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
-// Switches that stop traffic other than model calls. Each is documented at
+// Switches that stop traffic other than model calls, and text the client
+// would add to the prompt. Each is documented at
 // https://code.claude.com/docs/en/env-vars
 export const QUIET_SWITCHES: Readonly<Record<string, string>> = {
   // Auto-updates, telemetry, error reporting, feedback, release notes and
@@ -18,6 +19,10 @@ export const QUIET_SWITCHES: Readonly<Record<string, string>> = {
   DISABLE_TELEMETRY: '1',
   DISABLE_ERROR_REPORTING: '1',
   DISABLE_AUTOUPDATER: '1',
+  // Leaves out the block that opens the system prompt with the client
+  // version and a fingerprint. Any upstream but api.anthropic.com receives
+  // it as prompt text.
+  CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
 };
 
 // Every model alias and every background or helper model resolves to the
@@ -64,5 +69,11 @@ export function agentEnv(task: Task, source: Readonly<Record<string, string | un
     ...QUIET_SWITCHES,
   };
   for (const name of MODEL_VARIABLES) env[name] = task.model;
+  // The output limit is set for every model, so that no run gets the SDK's
+  // per-model default.
+  env['CLAUDE_CODE_MAX_OUTPUT_TOKENS'] = String(task.max_output_tokens);
+  // Any non-empty value switches the betas off, so the variable is left out
+  // when they stay on.
+  if (task.disable_experimental_betas) env['CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS'] = '1';
   return env;
 }

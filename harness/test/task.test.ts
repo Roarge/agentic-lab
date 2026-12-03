@@ -13,6 +13,9 @@ function valid(): Record<string, unknown> {
     prompt: PROMPT_TEXT,
     max_turns: 30,
     git_author: { name: 'Test Author', email: 'author@example.invalid' },
+    effort: 'high',
+    max_output_tokens: 32000,
+    disable_experimental_betas: false,
   };
 }
 
@@ -36,13 +39,16 @@ describe('task validation', () => {
     assert.equal(task.model, 'claude-opus-5-5');
     assert.equal(task.max_turns, 30);
     assert.deepEqual(task.git_author, { name: 'Test Author', email: 'author@example.invalid' });
-    assert.equal(task.effort, undefined);
+    assert.equal(task.effort, 'high');
+    assert.equal(task.max_output_tokens, 32000);
+    assert.equal(task.disable_experimental_betas, false);
   });
 
-  it('accepts a Fireworks model id and an effort level', () => {
-    const task = validateTask({ ...valid(), model: 'accounts/fireworks/models/kimi-k3', effort: 'high' });
+  it('accepts a Fireworks model id with the betas switched off', () => {
+    const task = validateTask({ ...valid(), model: 'accounts/fireworks/models/kimi-k3', effort: 'max', disable_experimental_betas: true });
     assert.equal(task.model, 'accounts/fireworks/models/kimi-k3');
-    assert.equal(task.effort, 'high');
+    assert.equal(task.effort, 'max');
+    assert.equal(task.disable_experimental_betas, true);
   });
 
   it('refuses anything that is not an object', () => {
@@ -56,7 +62,7 @@ describe('task validation', () => {
     rejects({ ...valid(), git_author: { name: 'Test Author', email: 'author@example.invalid', signing_key: 'x' } }, /git_author has a field/);
   });
 
-  for (const field of ['model', 'system_prompt', 'prompt', 'max_turns', 'git_author']) {
+  for (const field of ['model', 'system_prompt', 'prompt', 'max_turns', 'git_author', 'effort', 'max_output_tokens', 'disable_experimental_betas']) {
     it(`refuses a task without ${field}`, () => {
       const input = valid();
       delete input[field];
@@ -90,6 +96,18 @@ describe('task validation', () => {
     rejects({ ...valid(), git_author: { name: ' Test Author', email: 'author@example.invalid' } }, /git_author.name/);
     rejects({ ...valid(), git_author: { name: 'Test Author', email: 'no-at-sign' } }, /git_author.email/);
     rejects({ ...valid(), git_author: { name: 'Test Author', email: 'a b@example.invalid' } }, /git_author.email/);
+  });
+
+  it('refuses an output limit that is not a whole number in range', () => {
+    rejects({ ...valid(), max_output_tokens: 0 }, /max_output_tokens must be between 1 and 128000/);
+    rejects({ ...valid(), max_output_tokens: 128001 }, /max_output_tokens must be between/);
+    rejects({ ...valid(), max_output_tokens: 1000.5 }, /max_output_tokens must be an integer/);
+    rejects({ ...valid(), max_output_tokens: '32000' }, /max_output_tokens must be an integer/);
+  });
+
+  it('refuses a betas switch that is not a boolean', () => {
+    rejects({ ...valid(), disable_experimental_betas: 'true' }, /disable_experimental_betas must be true or false/);
+    rejects({ ...valid(), disable_experimental_betas: 1 }, /disable_experimental_betas must be true or false/);
   });
 
   it('refuses an effort level the SDK does not know', () => {

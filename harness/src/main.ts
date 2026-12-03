@@ -10,7 +10,17 @@ import { fileURLToPath } from 'node:url';
 import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
 
 import { agentEnv } from './env.js';
-import { buildResult, exitCodeFor, readInit, readResult, writeResult, type InitReport, type ResultReport } from './result.js';
+import {
+  buildResult,
+  exitCodeFor,
+  readInit,
+  readResult,
+  recordedEnvironment,
+  writeResult,
+  type Applied,
+  type InitReport,
+  type ResultReport,
+} from './result.js';
 import { parseTask, type Task } from './task.js';
 
 export const TASK_FILE = '/task/task.json';
@@ -76,11 +86,29 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
     // The prompt is delivered as written: no @path expansion and no slash commands.
     verbatimPrompts: true,
     persistSession: false,
+    // Given for every model, so that no run gets the SDK's per-model default.
+    effort: task.effort,
     abortController: abort,
     stderr,
   };
-  if (task.effort !== undefined) options.effort = task.effort;
   return options;
+}
+
+export function appliedFor(task: Task, env: Record<string, string>): Applied {
+  return {
+    model: task.model,
+    effort: task.effort,
+    max_output_tokens: task.max_output_tokens,
+    max_turns: task.max_turns,
+    disable_experimental_betas: task.disable_experimental_betas,
+    permission_mode: 'dontAsk',
+    tools: [...AGENT_TOOLS],
+    allowed_tools: [...AGENT_TOOLS],
+    denied_tools: [...DENIED_TOOLS],
+    setting_sources: [...SETTING_SOURCES],
+    inline_settings: INLINE_SETTINGS,
+    environment: recordedEnvironment(env),
+  };
 }
 
 function toolNames(message: SDKMessage): string[] {
@@ -100,6 +128,7 @@ function toolNames(message: SDKMessage): string[] {
 export async function run(): Promise<number> {
   const started = new Date();
   let task: Task | null = null;
+  let applied: Applied | null = null;
   let init: InitReport | null = null;
   let result: ResultReport | null = null;
   let error: string | null = null;
@@ -123,7 +152,14 @@ export async function run(): Promise<number> {
     writeFileSync(transcript, '', { mode: 0o644 });
     task = parseTask(readFileSync(TASK_FILE, 'utf8'));
     const env = agentEnv(task, process.env);
-    progress('start', { model: task.model, max_turns: task.max_turns, effort: task.effort ?? null });
+    applied = appliedFor(task, env);
+    progress('start', {
+      model: task.model,
+      max_turns: task.max_turns,
+      effort: task.effort,
+      max_output_tokens: task.max_output_tokens,
+      disable_experimental_betas: task.disable_experimental_betas,
+    });
 
     const stderr = (chunk: string): void => {
       stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL);
@@ -171,6 +207,7 @@ export async function run(): Promise<number> {
     systemPrompt: task?.system_prompt ?? null,
     sdkVersion: sdkVersion(),
     settingSources: SETTING_SOURCES,
+    applied,
     init,
     result,
     error,

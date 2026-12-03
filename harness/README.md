@@ -13,8 +13,11 @@ The entry point of the writer container. It runs one coding agent through the Cl
 | `prompt` | string | The task |
 | `max_turns` | integer, 1 to 1000 | |
 | `git_author` | `{ name, email }` | Used as author and committer |
-| `effort` | `low`, `medium`, `high`, `xhigh` or `max` | Optional |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` | Passed as the SDK's `effort` option for every model |
+| `max_output_tokens` | integer, 1 to 128000 | Set as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` for every model. Claude Code lowers a value above a known model's cap to that cap |
+| `disable_experimental_betas` | boolean | `true` sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
 
+Every field is required. Effort and the output limit are given for every model, because the SDK's defaults differ by model id: with neither set, a Claude id was sent effort `medium` and `max_tokens` 128000 and another id effort `high` and 32000.
 Any other field, and any value of the wrong type, stops the run before the agent starts. The message names the field and never repeats its value.
 
 ## What the agent gets
@@ -26,13 +29,13 @@ Any other field, and any value of the wrong type, stops the run before the agent
 - The prompt is passed as written (`verbatimPrompts`), so text that looks like a slash command or an `@path` mention is not expanded.
 - No session is stored on disk.
 
-The agent process gets an environment built from scratch and not the harness's own: the proxy URL, the placeholder key, `HOME`, `PATH`, author and committer from `git_author`, switches that stop non-essential traffic (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `DISABLE_AUTOUPDATER`), and every model variable set to the run's model (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), because the proxy refuses any model it was not armed with.
+The agent process gets an environment built from scratch and not the harness's own: the proxy URL, the placeholder key, `HOME`, `PATH`, author and committer from `git_author`, switches that stop non-essential traffic (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `DISABLE_AUTOUPDATER`), `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, which leaves out the block that would open the system prompt with the client version and a fingerprint, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the task, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` when the task asks for it, and every model variable set to the run's model (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), because the proxy refuses any model it was not armed with.
 
 ## Output
 
 `/out/transcript.jsonl` holds every SDK message as it arrives, one JSON object per line.
 
-`/out/result.json` is written at the end of every run, failed runs included. It holds the outcome (`completed`, `max_turns` or `error`) and any error, the SDK version, the Claude Code version from the init message, the model asked for and the model the init message reports, turns, the SDK's own cost estimate and usage as reported, timings, the SHA-256 of the system prompt, the tool list from the init message, and the MCP servers, slash commands, skills, plugins and agents that the init message reports as loaded. The init message does not say which settings sources were read, so `setting_sources_requested` records what the harness asked for.
+`/out/result.json` is written at the end of every run, failed runs included. It holds the outcome (`completed`, `max_turns` or `error`) and any error, the SDK version, the Claude Code version from the init message, the model asked for and the model the init message reports, turns, the SDK's own cost estimate and usage as reported, timings, the SHA-256 of the system prompt, the tool list from the init message, and the MCP servers, slash commands, skills, plugins and agents that the init message reports as loaded. The init message does not say which settings sources were read, so `setting_sources_requested` records what the harness asked for. `applied` records what the harness used to shape the requests: model, effort, output limit, turns, the betas switch, permission mode, the tool lists, settings sources, the inline settings and the agent's environment with the key and the proxy URL left out.
 
 The cost figure is the SDK's estimate. The proxy's meter is the one that counts.
 
@@ -42,7 +45,17 @@ The SDK itself writes `~/.claude.json`, `~/.claude/` and `/tmp/claude-10001`, an
 
 ## What the SDK adds to the prompt
 
-Seen in the requests of the integration test with Claude Code 2.1.335. The task's `system_prompt` arrives as the third system block. Before it come a block `x-anthropic-billing-header: cc_version=...; cc_entrypoint=sdk-ts;` (`CLAUDE_CODE_ATTRIBUTION_HEADER=0` removes it) and the line `You are a Claude agent, built on Anthropic's Claude Agent SDK.`, for which no switch was found. After the task text the SDK sends a `role: "system"` message with an environment block: working directory, whether it is a git repository, platform, shell, the host's kernel version, two lines of advice on untrusted downloads and `curl`, the model (for a Claude id, "You are powered by the model named Opus 5.5"), and the date. The tool definitions include a `DeferredToolPlaceholder` entry with `defer_loading`. Default effort and `max_tokens` differ by model id.
+Seen in the requests of the integration test with Claude Code 2.1.335. The task's `system_prompt` arrives as the second system block. Before it comes the line `You are a Claude agent, built on Anthropic's Claude Agent SDK.`, for which no switch was found. The proxy is to remove it. The billing header block that would come first is left out by `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. After the task text the SDK sends a `role: "system"` message with an environment block: working directory, whether it is a git repository, platform, shell, the host's kernel version, two lines of advice on untrusted downloads and `curl`, the model (for a Claude id, "You are powered by the model named Opus 5.5"), and the date. The tool definitions include a `DeferredToolPlaceholder` entry with `defer_loading`.
+
+With effort `high` and `max_output_tokens` 64000, both a Claude id and another id were sent `max_tokens` 64000 and `output_config.effort` `high` in every request. The `anthropic-beta` flags differ:
+
+| | Betas |
+|---|---|
+| Claude id | `claude-code-20250219`, `context-management-2025-06-27`, `effort-2025-11-24`, `interleaved-thinking-2025-05-14`, `mid-conversation-tool-changes-2026-07-01`, `per-turn-control-2026-07-01`, `thinking-display-updates-2026-08-18`, `thinking-token-count-2026-05-13` |
+| Other id | The same without `per-turn-control-2026-07-01` |
+| Either, with `disable_experimental_betas` | `claude-code-20250219`, `effort-2025-11-24`, `interleaved-thinking-2025-05-14` |
+
+For a Claude id the `role: "system"` message also carries `output_config.effort`, which the other id does not get. With `disable_experimental_betas` the body loses `context_management`, `thinking.display` and the `DeferredToolPlaceholder` tool, and the per-message effort goes. The `role: "system"` message is still sent, although the gateway guide lists it among what the variable removes.
 
 Exit codes: 0 completed, 2 out of turns, 1 anything else.
 
@@ -73,4 +86,4 @@ docker run --rm --network <internal net> --read-only --cap-drop ALL --security-o
 
 `npm test` runs the unit tests for task validation, the agent environment, result writing and the fake upstream.
 
-`npm run test:integration --workspace harness` needs Docker and calls no real model. It builds the images, creates an internal network, starts `test/fake-upstream.ts` (a scripted Messages API that streams SSE and records every request) and runs the harness container with the flags above. It checks that the scripted file and commit appear with the right author and committer, that planted `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` hooks, skill, command, agent and `.mcp.json` reach no request and run nothing, that every request names only the run's model, that a run with `max_turns: 1` ends as `max_turns` with `result.json` written, and that a run through the real egress proxy image completes and is metered in `/usage`. For that run the fake also listens over TLS with a certificate from a throwaway CA, and the proxy trusts that CA through `NODE_EXTRA_CA_CERTS`. A packet capture in the harness's network namespace records every address it tried. Everything it creates is named `lab-harness-test-*` and removed at the end, and the findings and the first request body are written to the artefact directory it prints.
+`npm run test:integration --workspace harness` needs Docker and calls no real model. It builds the images, creates an internal network, starts `test/fake-upstream.ts` (a scripted Messages API that streams SSE and records every request) and runs the harness container with the flags above. It checks that the scripted file and commit appear with the right author and committer, that planted `CLAUDE.md`, `AGENTS.md`, `.claude/settings.json` hooks, skill, command, agent and `.mcp.json` reach no request and run nothing, that every request names only the run's model, that a run with `max_turns: 1` ends as `max_turns` with `result.json` written, that the billing header block is gone, that a Claude id and another id get the same `max_tokens` and effort, with and without `disable_experimental_betas`, and that runs through the real egress proxy image complete and are metered in `/usage`. The proxy is armed with exactly the beta flags the direct runs sent, and each of the four combinations of model id and betas switch goes through it. For that run the fake also listens over TLS with a certificate from a throwaway CA, and the proxy trusts that CA through `NODE_EXTRA_CA_CERTS`. A packet capture in the harness's network namespace records every address it tried. Everything it creates is named `lab-harness-test-*` and removed at the end, and the findings and the first request body are written to the artefact directory it prints.

@@ -6,8 +6,8 @@
 // It builds the images, creates an internal network and volumes, starts the
 // scripted fake upstream on that network, runs the harness container with
 // the hardening flags of docs/sandbox.md, and checks what reached the fake.
-// A last run goes through the real egress proxy image, with the fake behind
-// TLS. Everything it creates is named lab-harness-test-* and removed at the
+// The last runs go through the real egress proxy image, with the fake
+// behind TLS and the proxy armed with the beta flags the SDK sent. Everything it creates is named lab-harness-test-* and removed at the
 // end. Findings and the first request body are written to an artefact
 // directory, printed at the end.
 //
@@ -356,8 +356,80 @@ async function runHarness(name: string, task: Record<string, unknown>, baseUrl: 
   };
 }
 
+
+const TASK_EFFORT = 'high';
+const TASK_MAX_OUTPUT = 64000;
+
 function baseTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { model: MODEL, system_prompt: SYSTEM_PROMPT, prompt: PROMPT, max_turns: 10, git_author: AUTHOR, ...overrides };
+  return {
+    model: MODEL,
+    system_prompt: SYSTEM_PROMPT,
+    prompt: PROMPT,
+    max_turns: 10,
+    git_author: AUTHOR,
+    effort: TASK_EFFORT,
+    max_output_tokens: TASK_MAX_OUTPUT,
+    disable_experimental_betas: false,
+    ...overrides,
+  };
+}
+
+/** Every anthropic-beta value the requests carried, sorted. */
+function betasOf(requests: Record<string, unknown>[]): string[] {
+  const values = new Set<string>();
+  for (const r of requests) {
+    const header = isRecord(r['headers']) ? r['headers']['anthropic-beta'] : undefined;
+    const joined = Array.isArray(header) ? header.join(',') : typeof header === 'string' ? header : '';
+    for (const v of joined.split(',')) if (v.trim() !== '') values.add(v.trim());
+  }
+  return [...values].sort();
+}
+
+/** The values of the request-shaping fields across the requests. */
+function shapeOf(requests: Record<string, unknown>[]): Record<string, unknown[]> {
+  const sets: Record<string, Set<string>> = { max_tokens: new Set(), effort: new Set(), system_message_effort: new Set(), thinking: new Set(), context_management: new Set() };
+  const add = (key: string, value: unknown): void => {
+    sets[key]?.add(JSON.stringify(value ?? null));
+  };
+  for (const r of requests) {
+    const b = r['body'];
+    if (!isRecord(b)) continue;
+    add('max_tokens', b['max_tokens']);
+    add('effort', isRecord(b['output_config']) ? b['output_config']['effort'] : undefined);
+    add('thinking', b['thinking']);
+    add('context_management', b['context_management']);
+    for (const m of Array.isArray(b['messages']) ? (b['messages'] as unknown[]) : []) {
+      if (isRecord(m) && isRecord(m['output_config'])) add('system_message_effort', m['output_config']['effort']);
+    }
+  }
+  return Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, [...v].map((x) => JSON.parse(x) as unknown)]));
+}
+
+/** What differs between the requests of two runs: fields, betas, headers, message roles and tool keys. */
+function compareRuns(a: HarnessRun, b: HarnessRun): Record<string, unknown> {
+  const fields = (run: HarnessRun): Set<string> => new Set(run.requests.flatMap((r) => (isRecord(r['body']) ? Object.keys(r['body']) : [])));
+  const headers = (run: HarnessRun): Set<string> => new Set(run.requests.flatMap((r) => (isRecord(r['headers']) ? Object.keys(r['headers']) : [])));
+  const roles = (run: HarnessRun): Set<string> =>
+    new Set(run.requests.flatMap((r) => (isRecord(r['body']) && Array.isArray(r['body']['messages']) ? (r['body']['messages'] as Record<string, unknown>[]).map((m) => String(m['role'])) : [])));
+  const toolKeys = (run: HarnessRun): Set<string> =>
+    new Set(
+      run.requests.flatMap((r) =>
+        isRecord(r['body']) && Array.isArray(r['body']['tools']) ? (r['body']['tools'] as Record<string, unknown>[]).flatMap((t) => Object.keys(t).map((k) => `${String(t['name'])}.${k}`)) : [],
+      ),
+    );
+  const diff = (x: Set<string>, y: Set<string>): { only_first: string[]; only_second: string[] } => ({
+    only_first: [...x].filter((v) => !y.has(v)).sort(),
+    only_second: [...y].filter((v) => !x.has(v)).sort(),
+  });
+  return {
+    body_fields: diff(fields(a), fields(b)),
+    headers: diff(headers(a), headers(b)),
+    betas: diff(new Set(betasOf(a.requests)), new Set(betasOf(b.requests))),
+    message_roles: diff(roles(a), roles(b)),
+    tool_keys: diff(toolKeys(a), toolKeys(b)),
+    shape_first: shapeOf(a.requests),
+    shape_second: shapeOf(b.requests),
+  };
 }
 
 function systemTexts(body: unknown): string[] {
@@ -483,13 +555,20 @@ function analyseRequests(run: HarnessRun): void {
     [...headerSeen].map(([k, v]) => [
       k,
       {
-        proxy: forwardedHeaders.has(k) || k.startsWith('x-stainless-') ? 'forwarded' : proxySets.has(k) ? 'replaced by the proxy' : 'dropped',
+        proxy:
+          k === 'anthropic-beta'
+            ? 'checked against allowed_betas and rebuilt'
+            : forwardedHeaders.has(k) || k.startsWith('x-stainless-')
+              ? 'forwarded'
+              : proxySets.has(k)
+                ? 'replaced by the proxy'
+                : 'dropped',
         values: [...v],
       },
     ]),
   );
   findings['headers_dropped_by_proxy'] = [...headerSeen.keys()].filter(
-    (k) => !(forwardedHeaders.has(k) || k.startsWith('x-stainless-') || proxySets.has(k)),
+    (k) => !(k === 'anthropic-beta' || forwardedHeaders.has(k) || k.startsWith('x-stainless-') || proxySets.has(k)),
   );
   const toolTypes = new Set(
     run.requests.flatMap((r) => (isRecord(r['body']) && Array.isArray(r['body']['tools']) ? (r['body']['tools'] as Record<string, unknown>[]).map((t) => (typeof t['type'] === 'string' ? t['type'] : '(none)')) : [])),
@@ -567,9 +646,41 @@ async function main(): Promise<void> {
   const fwFirst = fw.requests[0];
   writeFileSync(path.join(ARTIFACTS, 'first-request-fireworks-id.json'), `${JSON.stringify(fwFirst, null, 2)}\n`);
   findings['run_3_system_text'] = systemTexts(fwFirst?.['body']).map((t) => t.replace(SYSTEM_PROMPT, '<<TASK SYSTEM PROMPT>>'));
-  findings['run_3_first_messages'] = isRecord(fwFirst?.['body']) ? fwFirst['body']['messages'] : null;
-  findings['run_3_body_fields'] = isRecord(fwFirst?.['body']) ? Object.keys(fwFirst['body']) : null;
   findings['cost_estimate_run_3'] = fw.result?.['cost_usd_estimate'];
+
+  log('runs 3b and 3c: both ids with disable_experimental_betas');
+  const claudeOff = await runHarness('claude-nobeta', baseTask({ disable_experimental_betas: true }), fakeUrl, false);
+  checkCompletedRun(claudeOff, 'run 3b', MODEL);
+  const fwOff = await runHarness('fireworks-nobeta', baseTask({ model: FIREWORKS_MODEL, disable_experimental_betas: true }), fakeUrl, false);
+  checkCompletedRun(fwOff, 'run 3c', FIREWORKS_MODEL);
+  writeFileSync(path.join(ARTIFACTS, 'first-request-claude-no-betas.json'), `${JSON.stringify(claudeOff.requests[0], null, 2)}\n`);
+  writeFileSync(path.join(ARTIFACTS, 'first-request-fireworks-id-no-betas.json'), `${JSON.stringify(fwOff.requests[0], null, 2)}\n`);
+
+  const direct = { 'claude, betas on': main1, 'other id, betas on': fw, 'claude, betas off': claudeOff, 'other id, betas off': fwOff };
+  for (const [label, run] of Object.entries(direct)) {
+    const texts = run.requests.flatMap((r) => systemTexts(r['body']));
+    check(!texts.some((t) => t.startsWith('x-anthropic-billing-header')), `${label}: no request carries the billing header block`);
+    const shape = shapeOf(run.requests);
+    check(
+      JSON.stringify(shape.max_tokens) === JSON.stringify([TASK_MAX_OUTPUT]) && JSON.stringify(shape.effort) === JSON.stringify([TASK_EFFORT]),
+      `${label}: every request has max_tokens ${String(TASK_MAX_OUTPUT)} and effort ${TASK_EFFORT}`,
+      shape,
+    );
+    const applied = isRecord(run.result?.['applied']) ? run.result['applied'] : {};
+    check(
+      applied['effort'] === TASK_EFFORT && applied['max_output_tokens'] === TASK_MAX_OUTPUT && Array.isArray(applied['tools']) && isRecord(applied['inline_settings']),
+      `${label}: result.json records the applied effort, output limit, tools and inline settings`,
+      applied,
+    );
+  }
+  findings['request_shape'] = Object.fromEntries(Object.entries(direct).map(([k, r]) => [k, shapeOf(r.requests)]));
+  findings['betas'] = Object.fromEntries(Object.entries(direct).map(([k, r]) => [k, betasOf(r.requests)]));
+  findings['betas_off_changes'] = {
+    claude: compareRuns(main1, claudeOff),
+    other_id: compareRuns(fw, fwOff),
+  };
+  findings['claude_vs_other_id'] = compareRuns(main1, fw);
+  findings['applied_run_1'] = main1.result?.['applied'];
 
   log('run 4: a task file that fails validation');
   const bad = await runHarness('badtask', baseTask({ max_turns: 'ten' }), fakeUrl, false);
@@ -577,7 +688,9 @@ async function main(): Promise<void> {
   check(bad.result?.['outcome'] === 'error' && /max_turns/.test(String(bad.result['error'])), 'run 4: result.json names the bad field', bad.result?.['error']);
   check(bad.requests.length === 0, 'run 4: no request was sent');
 
-  log('run 5: through the egress proxy image, upstream over TLS');
+  log('run 5: through the egress proxy image built from this branch, upstream over TLS');
+  const allowedBetas = [...new Set(Object.values(direct).flatMap((r) => betasOf(r.requests)))].sort();
+  findings['allowed_betas_armed'] = allowedBetas;
   const adminToken = randomBytes(32).toString('hex');
   docker([
     'create', '--name', EGRESS, '--network', NETWORK, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
@@ -597,35 +710,62 @@ async function main(): Promise<void> {
     if (health.status === 0) break;
     spawnSync('sleep', ['0.2']);
   }
+  const prices = { input: 4, output: 20, cache_read: 0.2, cache_write_5m: 5, cache_write_1h: 8 };
   const armed = adminCall('POST', '/arm', {
     upstream: `https://${FAKE}:8443`,
     auth_header: 'x-api-key',
     key: 'test-upstream-key-not-a-real-key',
-    models: { [MODEL]: { input: 4, output: 20, cache_read: 0.2, cache_write_5m: 5, cache_write_1h: 8 } },
+    allowed_betas: allowedBetas,
+    models: { [MODEL]: prices, [FIREWORKS_MODEL]: prices },
     caps: { cost_usd: 5, requests: 100, max_in_flight: 4 },
     upstream_timeout_ms: 30000,
   });
-  check(armed.startsWith('200'), 'run 5: the proxy is armed', armed.slice(0, 300));
-  const viaProxy = await runHarness('proxy', baseTask(), `http://${EGRESS}:8080`, false);
-  checkCompletedRun(viaProxy, 'run 5', MODEL);
-  const usageText = adminCall('GET', '/usage');
-  writeFileSync(path.join(ARTIFACTS, 'proxy-usage.json'), usageText.replace(/^\d+ /, ''));
-  const usage = JSON.parse(usageText.replace(/^\d+ /, '')) as Record<string, unknown>;
-  findings['proxy_usage_summary'] = Object.fromEntries(Object.entries(usage).filter(([k]) => k !== 'log'));
-  const upstreamHttps = viaProxy.requests.filter((r) => r['listener'] === 'https');
-  check(upstreamHttps.length > 0 && upstreamHttps.length === viaProxy.requests.length, 'run 5: every upstream request came over TLS', viaProxy.requests.length);
-  check(
-    upstreamHttps.every((r) => isRecord(r['headers']) && r['headers']['x-api-key'] === 'test-upstream-key-not-a-real-key'),
-    'run 5: the proxy put its own key on every upstream request',
-  );
+  check(armed.startsWith('200'), 'run 5: the proxy is armed with the beta flags the SDK sent', armed.slice(0, 300));
+  const readUsage = (): Record<string, unknown> => JSON.parse(adminCall('GET', '/usage').replace(/^\d+ /, '')) as Record<string, unknown>;
+
+  const proxyRuns: [string, Record<string, unknown>, string][] = [
+    ['proxy-claude', baseTask(), MODEL],
+    ['proxy-other', baseTask({ model: FIREWORKS_MODEL }), FIREWORKS_MODEL],
+    ['proxy-claude-nobeta', baseTask({ disable_experimental_betas: true }), MODEL],
+    ['proxy-other-nobeta', baseTask({ model: FIREWORKS_MODEL, disable_experimental_betas: true }), FIREWORKS_MODEL],
+  ];
+  const proxyFindings: Record<string, unknown> = {};
+  let logSeen = 0;
+  for (const [name, task, model] of proxyRuns) {
+    const run = await runHarness(name, task, `http://${EGRESS}:8080`, false);
+    const usage = readUsage();
+    const counts = isRecord(usage['requests']) ? usage['requests'] : {};
+    const entries = Array.isArray(usage['log']) ? (usage['log'] as Record<string, unknown>[]) : [];
+    const newEntries = entries.slice(logSeen);
+    logSeen = entries.length;
+    const upstream = run.requests.filter((r) => r['listener'] === 'https');
+    const bodies = upstream.map((r) => r['body']).filter(isRecord);
+    checkCompletedRun(run, name, model);
+    check(
+      upstream.length > 0 && upstream.every((r) => isRecord(r['headers']) && r['headers']['x-api-key'] === 'test-upstream-key-not-a-real-key'),
+      `${name}: every request reached the upstream over TLS with the proxy's key`,
+    );
+    check(newEntries.length === upstream.length && newEntries.every((e) => e['metered'] === true), `${name}: /usage has a metered entry for each request`, newEntries.length);
+    proxyFindings[name] = {
+      outcome: run.result?.['outcome'],
+      upstream_requests: upstream.length,
+      refused_so_far: counts['refused'],
+      refused_names_so_far: counts['refused_names'],
+      log_outcomes: newEntries.map((e) => `${String(e['status'])} ${String(e['outcome'])}`),
+      system_role_message_reached_upstream: bodies.some((b) => Array.isArray(b['messages']) && (b['messages'] as unknown[]).some((m) => isRecord(m) && m['role'] === 'system')),
+      deferred_tool_placeholder_reached_upstream: bodies.some((b) => Array.isArray(b['tools']) && (b['tools'] as unknown[]).some((t) => isRecord(t) && t['name'] === 'DeferredToolPlaceholder')),
+      betas_reaching_upstream: betasOf(upstream),
+    };
+  }
+  const usage = readUsage();
+  writeFileSync(path.join(ARTIFACTS, 'proxy-usage.json'), `${JSON.stringify(usage, null, 2)}\n`);
   const counts = isRecord(usage['requests']) ? usage['requests'] : {};
-  const entries = Array.isArray(usage['log']) ? (usage['log'] as Record<string, unknown>[]) : [];
-  check(counts['forwarded'] === upstreamHttps.length, 'run 5: /usage counts every forwarded request', { forwarded: counts['forwarded'], upstream: upstreamHttps.length });
-  check(entries.length === upstreamHttps.length && entries.every((e) => e['metered'] === true), 'run 5: /usage has a metered entry for each request', entries.length);
-  check(JSON.stringify(counts['refused']) === '{}', 'run 5: the proxy refused nothing', counts['refused']);
+  check(JSON.stringify(counts['refused']) === '{}', 'run 5: the proxy refused nothing', { refused: counts['refused'], names: counts['refused_names'] });
   const totals = isRecord(usage['totals']) ? usage['totals'] : {};
-  findings['proxy_cost_usd'] = totals['cost_usd'];
-  findings['sdk_cost_estimate_run_5'] = viaProxy.result?.['cost_usd_estimate'];
+  proxyFindings['total_cost_usd'] = totals['cost_usd'];
+  proxyFindings['refused'] = counts['refused'];
+  proxyFindings['refused_names'] = counts['refused_names'];
+  findings['proxy'] = proxyFindings;
 }
 
 function cleanup(): void {

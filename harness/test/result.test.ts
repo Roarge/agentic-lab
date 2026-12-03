@@ -10,10 +10,27 @@ import {
   outcomeOf,
   readInit,
   readResult,
+  recordedEnvironment,
   sha256,
   writeResult,
+  type Applied,
   type ResultInputs,
 } from '../src/result.js';
+
+const APPLIED: Applied = {
+  model: 'claude-opus-5-5',
+  effort: 'high',
+  max_output_tokens: 32000,
+  max_turns: 30,
+  disable_experimental_betas: false,
+  permission_mode: 'dontAsk',
+  tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'],
+  allowed_tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'],
+  denied_tools: ['WebFetch'],
+  setting_sources: [],
+  inline_settings: { attribution: false },
+  environment: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000' },
+};
 
 const INIT = {
   type: 'system',
@@ -57,6 +74,7 @@ function inputs(overrides: Partial<ResultInputs> = {}): ResultInputs {
     systemPrompt: 'You contribute to a small open-source package.',
     sdkVersion: '0.3.335',
     settingSources: [],
+    applied: APPLIED,
     init: readInit(INIT),
     result: readResult(sdkResult('success')),
     error: null,
@@ -104,6 +122,7 @@ describe('building the result', () => {
     assert.equal(r.system_prompt_sha256, sha256('You contribute to a small open-source package.'));
     assert.match(r.system_prompt_sha256 ?? '', /^[0-9a-f]{64}$/);
     assert.deepEqual(r.setting_sources_requested, []);
+    assert.deepEqual(r.applied, APPLIED);
     assert.deepEqual(r.loaded, { mcp_servers: [], slash_commands: [], skills: [], plugins: [], agents: [], output_style: 'default' });
   });
 
@@ -134,10 +153,27 @@ describe('building the result', () => {
   });
 
   it('records a failure before the task was read', () => {
-    const r = buildResult(inputs({ model: null, systemPrompt: null, init: null, result: null, error: 'TaskError: max_turns must be an integer' }));
+    const r = buildResult(inputs({ model: null, systemPrompt: null, applied: null, init: null, result: null, error: 'TaskError: max_turns must be an integer' }));
     assert.equal(r.outcome, 'error');
+    assert.equal(r.applied, null);
     assert.equal(r.model, null);
     assert.equal(r.system_prompt_sha256, null);
+  });
+
+  it('records the environment without the key or the proxy URL', () => {
+    const recorded = recordedEnvironment({
+      ANTHROPIC_API_KEY: 'placeholder',
+      ANTHROPIC_BASE_URL: 'http://proxy:8080',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+      ANTHROPIC_MODEL: 'claude-opus-5-5',
+    });
+    assert.deepEqual(recorded, {
+      ANTHROPIC_API_KEY: '(set, not recorded)',
+      ANTHROPIC_BASE_URL: '(set, not recorded)',
+      ANTHROPIC_MODEL: 'claude-opus-5-5',
+      CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+    });
+    assert.deepEqual(Object.keys(recorded), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS']);
   });
 
   it('maps outcomes to exit codes', () => {
