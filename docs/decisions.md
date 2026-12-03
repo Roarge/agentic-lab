@@ -268,3 +268,31 @@ A third review of the proxy found one more thing: a request body under the size 
 
 Addition to D-011, the same day: two small documentation lookups ran on Claude Haiku 5.5, because the agent types used for them run on it by default and no model was set. Claude Sonnet 5.5 has not been used. The small files so far (CI, compose, the identity script) were written in the main session on Fable 5.2, which was more model than they needed. Mechanical work from here on goes to Sonnet 5.5 or Haiku 5.5 with the model set.
 
+## D-022 Who may know which model wrote a change, and the checks that keep it from the reviewer
+
+*2026-12-03. The owner's correction to the first rule on pseudonyms. It replaces the wording in D-021 where the two differ.*
+
+**Decision.** Three parties stand in different places.
+
+The planning and routing stage knows. It works with real model names from the run log and the routing table, and the workflow turns the model it chose into that model's pseudonym when it starts the writer. It has to know: without the models it would have no basis on which to choose a writer, or to move a task to a stronger or a cheaper one.
+
+A writer knows its own model, because the API and the harness tell it. It sees every other writer only by pseudonym, in the history of the repository it works in.
+
+The reviewer must not learn it. The reviewer sees the pseudonym and nothing else about the author.
+
+A writer that knows its model can leak it, so the path is closed by checks and not by instruction alone.
+
+1. *Attribution is off.* The harness passes `attribution: false` as an inline setting, which stops the Agent SDK telling the agent to add a `Co-Authored-By` line, and sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`. Its integration test asserts that no request asks for such a line. A writer opens no pull request. The workflow composes the pull request text, so no tool adds a line of its own there.
+2. *A scan before the reviewer sees anything.* The names to look for are generated from `config/models.yaml`: for every writer entry its full id, the parts of the id, its family name, its vendor and any alias listed. A test fails when a writer entry yields no name, so a model is covered on the day it is added. The runner applies the list to commit messages, author and committer fields, added paths, every added line of the diff and the writer's hand-over summary. The workflow sends the branch name and the pull request text it composed through the same function, which the runner offers as a route of its own, so there is one implementation of the matching.
+3. *The review holds nothing from planning.* The review request is built from an allow list: the issue text, the acceptance criteria, the diff and commits as the runner returns them for a reviewer, the CI result and the pseudonym. The route, the routing table and the run log rows are not inputs to that step. As a last check the assembled request is itself scanned with the same list before it is sent, and a hit stops the review and goes to a person.
+
+**On a hit.** The branch is not pushed and no review takes place. The attempt ends with the cause `identity_leak` in the run log, with the place of the hit and not the matched text. The issue goes back to the queue for a new attempt from the base commit, because a commit message cannot be corrected by a further commit. It counts as one of the issue's attempts.
+
+**Does it count against the writer.** Yes. The node repository's instructions state the rule, and a change that cannot be shown to a reviewer is not a delivered change. In the routing table it is a failed attempt for that model, and its cost is counted. It is reported under its own cause, so the table can also be read without it, and it is not a failed review, because no review happened.
+
+**What this does not catch.** A paraphrase, a translation or an encoding of a name passes a scan for configured names. A reviewer could also guess from style. Neither is defended against here.
+
+**What changed in what was already built.** The harness needed nothing new: both switches were in place and tested. The proxy needed nothing. The runner, which was being built, had an optional scan of commit messages only, with an empty list by default. The list is now required, the scan covers the diff, the paths and the summary, the same function is offered as a route for the workflow, and the diff route has a form that returns only what a reviewer may see. The node repository's instructions gain one rule. The plan's identity section, the review lane and the guardrail table are updated. Still to build: the generation of the list from the model configuration, and the allow list and final scan in the review step (issue 33).
+
+Addition to D-011, the same day: the rulesets for the node's repository (issue 9) were written by Claude Sonnet 5.5 at medium effort, about 70,000 tokens, and validated against GitHub's OpenAPI description. Review in the main session found one fault of design that the brief itself had caused: a bypass actor is exempt from every rule in its ruleset, so one ruleset could not both let the App create a tag and stop it moving one. It became two rulesets.
+

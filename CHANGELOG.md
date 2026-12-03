@@ -24,6 +24,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The egress proxy can drop named system blocks, limits structural characters before parsing and holds content blocks to closed key lists. Three request bodies captured from the Agent SDK are kept as fixtures (D-020). 116 tests.
 - The harness sets effort and the output token limit for every run from the task file, so no run depends on the Agent SDK's defaults, which differ by model. `result.json` records what was applied. 45 unit tests and 128 integration checks against the proxy image (D-020).
 - The node's repository has its tooling, CI and pull request guard. The guard failed a throwaway pull request that changed a workflow file and added a skipped test.
+- The rulesets for the node's repository as files under `subjects/met-norway/rulesets/`, with `scripts/apply-rulesets.sh` to apply them when the repository is public. Validated against GitHub's OpenAPI description and dry-run. Not applied.
 
 ### Changed
 
@@ -32,3 +33,4 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - No container mounts this repository. Records and findings are pulled from the loop's own store and committed in a session (D-013), which replaces the outbox folder of D-012.
 - The plan and `CLAUDE.md` follow what was set up and decided on 3 December 2026: the credentials as they exist in n8n, no n8n API key, the runner's clean clone and patch export (D-017), and what the owner handed to the builder (D-018).
 - The budget section says what the budget covers, gives the full calibration grid as run counts, and no longer predicts whether it fits before a run has been measured.
+- Who may know which model wrote a change, after the owner's correction: the planner and the writer itself, never the reviewer. The plan now names the scan that enforces it and what a hit costs the writer (D-022).
