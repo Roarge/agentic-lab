@@ -1,6 +1,6 @@
 Your issue is {{issue_key}}: {{issue_title}}
 
-You are on branch `{{branch}}`, which starts from `main`.
+You are on a working branch that starts from `main`. What you commit there is published as branch `{{branch}}`.
 
 {{acceptance_note}}
 

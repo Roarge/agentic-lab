@@ -127,8 +127,25 @@ def build():
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
 
+    if loop["without_router"]["writer_model"] not in out_models:
+        fail("loop.yaml: without_router.writer_model is not in models.yaml")
+    prompt_files = sorted((ROOT / "prompts").glob("*.md"))
+    prompts = {f.stem.replace(".", "_").replace("-", "_"): f.read_text().strip() + "\n" for f in prompt_files}
+    for name in ("writer_system", "writer_task", "writer_acceptance_none"):
+        if name not in prompts:
+            fail(f"prompts/: {name} is missing")
+    # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
+    scan = re.compile("|".join(r"(?<![a-z0-9])" + re.escape(t).replace(r"\-", "[-_ ]") + r"(?![a-z0-9])" for t in sorted(every_term)))
+    for name, text in prompts.items():
+        hit = scan.search(text.lower())
+        if hit:
+            fail(f"prompts/{name}: contains the identity term {hit.group(0)!r}")
+        for word in ("evaluation", "calibration", "canary", "replay", "demo", "benchmark", "pseudonym"):
+            if re.search(r"\b" + word, text.lower()):
+                fail(f"prompts/{name}: contains the word {word!r}")
+
     digest = hashlib.sha256(
-        b"\0".join(f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file))
+        b"\0".join(f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files))
     ).hexdigest()
     return {
         "generated_by": "scripts/build-loop-config.py",
@@ -143,6 +160,8 @@ def build():
         },
         "runner": loop["runner"],
         "run": loop["run"],
+        "without_router": loop["without_router"],
+        "prompts": prompts,
         "change_limits": loop["change_limits"],
         "identity_terms": sorted(every_term),
         "models": out_models,

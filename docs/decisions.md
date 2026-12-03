@@ -365,7 +365,7 @@ Linear rewrites a description as it stores it: it escapes square brackets and sw
 
 **Identity terms.** A model's terms are its id, each part of the id that is a word of its own, its own `scan_terms` and its provider's. Parts that say nothing alone, such as "pro", "max" and "flash", are left out because they would hit ordinary prose. The first build gave 33 terms for 11 models. Maker names were checked against the makers' own pages while the published figures were collected (D-028). "hunyuan" is not confirmed from Fireworks' page and stays, since an unneeded term costs a false alarm at worst.
 
-**One request shape for every writer.** `config/loop.yaml` sets effort, output limit, the beta flags allowed through and the caps of one run, and they are the same for every model. A model tuned by hand would make the comparison between models a comparison between configurations. The values are a starting point (medium effort, 32,000 output tokens, USD 1.00 and 30 minutes per run) and will be revisited once a run has been measured.
+**One request shape for every writer.** `config/loop.yaml` sets effort, output limit, the beta flags allowed through and the caps of one run, and they are the same for every model. A model tuned by hand would make the comparison between models a comparison between configurations. The values are a starting point (medium effort, 32,000 output tokens, USD 1.00 and 25 minutes per run) and will be revisited once a run has been measured.
 
 **Change limits are not the safety policy.** `change_limits` in `loop.yaml` repeats the node repository's own pull request guard so that a change the guard would refuse is caught before a push. Which tasks may run at all is the owner's file, `policy/policy.yaml`, which does not exist yet.
 
@@ -382,5 +382,27 @@ A second script, `scripts/check-backlog.py`, runs in the same CI job. It is the 
 The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, and it is the yardstick the seeds will use. Even there the rows are not alike. Eight were run in Claude Code at maximum effort. MiniMax M3 and Hy4 Flash were run in mini-swe-agent with reasoning off, and Qwen4 Max in mini-swe-agent at its highest effort. So the 7.6% and 11.8% of the first two say little about how they would do in the harness this loop uses, and they are seeded as unknown and not as weak.
 
 **Open.** How a figure becomes a starting weight is decided with the routing table, once the cost of a run has been measured. Fireworks' page for Qwen4 Max links to a model card with another name. Which weights that endpoint serves is not established, and the model stays a candidate until it is.
+
+## D-029 The first workflow: one issue, one writer, one pull request
+
+*2026-12-03*
+
+**Decision.** The n8n workflow `Issue to pull request` is the thin slice of step 1. Its source is `workflows/src/issue-to-pull-request.js`. Every five minutes it asks Linear for issues that carry the ready label, sit in Backlog or Todo and have no unfinished blocker, and takes the one with the lowest number. It marks the issue In Progress, has the runner prepare a workspace, starts one writer, follows the run, runs `npm run check` on a clean copy, scans the branch name, the title and the writer's summary for identity terms, pushes, waits for CI, opens the pull request, comments on the issue and writes one row to the `Run log` data table.
+
+**No router yet.** Every issue goes to the one model named under `without_router` in `config/loop.yaml`, which is Claude Haiku 5.5, the cheapest of the Anthropic candidates. The writer is told, truthfully, that no acceptance tests have been agreed for the issue and that it writes its own from the criteria in the text. Planning, routing and review come in step 2.
+
+**One attempt at a time.** The query also asks for ready issues that are In Progress, and the workflow does nothing while there is one. An attempt can take most of an hour and the schedule fires every five minutes.
+
+**Every path ends in the same record.** Each stage answers with `ok`, a cause and a detail, and each refusal branches to one node that builds the Linear comment and the run log row from whatever stages ran. A failed attempt moves the issue back to Backlog, takes the ready label off so that it is not picked up again five minutes later, and says in plain words why. Putting a failed issue back in the queue with its history is step 3.
+
+**An identity hit ends the attempt.** A term in the commit, the diff or the writer's summary, or in the branch name or title, gives the cause `identity_leak` before anything is pushed (D-022).
+
+**CI decides between a pull request and a draft.** The pull request is opened whatever CI concluded, and as a draft unless the conclusion is success. Its evidence table quotes the check on the clean copy, the CI conclusion with a link, and the size of the change. Nothing in it names a model or a cost.
+
+**Configuration reaches n8n through a data table.** `scripts/push-loop-config.py` posts the generated file to a small workflow, `Store loop configuration`, which is published only while the script runs and keeps one row in the `Loop configuration` table. The main workflow reads that row at the start of each execution and writes its hash into the run log row, so a row says which configuration produced it.
+
+**How results are read.** From the `Run log` table and never from execution data, because n8n returns the stored response of every HTTP Request node with an execution, and GitHub's responses can carry a short-lived token.
+
+**Limits found.** This n8n instance stops an execution after 3,600 seconds at most. A stop there would leave the issue In Progress with no row. So the writer gets 25 minutes, the check 15 and CI 10, which leaves room for the rest. Two of the five canvas groups could not be made, because n8n requires a group to have one way out and the refusal branches are a second.
 
 Addition to D-011, the same day: the backlog workflow of ten Opus 5.5 agents used 1.61 million tokens and ran for 19 minutes. Its second stage paid for itself: the checkers changed few values but found the gaps in the grading that D-026 lists. Applying the agreed corrections to the issue texts took one more Opus agent at medium effort (194,000 tokens), with a script of its own that had to pass before it reported. The runner's follow-up cost 324,000 tokens and its independent review 220,000 at high effort. That review confirmed five defects in code whose own tests all passed, the worst being that commits a writer made and then undid were pushed without being inspected.

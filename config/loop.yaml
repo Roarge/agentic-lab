@@ -17,6 +17,11 @@ linear:
 runner:
   url: http://runner-api:8090
 
+# Until the planning and routing stage exists, every issue goes to one writer
+# and no acceptance tests are written before it starts.
+without_router:
+  writer_model: claude-haiku-5-5
+
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).
 run:
@@ -33,7 +38,9 @@ run:
     cost_usd: 1.0
     requests: 400
     max_in_flight: 4
-    wall_clock_s: 1800
+    # 25 minutes. With 15 for the check and 10 for CI an attempt stays inside the
+    # hour that n8n allows one execution (D-029).
+    wall_clock_s: 1500
     max_turns: 80
 
 # What a writer's change may touch. The forbidden paths repeat the node

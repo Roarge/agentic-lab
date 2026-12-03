@@ -1,0 +1,1 @@
+No acceptance tests have been agreed for this issue. Write your own tests from the acceptance criteria in the issue text, as unit tests under `test/` and scenarios under `features/`. Do not add or change anything under `test/acceptance/`.

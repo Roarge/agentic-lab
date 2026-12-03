@@ -1,0 +1,881 @@
+// Source of the n8n workflow "Issue to pull request". It is created and
+// changed through n8n's MCP server from this file, and exported to
+// workflows/ with credentials stripped. Credentials are set by name after
+// creation and never appear here.
+import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+
+const everyFiveMinutes = trigger({
+  type: 'n8n-nodes-base.scheduleTrigger',
+  version: 1.3,
+  config: { name: 'Every five minutes', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
+});
+
+const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now' } });
+
+const readConfiguration = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read configuration',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'KdqeuJdfTzCn26uy', cachedResultName: 'Loop configuration' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'name', condition: 'eq', keyValue: 'loop' }] },
+      returnAll: false,
+      limit: 1
+    }
+  }
+});
+
+const parseConfiguration = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Parse configuration',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const row = $input.first().json;
+const config = JSON.parse(row.value);
+const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
+  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
+  + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
+return [{ json: {
+  config,
+  config_sha: row.inputs_sha256,
+  started_at: new Date().toISOString(),
+  find_ready: { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
+} }];`
+    }
+  }
+});
+
+const findReadyIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find ready issues',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.find_ready) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const pickOneIssue = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Pick one issue',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
+const res = $input.first().json;
+if (res.errors || !res.data) {
+  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
+}
+// One attempt at a time.
+if (res.data.busy.nodes.length > 0) return [];
+const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
+const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
+if (ready.length === 0) return [];
+const issue = ready[0];
+
+const modelId = config.without_router.writer_model;
+const model = config.models[modelId];
+const run = config.run;
+const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
+const branch = config.target.branch_prefix + issue.identifier + '-' + slug;
+const values = {
+  issue_key: issue.identifier,
+  issue_title: issue.title,
+  branch,
+  acceptance_note: config.prompts.writer_acceptance_none.trim(),
+  max_turns: run.caps.max_turns,
+  wall_clock_minutes: Math.floor(run.caps.wall_clock_s / 60),
+  issue_text: issue.description || '',
+};
+const prompt = config.prompts.writer_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const runBody = {
+  role: 'writer',
+  upstream: model.upstream,
+  auth_header: model.auth_header,
+  model: model.api_model,
+  prices: model.prices,
+  caps: run.caps,
+  allowed_betas: run.allowed_betas,
+  drop_system_blocks: run.drop_system_blocks,
+  system_prompt: config.prompts.writer_system,
+  prompt,
+  git_author: model.pseudonym,
+  effort: run.effort,
+  max_output_tokens: run.max_output_tokens,
+  disable_experimental_betas: run.disable_experimental_betas,
+  policy: config.change_limits,
+  identity_terms: config.identity_terms,
+};
+if (model.long_prompt) runBody.long_prompt = model.long_prompt;
+return [{ json: {
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url },
+  branch,
+  pr_title: issue.title + ' (' + issue.identifier + ')',
+  model_id: modelId,
+  provider: model.provider,
+  pseudonym: model.pseudonym.name,
+  effort: run.effort,
+  runner: config.runner.url,
+  repository: config.target.repository,
+  default_branch: config.target.default_branch,
+  required_check: config.target.required_check,
+  run_body: runBody,
+  mark_in_progress: {
+    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: issue.id, state: config.linear.states['In Progress'] },
+  },
+} }];`
+    }
+  }
+});
+
+const markInProgress = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Mark in progress',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.mark_in_progress) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const createWorkspace = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Create workspace',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.default_branch }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
+    }
+  }
+});
+
+const prepareRun = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Prepare run',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const res = $input.first().json;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const ok = res.statusCode === 201 && typeof body.workspace_id === 'string';
+return [{ json: {
+  ok,
+  cause: ok ? '' : 'workspace_failed',
+  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  workspace_id: ok ? body.workspace_id : '',
+  base_sha: ok ? body.base_sha : '',
+  provider: pick.provider,
+} }];`
+    }
+  }
+});
+
+const workspaceReady = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Workspace ready?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const anthropicModel = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anthropic model?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.provider }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'anthropic' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const startWriterAnthropic = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Start writer with the Anthropic key',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'anthropicApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const startWriterFireworks = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Start writer with the Fireworks key',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const noteTheRun = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the run',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const started = res.statusCode === 202 && typeof body.run_id === 'string';
+return [{ json: {
+  started,
+  run_id: started ? body.run_id : 'none',
+  start_status: res.statusCode,
+  start_error: started ? '' : String(body.error || '').slice(0, 300),
+} }];`
+    }
+  }
+});
+
+const waitForWriter = node({
+  type: 'n8n-nodes-base.wait',
+  version: 1.2,
+  config: { name: 'Wait for the writer', parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
+});
+
+const getRun = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get run',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/agent-runs/{{ $("Note the run").first().json.run_id }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const runFinished = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Run finished?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{
+          leftValue: expr('{{ $json.statusCode !== 200 || ["done", "failed"].includes($json.body.status) }}'),
+          operator: { type: 'boolean', operation: 'true', singleValue: true }
+        }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const assessRun = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess run',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const note = $('Note the run').first().json;
+const res = $input.first().json;
+const run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const findings = run ? (run.findings || []) : [];
+const summaryFindings = run ? (run.summary_findings || []) : [];
+const result = run && run.result && typeof run.result === 'object' ? run.result : {};
+const usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};
+const tokens = (usage.totals && usage.totals.tokens) || {};
+const stats = (run && run.stats) || {};
+let cause = '';
+let detail = '';
+if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }
+else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
+else if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }
+else if (findings.some((f) => f.rule === 'identity_term' || f.rule === 'mixed_script') || summaryFindings.length > 0) { cause = 'identity_leak'; }
+else if (findings.length > 0) { cause = 'change_not_allowed'; }
+else if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }
+const rules = {};
+for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
+for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
+if (cause === 'change_not_allowed' || cause === 'identity_leak') detail = JSON.stringify(rules);
+const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  head_sha: run && run.head_sha ? run.head_sha : '',
+  summary,
+  metrics: {
+    cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
+    requests: usage.requests ? usage.requests.forwarded : null,
+    input_tokens: tokens.input === undefined ? null : tokens.input,
+    output_tokens: tokens.output === undefined ? null : tokens.output,
+    cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,
+    cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),
+    turns: result.turns === undefined ? null : result.turns,
+    agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,
+    files_changed: stats.files === undefined ? null : stats.files,
+    lines_added: stats.added === undefined ? null : stats.added,
+    lines_deleted: stats.deleted === undefined ? null : stats.deleted,
+    agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,
+  },
+  findings: JSON.stringify(rules),
+  harness: JSON.stringify({
+    outcome: result.outcome === undefined ? null : result.outcome,
+    sdk_version: result.sdk_version === undefined ? null : result.sdk_version,
+    claude_code_version: result.claude_code_version === undefined ? null : result.claude_code_version,
+    exit: run ? run.exit : null,
+    cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,
+    request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,
+  }),
+  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
+  scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },
+} }];`
+    }
+  }
+});
+
+const runUsable = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Run usable?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const verifyChange = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Verify change',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/verify'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.verify_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 1000000 }
+    }
+  }
+});
+
+const scanTexts = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan texts',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Assess run").first().json.scan_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const assessChecks = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess checks',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const verify = $('Verify change').first().json;
+const scan = $input.first().json;
+const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
+const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
+let cause = '';
+let detail = '';
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + String(v.error || '').slice(0, 300); }
+else if (v.timed_out) { cause = 'check_timed_out'; }
+else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
+else if (scan.statusCode !== 200) { cause = 'scan_error'; detail = 'status ' + scan.statusCode; }
+else if ((s.findings || []).length > 0 || (s.mixed_script || []).length > 0) {
+  cause = 'identity_leak';
+  detail = JSON.stringify({ texts: [...new Set([...(s.findings || []), ...(s.mixed_script || [])].map((f) => f.name))] });
+}
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
+  verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
+  verify_sha: v.head_sha || '',
+  push_body: { branch: $('Pick one issue').first().json.branch },
+} }];`
+    }
+  }
+});
+
+const checksPassed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Checks passed?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const pushBranch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Push branch',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.push_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
+    }
+  }
+});
+
+const checkPush = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check push',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const ok = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+return [{ json: {
+  ok,
+  cause: ok ? '' : 'push_refused',
+  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  sha: ok ? body.sha : '',
+} }];`
+    }
+  }
+});
+
+const pushed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Pushed?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const waitForCi = node({
+  type: 'n8n-nodes-base.wait',
+  version: 1.2,
+  config: { name: 'Wait for CI', parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
+});
+
+const getCheckRuns = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get check runs',
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Check push").first().json.sha }}/check-runs'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const readCi = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read CI',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const res = $input.first().json;
+const runs = res.statusCode === 200 && res.body && Array.isArray(res.body.check_runs) ? res.body.check_runs : [];
+const check = runs.find((r) => r.name === pick.required_check);
+const polls = $runIndex + 1;
+let done = false;
+let conclusion = '';
+if (check && check.status === 'completed') { done = true; conclusion = String(check.conclusion || 'unknown'); }
+else if (polls >= 20) { done = true; conclusion = check ? 'not_finished' : 'not_started'; }
+return [{ json: { done, conclusion, url: check && check.html_url ? check.html_url : '', polls } }];`
+    }
+  }
+});
+
+const ciFinished = ifElse({
+  version: 2.2,
+  config: {
+    name: 'CI finished?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.done }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const composePullRequest = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose pull request',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const assess = $('Assess run').first().json;
+const checks = $('Assess checks').first().json;
+const push = $('Check push').first().json;
+const ci = $input.first().json;
+const tick = String.fromCharCode(96);
+const m = assess.metrics;
+const lines = [
+  'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
+  '',
+  '## Summary from the author',
+  '',
+  assess.summary || 'The author left no summary.',
+  '',
+  '## Evidence',
+  '',
+  '| Check | Result |',
+  '|---|---|',
+  '| ' + tick + 'npm run check' + tick + ' on a clean copy of this branch at ' + tick + push.sha.slice(0, 7) + tick + ', without network | exit ' + checks.verify_exit + ' in ' + Math.round((checks.verify_ms || 0) / 1000) + ' s |',
+  '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
+  '| Protected paths, dependency changes and size limits | no findings |',
+  '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
+];
+return [{ json: { pull_request: {
+  title: pick.pr_title,
+  head: pick.branch,
+  base: pick.default_branch,
+  body: lines.join('\\n'),
+  draft: ci.conclusion !== 'success',
+  maintainer_can_modify: false,
+} } }];`
+    }
+  }
+});
+
+const openPullRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Open pull request',
+    parameters: {
+      method: 'POST',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/pulls'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.pull_request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const buildTheRecord = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Build the record',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const last = (name) => (ran(name) ? $(name).last().json : null);
+const base = $('Parse configuration').first().json;
+const config = base.config;
+const pick = $('Pick one issue').first().json;
+const prep = first('Prepare run');
+const note = first('Note the run');
+const assess = first('Assess run');
+const checks = first('Assess checks');
+const push = first('Check push');
+const ci = last('Read CI');
+const prRes = first('Open pull request');
+const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;
+
+let cause = '';
+let detail = '';
+for (const step of [prep, assess, checks, push]) {
+  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
+}
+if (!cause && prRes && !pr) {
+  cause = 'pull_request_refused';
+  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
+}
+if (!cause && !prRes) { cause = 'stopped_early'; }
+const outcome = cause ? 'failed' : 'pull_request';
+
+const tick = String.fromCharCode(96);
+const reasons = {
+  workspace_failed: 'the repository could not be prepared',
+  run_not_started: 'the work could not be started',
+  run_lost: 'the work could not be followed to its end',
+  run_failed: 'the work stopped before it was finished',
+  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',
+  change_not_allowed: 'the change touches protected paths or goes past a limit on size or dependencies',
+  no_change: 'nothing was committed',
+  verify_error: 'the change could not be checked',
+  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',
+  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',
+  scan_error: 'the texts for the pull request could not be checked',
+  push_refused: 'the branch could not be pushed',
+  pull_request_refused: 'the pull request could not be opened',
+  stopped_early: 'the attempt stopped early',
+};
+let report;
+if (outcome === 'pull_request') {
+  const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+  };
+} else {
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',
+    },
+  };
+}
+const m = (assess && assess.metrics) || {};
+const n = (v) => (v === undefined ? null : v);
+const row = {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: pick.issue.key,
+  stage: 'write',
+  attempt: 1,
+  model: pick.model_id,
+  pseudonym: pick.pseudonym,
+  effort: pick.effort,
+  outcome,
+  cause,
+  detail,
+  workspace_id: prep ? prep.workspace_id : '',
+  run_id: note && note.started ? note.run_id : '',
+  branch: pick.branch,
+  base_sha: prep ? prep.base_sha : '',
+  head_sha: assess ? assess.head_sha : '',
+  pr_number: pr ? pr.number : null,
+  pr_url: pr ? pr.url : '',
+  ci_conclusion: ci ? ci.conclusion : '',
+  verify_exit: checks ? checks.verify_exit : null,
+  verify_ms: checks ? checks.verify_ms : null,
+  cost_usd: n(m.cost_usd),
+  requests: n(m.requests),
+  input_tokens: n(m.input_tokens),
+  output_tokens: n(m.output_tokens),
+  cache_read_tokens: n(m.cache_read_tokens),
+  cache_write_tokens: n(m.cache_write_tokens),
+  turns: n(m.turns),
+  agent_seconds: n(m.agent_seconds),
+  files_changed: n(m.files_changed),
+  lines_added: n(m.lines_added),
+  lines_deleted: n(m.lines_deleted),
+  agent_commits: n(m.agent_commits),
+  findings: assess ? assess.findings : '',
+  harness: assess ? assess.harness : '',
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+};
+return [{ json: { outcome, cause, report, row } }];`
+    }
+  }
+});
+
+const reportOnIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Report on the issue',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.report) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const runLogRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Run log row',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const record = $('Build the record').first().json;
+const res = $input.first().json;
+const row = { ...record.row };
+if (res.errors) row.detail = (row.detail + ' linear: ' + JSON.stringify(res.errors).slice(0, 200)).trim();
+return [{ json: row }];`
+    }
+  }
+});
+
+const writeRunLog = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write run log',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+const record = buildTheRecord.to(reportOnIssue).to(runLogRow).to(writeRunLog);
+
+const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
+  ciFinished.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(waitForCi)
+);
+
+const afterRun = runUsable
+  .onTrue(verifyChange.to(scanTexts).to(assessChecks).to(
+    checksPassed
+      .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+      .onFalse(buildTheRecord)
+  ))
+  .onFalse(buildTheRecord);
+
+const follow = noteTheRun.to(waitForWriter).to(getRun).to(
+  runFinished.onTrue(assessRun.to(afterRun)).onFalse(waitForWriter)
+);
+
+export default workflow('issue-to-pull-request', 'Issue to pull request')
+  .add(everyFiveMinutes)
+  .to(readConfiguration)
+  .to(parseConfiguration)
+  .to(findReadyIssues)
+  .to(pickOneIssue)
+  .to(markInProgress)
+  .to(createWorkspace)
+  .to(prepareRun)
+  .to(workspaceReady
+    .onTrue(anthropicModel
+      .onTrue(startWriterAnthropic.to(follow))
+      .onFalse(startWriterFireworks.to(follow)))
+    .onFalse(buildTheRecord))
+  .add(runNow)
+  .to(readConfiguration)
+  .add(record);

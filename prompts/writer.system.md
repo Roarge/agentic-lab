@@ -12,7 +12,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 - There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
 - `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
-- You are on the branch for your issue. Do not create or switch branches.
+- You are on a working branch made for your issue. Do not create or switch branches.
 
 # How to work
 
