@@ -103,7 +103,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | Review | Deterministic checks: CI result, files touched against the policy, size of the change. Review by a more capable model in a separate session that sees only the pseudonym. Validate the verdict. Pass, rework within the round cap, or fail with a named cause |
 | Evidence | Render the evidence. Open the pull request. Put the link and the outcome on the Linear issue |
 | Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for the owner's review on the pull request. Record the decision |
-| Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, queue a GitHub issue for this repository when the loop misbehaves |
+| Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, record a finding for this repository when the loop misbehaves |
 
 **Human approval** is the owner's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
 
@@ -115,7 +115,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 
 **Replays** differ from live runs only in what `control` and the runner do with side effects. The prompts, the workspace and the harness are the same.
 
-**Records.** `control` writes issue copies, task records and run log exports into `records/`. They are committed in a session under the repository's identity. The loop holds no credential for this repository. When the workflow has something to report about the loop itself, `control` writes a file to `records/outbox/`, and `scripts/file-issues.sh` opens the GitHub issue from this machine with the owner's existing login. The script runs in a session, and can be put on a timer if issues should appear unattended.
+**Records.** No container mounts this repository, and the loop holds no credential for it. Issue copies, task records, the run log and findings about the loop itself stay in the loop's own store, which is n8n's executions and the control service's database in Docker volumes. They are read from outside, through n8n's MCP server and the control service's local address, and written into `records/` and committed in a session under the repository's identity. `scripts/file-issues.sh` opens a GitHub issue for each finding with the owner's existing login. It can be put on a timer if issues should appear unattended.
 
 ## Guardrails and where each is enforced
 
@@ -221,7 +221,7 @@ harness/         writer image and Agent SDK entry point
 workflows/       exported n8n workflows with credentials stripped
 subjects/met-norway/   spec/, issues/, fixtures/, planner-additions/, tasks/, rulesets/
 eval/            datasets/, results/
-records/         written by the loop, committed in a session
+records/         pulled from the loop's store and committed in a session
 scripts/         export-workflow, capture-canvas, seed-linear, apply-rulesets, file-issues, stop-all, results
 .claude/         settings.json, skills/
 .github/workflows/ci.yml

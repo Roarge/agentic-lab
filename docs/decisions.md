@@ -147,3 +147,15 @@ This entry is extended as results come in.
 **Decision.** The file route. `control` writes to `records/outbox/`, and `scripts/file-issues.sh` opens the issues.
 
 **Reason.** The owner's login on this machine already has the access, so a second credential would add something to create, store and rotate for no new capability. Mounting the gh configuration would hand n8n a token with full repository scope, which is far more than the job needs. With the file route n8n holds nothing for this repository, so a fault in the workflow cannot reach the policy file or the code here. The cost is that an issue appears when the script next runs and not at the moment of the finding. A timer on this machine closes that gap if it matters.
+
+## D-013 No container mounts this repository
+
+*2026-12-03*
+
+**Context.** D-012 had the control service write findings to a folder inside this repository's working copy, which meant mounting part of the repository into a container. Claude Code can read executions through n8n's MCP server and can reach the control service on its local address.
+
+**Options.** Mount `records/` into the control service for writing. Mount nothing, keep everything the loop produces in its own store, and pull it from outside.
+
+**Decision.** Mount nothing. This supersedes the outbox folder in D-012. The rest of D-012 stands: n8n holds no credential for this repository, and issues are opened from this machine.
+
+**Reason.** The repository holds the policy, the workflow definition and the list of which pseudonym is which model. With no mount and no credential, nothing the loop runs can read or write any of it, and that holds without relying on the mount being narrow or on the service behaving. Pulling costs one script and loses nothing, because the records were only ever committed in a session anyway.
