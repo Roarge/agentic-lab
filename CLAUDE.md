@@ -28,6 +28,18 @@ The README, issues, commit messages, pull requests and documents, here and in th
 
 Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
 
+## The running n8n
+
+Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key) and `Linear account`. The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation.
+
+Do not read execution data of a node that returns a raw API response. Responses can carry tokens, and GitHub's repository object does. Have the workflow keep the few fields it needs, and check a credential by its status code.
+
+## What the owner has delegated
+
+The owner wants to be hands off. Decide, and write the decision to `docs/decisions.md`. That covers design choices, the node repository's development dependencies, recording MET responses (no fixed count, spaced out so the client is not flagged) and everything in Linear, the ready label included.
+
+Not delegated: publishing to npm, making either repository public, going past the budgets in `docs/plan.md`, and starting the calibration grid before the owner has seen the measured cost per run.
+
 ## Secrets
 
 No key or token is typed, pasted or printed in a session. Credentials live in n8n's credential store and are referred to by name.

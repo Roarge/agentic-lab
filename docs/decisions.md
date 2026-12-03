@@ -202,3 +202,33 @@ A second independent review of these checks found nothing serious. Its four less
 
 **What the two rounds showed about method.** The builder's tests passed each time, 64 and then 81, while a reviewer or a scanner found a real gap. Passing tests written by the author of the code are not evidence that a boundary holds. The builder used about 163,000 tokens for this round and the reviewer about 213,000.
 
+## D-017 The runner works from a clean clone and takes a writer's commits as patches
+
+*2026-12-03*
+
+**Context.** After a writer has run, something trusted has to read its commits, check them and push them. A git repository carries configuration that can make git run commands, and a writer has full control of the repository it worked in.
+
+**Options.** Run git in the writer's workspace from the runner, with protective settings. Fetch from the workspace into a clean repository. Export the commits as patches inside a container with no network, and apply them to a clean clone.
+
+**Decision.** Patches. The runner keeps a clean clone that no agent touches. The writer works on a copy. A container with no network and no credentials exports the writer's commits as patches, and the runner applies them to the clean clone, inspects the result and pushes from there.
+
+**Reason.** If the workspace is hostile, whatever it triggers happens inside a container that can reach nothing and holds nothing. The runner only ever parses patch text and runs git in a repository it created. The same clean clone gives the verification container a copy to test that the writer cannot have altered outside its commits. A change to the dependency manifest or lockfile is refused at inspection, because installing it would mean fetching packages the writer chose.
+
+## D-018 Decisions the owner handed over, and how the first plan changed
+
+*2026-12-03*
+
+**Context.** The plan asked the owner for several approvals and set-up steps. On the evening of 3 December 2026 the owner said they wanted to stay out of the work as far as possible and left open decisions to the builder.
+
+**What changed.**
+
+- The GitHub App stays, after the owner asked whether a personal token would be simpler. A GitHub App needs no hosted application, and it keeps the history showing a bot opening a pull request and a person approving it.
+- One Anthropic key and not two. The loop's ledger separates the costs of planning, review and writing.
+- Credentials keep the names n8n gave them, because the dialog offered no name field.
+- No n8n API key for now. The MCP server covers the work, apart from starting an evaluation run.
+- Linear is reached with a personal API key, so the workflow's comments appear under the owner's name. The ready label is applied by the builder.
+- Recording MET responses needs no approved list. Requests are spaced out and listed.
+- The builder's own commands are not required to run in a sandbox. The requirement is on the loop's agents.
+
+**Reason.** Each item removes a step that waited for the owner without removing a safeguard on the loop's agents. What stays with the owner is listed in the plan: publication, the budgets and the start of calibration.
+

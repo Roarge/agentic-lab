@@ -33,7 +33,7 @@ Read on 3 December 2026 from current documentation, from source, and from one li
 | n8n's rules for verified community nodes | Name starts with `n8n-nodes-`, keyword `n8n-community-node-package`, MIT, TypeScript, no runtime dependencies, no access to environment variables or the file system, English only, published from a GitHub Action with a provenance statement, Node 24, the community-nodes lint and the package scan must pass. Triggers are written in the programmatic style. The official scaffold ships no test runner | The specification carries these. Caching state has to use n8n's own static data. A test runner is part of the bootstrap |
 | No n8n node exists for this API | None found on npm for MET, metno or Yr. The names `n8n-nodes-metno` and `n8n-nodes-met-norway` are both free | The owner's repository is `n8n-nodes-metno`, and the package takes the same name |
 
-Not yet verified, and checked in step 1 before anything depends on it: Data Tables on the Community edition, API key scopes on the Community edition (two n8n pages disagree), whether n8n sends a predefined credential to an internal host, a waiting execution surviving a restart, and Docker access from a sandboxed Claude Code session.
+Checked on the running instance on 3 December 2026, with the details on issue 2: the registration gives the plan Registered Community with evaluation on one workflow, Data Tables work, a waiting execution survived a restart of n8n, and n8n attaches a stored credential to a request for an internal host. The MCP server covers building workflows, reading executions and running a workflow, so no n8n API key is in use. It has no tool that starts an evaluation run. Whether that is done with the Run button or with an API key is decided in step 2.
 
 ## Architecture
 
@@ -64,21 +64,21 @@ n8n stays the visible orchestrator. The deterministic logic sits in `control` be
 
 ## Sandbox design
 
-The owner reviews this design, written out in `docs/sandbox.md`, before the first run. One run is one container from one image, whichever model writes.
+The design is written out in `docs/sandbox.md`, with the results of the checks made so far. The owner has left its open decisions to the builder. Its isolation tests have to pass before the first run with a real model. One run is one container from one image, whichever model writes.
 
-**Workspace.** The runner clones the node's repository into a fresh Docker volume and installs dependencies there with registry access and with install scripts disabled. The writer's container then mounts that volume and has no registry access, so a writer cannot add a dependency.
+**Workspace.** The runner keeps a clean clone of the node's repository that no agent touches, and the writer works on a copy of it. Dependencies are installed once for each lockfile, with registry access and with install scripts disabled, and a writer's container has no registry access. A change to the dependency manifest or the lockfile is refused when the commits are inspected and goes to a person.
 
-**No GitHub credential in the sandbox.** The writer commits locally. After it exits, the runner checks the commits against the policy (paths touched, size, author fields, no model identifiers) and pushes exactly one branch. A writer cannot push anywhere else, cannot merge, and cannot read anything on GitHub.
+**No GitHub credential in the sandbox.** The writer commits locally. After it exits, a container with no network exports its commits as patches. The runner applies them to the clean clone, checks them against the policy (paths touched, size, author fields, no model identifiers) and pushes exactly one branch from there. The runner never runs git inside a directory that a writer has written to, because a repository's own configuration can make git run commands. A writer cannot push anywhere else, cannot merge, and cannot read anything on GitHub.
 
-**Network.** The container sits on an internal Docker network whose only other member is that run's egress proxy. The proxy forwards to one upstream, chosen for the run. There is no DNS, no other host, and no route to n8n, to the control service or to this repository.
+**Network.** The container sits on an internal Docker network whose only other member is that run's egress proxy. The proxy forwards to one upstream, chosen for the run. There is no DNS, no other host, and no route to n8n, to the control service or to this repository. The proxy also reads every request against allow lists of fields, tools, content blocks and beta flags, so that a writer cannot have the model provider fetch an address, run code or reach another server on its behalf (D-015, D-016).
 
-**Model key.** The writer holds a placeholder. n8n sends the real key as the authentication header of its request to the runner, the runner hands it in memory to that run's proxy, and the proxy adds it to upstream requests. Nothing is written to disk, and no key exists outside n8n's credential store. If n8n will not send a credential to an internal host, the fallback is a git-ignored `.env` that the owner fills in, protected by a Read deny rule.
+**Model key.** The writer holds a placeholder. n8n sends the real key as the authentication header of its request to the runner, the runner hands it in memory to that run's proxy, and the proxy adds it to upstream requests. Nothing is written to disk, and no key exists outside n8n's credential store. This path was tested on 3 December 2026. Each credential in n8n has a setting for the hosts it may be sent to, which the owner narrows to the provider and the runner.
 
 **Hardening.** Non-root user, all capabilities dropped, `no-new-privileges`, read-only root file system, a temporary home directory, and limits on memory, CPU and process count. This follows Anthropic's guidance on deploying the Agent SDK securely.
 
 **Harness.** `@anthropic-ai/claude-agent-sdk`, pinned. Its version and the bundled Claude Code version go into every run log row. Settings: `settingSources: []`, `strictMcpConfig: true`, permission mode `dontAsk` with an explicit tool list (read, edit, write, search, shell), no web tools and no subagents. The system prompt is this project's own text, identical for every writer, and it does not claim that the model is Claude. The writer instructions are read from the base commit of the node's repository and appended by the harness. Commit attribution lines are off.
 
-**Limits.** Turns are capped in the harness. Cost and tokens are capped at the proxy, which stops forwarding when the cap is reached. Time is capped by the runner, which stops the container. One command stops every run and unpublishes the workflow.
+**Limits.** Turns are capped in the harness. Cost, the number of requests and the number of requests in flight are capped at the proxy, which stops forwarding when a cap is reached. The cost cap can be passed by at most one response for each request in flight, and the overshoot is reported. Time is capped by the runner, which stops the container. One command stops every run and unpublishes the workflow.
 
 Planner runs use the same container with a planner role. A review is a single API call from n8n and needs no sandbox.
 
@@ -154,13 +154,13 @@ Defaults move on their own inside these rules, because they follow from data. A 
 
 ## The subject
 
-The node's repository is bootstrapped with what the guardrails depend on and nothing else: licence, the toolchain from n8n's own scaffold with its example node removed, a test runner, the CI and guard workflows, a release workflow with provenance that stays inactive until the owner says otherwise, `AGENTS.md` for the writers, a change log, an engineering decision log and the specification. It contains no node code. The set of development dependencies is approved once by the owner.
+The node's repository is bootstrapped with what the guardrails depend on and nothing else: licence, the toolchain from n8n's own scaffold with its example node removed, a test runner, the CI and guard workflows, a release workflow with provenance that stays inactive until the owner says otherwise, `AGENTS.md` for the writers, a change log, an engineering decision log and the specification. It contains no node code. The owner left the choice of development dependencies to the builder, and the reasons are in that repository's decision log.
 
 `AGENTS.md` is the instruction file because the harness reads it when no `CLAUDE.md` exists, and because it is the neutral convention in an open-source repository. It says what a contributor needs: the commands, the rule that tests come first, behaviour-driven scenarios for behaviour a user would recognise, and an entry in the change log and the decision log with each change.
 
-Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise and Oceanforecast, with Airqualityforecast, Tidalwater and Textforecast as candidates. Tasks that predict ground heating or icing are out of scope. Real responses are recorded once, after the owner has approved the exact list of requests, and tests never call the live API.
+Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise and Oceanforecast, with Airqualityforecast, Tidalwater and Textforecast as candidates. Tasks that predict ground heating or icing are out of scope. Real responses are recorded for the tests, which never call the live API. The owner set no limit on the number of recording requests and one condition, that they are spaced out so that the client is not flagged or blocked. Every request made is listed beside the fixtures.
 
-In Linear there is a neutral label that marks an issue as ready for an agent, which only the owner applies, and labels for the kind of task and the kind of requester. The expected count is below 60 of the 250 issues the free plan allows.
+In Linear there is a neutral label that marks an issue as ready for an agent, and labels for the kind of task and the kind of requester. The owner first kept the ready label for themselves and on 3 December 2026 handed it to the builder, who applies it to issues that pass the readiness check. A personal API key is used, so what the workflow writes in Linear appears under the owner's name. The expected count is below 60 of the 250 issues the free plan allows.
 
 ## Budget
 
@@ -172,6 +172,8 @@ The full grid is 18 calibration tasks by 5 writers by 3 repeats, which is 270 wr
 
 Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice to the owner at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
 
+For the first night of runs the owner set a guide of about USD 30 on Anthropic and USD 8 on Fireworks, to be treated as a guide and not as a hard stop. The calibration grid does not start before the measured cost per run has been reported to the owner.
+
 ## Models and effort for building the loop
 
 | Work | Model and effort |
@@ -181,7 +183,7 @@ Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic
 | Control service endpoints, harness entry point, report script, workflow code | Claude Opus 5.5 subagents, medium |
 | Backlog issues drafted from the specification and checked against it | Claude Opus 5.5 in a multi-agent workflow, reviewed by Fable 5.2 |
 | CI files, compose, fixtures, seed scripts | Claude Sonnet 5.5 or Haiku 5.5, medium or low |
-| Independent review before loop code is merged | A Claude Opus 5.5 subagent that is given the code and not the author's conclusions |
+| Independent review before loop code is merged | A Claude Opus 5.5 subagent that is given the code and the properties to break, and not the author's conclusions. For code that guards a boundary it reports reproductions, which become tests |
 
 The decision log records what was used for each kind of work and what changed after seeing the results.
 
@@ -201,12 +203,20 @@ Skills under `.claude/skills` are written when the work has shown what each one 
 
 ## What the owner provides
 
-- An n8n owner account, the free registration, MCP access switched on, and an n8n API key with `workflow:read`, `workflow:list`, `execution:read`, `execution:list`, `testRun:create` and `testRun:list`, and no credential scopes.
-- The repository `n8n-nodes-metno`, private and empty. It exists already.
+Done on 3 December 2026:
+
+- An n8n owner account, the free registration and MCP access.
+- The repository `n8n-nodes-metno`, private and empty.
 - A GitHub App installed on that repository only, with Contents read and write, Pull requests read and write, Checks read, Commit statuses read, Actions read and Metadata read. No Workflows permission and no Administration permission.
-- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers and a Fireworks key. n8n holds no credential for this repository.
-- Approval of the development dependency set, the list of requests to record, and the sandbox design.
-- The agent label on each confirmed issue, and the word before anything is published to npm or made public.
+- Four credentials in n8n's store, each confirmed with one free read-only call: `GitHub App account`, `Anthropic account`, `Bearer Auth account`, which holds the Fireworks key, and `Linear account`. One Anthropic key serves planning, review and writing, and the loop's own ledger keeps their costs apart. n8n holds no credential for this repository.
+
+Handed to the builder on the same day, with the decisions written to the decision log as they are made: the open points of the sandbox design, the development dependencies, the recording of real responses, and everything needed in Linear including the ready label.
+
+Still with the owner:
+
+- Narrowing each credential's allowed hosts in n8n.
+- A notice when half of either budget is spent, and the measured cost per run before calibration starts.
+- The word before anything is published to npm or made public.
 
 ## Repository layout
 

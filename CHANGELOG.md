@@ -25,4 +25,5 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The node's repository is `n8n-nodes-metno`, which the owner had already created. The plan had proposed another name without checking. 
 - n8n holds no credential for this repository. Findings about the loop are written to `records/outbox/` and filed as issues from this machine (D-012). This replaces the issues-only token the plan first asked for.
 - No container mounts this repository. Records and findings are pulled from the loop's own store and committed in a session (D-013), which replaces the outbox folder of D-012.
+- The plan and `CLAUDE.md` follow what was set up and decided on 3 December 2026: the credentials as they exist in n8n, no n8n API key, the runner's clean clone and patch export (D-017), and what the owner handed to the builder (D-018).
 - The budget section says what the budget covers, gives the full calibration grid as run counts, and no longer predicts whether it fits before a run has been measured.
