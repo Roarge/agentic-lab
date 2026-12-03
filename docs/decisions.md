@@ -399,6 +399,8 @@ The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, a
 
 **The commit that is inspected is the commit that is pushed.** The workflow keeps the head the runner reported after its inspection, refuses to go on when the check ran on any other commit, sends that commit with the push so that the runner refuses to push a head that differs, and compares the pushed commit with it once more. An automated review of the first version of the workflow pointed out that nothing tied the three together.
 
+**The workspace goes when the attempt is over.** The last node asks the runner to delete it, whatever the outcome, so that clones do not pile up on the runner's disk. A later stage that needs the same workspace for rework will have to move this.
+
 **CI decides between a pull request and a draft.** The pull request is opened whatever CI concluded, and as a draft unless the conclusion is success. Its evidence table quotes the check on the clean copy, the CI conclusion with a link, and the size of the change. Nothing in it names a model or a cost.
 
 **Configuration reaches n8n through a data table.** `scripts/push-loop-config.py` posts the generated file to a small workflow, `Store loop configuration`, which is published only while the script runs and keeps one row in the `Loop configuration` table. The main workflow reads that row at the start of each execution and writes its hash into the run log row, so a row says which configuration produced it.

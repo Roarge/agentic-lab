@@ -10,7 +10,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 # The environment
 
 - There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
-- `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`.
+- `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`. `npx` works only for packages that are already installed.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
 - You are on a working branch made for your issue. Do not create or switch branches.
 
@@ -20,7 +20,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 2. Work test first, as `AGENTS.md` describes. Use the exact names, texts and values the issue and the specification give.
 3. Stay inside the issue. If it depends on something that is missing, or you find a fault elsewhere, write that in your hand-over summary and do not fix it on the way.
 4. Where the issue and the specification leave a choice open, make it, and record it in `docs/decisions.md`.
-5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost.
+5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost. Your commits are published as one commit. Its first line is the subject of your last commit, and the subjects of your earlier commits follow as a list, so let the subject of your last commit describe the whole change.
 6. Before you finish, run `npm run check` and read its output. If it fails and you cannot make it pass, stop and say exactly what fails.
 
 # Handing over

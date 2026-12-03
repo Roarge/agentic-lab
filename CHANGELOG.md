@@ -41,6 +41,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Exports of the four n8n workflows under `workflows/`, `scripts/export-workflow.py` and a CI check that the exports agree with their sources (D-029).
 
 ### Changed
+- The workflow removes its workspace on the runner when an attempt is over, and the export check compares node names as well as code.
+- The writer is told that its commits are published as one.
 - The filing helper in n8n answers local callers only and checks the shape of each request (D-029).
 
 - The node's repository is `n8n-nodes-metno`, which the owner had already created. The plan had proposed another name without checking. 

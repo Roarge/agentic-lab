@@ -852,7 +852,20 @@ const writeRunLog = node({
   }
 });
 
-const record = buildTheRecord.to(reportOnIssue).to(runLogRow).to(writeRunLog);
+const removeWorkspace = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Remove workspace',
+    parameters: {
+      method: 'DELETE',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Build the record").first().json.row.workspace_id || "none" }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const record = buildTheRecord.to(reportOnIssue).to(runLogRow).to(writeRunLog).to(removeWorkspace);
 
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
   ciFinished.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(waitForCi)
