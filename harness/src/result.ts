@@ -1,0 +1,213 @@
+// What the harness records about a run in /out/result.json. The runner
+// keeps it but does not rely on it: cost is measured at the proxy and
+// commits are inspected from outside.
+
+import { createHash } from 'node:crypto';
+import { renameSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+export type Outcome = 'completed' | 'max_turns' | 'error';
+
+/** The parts of the SDK's init message that show what was loaded. */
+export interface InitReport {
+  claude_code_version: string | null;
+  model: string | null;
+  permission_mode: string | null;
+  cwd: string | null;
+  tools: string[] | null;
+  mcp_servers: unknown[] | null;
+  slash_commands: string[] | null;
+  skills: string[] | null;
+  plugins: unknown[] | null;
+  agents: string[] | null;
+  output_style: string | null;
+}
+
+/** The parts of the SDK's result message that are copied as reported. */
+export interface ResultReport {
+  subtype: string;
+  is_error: boolean;
+  num_turns: number | null;
+  total_cost_usd: number | null;
+  usage: unknown;
+  model_usage: unknown;
+  duration_ms: number | null;
+  duration_api_ms: number | null;
+  stop_reason: string | null;
+  permission_denials: number | null;
+  errors: string[];
+}
+
+export interface RunResult {
+  outcome: Outcome;
+  error: string | null;
+  sdk_version: string | null;
+  claude_code_version: string | null;
+  model: string | null;
+  model_reported: string | null;
+  turns: number | null;
+  cost_usd_estimate: number | null;
+  usage: unknown;
+  model_usage: unknown;
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  system_prompt_sha256: string | null;
+  /**
+   * The settings sources the harness asked for. The init message does not
+   * report which sources were read, so this is the request and not a
+   * report. The loaded hooks, skills and servers are reported below.
+   */
+  setting_sources_requested: string[];
+  tools: string[] | null;
+  loaded: {
+    mcp_servers: unknown[] | null;
+    slash_commands: string[] | null;
+    skills: string[] | null;
+    plugins: unknown[] | null;
+    agents: string[] | null;
+    output_style: string | null;
+  };
+  sdk_result: ResultReport | null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+function num(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function strings(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string') ? value : null;
+}
+
+function list(value: unknown): unknown[] | null {
+  return Array.isArray(value) ? value : null;
+}
+
+export function sha256(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+/** Reads the init message. Returns null for any other message. */
+export function readInit(message: unknown): InitReport | null {
+  if (!isRecord(message) || message['type'] !== 'system' || message['subtype'] !== 'init') return null;
+  return {
+    claude_code_version: str(message['claude_code_version']),
+    model: str(message['model']),
+    permission_mode: str(message['permissionMode']),
+    cwd: str(message['cwd']),
+    tools: strings(message['tools']),
+    mcp_servers: list(message['mcp_servers']),
+    slash_commands: strings(message['slash_commands']),
+    skills: strings(message['skills']),
+    plugins: list(message['plugins']),
+    agents: strings(message['agents']),
+    output_style: str(message['output_style']),
+  };
+}
+
+/** Reads a result message. Returns null for any other message. */
+export function readResult(message: unknown): ResultReport | null {
+  if (!isRecord(message) || message['type'] !== 'result') return null;
+  const subtype = str(message['subtype']) ?? 'unknown';
+  const denials = message['permission_denials'];
+  return {
+    subtype,
+    is_error: message['is_error'] === true,
+    num_turns: num(message['num_turns']),
+    total_cost_usd: num(message['total_cost_usd']),
+    usage: message['usage'] ?? null,
+    model_usage: message['modelUsage'] ?? null,
+    duration_ms: num(message['duration_ms']),
+    duration_api_ms: num(message['duration_api_ms']),
+    stop_reason: str(message['stop_reason']),
+    permission_denials: Array.isArray(denials) ? denials.length : null,
+    errors: strings(message['errors']) ?? [],
+  };
+}
+
+/** The outcome a result message stands for. No result at all is an error. */
+export function outcomeOf(result: ResultReport | null): Outcome {
+  if (result === null) return 'error';
+  if (result.subtype === 'error_max_turns') return 'max_turns';
+  if (result.subtype === 'success' && !result.is_error) return 'completed';
+  return 'error';
+}
+
+export interface ResultInputs {
+  started: Date;
+  finished: Date;
+  model: string | null;
+  systemPrompt: string | null;
+  sdkVersion: string | null;
+  settingSources: string[];
+  init: InitReport | null;
+  result: ResultReport | null;
+  /** A failure seen by the harness itself, which wins over the SDK's outcome. */
+  error: string | null;
+}
+
+export function buildResult(inputs: ResultInputs): RunResult {
+  const { init, result } = inputs;
+  let outcome = outcomeOf(result);
+  let error = inputs.error;
+  if (error !== null) outcome = 'error';
+  else if (outcome === 'error') {
+    error = result === null ? 'the run ended without a result message' : `the run ended with ${result.subtype}`;
+    if (result !== null && result.errors.length > 0) error += `: ${result.errors.join('; ')}`;
+  }
+  return {
+    outcome,
+    error,
+    sdk_version: inputs.sdkVersion,
+    claude_code_version: init?.claude_code_version ?? null,
+    model: inputs.model,
+    model_reported: init?.model ?? null,
+    turns: result?.num_turns ?? null,
+    cost_usd_estimate: result?.total_cost_usd ?? null,
+    usage: result?.usage ?? null,
+    model_usage: result?.model_usage ?? null,
+    started_at: inputs.started.toISOString(),
+    finished_at: inputs.finished.toISOString(),
+    duration_ms: inputs.finished.getTime() - inputs.started.getTime(),
+    system_prompt_sha256: inputs.systemPrompt === null ? null : sha256(inputs.systemPrompt),
+    setting_sources_requested: inputs.settingSources,
+    tools: init?.tools ?? null,
+    loaded: {
+      mcp_servers: init?.mcp_servers ?? null,
+      slash_commands: init?.slash_commands ?? null,
+      skills: init?.skills ?? null,
+      plugins: init?.plugins ?? null,
+      agents: init?.agents ?? null,
+      output_style: init?.output_style ?? null,
+    },
+    sdk_result: result,
+  };
+}
+
+/** Writes result.json through a temporary file, so a reader never sees half of it. */
+export function writeResult(outDir: string, result: RunResult): void {
+  const target = path.join(outDir, 'result.json');
+  const temporary = path.join(outDir, '.result.json.tmp');
+  writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o644 });
+  renameSync(temporary, target);
+}
+
+/** The exit code for an outcome: 0 completed, 2 out of turns, 1 anything else. */
+export function exitCodeFor(outcome: Outcome): number {
+  switch (outcome) {
+    case 'completed':
+      return 0;
+    case 'max_turns':
+      return 2;
+    case 'error':
+      return 1;
+  }
+}

@@ -1,0 +1,104 @@
+// The task file the runner places at /task/task.json. It is validated
+// strictly, and an error names the field at fault but never repeats its
+// value, because the values hold the task text.
+
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+export interface GitAuthor {
+  name: string;
+  email: string;
+}
+
+export interface Task {
+  model: string;
+  system_prompt: string;
+  prompt: string;
+  max_turns: number;
+  git_author: GitAuthor;
+  effort?: Effort;
+}
+
+export const MAX_TURNS_LIMIT = 1000;
+
+const TASK_FIELDS = new Set(['model', 'system_prompt', 'prompt', 'max_turns', 'git_author', 'effort']);
+const AUTHOR_FIELDS = new Set(['name', 'email']);
+
+// Model ids at Anthropic and at Fireworks use letters, digits and . _ - / : @
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,199}$/;
+// No control characters, and nothing that git would take as the end of a name.
+const AUTHOR_NAME = /^[^\p{Cc}<>]{1,200}$/u;
+const AUTHOR_EMAIL = /^[^\s\p{Cc}<>@]{1,100}@[^\s\p{Cc}<>@]{1,200}$/u;
+
+export class TaskError extends Error {
+  override name = 'TaskError';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(fields: Record<string, unknown>, name: string, label = name): string {
+  const value = fields[name];
+  if (typeof value !== 'string') throw new TaskError(`${label} must be a string`);
+  if (value.trim() === '') throw new TaskError(`${label} must not be empty`);
+  return value;
+}
+
+/** Validates a parsed task file. Throws TaskError with a message that names the field. */
+export function validateTask(input: unknown): Task {
+  if (!isRecord(input)) throw new TaskError('the task file must hold a JSON object');
+  for (const key of Object.keys(input)) {
+    if (!TASK_FIELDS.has(key)) throw new TaskError(`the task file has a field that is not accepted: ${JSON.stringify(key.slice(0, 64))}`);
+  }
+
+  const model = nonEmptyString(input, 'model');
+  if (!MODEL_ID.test(model)) throw new TaskError('model is not a valid model id');
+
+  const systemPrompt = nonEmptyString(input, 'system_prompt');
+  const prompt = nonEmptyString(input, 'prompt');
+
+  const maxTurns = input['max_turns'];
+  if (typeof maxTurns !== 'number' || !Number.isInteger(maxTurns)) throw new TaskError('max_turns must be an integer');
+  if (maxTurns < 1 || maxTurns > MAX_TURNS_LIMIT) {
+    throw new TaskError(`max_turns must be between 1 and ${String(MAX_TURNS_LIMIT)}`);
+  }
+
+  const author = input['git_author'];
+  if (!isRecord(author)) throw new TaskError('git_author must be an object with name and email');
+  for (const key of Object.keys(author)) {
+    if (!AUTHOR_FIELDS.has(key)) throw new TaskError(`git_author has a field that is not accepted: ${JSON.stringify(key.slice(0, 64))}`);
+  }
+  const name = nonEmptyString(author, 'name', 'git_author.name');
+  if (!AUTHOR_NAME.test(name) || name !== name.trim()) throw new TaskError('git_author.name is not a valid git name');
+  const email = nonEmptyString(author, 'email', 'git_author.email');
+  if (!AUTHOR_EMAIL.test(email)) throw new TaskError('git_author.email is not a valid email address');
+
+  const task: Task = {
+    model,
+    system_prompt: systemPrompt,
+    prompt,
+    max_turns: maxTurns,
+    git_author: { name, email },
+  };
+
+  const effort = input['effort'];
+  if (effort !== undefined) {
+    if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
+      throw new TaskError(`effort must be one of ${EFFORT_LEVELS.join(', ')}`);
+    }
+    task.effort = effort as Effort;
+  }
+  return task;
+}
+
+/** Parses the raw bytes of the task file and validates them. */
+export function parseTask(raw: string): Task {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new TaskError('the task file is not valid JSON');
+  }
+  return validateTask(parsed);
+}

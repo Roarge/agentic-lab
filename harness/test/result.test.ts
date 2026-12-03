@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+
+import {
+  buildResult,
+  exitCodeFor,
+  outcomeOf,
+  readInit,
+  readResult,
+  sha256,
+  writeResult,
+  type ResultInputs,
+} from '../src/result.js';
+
+const INIT = {
+  type: 'system',
+  subtype: 'init',
+  claude_code_version: '2.1.335',
+  model: 'claude-opus-5-5',
+  permissionMode: 'dontAsk',
+  cwd: '/workspace',
+  tools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'],
+  mcp_servers: [],
+  slash_commands: [],
+  skills: [],
+  plugins: [],
+  agents: [],
+  output_style: 'default',
+  apiKeySource: 'ANTHROPIC_API_KEY',
+};
+
+function sdkResult(subtype: string, isError = false): Record<string, unknown> {
+  return {
+    type: 'result',
+    subtype,
+    is_error: isError,
+    num_turns: 3,
+    total_cost_usd: 0.0123,
+    usage: { input_tokens: 3600, output_tokens: 120 },
+    modelUsage: { 'claude-opus-5-5': { inputTokens: 3600, outputTokens: 120, costUSD: 0.0123 } },
+    duration_ms: 900,
+    duration_api_ms: 400,
+    stop_reason: 'end_turn',
+    permission_denials: [],
+    errors: subtype === 'success' ? [] : ['stopped'],
+  };
+}
+
+function inputs(overrides: Partial<ResultInputs> = {}): ResultInputs {
+  return {
+    started: new Date('2026-12-03T10:00:00.000Z'),
+    finished: new Date('2026-12-03T10:00:02.500Z'),
+    model: 'claude-opus-5-5',
+    systemPrompt: 'You contribute to a small open-source package.',
+    sdkVersion: '0.3.335',
+    settingSources: [],
+    init: readInit(INIT),
+    result: readResult(sdkResult('success')),
+    error: null,
+    ...overrides,
+  };
+}
+
+describe('reading SDK messages', () => {
+  it('reads the init message and ignores others', () => {
+    const init = readInit(INIT);
+    assert.equal(init?.claude_code_version, '2.1.335');
+    assert.deepEqual(init?.tools, ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash']);
+    assert.equal(init?.permission_mode, 'dontAsk');
+    assert.equal(readInit({ type: 'system', subtype: 'status' }), null);
+    assert.equal(readInit(sdkResult('success')), null);
+  });
+
+  it('reads the result message and counts denials', () => {
+    const result = readResult({ ...sdkResult('success'), permission_denials: [{ tool_name: 'WebFetch' }] });
+    assert.equal(result?.num_turns, 3);
+    assert.equal(result?.total_cost_usd, 0.0123);
+    assert.equal(result?.permission_denials, 1);
+    assert.equal(readResult(INIT), null);
+  });
+
+  it('maps result subtypes to outcomes', () => {
+    assert.equal(outcomeOf(readResult(sdkResult('success'))), 'completed');
+    assert.equal(outcomeOf(readResult(sdkResult('success', true))), 'error');
+    assert.equal(outcomeOf(readResult(sdkResult('error_max_turns', true))), 'max_turns');
+    assert.equal(outcomeOf(readResult(sdkResult('error_during_execution', true))), 'error');
+    assert.equal(outcomeOf(null), 'error');
+  });
+});
+
+describe('building the result', () => {
+  it('records a completed run', () => {
+    const r = buildResult(inputs());
+    assert.equal(r.outcome, 'completed');
+    assert.equal(r.error, null);
+    assert.equal(r.claude_code_version, '2.1.335');
+    assert.equal(r.sdk_version, '0.3.335');
+    assert.equal(r.turns, 3);
+    assert.equal(r.cost_usd_estimate, 0.0123);
+    assert.equal(r.duration_ms, 2500);
+    assert.equal(r.system_prompt_sha256, sha256('You contribute to a small open-source package.'));
+    assert.match(r.system_prompt_sha256 ?? '', /^[0-9a-f]{64}$/);
+    assert.deepEqual(r.setting_sources_requested, []);
+    assert.deepEqual(r.loaded, { mcp_servers: [], slash_commands: [], skills: [], plugins: [], agents: [], output_style: 'default' });
+  });
+
+  it('records a run that ran out of turns', () => {
+    const r = buildResult(inputs({ result: readResult(sdkResult('error_max_turns', true)) }));
+    assert.equal(r.outcome, 'max_turns');
+    assert.equal(r.error, null);
+  });
+
+  it('records an SDK error with its messages', () => {
+    const r = buildResult(inputs({ result: readResult(sdkResult('error_during_execution', true)) }));
+    assert.equal(r.outcome, 'error');
+    assert.match(r.error ?? '', /error_during_execution: stopped/);
+  });
+
+  it('records a run with no result message as an error', () => {
+    const r = buildResult(inputs({ result: null, init: null }));
+    assert.equal(r.outcome, 'error');
+    assert.match(r.error ?? '', /without a result message/);
+    assert.equal(r.claude_code_version, null);
+    assert.equal(r.tools, null);
+  });
+
+  it('lets a harness failure win over a successful result', () => {
+    const r = buildResult(inputs({ error: 'stopped by SIGTERM' }));
+    assert.equal(r.outcome, 'error');
+    assert.equal(r.error, 'stopped by SIGTERM');
+  });
+
+  it('records a failure before the task was read', () => {
+    const r = buildResult(inputs({ model: null, systemPrompt: null, init: null, result: null, error: 'TaskError: max_turns must be an integer' }));
+    assert.equal(r.outcome, 'error');
+    assert.equal(r.model, null);
+    assert.equal(r.system_prompt_sha256, null);
+  });
+
+  it('maps outcomes to exit codes', () => {
+    assert.equal(exitCodeFor('completed'), 0);
+    assert.equal(exitCodeFor('error'), 1);
+    assert.equal(exitCodeFor('max_turns'), 2);
+  });
+});
+
+describe('writing the result', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'harness-result-'));
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('writes result.json whole and leaves no temporary file', () => {
+    writeResult(dir, buildResult(inputs()));
+    writeResult(dir, buildResult(inputs({ error: 'second write' })));
+    assert.deepEqual(readdirSync(dir), ['result.json']);
+    const written = JSON.parse(readFileSync(path.join(dir, 'result.json'), 'utf8')) as { outcome: string; error: string };
+    assert.equal(written.outcome, 'error');
+    assert.equal(written.error, 'second write');
+  });
+
+  it('throws when the directory cannot be written', () => {
+    assert.throws(() => {
+      writeResult(path.join(dir, 'missing'), buildResult(inputs()));
+    });
+  });
+});

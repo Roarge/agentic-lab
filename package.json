@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "services/*"
+    "services/*",
+    "harness"
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",

@@ -20,6 +20,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Checks on the running n8n, recorded on issue 2: Data Tables work on the registered edition, a waiting execution survived a restart, and a stored credential is attached to a request for an internal host.
 - The egress proxy checks content blocks and beta flags and forwards its own serialisation of the checked body (D-016). 106 tests.
 - n8n holds a key to its own public API as a stored credential, used from inside a workflow to start evaluation runs and delete executions (D-019).
+- `harness`, the writer image and its entry point on the Claude Agent SDK 0.3.335. Tested in a locked-down container against a scripted stand-in for a model: nothing in the workspace is loaded as settings, hooks, skills or MCP servers, only the run's model is requested, and the only address contacted is the proxy.
 
 ### Changed
 
