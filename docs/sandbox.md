@@ -105,6 +105,7 @@ The harness loads no settings, hooks, skills or MCP servers from the workspace (
 | GitHub App token | Issued by n8n from the App's key, valid for one hour | Sent to the runner with the workspace and push requests | No |
 | Model key for planning and review | n8n's credential store | n8n, for direct API calls | No |
 | Linear, Fireworks for the gate | n8n's credential store | n8n | No |
+| Key to n8n's own public API | n8n's credential store | n8n, for workflows that start an evaluation run or delete an execution | No |
 
 The key is handed to the proxy over a network call and not as a container environment variable, because Docker stores a container's environment on disk for as long as the container exists.
 

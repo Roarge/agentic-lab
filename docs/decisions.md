@@ -232,3 +232,15 @@ A second independent review of these checks found nothing serious. Its four less
 
 **Reason.** Each item removes a step that waited for the owner without removing a safeguard on the loop's agents. What stays with the owner is listed in the plan: publication, the budgets and the start of calibration.
 
+## D-019 n8n holds a key to its own API
+
+*2026-12-03*
+
+**Context.** D-018 recorded that no n8n API key was in use, because the MCP server covers building, reading and running. Two things remain outside it: starting an evaluation run and deleting an execution. With the owner away, an evaluation run would have waited for someone to press Run.
+
+**Options.** Give the key to the builder's commands as a masked credential, which needs the builder's sandbox switched on and is undocumented for plain http on localhost. Store the key in n8n as a credential of n8n's own API type and call the API from a workflow.
+
+**Decision.** The key is a stored credential named `n8n account`. A workflow inside n8n calls `http://localhost:5678/api/v1` with it, and the builder starts that workflow through MCP. This supersedes the item on the API key in D-018.
+
+**Reason.** The key is handled like every other key the loop uses and never enters a session. The scheduled model check needs the same credential to start a calibration, so nothing is added that the plan did not already require. On 3 December 2026 a list call and a delete call through the credential succeeded. The delete removed an execution whose stored data held a temporary clone token that GitHub includes in its repository object.
+

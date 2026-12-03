@@ -19,6 +19,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - An npm workspace at the root and a CI job that type checks, lints and tests every service on Node 24 (D-014).
 - Checks on the running n8n, recorded on issue 2: Data Tables work on the registered edition, a waiting execution survived a restart, and a stored credential is attached to a request for an internal host.
 - The egress proxy checks content blocks and beta flags and forwards its own serialisation of the checked body (D-016). 106 tests.
+- n8n holds a key to its own public API as a stored credential, used from inside a workflow to start evaluation runs and delete executions (D-019).
 
 ### Changed
 
