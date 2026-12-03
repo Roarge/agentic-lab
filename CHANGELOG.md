@@ -34,3 +34,4 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The plan and `CLAUDE.md` follow what was set up and decided on 3 December 2026: the credentials as they exist in n8n, no n8n API key, the runner's clean clone and patch export (D-017), and what the owner handed to the builder (D-018).
 - The budget section says what the budget covers, gives the full calibration grid as run counts, and no longer predicts whether it fits before a run has been measured.
 - Who may know which model wrote a change, after the owner's correction: the planner and the writer itself, never the reviewer. The plan now names the scan that enforces it and what a hit costs the writer (D-022).
+- Training runs are spent only where a routing choice is still open after seeding the table from published figures. The full grid is an upper bound (D-023).

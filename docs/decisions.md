@@ -296,3 +296,15 @@ A writer that knows its model can leak it, so the path is closed by checks and n
 
 Addition to D-011, the same day: the rulesets for the node's repository (issue 9) were written by Claude Sonnet 5.5 at medium effort, about 70,000 tokens, and validated against GitHub's OpenAPI description. Review in the main session found one fault of design that the brief itself had caused: a bypass actor is exempt from every rule in its ruleset, so one ruleset could not both let the App create a tag and stop it moving one. It became two rulesets.
 
+## D-023 The routing table starts from published figures, and training runs are spent only where a choice is open
+
+*2026-12-03. From the owner's remark that a planner with no basis to choose would waste API budget on training.*
+
+**Context.** The plan already seeded the routing table with published benchmark figures as a few pseudo-runs. Its budget section nevertheless described calibration as a full grid of 18 tasks by 5 writers by 3 repeats, 270 writer runs, as if the table started empty.
+
+**Decision.** The starting defaults come from published sources: benchmark results for coding tasks, the vendors' system cards and model cards, and list prices. Each seed is kept in `config/seeds.yaml` with its source, the date it was read and the weight it carries as pseudo-runs. The planner and router choose from the seeded table on the first live run. Training runs are then ordered by what they can change. A cell of the table is run, cheapest writer first, only while the rule for changing a default could still go either way on that kind of task, and it stops as soon as the rule is decided with its margin. The full grid is the upper bound and not the plan.
+
+**Reason.** A seed costs nothing and is usually right about the order of the models. What published figures cannot say is where each cheaper model stops being good enough on this repository's tasks, and that is the only question worth paying for. Runs on a cell whose answer is already clear buy no decision.
+
+**What it costs.** Cells that stop early have few runs behind them, and the table says how many. A seed is somebody else's measurement on other tasks, so seeds are never shown as results: the results table reports this project's runs only, and the seeded figures appear in their own column with their sources. Comparing the adaptive router with fixed rules on the held-back tasks is not affected, because those tasks are never used for training.
+
