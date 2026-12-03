@@ -41,6 +41,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Exports of the four n8n workflows under `workflows/`, `scripts/export-workflow.py` and a CI check that the exports agree with their sources (D-029).
 
 ### Changed
+- The filing helper in n8n answers local callers only and checks the shape of each request (D-029).
 
 - The node's repository is `n8n-nodes-metno`, which the owner had already created. The plan had proposed another name without checking. 
 - n8n holds no credential for this repository. Findings about the loop are written to `records/outbox/` and filed as issues from this machine (D-012). This replaces the issues-only token the plan first asked for.
