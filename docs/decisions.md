@@ -136,6 +136,8 @@ Left out for now: narrowing each token to the permissions of one stage. n8n's cr
 
 This entry is extended as results come in.
 
+**Egress proxy, 3 December 2026.** Built by one Opus 5.5 subagent at high effort from a written brief: about 276,000 tokens for the first version and 113,000 for the fixes. Reviewed by a second Opus 5.5 subagent at high effort that was given the code and the required properties and not the builder's report: about 172,000 tokens. The builder's suite of 64 tests passed, and the builder had named two weaknesses itself. The reviewer reproduced three defects that those tests did not cover, all in metering: a client that hung up early was charged USD 0.20 where USD 1.68 was due, a cost cap of USD 1 let through 100 concurrent requests metered at USD 84, and a hand-written request could add server tools that were never priced. After the fixes the same reproductions gave USD 1.68, and four requests through with 96 refused. The suite is now 81 tests. What changed in practice: a review brief that lists properties to break and asks for reproductions is kept for every security-critical part, and the builder's own report is not shown to the reviewer.
+
 ## D-012 The loop holds no credential for this repository
 
 *2026-12-03*
@@ -159,3 +161,30 @@ This entry is extended as results come in.
 **Decision.** Mount nothing. This supersedes the outbox folder in D-012. The rest of D-012 stands: n8n holds no credential for this repository, and issues are opened from this machine.
 
 **Reason.** The repository holds the policy, the workflow definition and the list of which pseudonym is which model. With no mount and no credential, nothing the loop runs can read or write any of it, and that holds without relying on the mount being narrow or on the service behaving. Pulling costs one script and loses nothing, because the records were only ever committed in a session anyway.
+
+## D-014 One npm workspace for the services, with TypeScript held at 6.0.3
+
+*2026-12-03*
+
+**Context.** The repository gets several small TypeScript services. Each needs type checking, lint and tests in CI.
+
+**Options.** A package and a lockfile for each service. One workspace at the root with shared configuration.
+
+**Decision.** One workspace at the root, with one lockfile, one TypeScript base configuration and one ESLint configuration. Development dependencies are pinned to exact versions. The services themselves have no run-time dependencies.
+
+**Reason.** One install and three commands cover every service, in CI and locally. TypeScript is held at 6.0.3 although 7.0.2 is current, because typescript-eslint 8.74.0 accepts only versions below 6.1.0. The pin moves when the linter supports the newer compiler.
+
+## D-015 The egress proxy reads request bodies against an allow list
+
+*2026-12-03*
+
+**Context.** The first version of the proxy checked the path and the model of each request and forwarded the rest untouched. Review showed two consequences. A request can ask the provider to search the web, fetch a page, run code or connect to an MCP server, so the provider would contact other hosts on the writer's behalf. Those features, and options such as a faster service tier, are also billed outside the token prices the proxy is given.
+
+**Options.** Price each such feature. Refuse a list of known fields. Allow a list of known fields and refuse everything else.
+
+**Decision.** An allow list of top-level request fields. Tools are accepted only when they are defined by the caller. `mcp_servers`, `container`, server tools and the options that change the price are refused, and a refusal is recorded with the name of the field and never its value.
+
+**Reason.** The sandbox promises that a writer reaches one model API and nothing else, and a deny list would stop holding the day a provider adds a feature. The cost is that a field the real harness sends may be refused until it is added, which the probe runs will show by name. Server tools are refused and not priced, so their pricing code was removed.
+
+The same review set three more rules. The proxy reads a response to its end after the client has gone, so that hanging up does not avoid the charge. A required limit on requests in flight bounds how far the cost cap can be passed. Each usage count keeps the highest value seen in a stream.
+

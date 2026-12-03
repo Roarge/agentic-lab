@@ -15,6 +15,9 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `docs/sandbox.md`, the design for containing one run of a loop agent, written for the owner's review before any run. It lists the tests that have to pass first and the risks that remain.
 - The n8n instance is registered. `n8n license:info` reports the plan Registered Community with `quota:evaluations:maxWorkflows` at 1, which confirms metric-based evaluation on one workflow.
 - A first probe of an internal Docker network on this machine, recorded in `docs/sandbox.md`. Outside names do not resolve and outside addresses have no route. The bridge's own address is reachable, which adds a port scan to the tests.
+- `services/egress`, the per-run proxy between a writer and one model API. It swaps in the real key, reads request bodies against an allow list, meters tokens and cost from every response and stops forwarding at the caps. 81 tests, built and reviewed as recorded in D-011, with the design changes in D-015.
+- An npm workspace at the root and a CI job that type checks, lints and tests every service on Node 24 (D-014).
+- Checks on the running n8n, recorded on issue 2: Data Tables work on the registered edition, a waiting execution survived a restart, and a stored credential is attached to a request for an internal host.
 
 ### Changed
 

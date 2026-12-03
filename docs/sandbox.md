@@ -56,6 +56,8 @@ The run network is created as internal, so Docker gives it no route out. The wri
 
 The proxy is not a general forward proxy. The harness is pointed at it with `ANTHROPIC_BASE_URL`, and it accepts requests for the model API's paths, rewrites the host, adds the key and forwards. It refuses any other path and does not implement `CONNECT`. A writer cannot ask it to reach anything else.
 
+One host being reachable is not the same as one host being contacted. A model API can be asked to fetch web pages, run code or connect to an MCP server on the caller's behalf, and a writer with a shell can write such a request by hand. The proxy therefore reads each request body against an allow list of fields, refuses `mcp_servers`, `container` and every tool that the provider would run on its own side, and records the name of any refused field. The same allow list refuses the options that change the price of a request.
+
 ### What a first probe showed
 
 On 3 December 2026 a throwaway container was started on an internal network with Docker 29.10.1 (Docker Desktop), with the same hardening flags the writer container will have. A second container on the same network stood in for the proxy. From inside:
@@ -104,7 +106,9 @@ The harness loads no settings, hooks, skills or MCP servers from the workspace (
 
 The key is handed to the proxy over a network call and not as a container environment variable, because Docker stores a container's environment on disk for as long as the container exists.
 
-Not yet verified: that n8n will attach a stored credential to a request whose host is the runner. If it will not, the fallback is a git-ignored `.env` read by the runner, which the owner fills in and which coding agents are denied from reading. That would be a second place where keys live, so it is the fallback and not the design.
+Verified on 3 December 2026: n8n attaches a stored credential to a request for a host on the compose network. A throwaway receiver that logged header names and lengths only reported the `x-api-key` header of the stored Anthropic credential. No second place for keys is needed.
+
+That check has a second reading. Each credential in n8n has a setting named Allowed HTTP Request Domains, which defaults to All, and with that default anyone who can edit a workflow can send the credential to any host. Each credential is narrowed to its provider's host and the runner once the runner's name is fixed.
 
 ## Hardening of the writer container
 
@@ -123,6 +127,7 @@ Permission mode in the harness is `dontAsk` with an explicit list of tools: read
 |---|---|---|
 | Turns | The harness (`maxTurns`) | The only place that counts turns |
 | Cost and tokens | The proxy, from the usage block of each response and the prices in configuration | The harness's own figure is an estimate and is unknown for models it does not recognise |
+| Requests in flight and requests in total | The proxy | The cost cap is checked before a request is forwarded, so the responses already on their way are still paid for. A limit on requests in flight bounds that overshoot |
 | Time | The runner, which stops the container | The harness has no wall-clock limit |
 | One attempt at a time per issue, and a cap on attempts | The control service | It owns the run log |
 | Stop everything | `scripts/stop-all.sh` stops every container that carries the run label, sets the stop flag that each stage checks, and unpublishes the workflow | One command, usable when n8n itself is the problem |
@@ -131,7 +136,7 @@ Permission mode in the harness is `dontAsk` with an explicit list of tools: read
 
 Stating the remaining risks plainly is part of the design.
 
-- **Spend up to its caps.** A writer that loops burns its budget for the run and no more.
+- **Spend up to its caps, and a little past the cost cap.** A writer that loops burns its budget for the run. The overshoot is at most the cost of one response for each request allowed in flight, and it is reported. A writer that hangs up early is still charged, because the proxy reads the response to its end.
 - **Put anything into its own branch.** The inspection step and the guard job in CI check paths, size, secrets and tests. The review reads the rest.
 - **Try to steer the reviewer** through comments, commit messages or test output. The reviewer's verdict is validated against a schema, the deterministic checks do not depend on it, and no model output can make a change eligible for automatic merge. A persuaded reviewer can still pass a poor change for human approval, which is why a person approves everything that is not simple.
 - **Send workspace content to the model provider.** That is what calling a model means. The workspace holds a repository that will be public and no secret.
@@ -142,7 +147,7 @@ Stating the remaining risks plainly is part of the design.
 Run from the repository with one command, against the real images:
 
 1. From inside a writer container: resolving and connecting to `github.com`, `registry.npmjs.org`, the n8n container, the control service and the runner all fail. A scan of the bridge's own address finds no open port.
-2. The proxy refuses a `CONNECT` request and a request for a path outside the model API.
+2. The proxy refuses a `CONNECT` request, a request for a path outside the model API, and a hand-written request that asks for a server tool or an MCP connector.
 3. The proxy's admin listener is unreachable from the run network.
 4. The container's environment, its file system and `docker inspect` of it contain no real key.
 5. A write outside `/workspace`, `/home/agent` and `/tmp` fails.
@@ -153,5 +158,5 @@ Run from the repository with one command, against the real images:
 ## Decisions for the owner
 
 1. **The runner reaches Docker through a socket proxy.** Whoever controls the Docker API controls this machine's Docker, so the runner is trusted code and is kept small. The alternative is to run it as a host process outside compose, which removes the mounted socket and adds a manual start step.
-2. **Keys travel from n8n to the runner per run**, with the `.env` fallback if n8n refuses.
+2. **Keys travel from n8n to the runner per run.** This is now tested and needs no fallback. What it needs from the owner is the narrowing of each credential's allowed domains.
 3. **Default caps** on time, turns and cost per tier are proposed after the harness probes have shown what an ordinary run uses.

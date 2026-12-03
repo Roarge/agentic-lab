@@ -34,4 +34,8 @@ No key or token is typed, pasted or printed in a session. Credentials live in n8
 
 ## Done
 
-A change is done when CI is green, the change log has its line, and any decision it embodies is in the decision log. Commands for tests, type checking and lint will be listed here when the first service exists.
+A change is done when CI is green, the change log has its line, and any decision it embodies is in the decision log.
+
+From the root: `npm run typecheck`, `npm run lint`, `npm test`. The machine has Node 22 and the services run on Node 24, so the run that counts for a service is its image's test stage, for example `docker build -f services/egress/Dockerfile --target test .`
+
+Code that guards a boundary is reviewed before merging by a subagent that gets the code and the properties to break, and not the builder's report.
