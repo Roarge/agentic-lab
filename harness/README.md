@@ -37,6 +37,8 @@ The agent process gets an environment built from scratch and not the harness's o
 
 `/out/result.json` is written at the end of every run, failed runs included. It holds the outcome (`completed`, `max_turns` or `error`) and any error, the SDK version, the Claude Code version from the init message, the model asked for and the model the init message reports, turns, the SDK's own cost estimate and usage as reported, timings, the SHA-256 of the system prompt, the tool list from the init message, and the MCP servers, slash commands, skills, plugins and agents that the init message reports as loaded. The init message does not say which settings sources were read, so `setting_sources_requested` records what the harness asked for. `applied` records what the harness used to shape the requests: model, effort, output limit, turns, the betas switch, permission mode, the tool lists, settings sources, the inline settings and the agent's environment with the key and the proxy URL left out.
 
+`final_message` holds the text of the agent's last assistant message that had any text, its text blocks joined by blank lines, cut to 20,000 bytes of UTF-8 at a character boundary. `final_message_truncated` says whether it was cut. It is null when the agent wrote no text. The runner hands it on as the writer's summary and scans it for model names.
+
 The cost figure is the SDK's estimate. The proxy's meter is the one that counts.
 
 Stdout carries one line of JSON per event (`start`, `init`, `assistant`, `result`, `signal`, `done`) with tool names and counts, never the task text or file content.
@@ -68,7 +70,7 @@ docker build -f harness/Dockerfile --target test .
 docker build -f harness/Dockerfile -t agentic-lab/harness .
 ```
 
-Node 24 slim pinned by digest, git, the pinned SDK with the native Claude Code binary for the platform, and the user `agent` with uid and gid 10001. The shell and the ordinary command-line tools of the base image stay, because the agent uses them. npm, npx, corepack and yarn are removed.
+Node 24 slim pinned by digest, git, the pinned SDK with the native Claude Code binary for the platform, and the user `agent` with uid and gid 10001. The shell, npm, npx and the ordinary command-line tools of the base image stay, because the agent uses them: it runs the repository's own scripts, such as `npm run check`, against the dependency cache. It cannot install anything, because its only peer is the egress proxy, which forwards model calls and nothing else. corepack and yarn are removed.
 
 It runs under the flags of `docs/sandbox.md`:
 

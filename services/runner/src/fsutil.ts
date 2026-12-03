@@ -86,3 +86,33 @@ async function openUp(target: string): Promise<void> {
     if (entry.isDirectory()) await openUp(path.join(target, entry.name));
   }
 }
+
+/**
+ * The bytes under a directory a container may be writing: the larger of
+ * each entry's size and its allocated blocks, summed over every entry,
+ * found with lstat and never following a link. It stops counting once the
+ * sum passes stopAbove. Entries that vanish while it walks are skipped.
+ */
+export async function treeBytes(root: string, stopAbove = Number.POSITIVE_INFINITY): Promise<number> {
+  let total = 0;
+  const stack = [root];
+  while (stack.length > 0 && total <= stopAbove) {
+    const dir = stack.pop() ?? '';
+    let stat;
+    try {
+      stat = await fs.lstat(dir);
+    } catch {
+      continue;
+    }
+    total += Math.max(stat.size, stat.blocks * 512);
+    if (!stat.isDirectory()) continue;
+    let names: string[];
+    try {
+      names = await fs.readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const name of names) stack.push(path.join(dir, name));
+  }
+  return total;
+}

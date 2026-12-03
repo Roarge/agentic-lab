@@ -4,8 +4,8 @@
 # runner. Each service's test stage runs first, so an image is only tagged
 # when its tests pass on Node 24.
 #
-#   scripts/build-images.sh              build and tag agentic-lab/{harness,egress,runner}
-#   IMAGE_PREFIX=x scripts/build-images.sh   tag as x/{harness,egress,runner}
+#   scripts/build-images.sh              build and tag agentic-lab/{harness,egress,runner,verify}
+#   IMAGE_PREFIX=x scripts/build-images.sh   tag as x/{harness,egress,runner,verify}
 #   SKIP_TESTS=1 scripts/build-images.sh     skip the test stages
 set -euo pipefail
 
@@ -24,3 +24,6 @@ build() {
 build harness/Dockerfile harness
 build services/egress/Dockerfile egress
 build services/runner/Dockerfile runner
+# The verify image has no test stage. It is Node with a user for uid 10001.
+docker build -q -f services/runner/verify.Dockerfile -t "${prefix}/verify" . >/dev/null
+echo "built ${prefix}/verify"

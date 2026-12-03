@@ -62,7 +62,14 @@ export function agentSpec(o: {
     o.volume.subpath(o.taskRel, '/task', true),
     o.volume.subpath(o.outRel, '/out', false),
   ];
-  if (o.depsRel !== null) mounts.push(o.volume.subpath(o.depsRel, '/workspace/node_modules', true));
+  const tmpfs: Record<string, string> = {
+    '/tmp': 'rw,noexec,nosuid,size=256m',
+    '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,
+  };
+  if (o.depsRel !== null) {
+    mounts.push(o.volume.subpath(o.depsRel, '/workspace/node_modules', true));
+    Object.assign(tmpfs, cacheTmpfs());
+  }
   return {
     Image: o.image,
     User: USER,
@@ -75,10 +82,7 @@ export function agentSpec(o: {
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: o.pidsLimit,
       Memory: o.memoryBytes,
-      Tmpfs: {
-        '/tmp': 'rw,noexec,nosuid,size=256m',
-        '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,
-      },
+      Tmpfs: tmpfs,
       Mounts: mounts,
     },
   };
@@ -140,7 +144,6 @@ merges=$(g rev-list --count --merges "$START..$head")
 if [ "$count" -gt 0 ]; then
   g format-patch -q --binary --full-index --no-signature --no-stat --no-ext-diff --no-textconv --no-color -o /export/patches "$START..$head"
 fi
-g log --no-merges --format='%H%x09%cn%x09%ce' "$START..$head" > /export/committers.tsv
 printf '{"head":"%s","ancestor":%s,"commits":%s,"merges":%s}\\n' "$head" "$ancestor" "$count" "$merges" > /export/export.json
 `;
 
@@ -179,7 +182,14 @@ export function verifySpec(o: {
   pidsLimit: number;
 }): ContainerSpec {
   const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', false)];
-  if (o.depsRel !== null) mounts.push(o.volume.subpath(o.depsRel, '/workspace/node_modules', true));
+  const tmpfs: Record<string, string> = {
+    '/tmp': 'rw,noexec,nosuid,size=256m',
+    '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,
+  };
+  if (o.depsRel !== null) {
+    mounts.push(o.volume.subpath(o.depsRel, '/workspace/node_modules', true));
+    Object.assign(tmpfs, cacheTmpfs());
+  }
   return {
     Image: o.image,
     User: USER,
@@ -198,13 +208,29 @@ export function verifySpec(o: {
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: o.pidsLimit,
       Memory: o.memoryBytes,
-      Tmpfs: {
-        '/tmp': 'rw,noexec,nosuid,size=256m',
-        '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,
-      },
+      Tmpfs: tmpfs,
       Mounts: mounts,
     },
   };
+}
+
+/**
+ * Directories under node_modules where tools keep a cache: Vite bundles its
+ * config into .vite-temp, Vitest keeps .vite and .vitest-cache, and others
+ * use .cache. They are made empty in the dependency cache, so that verify
+ * can put a temporary file system over each.
+ */
+export const NODE_MODULES_CACHE_DIRS = ['.cache', '.vite', '.vite-temp', '.vitest-cache'] as const;
+
+/**
+ * The dependency cache is read-only and shared. In an agent's container and
+ * in verification alike, tools that keep a cache under node_modules get an
+ * empty one of their own.
+ */
+function cacheTmpfs(): Record<string, string> {
+  const tmpfs: Record<string, string> = {};
+  for (const dir of NODE_MODULES_CACHE_DIRS) tmpfs[`/workspace/node_modules/${dir}`] = `rw,noexec,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`;
+  return tmpfs;
 }
 
 /**

@@ -3,7 +3,7 @@
 
 import http from 'node:http';
 
-import { compileTerms, scanText } from './identity.js';
+import { compileTerms, scanMixedScript, scanText } from './identity.js';
 import type { Logger } from './log.js';
 import { RunnerError, type Runner } from './runner.js';
 import { credentialFromAuthorization, modelKeyFromHeaders } from './secret.js';
@@ -84,7 +84,9 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
         const body = parseIdentityScanRequest(await readJson(req));
         const matcher = compileTerms(body.terms);
         const findings = Object.entries(body.texts).flatMap(([name, text]) => scanText(matcher, text).map((h) => ({ name, line: h.line, term_index: h.term_index })));
-        send(res, 200, { findings });
+        // Lines with a token that mixes Latin with Cyrillic or Greek letters, never the token.
+        const mixed = Object.entries(body.texts).flatMap(([name, text]) => scanMixedScript(text).map((line) => ({ name, line })));
+        send(res, 200, { findings, mixed_script: mixed });
         return;
       }
       case 'POST /stop-all': {
@@ -159,7 +161,7 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
         if (token === undefined) throw new HttpError(401, 'a GitHub token is required in the Authorization header');
         try {
           const body = parseTagRequest(await readJson(req));
-          send(res, 200, await runner.tag(wsId ?? '', body.tag, token));
+          send(res, 200, await runner.tag(wsId ?? '', body, token));
         } finally {
           token.forget();
         }

@@ -4,11 +4,17 @@
 // implementation used by the inspection, the summary scan, the branch name
 // check and the /identity-scan route.
 //
-// Text and terms are compared after NFKC normalisation and lower-casing. A
-// term matches as a whole token: no letter or digit may stand right before
-// or after it. Inside a term, a hyphen, an underscore and a space each match
-// any one of the three. Everything else in a term matches literally. It
-// catches the configured names and not a paraphrase or an encoding.
+// Text and terms are compared after NFKD normalisation, with default-ignorable
+// code points (zero-width characters, the soft hyphen, the word joiner, bidi
+// controls, variation selectors) and combining marks removed, and
+// lower-cased. A term matches as a whole token: no letter or digit may stand
+// right before or after it. The text is matched twice, as it stands and with
+// a space put in at every camel-case and letter-to-digit boundary, so that
+// ClaudeOpusClient and opus5 hold the tokens claude, opus and opus. Inside a
+// term, a hyphen, an underscore or a space matches any one dash, underscore
+// or space. Everything else in a term matches literally. A token that mixes
+// Latin letters with Cyrillic or Greek ones is reported apart, without a
+// term. It catches the configured names and not a paraphrase or an encoding.
 //
 // A hit records where it is and the index of the term, never the matched
 // text or the term, so that it can be shown to a reviewer.
@@ -26,8 +32,24 @@ export interface IdentityMatcher {
   lineHits(line: string): number[];
 }
 
+const IGNORED = /[\p{Default_Ignorable_Code_Point}\p{M}]/gu;
+
+/** NFKD, with default-ignorable code points and combining marks removed. Case is kept. */
+export function cleanText(text: string): string {
+  return text.normalize('NFKD').replace(IGNORED, '');
+}
+
+/** A space at every camel-case and letter-to-digit boundary. */
+export function splitTokens(text: string): string {
+  return text
+    .replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .replace(/(\p{L})(\p{N})/gu, '$1 $2')
+    .replace(/(\p{N})(\p{L})/gu, '$1 $2');
+}
+
 function normalise(text: string): string {
-  return text.normalize('NFKC').toLowerCase();
+  return cleanText(text).toLowerCase();
 }
 
 function escape(ch: string): string {
@@ -50,17 +72,18 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     const problem = termProblem(term);
     if (problem !== undefined) throw new IdentityTermError(`term ${String(i)} ${problem}`);
     let source = '';
-    for (const ch of normalise(term)) source += ch === '-' || ch === '_' || ch === ' ' ? '[-_ ]' : escape(ch);
+    for (const ch of normalise(term)) source += ch === '-' || ch === '_' || ch === ' ' ? '[\\p{Pd}_\\p{Zs}]' : escape(ch);
     return new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, 'u');
   });
   return {
     size: patterns.length,
     lineHits(line) {
       if (patterns.length === 0) return [];
-      const text = normalise(line);
+      const clean = cleanText(line);
+      const forms = [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
       const hits: number[] = [];
       patterns.forEach((re, i) => {
-        if (re.test(text)) hits.push(i);
+        if (forms.some((form) => re.test(form))) hits.push(i);
       });
       return hits;
     },
@@ -81,4 +104,24 @@ export function scanText(matcher: IdentityMatcher, text: string): TextHit[] {
     for (const term of matcher.lineHits(line)) hits.push({ line: i + 1, term_index: term });
   });
   return hits;
+}
+
+const LATIN = /\p{Script=Latin}/u;
+const CYRILLIC_OR_GREEK = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
+
+/** True when a token of the line mixes Latin letters with Cyrillic or Greek ones, as a look-alike spelling would. */
+export function hasMixedScriptToken(line: string): boolean {
+  for (const token of cleanText(line).match(/[\p{L}\p{N}]+/gu) ?? []) {
+    if (LATIN.test(token) && CYRILLIC_OR_GREEK.test(token)) return true;
+  }
+  return false;
+}
+
+/** One-based numbers of the lines that hold a mixed-script token. The token is never returned. */
+export function scanMixedScript(text: string): number[] {
+  const lines: number[] = [];
+  text.split('\n').forEach((line, i) => {
+    if (hasMixedScriptToken(line)) lines.push(i + 1);
+  });
+  return lines;
 }

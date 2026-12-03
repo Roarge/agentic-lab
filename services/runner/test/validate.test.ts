@@ -28,6 +28,7 @@ export function runBody(overrides: Record<string, unknown> = {}): Record<string,
     git_author: { name: 'Test Author', email: 'author@example.invalid' },
     effort: 'medium',
     max_output_tokens: 16000,
+    disable_experimental_betas: false,
     policy: { allowed_paths: ['src/**'], forbidden_paths: ['.github/**'], max_files: 20, max_changed_lines: 800 },
     identity_terms: ['haiku', 'claude-haiku'],
     ...overrides,
@@ -82,6 +83,9 @@ describe('agent run request', () => {
     );
     assert.equal(run.long_prompt?.threshold_tokens, 200000);
     assert.deepEqual(run.drop_system_blocks, ['x']);
+    assert.equal(run.max_structural_tokens, 1000);
+    assert.equal(run.disable_experimental_betas, false);
+    assert.equal(parseRunRequest(runBody({ disable_experimental_betas: true }), HOSTS).disable_experimental_betas, true);
     assert.equal(run.upstream, 'https://api.fireworks.ai/inference');
   });
 
@@ -130,7 +134,17 @@ describe('agent run request', () => {
       { identity_terms: ['a\u0000b'] },
       { identity_terms: Array.from({ length: 201 }, (_, i) => `term${String(i)}`) },
       { drop_system_blocks: 'x' },
+      { drop_system_blocks: [''] },
+      { drop_system_blocks: ['   '] },
+      { drop_system_blocks: ['x'.repeat(501)] },
+      { drop_system_blocks: [7] },
+      { drop_system_blocks: Array.from({ length: 17 }, (_, i) => `block ${String(i)}`) },
       { max_structural_tokens: -1 },
+      { max_structural_tokens: 999 },
+      { max_structural_tokens: 20_000_001 },
+      { max_output_tokens: 128_001 },
+      { disable_experimental_betas: undefined },
+      { disable_experimental_betas: 'true' },
     ];
     for (const overrides of bad) assert.throws(() => parseRunRequest(runBody(overrides), HOSTS), ValidationError, JSON.stringify(Object.keys(overrides)));
   });
@@ -175,9 +189,19 @@ describe('identity scan request', () => {
 describe('verify, push and tag requests', () => {
   it('accepts good bodies', () => {
     assert.deepEqual(parseVerifyRequest({ command: ['npm', 'run', 'check'], timeout_s: 600 }), { command: ['npm', 'run', 'check'], timeout_s: 600 });
-    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1' }), { branch: 'issue/abc-1', force: false });
-    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1', force: true }), { branch: 'issue/abc-1', force: true });
-    assert.deepEqual(parseTagRequest({ tag: 'tests/abc/v1' }), { tag: 'tests/abc/v1' });
+    const sha = 'a1'.repeat(20);
+    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1', expect_sha: sha }), { branch: 'issue/abc-1', force: false, expect_sha: sha });
+    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1', force: true, expect_sha: sha }), { branch: 'issue/abc-1', force: true, expect_sha: sha });
+    assert.deepEqual(parseTagRequest({ tag: 'tests/abc/v1', expect_sha: sha }), { tag: 'tests/abc/v1', expect_sha: sha });
+  });
+
+  it('requires expect_sha on push and tag, as 40 lower-case hex characters', () => {
+    for (const parse of [(e: Record<string, unknown>) => parsePushRequest({ branch: 'issue/x', ...e }), (e: Record<string, unknown>) => parseTagRequest({ tag: 'tests/x/v1', ...e })]) {
+      assert.throws(() => parse({}), /expect_sha/);
+      for (const bad of ['', 'a'.repeat(39), 'a'.repeat(41), 'A'.repeat(40), 'g'.repeat(40), 'a'.repeat(64), 7, null, ['a'.repeat(40)]]) {
+        assert.throws(() => parse({ expect_sha: bad }), ValidationError, JSON.stringify(bad));
+      }
+    }
   });
 
   it('refuses bad bodies', () => {
@@ -185,8 +209,8 @@ describe('verify, push and tag requests', () => {
     assert.throws(() => parseVerifyRequest({ command: ['a\u0000'], timeout_s: 1 }), ValidationError);
     assert.throws(() => parseVerifyRequest({ command: ['a'], timeout_s: 0 }), ValidationError);
     assert.throws(() => parseVerifyRequest({ command: ['a'], timeout_s: 1, env: {} }), ValidationError);
-    assert.throws(() => parsePushRequest({ branch: 'issue/x', force: 'yes' }), ValidationError);
-    assert.throws(() => parsePushRequest({ branch: '-f' }), ValidationError);
+    assert.throws(() => parsePushRequest({ branch: 'issue/x', force: 'yes', expect_sha: 'a'.repeat(40) }), ValidationError);
+    assert.throws(() => parsePushRequest({ branch: '-f', expect_sha: 'a'.repeat(40) }), ValidationError);
     assert.throws(() => parsePushRequest({ branch: 'a', remote: 'x' }), ValidationError);
     assert.throws(() => parseTagRequest({ tag: 'a..b' }), ValidationError);
   });

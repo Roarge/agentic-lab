@@ -47,8 +47,13 @@ export interface RunRecord {
   head_sha: string | null;
   branch: string | null;
   applied: boolean;
+  /** True when the agent's patches applied and left the tree as it was, so no commit was made. */
+  no_change?: boolean;
+  /** How many commits the agent made. Only the runner's one commit is kept. */
+  agent_commits?: number;
   timings: Record<string, string | number | null>;
-  exit: { code: number | null; timed_out: boolean; oom_killed: boolean; stopped: boolean } | null;
+  /** cause is disk_limit when the runner stopped the agent because its writable directories passed the disk cap. */
+  exit: { code: number | null; timed_out: boolean; oom_killed: boolean; stopped: boolean; cause?: 'disk_limit' } | null;
   result: unknown;
   usage: unknown;
   cost_usd: string | null;
@@ -57,7 +62,7 @@ export interface RunRecord {
   files: FileChange[];
   stats: { commits: number; files: number; added: number; deleted: number } | null;
   findings: Finding[];
-  /** identity_term hits in the writer's final message. Listed apart: they do not block a push. */
+  /** identity_term and mixed_script hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
 }
 

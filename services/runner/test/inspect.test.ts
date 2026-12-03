@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 
 import { compileTerms } from '../src/identity.js';
-import { addedLines, type Finding, identityPathFindings, inspectRange, maskIdentityPaths } from '../src/inspect.js';
+import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, treeFindings } from '../src/inspect.js';
 import type { Policy } from '../src/validate.js';
 import { apply, AUTHOR, type Change, makeRepo, sh } from './helpers.js';
 
@@ -29,7 +29,7 @@ async function findingsFor(change: Change, policy: Partial<Policy> = {}, maxFile
     repo.cleanup();
   });
   const head = apply(repo.dir, change);
-  const result = await inspectRange(repo.dir, repo.base, head, { policy: { ...OPEN, ...policy }, author: AUTHOR, maxFileBytes, identity: compileTerms(terms) });
+  const result = await inspectRange(repo.dir, repo.base, head, { policy: { ...OPEN, ...policy }, maxFileBytes, identity: compileTerms(terms) });
   return result.findings;
 }
 
@@ -95,7 +95,7 @@ describe('inspection on real repositories', () => {
     sh(repo.dir, ['update-index', '--add', '--cacheinfo', `160000,${repo.base},vendor/sub`]);
     sh(repo.dir, ['commit', '-q', '-m', 'Add a gitlink']);
     const head = sh(repo.dir, ['rev-parse', 'HEAD']).trim();
-    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: NO_TERMS });
+    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, maxFileBytes: 1 << 20, identity: NO_TERMS });
     assert.ok(has(r.findings, 'submodule', 'vendor/sub'));
     assert.ok(!has(await findingsFor({ write: { 'vendor/sub/a.js': 'x\n' } }), 'submodule'));
   });
@@ -128,7 +128,7 @@ describe('inspection on real repositories', () => {
     repo.cleanup();
   });
     const head = apply(repo.dir, { write: { 'old.txt': `${key}\nmore\n` } });
-    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: NO_TERMS });
+    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, maxFileBytes: 1 << 20, identity: NO_TERMS });
     assert.ok(!has(r.findings, 'credential_pattern'));
   });
 
@@ -157,14 +157,6 @@ describe('inspection on real repositories', () => {
     assert.ok(!has(await findingsFor({ write: { 'a.txt': 'a\n' }, message: 'Zorblax' }), 'identity_term'));
   });
 
-  it('identity_term in author and committer names and emails', async () => {
-    const f = await findingsFor({ write: { 'a.txt': 'a\n' }, author: { name: 'Quill Coder', email: 'bot@zorblax.example' } }, {}, 1 << 20, TERMS);
-    const fields = f.filter((x) => x.rule === 'identity_term').map((x) => `${x.field ?? ''}:${String(x.term_index)}`);
-    assert.deepEqual(fields.sort(), ['author_email:0', 'author_name:1']);
-    assert.ok(has(f, 'author_mismatch'));
-    assert.ok(!has(await findingsFor({ write: { 'a.txt': 'a\n' }, author: { name: 'Other Person', email: 'o@example.invalid' } }, {}, 1 << 20, TERMS), 'identity_term'));
-  });
-
   it('identity_term in an added path, and not in an unchanged or deleted one', async () => {
     const f = await findingsFor({ write: { 'src/zorblax-notes.md': 'x\n' } }, {}, 1 << 20, TERMS);
     assert.ok(f.some((x) => x.rule === 'identity_term' && x.field === 'path' && /^path:\d+$/.test(x.path) && x.term_index === 0));
@@ -174,7 +166,7 @@ describe('inspection on real repositories', () => {
     repo.cleanup();
   });
     const head = apply(repo.dir, { remove: ['zorblax.txt'], write: { 'src/a.js': 'a\n' } });
-    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: compileTerms(TERMS) });
+    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, maxFileBytes: 1 << 20, identity: compileTerms(TERMS) });
     assert.ok(!has(r.findings, 'identity_term'));
     assert.deepEqual(identityPathFindings(['a/quill_coder/x.js'], compileTerms(TERMS)).map((x) => x.term_index), [1]);
   });
@@ -195,35 +187,37 @@ describe('inspection on real repositories', () => {
     repo.cleanup();
   });
     const head = apply(repo.dir, { write: { 'notes.txt': 'zorblax\nmore\n' } });
-    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: compileTerms(TERMS) });
+    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, maxFileBytes: 1 << 20, identity: compileTerms(TERMS) });
     assert.ok(!has(r.findings, 'identity_term'));
   });
 
-  it('author_mismatch: another author, and not the expected one', async () => {
-    const f = await findingsFor({ write: { 'a.txt': 'a\n' }, author: { name: 'Other Person', email: 'other@example.invalid' } });
-    assert.ok(has(f, 'author_mismatch'));
-    assert.ok(!has(await findingsFor({ write: { 'a.txt': 'a\n' } }), 'author_mismatch'));
+  it('dependency_change: package manager settings at any depth', async () => {
+    for (const name of ['.npmrc', 'sub/.npmrc', '.yarnrc', '.yarnrc.yml', 'pnpm-workspace.yaml', '.pnpmfile.cjs']) {
+      const f = await findingsFor({ write: { [name]: 'x=1\n' } });
+      assert.ok(has(f, 'dependency_change', name), name);
+    }
+    assert.ok(!has(await findingsFor({ write: { 'src/npmrc.txt': 'x\n' } }), 'dependency_change'));
   });
 
-  it('committer_mismatch: another committer, and not the expected one', async () => {
+  it('mixed_script: a token mixing Latin with Cyrillic or Greek, in content, message and path, never quoted', async () => {
+    const look = 'сlaude';
+    const f = await findingsFor({ write: { 'src/a.js': `// by ${look}\n`, [`src/${look}.txt`]: 'x\n' }, message: `Add ${look}` });
+    const mixed = f.filter((x) => x.rule === 'mixed_script');
+    assert.deepEqual(mixed.map((x) => x.field).sort(), ['content', 'message', 'path']);
+    assert.ok(!JSON.stringify(f).includes(look));
+    assert.ok(!has(await findingsFor({ write: { 'src/a.js': '// π да plain\n' } }), 'mixed_script'));
+  });
+
+  it('commitsBetween reads authors from the commit object, so a unit separator in a name shifts nothing', async () => {
     const repo = makeRepo(BASE_FILES);
     repos.push(() => {
-    repo.cleanup();
-  });
-    apply(repo.dir, { write: { 'a.txt': 'a\n' } });
-    const head = (sh(repo.dir, ['-c', 'user.name=x', 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'x'], AUTHOR) || '').trim();
-    // commit-tree takes the committer from the environment, so set it apart.
-    const other = (
-      await import('node:child_process')
-    ).execFileSync('git', ['commit-tree', `${head}^{tree}`, '-p', head, '-m', 'y'], {
-      cwd: repo.dir,
-      encoding: 'utf8',
-      env: { PATH: process.env['PATH'] ?? '', HOME: '/nonexistent', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: AUTHOR.name, GIT_AUTHOR_EMAIL: AUTHOR.email, GIT_COMMITTER_NAME: 'Someone Else', GIT_COMMITTER_EMAIL: 'else@example.invalid' },
-    }).trim();
-    const r = await inspectRange(repo.dir, head, other, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: NO_TERMS });
-    assert.ok(has(r.findings, 'committer_mismatch'));
-    const clean = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: NO_TERMS });
-    assert.ok(!has(clean.findings, 'committer_mismatch'));
+      repo.cleanup();
+    });
+    const forged = `${AUTHOR.name}\x1f${AUTHOR.email}\x1f${AUTHOR.name}\x1f${AUTHOR.email}`;
+    const head = apply(repo.dir, { write: { 'a.txt': 'a\n' }, author: { name: forged, email: 'writer@models.example' }, message: 'One' });
+    const [c] = await commitsBetween(repo.dir, repo.base, head);
+    assert.equal(c?.info.author_email, 'writer@models.example');
+    assert.equal(c?.info.subject, 'One');
   });
 
   it('reports commits, files and line counts', async () => {
@@ -233,7 +227,7 @@ describe('inspection on real repositories', () => {
   });
     apply(repo.dir, { write: { 'src/a.js': 'a\nb\n' }, message: 'One' });
     const head = apply(repo.dir, { write: { 'src/a.js': 'a\nc\n' }, message: 'Two' });
-    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, author: AUTHOR, maxFileBytes: 1 << 20, identity: NO_TERMS });
+    const r = await inspectRange(repo.dir, repo.base, head, { policy: OPEN, maxFileBytes: 1 << 20, identity: NO_TERMS });
     assert.equal(r.stats.commits, 2);
     assert.deepEqual(
       r.commits.map((c) => c.subject),
@@ -272,5 +266,30 @@ describe('identity terms in finding paths', () => {
       maskIdentityPaths(findings, null, identity).map((f) => f.path),
       ['path:withheld', 'path:withheld', 'docs/plain.md', 'commit:abc'],
     );
+  });
+});
+
+describe('treeFindings', () => {
+  it('refuses node_modules at any depth and of any type, and git metadata paths', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const head = apply(repo.dir, { write: { node_modules: 'x\n', 'pkg/node_modules/a.js': 'x\n' }, symlink: { 'lib/node_modules': '/tmp' } });
+    const tree = sh(repo.dir, ['rev-parse', `${head}^{tree}`]).trim();
+    const f = await treeFindings(repo.dir, tree);
+    assert.deepEqual(f.filter((x) => x.rule === 'node_modules_entry').map((x) => x.path).sort(), ['lib/node_modules', 'node_modules', 'pkg/node_modules']);
+    assert.deepEqual(await treeFindings(repo.dir, sh(repo.dir, ['rev-parse', `${repo.base}^{tree}`]).trim()), []);
+  });
+});
+
+describe('capFindings', () => {
+  it('keeps 100 of a kind and counts the rest on the last one kept', () => {
+    const many: Finding[] = Array.from({ length: 250 }, (_, i) => ({ rule: 'binary_file', path: `f${String(i)}` }));
+    const capped = capFindings([...many, { rule: 'symlink', path: 'l' }]);
+    assert.equal(capped.filter((f) => f.rule === 'binary_file').length, 100);
+    assert.equal(capped[99]?.more, 150);
+    assert.ok(capped.some((f) => f.rule === 'symlink'));
+    assert.equal(capFindings(many.slice(0, 100)).some((f) => f.more !== undefined), false);
   });
 });

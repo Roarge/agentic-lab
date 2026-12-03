@@ -39,9 +39,10 @@ if [ -z "$runner" ]; then
   echo "runner: not running"
   exit 0
 fi
-# The runner publishes no port, so the call is made from inside its container.
+# The runner publishes no port and listens on its loop address only, which
+# the alias runner-api names, so the call is made from inside its container.
 if timeout 10 docker exec "$runner" node -e '
-  fetch("http://127.0.0.1:8090/stop-all", { method: "POST", signal: AbortSignal.timeout(8000) })
+  fetch("http://runner-api:8090/stop-all", { method: "POST", signal: AbortSignal.timeout(8000) })
     .then(async (r) => { process.stdout.write(`runner: ${r.status} ${await r.text()}\n`); process.exit(r.ok ? 0 : 1); })
     .catch(() => { process.stdout.write("runner: no answer\n"); process.exit(1); });
 '; then

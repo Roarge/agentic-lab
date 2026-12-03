@@ -135,9 +135,14 @@ function json<T>(res: DockerResponse): T {
 
 const enc = encodeURIComponent;
 
+/**
+ * Creates a container and returns its name. Every later call addresses it
+ * by that name, because the socket proxy matches the runner's name prefix
+ * and not ids.
+ */
 export async function createContainer(docker: Docker, name: string, spec: ContainerSpec): Promise<string> {
-  const res = await call(docker, 'POST', `/containers/create?name=${enc(name)}`, [201], spec);
-  return json<{ Id: string }>(res).Id;
+  await call(docker, 'POST', `/containers/create?name=${enc(name)}`, [201], spec);
+  return name;
 }
 
 export async function startContainer(docker: Docker, id: string): Promise<void> {
@@ -194,7 +199,7 @@ export async function listContainers(docker: Docker, labels: string[]): Promise<
 }
 
 export async function createNetwork(docker: Docker, name: string, labels: Record<string, string>): Promise<string> {
-  const res = await call(docker, 'POST', '/networks/create', [201], {
+  await call(docker, 'POST', '/networks/create', [201], {
     Name: name,
     Driver: 'bridge',
     Internal: true,
@@ -206,7 +211,8 @@ export async function createNetwork(docker: Docker, name: string, labels: Record
     // It needs Docker Engine 28 or later. runNetworkIsolated checks it.
     Options: { 'com.docker.network.bridge.enable_icc': 'true', 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' },
   });
-  return json<{ Id: string }>(res).Id;
+  // Addressed by name from here on, as containers are.
+  return name;
 }
 
 /** True when a run network was made internal with no host address, as createNetwork asks for. */

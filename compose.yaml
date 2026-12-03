@@ -63,6 +63,11 @@ services:
   # the runner on the ctl network. It passes the few API calls the runner
   # makes and refuses the rest, bind mounts included. The regular
   # expressions are matched against the whole path, version prefix included.
+  # A call that names a container or a network matches only names that start
+  # with the runner's prefix, so the runner cannot inspect, stop or remove
+  # n8n or any other container. The one other name is the out network, which
+  # the runner reads to pick proxy addresses. The body of a create request is
+  # not matched: see services/runner/README.md.
   socket-proxy:
     # wollomatic/socket-proxy 1.14.0, pinned by the digest of its multi-platform index as pulled on 3 December 2026.
     image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
@@ -86,9 +91,9 @@ services:
       - -shutdowngracetime=5
       # No bind mount is ever allowed: this directory does not exist.
       - -allowbindmountfrom=/nonexistent/no-bind-mounts
-      - -allowGET=/v1\.47/(_ping|containers/json|containers/[A-Za-z0-9_.-]+/(json|logs)|networks|networks/[A-Za-z0-9_.-]+|images/[A-Za-z0-9_./:@-]+/json)
-      - -allowPOST=/v1\.47/(containers/create|containers/[A-Za-z0-9_.-]+/(start|stop|wait)|networks/create)
-      - -allowDELETE=/v1\.47/(containers|networks)/[A-Za-z0-9_.-]+
+      - -allowGET=/v1\.47/(_ping|containers/json|containers/${RUNNER_NAME_PREFIX:-sandbox-run}-[A-Za-z0-9_.-]+/(json|logs)|networks|networks/(${RUNNER_NAME_PREFIX:-sandbox-run}-[A-Za-z0-9_.-]+|${RUNNER_OUT_NETWORK:-agentic-lab_out})|images/[A-Za-z0-9_./:@-]+/json)
+      - -allowPOST=/v1\.47/(containers/create|containers/${RUNNER_NAME_PREFIX:-sandbox-run}-[A-Za-z0-9_.-]+/(start|stop|wait)|networks/create)
+      - -allowDELETE=/v1\.47/(containers|networks)/${RUNNER_NAME_PREFIX:-sandbox-run}-[A-Za-z0-9_.-]+
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -104,36 +109,49 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
+    # Patches are read up to 64 MiB and git runs as a child process, so
+    # the runner gets more room than the proxy.
+    mem_limit: 1536m
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     environment:
       RUNNER_DOCKER_URL: http://socket-proxy:2375
+      # The API listens on the runner's loop address only. runner-api is an
+      # alias that exists on loop and nowhere else.
+      RUNNER_BIND: runner-api
       RUNNER_DATA_VOLUME: ${RUNNER_DATA_VOLUME:-agentic-lab_runner_data}
       RUNNER_OUT_NETWORK: ${RUNNER_OUT_NETWORK:-agentic-lab_out}
       RUNNER_HARNESS_IMAGE: ${RUNNER_HARNESS_IMAGE:-agentic-lab/harness}
       RUNNER_EGRESS_IMAGE: ${RUNNER_EGRESS_IMAGE:-agentic-lab/egress}
       # npm ci for the dependency cache, and npm run check in verification,
-      # need npm, which the harness image does not have.
-      RUNNER_NPM_IMAGE: node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
-      RUNNER_VERIFY_IMAGE: ${RUNNER_VERIFY_IMAGE:-node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f}
+      # need npm, which the harness image does not have. The verify image is
+      # pinned Node 24 slim with a user for uid 10001
+      # (services/runner/verify.Dockerfile).
+      RUNNER_NPM_IMAGE: ${RUNNER_NPM_IMAGE:-agentic-lab/verify}
+      RUNNER_VERIFY_IMAGE: ${RUNNER_VERIFY_IMAGE:-agentic-lab/verify}
       RUNNER_INSTANCE: ${RUNNER_INSTANCE:-agentic-lab}
       RUNNER_NAME_PREFIX: ${RUNNER_NAME_PREFIX:-sandbox-run}
       RUNNER_GIT_BASE_URL: ${RUNNER_GIT_BASE_URL:-https://github.com}
       RUNNER_ALLOWED_UPSTREAM_HOSTS: ${RUNNER_ALLOWED_UPSTREAM_HOSTS:-api.anthropic.com,api.fireworks.ai}
       RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-2}
+      RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-1}
+      RUNNER_MAX_CONCURRENT_DEPS: ${RUNNER_MAX_CONCURRENT_DEPS:-1}
+      # The cap on what one agent run or verification may write, checked every 5 seconds.
+      RUNNER_DISK_CAP_MB: ${RUNNER_DISK_CAP_MB:-2048}
       # Empty means the default in services/runner/src/config.ts.
       RUNNER_BRANCH_PATTERN: ${RUNNER_BRANCH_PATTERN:-}
       RUNNER_TAG_PATTERN: ${RUNNER_TAG_PATTERN:-}
     volumes:
       - runner_data:/data
     networks:
-      - loop
-      - ctl
-      - out
+      loop:
+        aliases: [runner-api]
+      ctl:
+      out:
     depends_on:
       - socket-proxy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://runner-api:8090/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5

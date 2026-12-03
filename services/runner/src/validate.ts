@@ -115,13 +115,14 @@ export interface RunRequest {
   long_prompt?: PriceSet & { threshold_tokens: number };
   caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
   allowed_betas: string[];
-  drop_system_blocks?: unknown[];
+  drop_system_blocks?: string[];
   max_structural_tokens?: number;
   system_prompt: string;
   prompt: string;
   git_author: { name: string; email: string };
   effort: Effort;
   max_output_tokens: number;
+  disable_experimental_betas: boolean;
   policy: Policy;
   identity_terms: string[];
 }
@@ -142,6 +143,7 @@ const RUN_FIELDS = [
   'git_author',
   'effort',
   'max_output_tokens',
+  'disable_experimental_betas',
   'policy',
   'identity_terms',
 ] as const;
@@ -207,19 +209,17 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
 
   const allowedBetas = stringList(obj, 'allowed_betas', 'body', 64, (s) => (BETA_NAME.test(s) ? undefined : 'is not a beta name'));
 
-  // The proxy is gaining these two fields while the runner is written. The
-  // runner checks their outer shape and size and leaves the rest to the
-  // proxy, which refuses the arm call if they are wrong.
-  let dropSystemBlocks: unknown[] | undefined;
+  // The proxy's own limits, so that a bad value is refused here and not when the proxy is armed.
+  let dropSystemBlocks: string[] | undefined;
   if (obj['drop_system_blocks'] !== undefined) {
     const value = obj['drop_system_blocks'];
-    if (!Array.isArray(value) || value.length > 64 || JSON.stringify(value).length > 64 * 1024) {
-      throw new ValidationError('body.drop_system_blocks must be a list of at most 64 entries');
+    if (!Array.isArray(value) || value.length > 16 || !value.every((t) => typeof t === 'string' && t.length >= 1 && t.length <= 500 && t.trim() !== '')) {
+      throw new ValidationError('body.drop_system_blocks must be a list of up to 16 texts of 1 to 500 characters, not only whitespace');
     }
-    dropSystemBlocks = value as unknown[];
+    dropSystemBlocks = value as string[];
   }
   let maxStructuralTokens: number | undefined;
-  if (obj['max_structural_tokens'] !== undefined) maxStructuralTokens = int(obj, 'max_structural_tokens', 'body', 1, 100_000_000);
+  if (obj['max_structural_tokens'] !== undefined) maxStructuralTokens = int(obj, 'max_structural_tokens', 'body', 1_000, 20_000_000);
 
   const systemPrompt = str(obj, 'system_prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
   const prompt = str(obj, 'prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
@@ -234,7 +234,10 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
     throw new ValidationError(`body.effort must be one of ${EFFORT_LEVELS.join(', ')}`);
   }
-  const maxOutputTokens = int(obj, 'max_output_tokens', 'body', 1, 1_000_000);
+  // The harness's limit. Claude Code caps an unknown model id at 128000.
+  const maxOutputTokens = int(obj, 'max_output_tokens', 'body', 1, 128_000);
+  const disableBetas = obj['disable_experimental_betas'];
+  if (typeof disableBetas !== 'boolean') throw new ValidationError('body.disable_experimental_betas must be true or false');
 
   const policyObj = fields(obj['policy'], 'body.policy', ['allowed_paths', 'forbidden_paths', 'max_files', 'max_changed_lines']);
   const policy: Policy = {
@@ -259,6 +262,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     git_author: { name, email },
     effort: effort as Effort,
     max_output_tokens: maxOutputTokens,
+    disable_experimental_betas: disableBetas,
     policy,
     identity_terms: identityTerms,
   };
@@ -328,19 +332,35 @@ export function parseVerifyRequest(input: unknown): VerifyRequest {
 export interface PushRequest {
   branch: string;
   force: boolean;
+  /** The commit the caller verified. The push is refused unless the workspace head is exactly this. */
+  expect_sha: string;
+}
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+function expectSha(obj: Record<string, unknown>): string {
+  const value = obj['expect_sha'];
+  if (typeof value !== 'string' || !FULL_SHA.test(value)) throw new ValidationError('body.expect_sha must be a commit id of 40 lower-case hex characters');
+  return value;
 }
 
 export function parsePushRequest(input: unknown): PushRequest {
-  const obj = fields(input, 'body', ['branch', 'force']);
+  const obj = fields(input, 'body', ['branch', 'force', 'expect_sha']);
   const branch = str(obj, 'branch', 'body', REF, 200);
   const force = obj['force'];
   if (force !== undefined && typeof force !== 'boolean') throw new ValidationError('body.force must be true or false');
-  return { branch, force: force === true };
+  return { branch, force: force === true, expect_sha: expectSha(obj) };
 }
 
-export function parseTagRequest(input: unknown): { tag: string } {
-  const obj = fields(input, 'body', ['tag']);
-  return { tag: str(obj, 'tag', 'body', REF, 200) };
+export interface TagRequest {
+  tag: string;
+  /** As for a push. */
+  expect_sha: string;
+}
+
+export function parseTagRequest(input: unknown): TagRequest {
+  const obj = fields(input, 'body', ['tag', 'expect_sha']);
+  return { tag: str(obj, 'tag', 'body', REF, 200), expect_sha: expectSha(obj) };
 }
 
 export const WORKSPACE_ID = /^w[0-9a-f]{16}$/;

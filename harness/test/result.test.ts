@@ -5,7 +5,10 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import {
+  assistantText,
   buildResult,
+  FINAL_MESSAGE_LIMIT,
+  limitFinalMessage,
   exitCodeFor,
   outcomeOf,
   readInit,
@@ -78,6 +81,7 @@ function inputs(overrides: Partial<ResultInputs> = {}): ResultInputs {
     init: readInit(INIT),
     result: readResult(sdkResult('success')),
     error: null,
+    finalMessage: 'Added the helper and a test.',
     ...overrides,
   };
 }
@@ -202,5 +206,47 @@ describe('writing the result', () => {
     assert.throws(() => {
       writeResult(path.join(dir, 'missing'), buildResult(inputs()));
     });
+  });
+});
+
+describe('the final message', () => {
+  const assistant = (content: unknown[]): unknown => ({ type: 'assistant', message: { role: 'assistant', content } });
+
+  it('reads the text blocks of an assistant message and nothing else', () => {
+    assert.equal(assistantText(assistant([{ type: 'text', text: 'First.' }, { type: 'tool_use', id: 't', name: 'Bash', input: {} }, { type: 'text', text: 'Second.' }])), 'First.\n\nSecond.');
+    assert.equal(assistantText(assistant([{ type: 'tool_use', id: 't', name: 'Bash', input: {} }])), null);
+    assert.equal(assistantText(assistant([{ type: 'text', text: '  ' }, { type: 'thinking', thinking: 'hidden' }])), null);
+    assert.equal(assistantText({ type: 'user', message: { content: [{ type: 'text', text: 'x' }] } }), null);
+    assert.equal(assistantText(sdkResult('success')), null);
+  });
+
+  it('keeps a short message whole', () => {
+    assert.deepEqual(limitFinalMessage('Done.'), { text: 'Done.', truncated: false });
+    assert.deepEqual(limitFinalMessage(null), { text: null, truncated: false });
+    const exact = 'a'.repeat(FINAL_MESSAGE_LIMIT);
+    assert.deepEqual(limitFinalMessage(exact), { text: exact, truncated: false });
+  });
+
+  it('cuts a long message to the limit in bytes, never inside a character', () => {
+    const long = limitFinalMessage('a'.repeat(FINAL_MESSAGE_LIMIT + 10));
+    assert.equal(long.truncated, true);
+    assert.equal(Buffer.byteLength(long.text ?? '', 'utf8'), FINAL_MESSAGE_LIMIT);
+    // 'å' is two bytes, so a limit of 5 falls inside the third one.
+    const cut = limitFinalMessage('ååå', 5);
+    assert.deepEqual(cut, { text: 'åå', truncated: true });
+    const emoji = limitFinalMessage('x😀', 3);
+    assert.deepEqual(emoji, { text: 'x', truncated: true });
+  });
+
+  it('is recorded in result.json, with the flag', () => {
+    const r = buildResult(inputs());
+    assert.equal(r.final_message, 'Added the helper and a test.');
+    assert.equal(r.final_message_truncated, false);
+    const long = buildResult(inputs({ finalMessage: 'b'.repeat(FINAL_MESSAGE_LIMIT * 2) }));
+    assert.equal(long.final_message_truncated, true);
+    assert.equal(long.final_message?.length, FINAL_MESSAGE_LIMIT);
+    const none = buildResult(inputs({ finalMessage: null, result: null, error: 'stopped by SIGTERM' }));
+    assert.equal(none.final_message, null);
+    assert.equal(none.final_message_truncated, false);
   });
 });

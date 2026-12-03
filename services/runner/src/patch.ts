@@ -105,3 +105,45 @@ export function patchPaths(text: string): PatchPaths {
   }
   return { paths: [...paths], bad };
 }
+
+/**
+ * Why git am could read the mailbox differently from patchPaths, if it
+ * could. git am decodes a base64 or quoted-printable body and splits a
+ * multipart message before it reads the diff, and patchPaths reads the text
+ * as it stands. So a Content-Transfer-Encoding other than 7bit or 8bit, or a
+ * multipart Content-Type, is refused wherever such a header line stands,
+ * folded or not.
+ */
+export function mimeProblem(text: string): 'mime_encoding' | 'mime_multipart' | undefined {
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(content-transfer-encoding|content-type)[ \t]*:(.*)$/i.exec(lines[i] ?? '');
+    if (m === null) continue;
+    let value = m[2] ?? '';
+    // A header may continue on lines that start with white space.
+    for (let j = i + 1; j < lines.length && /^[ \t]/.test(lines[j] ?? ''); j++) value += ` ${(lines[j] ?? '').trim()}`;
+    value = value.trim().toLowerCase();
+    if ((m[1] ?? '').toLowerCase() === 'content-type') {
+      if (value.startsWith('multipart') || value.startsWith('message')) return 'mime_multipart';
+    } else if (!/^(7bit|8bit)(\s*(\(.*\))?)?$/.test(value)) {
+      return 'mime_encoding';
+    }
+  }
+  return undefined;
+}
+
+export const MAX_BINARY_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The sum of the sizes that binary hunks declare (literal and delta lines),
+ * read before git am inflates them. Every such line counts, wherever it
+ * stands, so the sum is never lower than what git am would decode.
+ */
+export function declaredBinaryBytes(text: string): number {
+  let total = 0;
+  for (const m of text.matchAll(/^(?:literal|delta) ([0-9]+)\r?$/gm)) {
+    const n = Number(m[1]);
+    total += Number.isSafeInteger(n) ? n : Number.POSITIVE_INFINITY;
+  }
+  return total;
+}

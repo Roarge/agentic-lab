@@ -38,14 +38,17 @@ RUN npm ci --ignore-scripts --no-audit --no-fund --workspace harness --omit=dev 
  && cp -a node_modules/@anthropic-ai/claude-agent-sdk "node_modules/@anthropic-ai/claude-agent-sdk-linux-$(node -p process.arch)" /sdk/@anthropic-ai/
 
 FROM ${NODE_IMAGE} AS runtime
-# The agent works with a shell, git and the ordinary command-line tools of
-# the base image. The package managers go, so that nothing is installed at
-# run time.
+# The agent works with a shell, git, npm, npx and the ordinary command-line
+# tools of the base image. npm stays so that the agent can run the
+# repository's own scripts (npm run check, npx vitest) against the
+# read-only dependency cache. It cannot install anything: the agent's only
+# peer is its egress proxy, which forwards model calls and nothing else.
+# corepack and yarn go.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git \
  && rm -rf /var/lib/apt/lists/* \
- && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
-      /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
+ && rm -rf /usr/local/lib/node_modules/corepack /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-v* \
       /usr/local/bin/docker-entrypoint.sh
 # An unprivileged user with a fixed id. Its home is a temporary file system
 # at run time. /workspace and /out belong to it, so that a fresh named volume

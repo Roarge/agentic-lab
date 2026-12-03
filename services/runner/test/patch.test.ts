@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { runNetworkIsolated } from '../src/docker.js';
 import { pickStaticAddress } from '../src/net.js';
-import { patchPaths, pathProblem, unquote } from '../src/patch.js';
+import { declaredBinaryBytes, mimeProblem, patchPaths, pathProblem, unquote } from '../src/patch.js';
 
 const ORDINARY = `From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Test Author <author@example.invalid>
@@ -83,5 +83,23 @@ describe('run network isolation', () => {
     assert.equal(runNetworkIsolated({ ...base, IPAM: { Config: [{ Subnet: '172.21.0.0/16', Gateway: '172.21.0.1' }] }, Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' } }), false);
     assert.equal(runNetworkIsolated({ ...base, IPAM: { Config: [{ Subnet: '172.21.0.0/16' }] }, Options: {} }), false);
     assert.equal(runNetworkIsolated({ ...base, IPAM: { Config: null } }), false);
+  });
+});
+
+describe('mimeProblem and declaredBinaryBytes', () => {
+  it('refuses an encoding other than 7bit or 8bit, and multipart, wherever the header stands', () => {
+    assert.equal(mimeProblem('Subject: x\nContent-Transfer-Encoding: 8bit\n\nbody'), undefined);
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 7BIT\n'), undefined);
+    assert.equal(mimeProblem('Content-Type: text/plain; charset=UTF-8\n'), undefined);
+    assert.equal(mimeProblem('Content-Transfer-Encoding: base64\n'), 'mime_encoding');
+    assert.equal(mimeProblem('content-transfer-encoding:QUOTED-PRINTABLE\r\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding:\n\tbase64\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Type: multipart/mixed; boundary=b\n'), 'mime_multipart');
+  });
+
+  it('sums the sizes binary hunks declare', () => {
+    assert.equal(declaredBinaryBytes('GIT binary patch\nliteral 100\nzz\n\nliteral 0\nHcmV?d00001\n\ndelta 20\nx\n'), 120);
+    assert.equal(declaredBinaryBytes('no binary here\n'), 0);
+    assert.equal(declaredBinaryBytes(`literal ${'9'.repeat(30)}\n`), Number.POSITIVE_INFINITY);
   });
 });

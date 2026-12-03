@@ -2,24 +2,28 @@
 // object database through plumbing commands and never the working tree, so
 // a symlink in a commit is reported and never followed. The runner reports
 // findings and does not judge them, except that a branch with findings is
-// not pushed.
+// not pushed. The commits inspected here are the runner's own: one per run,
+// made from the tree the agent's patches produced.
 
 import { compileGlobs } from './glob.js';
 import { git, gitBuffer } from './git.js';
-import { type IdentityMatcher, scanText } from './identity.js';
+import { hasMixedScriptToken, type IdentityMatcher, scanMixedScript, scanText } from './identity.js';
+import { pathProblem } from './patch.js';
 import type { Policy } from './validate.js';
 
 export interface Finding {
   rule: string;
   /** A repository path, or commit:<sha> for a finding about a commit, or summary. */
   path: string;
-  /** For a commit: message, author_name, author_email, committer_name or committer_email. For a file: path or content. */
+  /** For a commit: message. For a file: path or content. */
   field?: string;
   /** One-based line in the new file or the message. */
   line?: number;
   /** For identity_term: the index of the term in the caller's list. Never the term. */
   term_index?: number;
   detail?: string;
+  /** On the last finding of a kind that was cut short: how many more there were. */
+  more?: number;
 }
 
 export interface CommitInfo {
@@ -50,12 +54,17 @@ export interface Inspection {
 
 export interface InspectOptions {
   policy: Policy;
-  author: { name: string; email: string };
   maxFileBytes: number;
   identity: IdentityMatcher;
 }
 
 export const LOCKFILES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb']);
+/** Package manager settings that change what an install fetches or runs. A change to one is a dependency_change. */
+export function isPackageManagerConfig(name: string): boolean {
+  return name === '.npmrc' || name.startsWith('.yarnrc') || name === 'pnpm-workspace.yaml' || name === '.pnpmfile.cjs';
+}
+/** At most this many findings of one kind are returned. */
+export const MAX_FINDINGS_PER_RULE = 100;
 export const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
@@ -93,13 +102,102 @@ function splitZ(buffer: Buffer): string[] {
   return parts;
 }
 
+/** A commit object as git stores it, read field by field. Nothing is split on a character a name may hold. */
+export interface ParsedCommit {
+  tree: string;
+  parents: string[];
+  author_name: string;
+  author_email: string;
+  author_date: string;
+  committer_name: string;
+  committer_email: string;
+  message: string;
+}
+
+function isoDate(epoch: string, zone: string): string {
+  const seconds = Number(epoch);
+  const m = /^([+-])([0-9]{2})([0-9]{2})$/.exec(zone);
+  if (!Number.isSafeInteger(seconds) || m === null) return '';
+  const offset = (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3]));
+  const local = new Date((seconds + offset * 60) * 1000);
+  if (Number.isNaN(local.getTime())) return '';
+  return `${local.toISOString().slice(0, 19)}${m[1] ?? '+'}${m[2] ?? '00'}:${m[3] ?? '00'}`;
+}
+
+function person(value: string): { name: string; email: string; date: string } {
+  const m = /^(.*) <([^>]*)> (-?[0-9]+) ([+-][0-9]{4})$/.exec(value);
+  if (m === null) return { name: value, email: '', date: '' };
+  return { name: m[1] ?? '', email: m[2] ?? '', date: isoDate(m[3] ?? '', m[4] ?? '') };
+}
+
+export function parseCommit(raw: Buffer): ParsedCommit {
+  const text = raw.toString('utf8');
+  const split = text.indexOf('\n\n');
+  const head = split === -1 ? text : text.slice(0, split);
+  const commit: ParsedCommit = { tree: '', parents: [], author_name: '', author_email: '', author_date: '', committer_name: '', committer_email: '', message: split === -1 ? '' : text.slice(split + 2) };
+  for (const line of head.split('\n')) {
+    // Continuation lines of a multi-line header such as gpgsig start with a space.
+    if (line.startsWith(' ')) continue;
+    const space = line.indexOf(' ');
+    const key = space === -1 ? line : line.slice(0, space);
+    const value = space === -1 ? '' : line.slice(space + 1);
+    if (key === 'tree') commit.tree = value;
+    else if (key === 'parent') commit.parents.push(value);
+    else if (key === 'author') {
+      const p = person(value);
+      [commit.author_name, commit.author_email, commit.author_date] = [p.name, p.email, p.date];
+    } else if (key === 'committer') {
+      const p = person(value);
+      [commit.committer_name, commit.committer_email] = [p.name, p.email];
+    }
+  }
+  return commit;
+}
+
+/** The subject of a commit message: its first line, as git am records it. */
+export function subjectOf(message: string): string {
+  return (message.split('\n').find((l) => l.trim() !== '') ?? '').trim();
+}
+
+/** Commit objects by id, read with one cat-file process. */
+export async function readCommits(repo: string, ids: readonly string[]): Promise<Map<string, ParsedCommit>> {
+  const result = new Map<string, ParsedCommit>();
+  if (ids.length === 0) return result;
+  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${ids.join('\n')}\n`, maxBuffer: 256 * 1024 * 1024 });
+  let offset = 0;
+  while (offset < out.length) {
+    const nl = out.indexOf(0x0a, offset);
+    if (nl === -1) break;
+    const [id = '', type = '', size = '0'] = out.subarray(offset, nl).toString('utf8').split(' ');
+    if (type === 'missing') {
+      offset = nl + 1;
+      continue;
+    }
+    const n = Number(size);
+    if (type === 'commit') result.set(id, parseCommit(out.subarray(nl + 1, nl + 1 + n)));
+    offset = nl + 1 + n + 1;
+  }
+  return result;
+}
+
+/** The commits in start..head, oldest first. */
 export async function commitsBetween(repo: string, start: string, head: string): Promise<{ info: CommitInfo; message: string }[]> {
-  const out = await gitBuffer(['log', '--reverse', '-z', '--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%aI%x1f%s%x1f%B', `${start}..${head}`, '--'], { cwd: repo });
-  return splitZ(out).map((record) => {
-    const [sha = '', an = '', ae = '', cn = '', ce = '', date = '', subject = '', ...rest] = record.split('\x1f');
+  const ids = (await git(['rev-list', '--reverse', '--topo-order', `${start}..${head}`, '--'], { cwd: repo })).split('\n').filter((l) => l !== '');
+  const commits = await readCommits(repo, ids);
+  return ids.map((sha) => {
+    const c = commits.get(sha);
+    const message = c?.message ?? '';
     return {
-      info: { sha, author_name: an, author_email: ae, committer_name: cn, committer_email: ce, author_date: date, subject: subject.slice(0, 200) },
-      message: rest.join('\x1f'),
+      info: {
+        sha,
+        author_name: c?.author_name ?? '',
+        author_email: c?.author_email ?? '',
+        committer_name: c?.committer_name ?? '',
+        committer_email: c?.committer_email ?? '',
+        author_date: c?.author_date ?? '',
+        subject: subjectOf(message).slice(0, 200),
+      },
+      message,
     };
   });
 }
@@ -177,27 +275,66 @@ export function addedLines(before: string, after: string): { line: number; text:
   return added;
 }
 
-/** identity_term findings for paths a change adds. */
+/** identity_term and mixed_script findings for paths a change adds. */
 export function identityPathFindings(paths: readonly string[], identity: IdentityMatcher): Finding[] {
   const findings: Finding[] = [];
   for (const path of paths) {
     for (const term of identity.lineHits(path)) findings.push({ rule: 'identity_term', path, field: 'path', term_index: term });
+    if (hasMixedScriptToken(path)) findings.push({ rule: 'mixed_script', path, field: 'path' });
   }
   return findings;
 }
 
 /**
- * A path that holds an identity term is itself the matched text, so no
- * finding may carry it. Such a finding names the file by its place in the
- * run's list of changed paths, as path:<n> counted from 0, or as
- * path:withheld when there is no such list because nothing was applied.
+ * A path that holds an identity term, or a token that mixes scripts, is
+ * itself the matched text, so no finding may carry it. Such a finding names
+ * the file by its place in the run's list of changed paths, as path:<n>
+ * counted from 0, or as path:withheld when there is no such list because
+ * nothing was applied.
  */
 export function maskIdentityPaths(findings: readonly Finding[], paths: readonly string[] | null, identity: IdentityMatcher): Finding[] {
   return findings.map((f) => {
-    if (f.path === '' || f.path.startsWith('commit:') || identity.lineHits(f.path).length === 0) return f;
+    if (f.path === '' || f.path.startsWith('commit:')) return f;
+    if (identity.lineHits(f.path).length === 0 && !hasMixedScriptToken(f.path)) return f;
     const index = paths === null ? -1 : paths.indexOf(f.path);
     return { ...f, path: index === -1 ? 'path:withheld' : `path:${String(index)}` };
   });
+}
+
+/** At most MAX_FINDINGS_PER_RULE findings of each rule, in order. The last kept one carries how many more there were. */
+export function capFindings(findings: readonly Finding[], limit = MAX_FINDINGS_PER_RULE): Finding[] {
+  const counts = new Map<string, number>();
+  for (const f of findings) counts.set(f.rule, (counts.get(f.rule) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const kept: Finding[] = [];
+  for (const f of findings) {
+    const n = (seen.get(f.rule) ?? 0) + 1;
+    seen.set(f.rule, n);
+    if (n > limit) continue;
+    const total = counts.get(f.rule) ?? 0;
+    kept.push(n === limit && total > limit ? { ...f, more: total - limit } : f);
+  }
+  return kept;
+}
+
+/**
+ * Rules on every entry of a tree, the tree the runner would commit. It is
+ * the authority on paths: the scan of the patch text before git am is only
+ * an early refusal. An entry named node_modules, at any depth and of any
+ * type, is refused because it would sit where the dependency cache is
+ * mounted.
+ */
+export async function treeFindings(repo: string, tree: string): Promise<Finding[]> {
+  const out = await gitBuffer(['ls-tree', '-r', '-t', '-z', '--full-tree', tree], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
+  const findings: Finding[] = [];
+  for (const entry of splitZ(out)) {
+    const tab = entry.indexOf('\t');
+    const path = tab === -1 ? '' : entry.slice(tab + 1);
+    const problem = pathProblem(path);
+    if (problem !== undefined) findings.push({ rule: problem, path: path.replace(/[\p{Cc}]/gu, '?').slice(0, 300) });
+    if (basename(path) === 'node_modules') findings.push({ rule: 'node_modules_entry', path });
+  }
+  return findings;
 }
 
 function dependencyFieldsChanged(before: string | null, after: string | null): string[] | 'unreadable' {
@@ -229,6 +366,7 @@ export function pathFindings(paths: readonly string[], policy: Policy): Finding[
     if (forbidden(path)) findings.push({ rule: 'path_forbidden', path });
     else if (!allowed(path)) findings.push({ rule: 'path_not_allowed', path });
     if (LOCKFILES.has(basename(path))) findings.push({ rule: 'lockfile_change', path });
+    if (isPackageManagerConfig(basename(path))) findings.push({ rule: 'dependency_change', path, detail: 'package manager configuration' });
   }
   if (paths.length > policy.max_files) findings.push({ rule: 'too_many_files', path: '', detail: `${String(paths.length)} files, limit ${String(policy.max_files)}` });
   return findings;
@@ -238,24 +376,10 @@ export function messageFindings(commits: { info: CommitInfo; message: string }[]
   const findings: Finding[] = [];
   for (const { info, message } of commits) {
     const where = `commit:${info.sha}`;
-    if (info.author_name !== options.author.name || info.author_email !== options.author.email) {
-      findings.push({ rule: 'author_mismatch', path: where });
-    }
-    if (info.committer_name !== options.author.name || info.committer_email !== options.author.email) {
-      findings.push({ rule: 'committer_mismatch', path: where });
-    }
     for (const hit of scanText(options.identity, message)) {
       findings.push({ rule: 'identity_term', path: where, field: 'message', line: hit.line, term_index: hit.term_index });
     }
-    const people: [string, string][] = [
-      ['author_name', info.author_name],
-      ['author_email', info.author_email],
-      ['committer_name', info.committer_name],
-      ['committer_email', info.committer_email],
-    ];
-    for (const [field, value] of people) {
-      for (const term of options.identity.lineHits(value)) findings.push({ rule: 'identity_term', path: where, field, term_index: term });
-    }
+    for (const line of scanMixedScript(message)) findings.push({ rule: 'mixed_script', path: where, field: 'message', line });
   }
   return findings;
 }
@@ -320,6 +444,7 @@ export async function inspectRange(repo: string, start: string, head: string, op
     for (const { line, text } of lines) {
       for (const { name, re } of CREDENTIAL_PATTERNS) if (re.test(text)) hits.add(name);
       for (const term of options.identity.lineHits(text)) findings.push({ rule: 'identity_term', path: f.path, field: 'content', line, term_index: term });
+      if (hasMixedScriptToken(text)) findings.push({ rule: 'mixed_script', path: f.path, field: 'content', line });
     }
     for (const name of hits) findings.push({ rule: 'credential_pattern', path: f.path, detail: name });
 

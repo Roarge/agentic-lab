@@ -23,20 +23,22 @@ import {
   stopContainer,
   waitContainer,
 } from './docker.js';
+import { applyPatches } from './apply.js';
 import type { Config } from './config.js';
-import { listUntrustedFiles, readUntrusted, removeTree, writeAtomic } from './fsutil.js';
-import { git, GitError, SHA } from './git.js';
-import { compileTerms, scanText } from './identity.js';
-import { commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, pathFindings } from './inspect.js';
+import { watchDisk } from './disk.js';
+import { listUntrustedFiles, readUntrusted, removeTree, treeBytes, writeAtomic } from './fsutil.js';
+import { git, SHA } from './git.js';
+import { compileTerms, hasMixedScriptToken, scanMixedScript, scanText } from './identity.js';
+import { capFindings, commitsBetween, type Finding } from './inspect.js';
 import type { Logger } from './log.js';
 import { pickStaticAddress } from './net.js';
-import { patchPaths } from './patch.js';
 import {
   agentSpec,
   dataVolume,
   depsSpec,
   exportSpec,
   LABEL_RUNNER,
+  NODE_MODULES_CACHE_DIRS,
   PROXY_ADMIN_PORT,
   proxySpec,
   verifySpec,
@@ -45,7 +47,15 @@ import {
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
 import type { RunRecord, Store, WorkspaceRecord } from './store.js';
-import type { PushRequest, RunRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+import type { PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+
+/** The agent's writable directories passed the disk cap, and the run ends here. */
+class DiskLimitError extends Error {
+  override name = 'DiskLimitError';
+  constructor() {
+    super('disk_limit: the writable directories passed the disk cap');
+  }
+}
 
 /** An error with an HTTP status, for refusals the caller should see. */
 export class RunnerError extends Error {
@@ -59,7 +69,7 @@ export class RunnerError extends Error {
 }
 
 const MAX_PATCHES = 500;
-const MAX_PATCH_BYTES = 64 * 1024 * 1024;
+export const MAX_PATCH_BYTES = 64 * 1024 * 1024;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 export const MAX_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
 const WORK_BRANCH = 'work';
@@ -88,7 +98,52 @@ interface ActiveRun {
 }
 
 // Short enough that scripts/stop-all.sh, which waits eight seconds, sees the answer.
+/**
+ * The writer's hand-over summary: final_message of the harness's
+ * result.json, which the harness cuts to 20,000 bytes. Null when the agent
+ * wrote no text or the file could not be read.
+ */
+export function summaryOf(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const text = (result as Record<string, unknown>)['final_message'];
+  return typeof text === 'string' ? text : null;
+}
+
+/**
+ * A fresh checkout gives package-lock.json the time of the checkout, which
+ * is later than the dependency cache. A check script that reinstalls when
+ * the lockfile is newer than node_modules/.package-lock.json would then try
+ * npm ci with no network and a read-only node_modules. When the copy's
+ * lockfile is the very one the cache was built from (the same SHA-256), its
+ * time is set to just before the cache's. A different or missing lockfile is
+ * left alone, so a check that compares them still sees the difference.
+ */
+export async function alignLockfileTime(copy: string, depsDir: string, key: string): Promise<boolean> {
+  const lockPath = path.join(copy, 'package-lock.json');
+  const lock = await readUntrusted(lockPath, 64 * 1024 * 1024).catch(() => null);
+  if (lock === null || createHash('sha256').update(lock).digest('hex') !== key) return false;
+  const installed = await fs.lstat(path.join(depsDir, 'node_modules', '.package-lock.json')).catch(() => null);
+  if (installed === null || !installed.isFile()) return false;
+  const when = new Date(installed.mtimeMs - 1000);
+  await fs.lutimes(lockPath, when, when);
+  return true;
+}
+
 const STOP_WAIT_MS = 6_000;
+
+export interface VerifyResult {
+  exit_code: number | null;
+  timed_out: boolean;
+  /** disk_limit when the copy passed the disk cap and the container was stopped. */
+  cause?: 'disk_limit';
+  duration_ms: number;
+  head_sha: string;
+  output: string;
+  output_truncated: boolean;
+}
+
+/** The files of a run's out directory that are kept once the run has ended. */
+const KEPT_OUTPUT = new Set(['transcript.jsonl', 'result.json']);
 
 export class Runner {
   readonly #config: Config;
@@ -97,6 +152,8 @@ export class Runner {
   readonly #log: Logger;
   readonly #volume: Volume;
   readonly #slots: Slots;
+  readonly #verifySlots: Slots;
+  readonly #depsSlots: Slots;
   readonly #active = new Map<string, ActiveRun>();
   readonly #locks = new Map<string, Promise<unknown>>();
   readonly #reservedAddresses = new Set<string>();
@@ -109,6 +166,8 @@ export class Runner {
     this.#log = log;
     this.#volume = dataVolume(config.dataVolume);
     this.#slots = new Slots(config.maxConcurrentRuns);
+    this.#verifySlots = new Slots(config.maxConcurrentVerify);
+    this.#depsSlots = new Slots(config.maxConcurrentDeps);
   }
 
   // ------------------------------------------------------------ paths
@@ -164,12 +223,17 @@ export class Runner {
     if (removed.containers + removed.networks > 0) this.#log('leftovers_removed', removed);
   }
 
+  /** True for a name this runner may have given, the only names the socket proxy lets it address. */
+  #ours(name: string): boolean {
+    return name.startsWith(`${this.#config.namePrefix}-`);
+  }
+
   async #removeAllResources(): Promise<{ containers: number; networks: number }> {
     const label = `${LABEL_RUNNER}=${this.#config.instance}`;
-    const containers = await listContainers(this.#docker, [label]);
-    await Promise.all(containers.map((c) => removeContainer(this.#docker, c.Id).catch(() => undefined)));
-    const networks = await listNetworks(this.#docker, [label]);
-    await Promise.all(networks.map((n) => removeNetwork(this.#docker, n.Id).catch(() => undefined)));
+    const containers = (await listContainers(this.#docker, [label])).map((c) => (c.Names[0] ?? '').replace(/^\//, '')).filter((n) => this.#ours(n));
+    await Promise.all(containers.map((name) => removeContainer(this.#docker, name).catch(() => undefined)));
+    const networks = (await listNetworks(this.#docker, [label])).map((n) => n.Name).filter((n) => this.#ours(n));
+    await Promise.all(networks.map((name) => removeNetwork(this.#docker, name).catch(() => undefined)));
     return { containers: containers.length, networks: networks.length };
   }
 
@@ -270,7 +334,11 @@ export class Runner {
     }
     let build = this.#depsBuilds.get(key);
     if (build === undefined) {
-      build = this.#buildDeps(key, manifest, lock).finally(() => this.#depsBuilds.delete(key));
+      const slot = `deps-${key}`;
+      build = this.#depsSlots
+        .acquire(slot)
+        .then(() => this.#buildDeps(key, manifest, lock).finally(() => this.#depsSlots.release()))
+        .finally(() => this.#depsBuilds.delete(key));
       this.#depsBuilds.set(key, build);
     }
     try {
@@ -305,6 +373,12 @@ export class Runner {
       const nm = await fs.lstat(path.join(dir, 'node_modules')).catch(() => null);
       if (nm === null) await fs.mkdir(path.join(dir, 'node_modules'));
       else if (!nm.isDirectory()) throw new Error('node_modules is not a directory');
+      for (const cacheDir of NODE_MODULES_CACHE_DIRS) {
+        const p = path.join(dir, 'node_modules', cacheDir);
+        const st = await fs.lstat(p).catch(() => null);
+        if (st === null) await fs.mkdir(p, { mode: 0o755 });
+        else if (!st.isDirectory()) throw new Error(`node_modules/${cacheDir} is not a directory`);
+      }
       await writeAtomic(path.join(dir, 'ready.json'), JSON.stringify({ key, at: now() }));
       this.#log('deps_ready', { key, duration_ms: Date.now() - started });
     } catch (err) {
@@ -327,17 +401,22 @@ export class Runner {
     await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-hardlinks', '--no-checkout', '--', path.join(dir, 'base'), work], { cwd: dir });
     await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, ws.head_sha], { cwd: work });
     await git(['remote', 'remove', 'origin'], { cwd: work });
-    if (ws.deps.status === 'ready') {
+    if (ws.deps.status === 'ready' && ws.deps.key !== null) {
       const nm = await fs.lstat(path.join(work, 'node_modules')).catch(() => null);
       if (nm === null) await fs.mkdir(path.join(work, 'node_modules'));
       else if (!nm.isDirectory() || nm.isSymbolicLink()) throw new RunnerError(409, 'node_modules in the repository is not a directory, so the dependency cache cannot be mounted');
+      // As for verification: the agent runs the same checks, which compare the lockfile's time with the cache's.
+      await alignLockfileTime(work, this.#abs(path.posix.join('deps', ws.deps.key)), ws.deps.key);
     }
   }
 
   async deleteWorkspace(id: string): Promise<void> {
-    const ws = this.workspace(id);
-    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    this.workspace(id);
+    // The same lock as startRun, so that a run cannot start on a workspace
+    // that is being removed, and the check is made again once it is held.
     await this.#withLock(id, async () => {
+      const ws = this.workspace(id);
+      if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
       await removeTree(this.#abs(this.#rel(id)));
       await this.#store.deleteWorkspace(id);
     });
@@ -375,10 +454,20 @@ export class Runner {
 
   // ------------------------------------------------------------ verify
 
-  async verify(id: string, req: VerifyRequest): Promise<{ exit_code: number | null; timed_out: boolean; duration_ms: number; head_sha: string; output: string; output_truncated: boolean }> {
+  async verify(id: string, req: VerifyRequest): Promise<VerifyResult> {
     const ws = this.workspace(id);
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
     const vid = newId('v');
+    await this.#verifySlots.acquire(vid);
+    try {
+      return await this.#verify(ws, vid, req);
+    } finally {
+      this.#verifySlots.release();
+    }
+  }
+
+  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest): Promise<VerifyResult> {
+    const id = ws.id;
     const copyRel = this.#rel(id, 'verify', vid);
     const copy = this.#abs(copyRel);
     const head = ws.head_sha;
@@ -396,6 +485,7 @@ export class Runner {
         const nm = await fs.lstat(path.join(copy, 'node_modules')).catch(() => null);
         if (nm === null) await fs.mkdir(path.join(copy, 'node_modules'));
         else if (!nm.isDirectory()) throw new RunnerError(409, 'node_modules in the repository is not a directory');
+        await alignLockfileTime(copy, this.#abs(path.posix.join('deps', ws.deps.key ?? '')), ws.deps.key ?? '');
       }
       containerId = await createContainer(
         this.#docker,
@@ -416,21 +506,30 @@ export class Runner {
       let timedOut = false;
       let code: number | null = null;
       const timeout = AbortSignal.timeout(req.timeout_s * 1000);
+      const full = new AbortController();
+      const name = containerId;
+      const disk = watchDisk([copy], this.#config.diskCapBytes, () => {
+        full.abort();
+        void stopContainer(this.#docker, name, 2).catch(() => undefined);
+      });
       try {
-        code = await waitContainer(this.#docker, containerId, timeout);
+        code = await waitContainer(this.#docker, containerId, AbortSignal.any([timeout, full.signal]));
       } catch (err) {
-        if (!timeout.aborted) throw err;
-        timedOut = true;
+        if (!timeout.aborted && !full.signal.aborted) throw err;
+        timedOut = timeout.aborted;
         await stopContainer(this.#docker, containerId, 2).catch(() => undefined);
         code = (await inspectContainer(this.#docker, containerId))?.State.ExitCode ?? null;
+      } finally {
+        disk.stop();
       }
       const limit = this.#config.verifyOutputBytes;
       const raw = await containerOutput(this.#docker, containerId, limit + 1);
       const duration = Date.now() - started;
-      this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, duration_ms: duration });
+      this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.exceeded, duration_ms: duration });
       return {
         exit_code: code,
         timed_out: timedOut,
+        ...(disk.exceeded ? { cause: 'disk_limit' as const } : {}),
         duration_ms: duration,
         head_sha: head,
         output: raw.length > limit ? raw.slice(raw.length - limit) : raw,
@@ -444,7 +543,14 @@ export class Runner {
 
   // ------------------------------------------------------------ push and tag
 
-  #pushable(ws: WorkspaceRecord): void {
+  /**
+   * The checks before a push or a tag, made under the workspace lock, so
+   * that no run can move the head between them and the push. The caller's
+   * expect_sha comes first: nothing reaches the remote unless the head is
+   * the commit the caller verified.
+   */
+  #pushable(ws: WorkspaceRecord, expectSha: string): void {
+    if (ws.head_sha !== expectSha) throw new RunnerError(409, 'the workspace head is not the expected commit');
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
     if (ws.head_sha === ws.base_sha) throw new RunnerError(409, 'no commits have been applied to this workspace');
     const last = ws.last_inspection;
@@ -469,8 +575,9 @@ export class Runner {
     if (!this.#config.branchPattern.test(req.branch)) throw new RunnerError(403, 'the branch name does not match the allowed pattern');
     if (req.branch === ws.default_branch) throw new RunnerError(403, 'the default branch is never pushed');
     if (compileTerms(ws.identity_terms).lineHits(req.branch).length > 0) throw new RunnerError(403, 'the branch name contains an identity term');
-    this.#pushable(ws);
+    if (hasMixedScriptToken(req.branch)) throw new RunnerError(403, 'the branch name mixes Latin with Cyrillic or Greek letters');
     return this.#withLock(id, async () => {
+      this.#pushable(this.workspace(id), req.expect_sha);
       const repo = this.#abs(this.#rel(id, 'base'));
       const ref = `refs/heads/${req.branch}`;
       try {
@@ -511,11 +618,12 @@ export class Runner {
     });
   }
 
-  async tag(id: string, tag: string, token: Secret): Promise<{ tag: string; sha: string }> {
+  async tag(id: string, req: TagRequest, token: Secret): Promise<{ tag: string; sha: string }> {
     const ws = this.workspace(id);
+    const tag = req.tag;
     if (!this.#config.tagPattern.test(tag)) throw new RunnerError(403, 'the tag name does not match the allowed pattern');
-    this.#pushable(ws);
     return this.#withLock(id, async () => {
+      this.#pushable(this.workspace(id), req.expect_sha);
       const repo = this.#abs(this.#rel(id, 'base'));
       const ref = `refs/tags/${tag}`;
       const sha = ws.head_sha;
@@ -553,7 +661,13 @@ export class Runner {
   }
 
   async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
-    const ws = this.workspace(wsId);
+    this.workspace(wsId);
+    // The same lock as deleteWorkspace, and the checks again once it is held.
+    return this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key));
+  }
+
+  async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret): Promise<string> {
+    const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
     const id = newId('r');
     const run: RunRecord = {
@@ -639,10 +753,31 @@ export class Runner {
       }
     } finally {
       if (slot) this.#slots.release();
+      await this.#withLock(ws.id, () => this.#cleanRun(ws, run)).catch(() => undefined);
       this.#active.delete(run.id);
       ws.active_run = null;
       await this.#store.saveWorkspace(ws).catch(() => undefined);
     }
+  }
+
+  /**
+   * A run has reached a final state: its export and its task go, its out
+   * directory keeps only the transcript and the result, and the work copy
+   * goes, since the next run makes a fresh one.
+   */
+  async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
+    const runDir = this.#abs(this.#rel(ws.id, 'runs', run.id));
+    await removeTree(path.join(runDir, 'export'));
+    await removeTree(path.join(runDir, 'task'));
+    const out = path.join(runDir, 'out');
+    const entries = await fs.readdir(out).catch(() => [] as string[]);
+    for (const name of entries) {
+      const entry = path.join(out, name);
+      const st = await fs.lstat(entry).catch(() => null);
+      if (KEPT_OUTPUT.has(name) && st?.isFile() === true) continue;
+      await removeTree(entry);
+    }
+    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
   }
 
   async #allocateProxyAddress(): Promise<string> {
@@ -692,8 +827,10 @@ export class Runner {
       git_author: req.git_author,
       effort: req.effort,
       max_output_tokens: req.max_output_tokens,
+      disable_experimental_betas: req.disable_experimental_betas,
     };
-    await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o644 });
+    // Read-only twice over: the mount is read-only, and so is the file.
+    await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o444 });
 
     const labels = { 'agentic-lab.runner': this.#config.instance, 'agentic-lab.run': run.id, 'agentic-lab.kind': 'run-network' };
     let networkId: string | null = null;
@@ -786,17 +923,27 @@ export class Runner {
       let timedOut = false;
       let code: number | null = null;
       const timeout = AbortSignal.timeout(req.caps.wall_clock_s * 1000);
+      // The directories the agent can write, summed every few seconds.
+      const full = new AbortController();
+      const agentName = agentId;
+      const disk = watchDisk([this.#abs(this.#rel(ws.id, 'work')), this.#abs(path.posix.join(runDirRel, 'out'))], this.#config.diskCapBytes, () => {
+        full.abort();
+        void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
+      });
       try {
-        code = await waitContainer(this.#docker, agentId, AbortSignal.any([signal, timeout]));
+        code = await waitContainer(this.#docker, agentId, AbortSignal.any([signal, timeout, full.signal]));
       } catch (err) {
         if (signal.aborted) throw new Error('stopped', { cause: err });
-        if (!timeout.aborted) throw err;
-        timedOut = true;
-        await stopContainer(this.#docker, agentId, 5);
+        if (!timeout.aborted && !full.signal.aborted) throw err;
+        timedOut = timeout.aborted;
+        await stopContainer(this.#docker, agentId, full.signal.aborted ? 2 : 5);
+      } finally {
+        disk.stop();
       }
       const state = await inspectContainer(this.#docker, agentId);
       if (state !== null && code === null) code = state.State.ExitCode;
-      run.exit = { code, timed_out: timedOut, oom_killed: state?.State.OOMKilled ?? false, stopped: timedOut };
+      run.exit = { code, timed_out: timedOut, oom_killed: state?.State.OOMKilled ?? false, stopped: timedOut || disk.exceeded };
+      if (disk.exceeded) run.exit.cause = 'disk_limit';
       run.timings['agent_finished_at'] = now();
       run.timings['agent_ms'] = Date.now() - agentStarted;
       this.#log('agent_exited', { run_id: run.id, code, timed_out: timedOut, duration_ms: Date.now() - agentStarted });
@@ -814,6 +961,7 @@ export class Runner {
       }
       await this.#admin(address, adminToken, 'POST', '/disarm', undefined, 10_000, signal).catch(() => undefined);
       await this.#store.saveRun(run);
+      if (run.exit.cause === 'disk_limit') throw new DiskLimitError();
     } finally {
       key.forget();
       if (agentId !== null) await removeContainer(this.#docker, agentId).catch(() => undefined);
@@ -823,39 +971,7 @@ export class Runner {
     }
   }
 
-  /**
-   * The final message of the writer: from result.json if the harness puts it
-   * there, otherwise from the result message at the end of the transcript.
-   */
-  async #summaryText(result: unknown, outDir: string): Promise<string | null> {
-    const pick = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-    if (typeof result === 'object' && result !== null) {
-      const r = result as Record<string, unknown>;
-      const sdk = typeof r['sdk_result'] === 'object' && r['sdk_result'] !== null ? (r['sdk_result'] as Record<string, unknown>) : {};
-      const found = pick(r['final_message']) ?? pick(r['summary']) ?? pick(sdk['result']);
-      if (found !== null) return found;
-    }
-    let transcript: Buffer | null;
-    try {
-      transcript = await readUntrusted(path.join(outDir, 'transcript.jsonl'), MAX_TRANSCRIPT_BYTES);
-    } catch {
-      return null;
-    }
-    if (transcript === null) return null;
-    let last: string | null = null;
-    for (const line of transcript.toString('utf8').split('\n')) {
-      if (!line.includes('"result"')) continue;
-      try {
-        const m = JSON.parse(line) as Record<string, unknown>;
-        if (m['type'] === 'result' && typeof m['result'] === 'string') last = m['result'];
-      } catch {
-        // a line that is not JSON is skipped
-      }
-    }
-    return last;
-  }
-
-  /** Steps 4 to 6: export in a container, apply in the clean clone, inspect. */
+  /** Steps 4 to 6: export in a container, apply in the clean clone, make the runner's commit, inspect. */
   async #exportAndApply(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, signal: AbortSignal): Promise<void> {
     const runDirRel = this.#rel(ws.id, 'runs', run.id);
     const outDir = this.#abs(path.posix.join(runDirRel, 'out'));
@@ -863,15 +979,21 @@ export class Runner {
       const raw = await readUntrusted(path.join(outDir, 'result.json'), MAX_RESULT_BYTES);
       run.result = raw === null ? null : (JSON.parse(raw.toString('utf8')) as unknown);
     } catch (err) {
-      run.result = { unreadable: short(err) };
+      // A fixed text: a parse error would quote part of the file.
+      run.result = { unreadable: err instanceof SyntaxError ? 'result.json is not valid JSON' : 'result.json could not be read' };
     }
     const identity = compileTerms(req.identity_terms);
     // The terms of the last run are the ones the push checks the branch name against.
     ws.identity_terms = req.identity_terms;
     // The writer's hand-over summary. Hits are listed apart and do not block a push.
-    const summary = await this.#summaryText(run.result, outDir);
+    const summary = summaryOf(run.result);
     run.summary_findings =
-      summary === null ? [] : scanText(identity, summary).map((h) => ({ rule: 'identity_term', path: 'summary', line: h.line, term_index: h.term_index }));
+      summary === null
+        ? []
+        : capFindings([
+            ...scanText(identity, summary).map((h) => ({ rule: 'identity_term', path: 'summary', line: h.line, term_index: h.term_index })),
+            ...scanMixedScript(summary).map((line) => ({ rule: 'mixed_script', path: 'summary', line })),
+          ]);
 
     const exportRel = path.posix.join(runDirRel, 'export');
     const exportDir = this.#abs(exportRel);
@@ -899,7 +1021,9 @@ export class Runner {
     if (code !== 0) throw new Error(`the export container exited with ${String(code)}`);
 
     // What the export container wrote is untrusted: a hostile repository
-    // configuration may have run inside it.
+    // configuration may have run inside it. Its size is checked before
+    // anything in it is read.
+    if ((await treeBytes(exportDir, MAX_PATCH_BYTES)) > MAX_PATCH_BYTES) throw new Error('the export is larger than the patch limit');
     let hint: Record<string, unknown> = {};
     try {
       const raw = await readUntrusted(path.join(exportDir, 'export.json'), 64 * 1024);
@@ -912,17 +1036,6 @@ export class Runner {
     const findings: Finding[] = [];
     if (hint['ancestor'] === false) findings.push({ rule: 'history_rewritten', path: '', detail: 'the agent head does not descend from the start commit' });
     if (typeof hint['merges'] === 'number' && hint['merges'] > 0) findings.push({ rule: 'merge_commit', path: '', detail: 'merge commits are not exported' });
-    try {
-      const committers = (await readUntrusted(path.join(exportDir, 'committers.tsv'), 1024 * 1024))?.toString('utf8') ?? '';
-      for (const line of committers.split('\n').filter((l) => l !== '')) {
-        const [sha = '', name = '', email = ''] = line.split('\t');
-        if (name !== req.git_author.name || email !== req.git_author.email) {
-          findings.push({ rule: 'committer_mismatch', path: `commit:${sha.replace(/[^0-9a-f]/g, '').slice(0, 64)}`, detail: 'as reported by the export' });
-        }
-      }
-    } catch {
-      findings.push({ rule: 'export_unreadable', path: 'committers.tsv' });
-    }
 
     let names: string[] = [];
     try {
@@ -942,87 +1055,57 @@ export class Runner {
     }
 
     if (texts.length === 0) {
-      run.findings = findings;
+      run.findings = capFindings(findings);
       run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
+      run.no_change = true;
       if (findings.length > 0) {
-        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings };
+        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
         await this.#store.saveWorkspace(ws);
       }
-      await this.#store.saveRun(run);
-      return;
-    }
-
-    const mbox = Buffer.concat(texts);
-    const scanned = patchPaths(mbox.toString('utf8'));
-    if (scanned.bad.length > 0) {
-      for (const bad of scanned.bad) findings.push({ rule: bad.rule, path: bad.path });
-      findings.push(...pathFindings(scanned.paths, req.policy), ...identityPathFindings(scanned.paths, identity));
-      findings.push({ rule: 'patch_not_applied', path: '', detail: 'a patch names a path outside the working tree' });
-      run.findings = maskIdentityPaths(findings, null, identity);
-      ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
-      await this.#store.saveWorkspace(ws);
       await this.#store.saveRun(run);
       return;
     }
 
     await this.#withLock(ws.id, async () => {
-      const base = this.#abs(this.#rel(ws.id, 'base'));
-      const branch = `run/${run.id}`;
-      const gitIdentity = {
-        GIT_COMMITTER_NAME: req.git_author.name,
-        GIT_COMMITTER_EMAIL: req.git_author.email,
-        // Used only if a patch has no author line, which git am refuses anyway.
-        GIT_AUTHOR_NAME: req.git_author.name,
-        GIT_AUTHOR_EMAIL: req.git_author.email,
-      };
-      await git(['am', '--abort'], { cwd: base }).catch(() => undefined);
-      await git(['checkout', '-q', '-f', '-B', branch, run.start_sha], { cwd: base });
-      try {
-        await git(['am', '-q', '--no-3way', '--whitespace=nowarn', '--no-gpg-sign'], { cwd: base, env: gitIdentity, input: mbox });
-      } catch (err) {
-        await git(['am', '--abort'], { cwd: base }).catch(() => undefined);
-        await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: base }).catch(() => undefined);
-        await git(['branch', '-q', '-D', branch], { cwd: base }).catch(() => undefined);
-        findings.push(...pathFindings(scanned.paths, req.policy), ...identityPathFindings(scanned.paths, identity));
-        findings.push({ rule: 'patch_not_applied', path: '', detail: err instanceof GitError ? 'git am refused the patches' : 'apply failed' });
-        run.findings = maskIdentityPaths(findings, null, identity);
-        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
-        await this.#store.saveWorkspace(ws);
+      const outcome = await applyPatches({
+        repo: this.#abs(this.#rel(ws.id, 'base')),
+        runId: run.id,
+        startSha: run.start_sha,
+        baseSha: ws.base_sha,
+        mbox: Buffer.concat(texts),
+        author: req.git_author,
+        policy: req.policy,
+        identity,
+        maxFileBytes: this.#config.maxFileBytes,
+        now: new Date(),
+      });
+      if (outcome.kind !== 'applied') {
+        // The workspace head stays where it was, so the next run starts from it.
+        run.findings = capFindings([...findings, ...outcome.findings]);
+        run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
+        if (outcome.kind === 'no_change') {
+          run.no_change = true;
+          run.agent_commits = outcome.agent_commits;
+        }
+        if (run.findings.length > 0) {
+          ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
+          await this.#store.saveWorkspace(ws);
+        }
         await this.#store.saveRun(run);
         return;
       }
-      const head = (await git(['rev-parse', 'HEAD'], { cwd: base })).trim();
-      const options = { policy: req.policy, author: req.git_author, maxFileBytes: this.#config.maxFileBytes, identity };
-      const own = await inspectRange(base, run.start_sha, head, options);
-      // The push gate looks at the whole branch since the workspace base,
-      // so that a clean run cannot carry an earlier run's findings out.
-      const whole = run.start_sha === ws.base_sha ? own : await inspectRange(base, ws.base_sha, head, options);
-      run.findings = maskIdentityPaths(
-        [...findings, ...own.findings],
-        own.files.map((f) => f.path),
-        identity,
-      );
-      run.commits = own.commits;
-      run.files = own.files;
-      run.stats = own.stats;
-      run.head_sha = head;
-      run.branch = branch;
+      run.findings = capFindings([...findings, ...outcome.findings]);
+      run.commits = outcome.own.commits;
+      run.files = outcome.own.files;
+      run.stats = outcome.own.stats;
+      run.agent_commits = outcome.agent_commits;
+      run.head_sha = outcome.head;
+      run.branch = outcome.branch;
       run.applied = true;
-      ws.head_sha = head;
-      ws.last_inspection = {
-        run_id: run.id,
-        head_sha: head,
-        findings: maskIdentityPaths(
-          [...findings, ...whole.findings],
-          whole.files.map((f) => f.path),
-          identity,
-        ),
-      };
+      ws.head_sha = outcome.head;
+      ws.last_inspection = { run_id: run.id, head_sha: outcome.head, findings: capFindings([...findings, ...outcome.whole_findings]) };
       await this.#store.saveWorkspace(ws);
       await this.#store.saveRun(run);
-      // Step 7: the next run continues from here. The work copy is made
-      // again from the clean clone, not carried over from the agent.
-      await this.#recreateWork(ws);
     });
   }
 

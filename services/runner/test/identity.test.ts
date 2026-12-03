@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, IdentityTermError, scanText, termProblem } from '../src/identity.js';
+import { compileTerms, hasMixedScriptToken, IdentityTermError, scanMixedScript, scanText, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -16,12 +16,46 @@ describe('identity term matcher', () => {
     assert.deepEqual(hits(['opus'], '(opus)'), [0]);
   });
 
-  it('does not match inside a longer word or next to a digit', () => {
+  it('does not match inside a longer lower-case word', () => {
     assert.deepEqual(hits(['opus'], 'opusculum'), []);
     assert.deepEqual(hits(['opus'], 'magnum-opusx'), []);
     assert.deepEqual(hits(['opus'], 'xopus'), []);
-    assert.deepEqual(hits(['opus'], 'opus5'), []);
     assert.deepEqual(hits(['opus'], 'Ωopus'), []);
+  });
+
+  it('splits tokens at camel-case and letter-to-digit boundaries', () => {
+    assert.deepEqual(hits(['claude', 'opus'], 'class ClaudeOpusClient {}'), [0, 1]);
+    assert.deepEqual(hits(['opus', 'gpt', 'gpt-5'], 'tuned for opus5 and gpt5'), [0, 1, 2]);
+    assert.deepEqual(hits(['opus'], 'OPUSClient'), [0]);
+    assert.deepEqual(hits(['opus'], '5opus'), [0]);
+    assert.deepEqual(hits(['claude-opus'], 'claudeOpus'), [0]);
+  });
+
+  it('removes default-ignorable code points and combining marks before matching', () => {
+    const cases = {
+      zero_width_space: 'Written by Cla\u200bude',
+      zero_width_joiner: 'Written by Cla\u200dude',
+      soft_hyphen: 'Written by Clau\u00adde',
+      word_joiner: 'Written by Clau\u2060de',
+      combining_overlay: 'Written by Cl\u0335aude',
+      accent: 'Written by Cl\u00e1ude',
+      variation_selector: 'Written by Claude\ufe0f',
+      bidi_isolate: 'Written by \u2066Claude\u2069',
+      bidi_mark: 'Cla\u200eude',
+    };
+    for (const [name, text] of Object.entries(cases)) assert.deepEqual(hits(['claude'], text), [0], name);
+  });
+
+  it('treats any dash or space inside a term alike', () => {
+    for (const text of ['claude\u2013opus', 'claude\u2011opus', 'claude\u00a0opus', 'claude\u2014opus']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
+  });
+
+  it('reports a token that mixes Latin with Cyrillic or Greek, without the token', () => {
+    assert.equal(hasMixedScriptToken('\u0441laude'), true);
+    assert.equal(hasMixedScriptToken('op\u03c5s'), true);
+    assert.equal(hasMixedScriptToken('\u043f\u0440\u0438\u0432\u0435\u0442 world'), false);
+    assert.equal(hasMixedScriptToken('\u03c0 = 3.14'), false);
+    assert.deepEqual(scanMixedScript('fine\nby \u0441laude\n'), [2]);
   });
 
   it('matches at the start and at the end of the text', () => {
@@ -30,7 +64,7 @@ describe('identity term matcher', () => {
     assert.deepEqual(hits(['haiku'], 'haiku'), [0]);
   });
 
-  it('normalises with NFKC, so a full-width spelling matches', () => {
+  it('normalises with NFKD, so a full-width spelling matches', () => {
     assert.deepEqual(hits(['opus'], 'ｏｐｕｓ'), [0]);
     assert.deepEqual(hits(['opus'], 'ＯＰＵＳ 5'), [0]);
     assert.deepEqual(hits(['ｏｐｕｓ'], 'opus'), [0]);

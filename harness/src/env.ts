@@ -23,6 +23,11 @@ export const QUIET_SWITCHES: Readonly<Record<string, string>> = {
   // version and a fingerprint. Any upstream but api.anthropic.com receives
   // it as prompt text.
   CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
+  // npm, which the agent uses to run the repository's scripts, would
+  // otherwise look for updates and audit and funding notices.
+  npm_config_update_notifier: 'false',
+  npm_config_audit: 'false',
+  npm_config_fund: 'false',
 };
 
 // Every model alias and every background or helper model resolves to the
