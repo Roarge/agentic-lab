@@ -1,0 +1,38 @@
+# Ideas
+
+More than there is time for. An idea moves to a GitHub issue when someone decides to do it, and the entry here then links to the issue. Nothing is deleted. An idea that was tried and dropped stays, with a pointer to the decision log entry that says why.
+
+## The loop
+
+- **Tokens narrowed per stage.** n8n's GitHub App credential asks for the App's full permission set. A hand-written token exchange could give the push step Contents only and the evidence step Pull requests only.
+- **An agentic reviewer.** The review is one structured API call over a prepared context. A reviewer that can read the repository and run code might catch more planted faults. Compare the two on catch rate and cost.
+- **Second reviewer on disagreement.** When the reviewer passes a change that the frozen tests fail, or blocks one that they pass, ask a second model and record who was right.
+- **Planner without a sandbox.** Plan and tests from one structured call, with the tests run afterwards by the runner. Cheaper per task. Measure how often the tests then have to be corrected.
+- **The Claude Code preset for Claude writers.** D-009 gives every writer the same prompt. Measure what the preset would have changed for the Claude models.
+- **Claude Managed Agents as a second setup.** Same tasks, Anthropic-hosted sandbox, compared with the self-hosted harness on pass rate, cost and time.
+- **Effort as a routed dimension from the start.** The first table routes on writer and applies the effort rule afterwards. Route on the pair.
+- **Rune as the gate classifier.** Fireworks serves a decision model that returns calibrated probabilities and bills input only. Use its probability as the threshold for sending an issue to a person.
+- **A kill switch on the canvas.** One node at the head of every lane that reads the stop flag, so that the screenshot shows it.
+- **Attention spent per merge.** Time between the pull request opening and the owner's decision, as a metric beside cost.
+- **Evidence for non-engineers.** A first paragraph on every pull request that a product manager can read, tested by asking a small model what the change does and comparing its answer with the issue.
+
+## The evaluation
+
+- **The task set on Hugging Face** after release, with the frozen tests and the recorded responses.
+- **Variance bands on the chart.** Repeats give a spread per cell. Show it.
+- **Replays under a changed instruction file.** Use the evaluation to test whether a line in the node's `AGENTS.md` earns its place.
+- **Tasks from real defects.** A defect found after a merge becomes a task with the failing behaviour as its acceptance criterion.
+- **Canaries that arrive through the raw-request path**, to test the drafting agent as well as the gate.
+- **A cost-per-merged-change figure** that includes failed attempts, planning, review and the calibration runs amortised over the tasks they informed.
+
+## The subject
+
+- **A second subject.** Another community node, or a different kind of package, to see whether the routing table transfers.
+- **A second harness.** The same tasks through a different open-source coding harness, to separate the model from the harness in the results.
+- **Frost.** MET Norway's observation API is a separate service with its own registration. A later backlog could add it as a second credential type.
+
+## This repository
+
+- **A dashboard** generated from the run log, as a static page.
+- **Dependabot or Renovate on the loop's own services**, with the loop reviewing its own dependency updates under the same policy.
+- **A release checklist as a skill**, covering the switch to public, the rulesets script and the README additions in the node's repository.

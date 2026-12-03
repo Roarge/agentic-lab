@@ -1,0 +1,137 @@
+# Engineering decision log
+
+Each entry gives the context, the options considered and the reason for the choice. When a measurement makes us drop or replace something, the entry that retires it says what the numbers were. Entries are numbered in the order they were made and are never rewritten. A later entry supersedes an earlier one by naming it.
+
+## D-001 The node's repository stays private on GitHub Free
+
+*2026-12-03*
+
+**Context.** The guardrails were meant to rest on repository settings: a protected main branch with required checks, code owner review on CI files and acceptance tests, and automatic merge. On 3 December 2026 a request for the rulesets of a private repository on a Free personal account returned 403 "Upgrade to GitHub Pro or make this repository public to enable this feature". GitHub's documentation says the same for branch protection, code owners and auto-merge. Secret scanning for a personal private repository is not offered on any personal plan.
+
+**Options.** Stay free and private and enforce through other means until release. Pay for GitHub Pro during the build, at USD 4 a month. Make the repository public from the first commit.
+
+**Decision.** Stay free and private.
+
+**Reason.** The project uses free tools only, and anyone repeating it on a free account gets the same behaviour. The repository has to stay private until release. What is lost is stated in the plan: while the repository is private, GitHub itself does not stop a merge. D-004 is what makes that acceptable. The rulesets are kept as files and applied by one script when the repository becomes public.
+
+## D-002 The loop acts in the node's repository through a GitHub App
+
+*2026-12-03*
+
+**Context.** A pull request opened with a personal token shows the token's owner as its author, and GitHub does not let an author approve their own pull request. Fine-grained tokens cannot call the Checks API. The permission that allows a push, Contents write, also allows a merge.
+
+**Options.** Two fine-grained tokens belonging to the owner, one for pushing and one for pull requests and merging. A second machine account. A GitHub App owned by the owner and installed on the one repository.
+
+**Decision.** A GitHub App with Contents, Pull requests, Checks, Commit statuses, Actions and Metadata permissions, and without Workflows or Administration.
+
+**Reason.** The owner can approve a pull request the App opened, which keeps required review possible once the repository is public. Without the Workflows permission GitHub rejects any push that edits a workflow file, which is a server-side guardrail available on the Free plan. The App's tokens expire after an hour. n8n 3.4.3 has a credential type for a GitHub App installation in its source. A machine account would have needed a classic token, because fine-grained tokens do not work for outside collaborators.
+
+Left out for now: narrowing each token to the permissions of one stage. n8n's credential requests the App's full permission set.
+
+## D-003 n8n 3.4.3 with an external task runner
+
+*2026-12-03*
+
+**Context.** The work was first scoped against n8n 2.x. The current stable line is 3.x, and 3.4.3 was the latest stable release on 3 December 2026. In 3.0 the internal task-runner mode is deprecated and the default limit for one Code node task falls to 60 seconds.
+
+**Options.** Stay on the 2.x line, which still receives patches. Move to 3.4.3.
+
+**Decision.** 3.4.3, pinned by tag, with the matching runners image as a sidecar.
+
+**Reason.** A project that claims to follow new tools should start on the current line. The deprecated mode would have had to be replaced within the life of the project anyway. The 60 second limit is no constraint here, because long work is done by services that n8n calls over HTTP.
+
+## D-004 The writer's sandbox holds no GitHub credential
+
+*2026-12-03*
+
+**Context.** With no branch protection (D-001), a credential that can push can also push to main and merge. Giving the writer a token and trusting repository settings to contain it is therefore not possible while the repository is private.
+
+**Options.** Give the writer a token and filter its git traffic in the egress proxy by parsing the push protocol. Give the writer no token: it commits locally, and trusted code outside the sandbox checks the commits and pushes one branch.
+
+**Decision.** No token in the sandbox. The runner pushes.
+
+**Reason.** The second option needs no custom parsing of a network protocol in security-critical code, and its guarantee is simple to state and to test: a process that holds no credential and has no route to GitHub cannot push, merge or read there. The checks on paths, size and author fields run on the commits before anything leaves the machine. The writer still works the way a contributor does, committing to its own branch.
+
+## D-005 Deterministic logic lives in a tested service, and n8n orchestrates
+
+*2026-12-03*
+
+**Context.** The safeguards that matter need a deterministic form: policy rules, schema validation of model output, path checks, automatic-merge eligibility and the router's arithmetic. n8n can hold such logic in Code nodes, which cannot be unit-tested in this repository's CI and which stop after 60 seconds on 3.x.
+
+**Options.** Code nodes in the workflow. A small HTTP service, `control`, that n8n calls.
+
+**Decision.** A service, with no secrets and no Docker access.
+
+**Reason.** The logic gets ordinary unit tests and code review, and the canvas stays readable because each call is one node with a plain name. The cost is one more container. The service is kept free of credentials so that a fault in it cannot leak one.
+
+## D-006 Every key stays in n8n and reaches the sandbox side per run
+
+*2026-12-03*
+
+**Context.** A writer's model traffic leaves through an egress proxy that adds the real key, so that the writer holds only a placeholder. The proxy has to get that key from somewhere.
+
+**Options.** A git-ignored `.env` file read by the proxy at start. The key travels from n8n's credential store as the authentication header of n8n's request to the runner, and exists in memory on the sandbox side for one run.
+
+**Decision.** From n8n, per run. The `.env` route is the fallback if n8n will not send a credential to an internal host, which is not yet verified.
+
+**Reason.** One credential store, entered by the owner, with nothing secret on disk outside it. Rotating a key is a change in one place. It also puts the least-privilege story on the canvas: the node that prepares a workspace carries the GitHub credential, and the node that runs the writer carries only the model key.
+
+## D-007 Cost is metered at the egress proxy
+
+*2026-12-03*
+
+**Context.** The Agent SDK reports a cost per run, but the figure is an estimate from a price table bundled with the SDK, and it is reported as unknown for model ids the SDK does not recognise, which covers every open model on Fireworks. Its budget cap is checked against the same estimate and can be passed.
+
+**Options.** Trust the SDK's figure and supply prices for unknown models through its settings. Meter at the proxy, which sees the usage block of every model response whichever provider served it.
+
+**Decision.** Meter at the proxy, with prices from `config/models.yaml`. The SDK's own figure is recorded beside it for comparison.
+
+**Reason.** One method for every model, outside the process being measured, and a cap that the writer cannot influence. The routing table compares writers on cost, so the cost has to be measured the same way for all of them.
+
+## D-008 The harness loads nothing from the repository on its own
+
+*2026-12-03*
+
+**Context.** The Agent SDK's documentation says that leaving `settingSources` out is the same as loading user, project and local settings. Project settings include hooks, which are commands chosen by the content of the repository, and permission rules.
+
+**Options.** Load project settings and switch hooks off. Load nothing, and have the harness read the writer instructions from the base commit and append them to the system prompt.
+
+**Decision.** Load nothing. `settingSources: []` and `strictMcpConfig: true`.
+
+**Reason.** What a writer was given is then a fact about the harness code and the base commit, and cannot be altered by a file in the branch it is working on. The node's repository still carries its own instruction file, and that file is what the harness injects.
+
+## D-009 One system prompt for every writer, written for this project
+
+*2026-12-03*
+
+**Context.** The Agent SDK offers the Claude Code system prompt as a preset. That prompt tells the model it is Claude Code, which is untrue when the model is an open-weights model on Fireworks. The loop's agents are told nothing false.
+
+**Options.** The preset for Claude models and a different prompt for the others. One prompt of our own for all.
+
+**Decision.** One prompt of our own, identical for every writer.
+
+**Reason.** The routing table is meant to compare models and not prompts. The prompt is small, it is versioned here, and its hash goes into the run log. Whether the preset would have served the Claude models better is an open question and is in the ideas backlog.
+
+## D-010 A person approves on the pull request
+
+*2026-12-03*
+
+**Context.** Approval has to be a step in the workflow. n8n is bound to localhost, so its forms and resume links are reachable only from the machine it runs on.
+
+**Options.** An n8n form or resume link. The owner's review on the pull request, which the workflow polls.
+
+**Decision.** The review on the pull request.
+
+**Reason.** The evidence is written for the person who approves, and it is on the pull request. Asking that person to go somewhere else to press a button would work against the aim of spending as little attention as is safe. Closing the pull request is a rejection and is recorded as a failed attempt.
+
+## D-011 Models and effort for building the loop
+
+*2026-12-03*
+
+**Context.** The loop is built with Claude Code. The choice of model and effort for each kind of work is itself something this project should be able to account for.
+
+**Decision.** Claude Fable 5.2 at high effort plans, writes the specification and the policy, and reviews, in the main session. Claude Opus 5.5 subagents do most of the coding, at medium effort by default and at high effort for the egress proxy metering, the runner's isolation, the router arithmetic and the guard job. Claude Sonnet 5.5 or Haiku 5.5 take CI files, compose files, fixtures and seed scripts. Code is reviewed before merging by an Opus 5.5 subagent that is given the code and not the author's conclusions.
+
+**What was used so far.** Planning ran on Fable 5.2 at high effort. Four documentation checks ran as Opus 5.5 subagents at medium effort and used about 91,000, 115,000, 107,000 and 261,000 tokens. They overturned four assumptions: the n8n version line, the Agent SDK's default for repository settings, rulesets on private Free repositories, and the claim that open models are the cheap writers. One check, on Fireworks, was done in the main session with a handful of page fetches, because it was small.
+
+This entry is extended as results come in.
