@@ -163,7 +163,7 @@ The node's repository is bootstrapped with what the guardrails depend on and not
 
 `AGENTS.md` is the instruction file because the harness reads it when no `CLAUDE.md` exists, and because it is the neutral convention in an open-source repository. It says what a contributor needs: the commands, the rule that tests come first, behaviour-driven scenarios for behaviour a user would recognise, and an entry in the change log and the decision log with each change.
 
-Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise and Oceanforecast, with Airqualityforecast, Tidalwater and Textforecast as candidates. Tasks that predict ground heating or icing are out of scope. Real responses are recorded for the tests, which never call the live API. The owner set no limit on the number of recording requests and one condition, that they are spaced out so that the client is not flagged or blocked. Every request made is listed beside the fixtures.
+Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise and Oceanforecast, with Airqualityforecast, Tidalwater and Textforecast as candidates. Tasks that predict ground heating or icing are out of scope. MET's terms of service have required acceptance by a person since 5 November 2026. The owner uses the API in other work and is familiar with the terms (D-024). Real responses are recorded by `scripts/record-met.sh`, which enforces the spacing and stops on any refusal, for the tests, which never call the live API. The owner set no limit on the number of recording requests and one condition, that they are spaced out so that the client is not flagged or blocked. Every request made is listed beside the fixtures.
 
 In Linear there is a neutral label that marks an issue as ready for an agent, and labels for the kind of task and the kind of requester. The owner first kept the ready label for themselves and on 3 December 2026 handed it to the builder, who applies it to issues that pass the readiness check. A personal API key is used, so what the workflow writes in Linear appears under the owner's name. The expected count is below 60 of the 250 issues the free plan allows.
 
@@ -220,6 +220,7 @@ Handed to the builder on the same day, with the decisions written to the decisio
 Still with the owner:
 
 - Narrowing each credential's allowed hosts in n8n.
+- Whether the recorder may send an email address as its contact to MET. The command was refused by the session's permission check, and the recordings so far name the public GitHub profile (D-024).
 - A notice when half of either budget is spent, and the measured cost per run before calibration starts.
 - The word before anything is published to npm or made public.
 

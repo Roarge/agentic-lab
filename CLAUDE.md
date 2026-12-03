@@ -12,6 +12,12 @@ Loop work is a GitHub issue here. Node work is a Linear issue.
 
 The node's repository, its Linear issues, branch names, labels, commit messages and every prompt the workflow sends are read by the loop's agents. Keep the words evaluation, calibration, canary, replay and demo, and any link to this repository, out of all of them. The agents are told nothing false. The measurement is simply left out.
 
+## Who knows which model wrote a change
+
+Each writer commits in the node's repository under a pseudonym from `config/pseudonyms.yaml`. The planning and routing stage works with real model names. A writer knows its own model and sees other writers only by pseudonym. The reviewer must never learn it (D-022).
+
+This is enforced by checks and not by instructions. The names to scan for are generated from `config/models.yaml`. The runner scans commits, diff and the writer's summary before pushing, the workflow scans the branch name and the pull request text through the runner's `identity-scan` route, and the review request is built from an allow list and scanned before it is sent. Nothing from planning that names the writer's model may reach the review step: no route, no routing table, no run log row. A hit ends the attempt with the cause `identity_leak` and counts against the writer.
+
 ## Commits
 
 One identity makes every commit, issue and pull request here, with no co-author line and no generated-by footer. CI enforces this.
@@ -40,7 +46,21 @@ Do not read execution data of a node that returns a raw API response. Responses 
 
 The owner wants to be hands off. Decide, and write the decision to `docs/decisions.md`. That covers design choices, the node repository's development dependencies, recording MET responses (no fixed count, spaced out so the client is not flagged) and everything in Linear, the ready label included.
 
+A subagent that reports a refused permission does not get the action done for it by the main session. Tell the owner.
+
 Not delegated: publishing to npm, making either repository public, going past the budgets in `docs/plan.md`, and starting the calibration grid before the owner has seen the measured cost per run.
+
+## Routing and training
+
+The routing table starts from published figures in `config/seeds.yaml`, each with its source and the date it was read. Training runs go only to cells where the rule for changing a default is still open, cheapest writer first, and stop when it is decided (D-023). Seeds are never reported as results.
+
+## MET Norway
+
+The owner uses api.met.no in other work and is familiar with its terms, and recording goes ahead on that word. Requests to it go through `scripts/record-met.sh` and nothing else, because the script enforces the spacing, the four decimals, no redirects and a stop on 403, 429 or a server fault. The contact in the User-Agent comes from `MET_CONTACT` at run time and is never written to a file. Getting this client blocked would hurt the owner's other work.
+
+## Models for building
+
+Planning and review in the main session. Design work and anything guarding a boundary goes to Claude Opus 5.5 subagents with the model set explicitly. Mechanical work from a clear brief (configuration, scripts, fixtures) goes to Claude Sonnet 5.5 or Haiku 5.5. `docs/decisions.md` D-011 records what was used and how it went.
 
 ## Secrets
 

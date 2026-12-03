@@ -308,3 +308,17 @@ Addition to D-011, the same day: the rulesets for the node's repository (issue 9
 
 **What it costs.** Cells that stop early have few runs behind them, and the table says how many. A seed is somebody else's measurement on other tasks, so seeds are never shown as results: the results table reports this project's runs only, and the seeded figures appear in their own column with their sources. Comparing the adaptive router with fixed rules on the held-back tasks is not affected, because those tasks are never used for training.
 
+## D-024 Recording MET responses: the terms, the recorder and the contact
+
+*2026-12-03*
+
+**Context.** MET's terms of service, revised on 5 November 2026, say that they "must be read, understood and accepted by a human in authority before using our service", and its FAQ says this cannot be delegated to an AI. Thirty-seven spaced requests had been made for the research before this was noticed. Requests were then stopped and the owner was asked.
+
+**Decision.** The owner answered that they use the API in other work and are familiar with its terms, and that this is not a commercial project. Recording resumed on that word. Every request goes through `scripts/record-met.sh`, which enforces the rules in code: one request at a time, at least 6 seconds apart with a random addition, none in the minutes around a full hour, at most four decimals, no redirects followed, no URL twice, conditional repeats only after `Expires` and after 31 minutes for Locationforecast, and a stop on 403, 429 or a server fault. Each recording keeps the request, the time, the status and a fixed list of response headers. It does not keep the User-Agent.
+
+**The contact.** MET's FAQ lists an email address, a website with contact details or a repository where issues can be opened, and rules out private repositories. The node's repository is private until release. The first 28 recordings named the owner's public GitHub profile, which is reachable but shows no contact details. The owner then asked for an email address to be used. The script was changed to take the contact from the environment at run time, so that no address is written to a file. The command that would have supplied the address was refused by the session's permission check when a subagent ran it, and the main session did not run it in the subagent's place. The remaining rows of 3 December 2026 were therefore also sent with the profile link, and the request table says which contact each row used. Whether to allow the address is the owner's call.
+
+**Reason.** A block would not stop at this project, because the owner calls the same service from the same network for other work. That is why the rules are in a script and not in a prompt, and why the run stops on the first sign of trouble.
+
+Addition to D-011, the same day. The node's specification was drafted by a Claude Opus 5.5 subagent at high effort from a research document of about 11,600 words (224,000 tokens for the draft, 359,000 for the research), and checked against that document and the recorded responses by a second Opus subagent that had not seen the brief. The recorder was written by Claude Sonnet 5.5 at medium effort (123,000 tokens). Its validation of the contact followed an ambiguous sentence in the brief and refused a web address, which was corrected in the main session. A compatibility probe of the Fireworks endpoint was built and run in n8n by an Opus subagent at medium effort (186,000 tokens, 71 requests, below USD 0.05), with results in `records/probes/`.
+
