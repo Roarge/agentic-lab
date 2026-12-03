@@ -1,0 +1,238 @@
+# Plan
+
+This repository holds a loop that turns an issue into a reviewed change with evidence a person can act on, under a written safety policy, with measurement that shows which model should do which stage. n8n orchestrates it. The loop's agents build a real package in a repository of their own: an n8n community node for the MET Norway Weather API.
+
+Three layers stay apart.
+
+- Claude Code builds the loop. That work is tracked as GitHub issues here.
+- The loop's agents build the node. That work is tracked as Linear issues.
+- Claude Code also writes what the loop works from: the node's specification, its graded backlog and its recorded API responses. It never writes the node's implementation.
+
+Nothing the loop's agents can read mentions that their runs are measured. This repository is the only place where evaluation, calibration, replays and canary tasks are named, and the agents cannot reach it.
+
+This is a demonstration and not a production system.
+
+## What was checked before planning
+
+Read on 3 December 2026 from current documentation, from source, and from one live API call.
+
+| Starting assumption | Finding | Consequence |
+|---|---|---|
+| Rulesets may work on private repositories on GitHub Free | Refused. A request for the rulesets of this repository returned 403 "Upgrade to GitHub Pro or make this repository public". Branch protection, code owner review, auto-merge and secret scanning are public-only on Free as well | The node's repository stays free and private. While private, enforcement rests on credential isolation, CI and the workflow. Rulesets are kept as files and applied by a script on the day the repository goes public |
+| A pull request opened with a personal token shows its owner as author | True, and an author cannot approve their own pull request. Fine-grained tokens cannot read check runs. A token that can push can also merge | The loop acts through a GitHub App. n8n 3.4 has a built-in credential for one |
+| n8n 2.x | Stable is 3.4.3. Its MCP server builds workflows as SDK code, each workflow needs MCP access enabled, and credentials on HTTP Request nodes are attached explicitly | Pin `docker.n8n.io/n8nio/n8n:3.4.3` with the matching runners sidecar, since the internal runner mode is deprecated in 3.0 |
+| The registered Community edition scores one workflow | Confirmed. One evaluation and one Evaluation Trigger per workflow, other triggers allowed, one evaluation run at a time | One workflow with one dataset table whose rows carry the setup. Runs are sequential, so a full calibration takes many hours |
+| A schedule must be able to start a calibration | `POST /api/v1/workflows/{id}/test-runs` exists in the 3.4.3 source with scope `testRun:create`. It is not on a documentation page | The model check starts calibration through this endpoint, once it is confirmed on the running instance |
+| The Linear trigger may need an inbound address | It registers a webhook, which cannot reach an n8n bound to localhost | Poll Linear on a schedule |
+| The Agent SDK loads nothing from a repository until `settingSources` is set | Contradicted. Leaving it out loads user, project and local settings, including repository hooks and permission rules | The harness passes `settingSources: []` and `strictMcpConfig: true` and injects the writer instructions itself, so what a writer loads is known by construction |
+| The Agent SDK can be pointed at Fireworks | Fireworks documents it for Claude Code and the Agent SDK. Its endpoint has no token counting, and the harness then falls back to an estimate without an error | One harness for every writer is feasible. How well each open model handles the harness's tool calls is unmeasured and is probed in step 1 |
+| The harness reports cost | Its figure is a local estimate from a bundled price table and is unknown for model ids it does not recognise. Its budget cap can overshoot. It has no wall-clock limit | Cost is metered at the egress proxy from each response's usage and from prices in configuration. The runner enforces time by stopping the container |
+| The model listing APIs return what a model check needs | Anthropic returns release date, lifecycle stage, deprecation and retirement dates, and no prices. Fireworks returns creation time, deprecation date and capability flags, and no prices | Prices live in `config/models.yaml` with the date they were read |
+| Open-weights models are the cheap writers | Claude Haiku 5.5 costs USD 0.10 in and 0.50 out per million tokens, below almost every open model on Fireworks. GLM 5.3 Flash is 0.15 and 0.50, DeepSeek V4.1 Flash 0.30 and 1.20, GLM 5.3 1.40 and 4.40, Kimi K3 3.00 and 15.00 | An open model has to earn its place on pass rate, because few win on price |
+| MET Norway's terms | Last revised 5 November 2026. No key. Every request carries a User-Agent with an application name and contact details, and generic ones are answered with 403. At most 20 requests a second per application in total. Honour `Expires` and ask again with `If-Modified-Since`. At most four decimals in coordinates, and newer products answer five or more with 403. HTTPS only. Status 203 marks a deprecated or beta product and has to be surfaced. The word "Yr" may not appear in a service name. Data is under CC BY 4.0 and NLOD 2.0 with the credit "Data from MET Norway" | All of it goes into the specification and the issues |
+| n8n's rules for verified community nodes | Name starts with `n8n-nodes-`, keyword `n8n-community-node-package`, MIT, TypeScript, no runtime dependencies, no access to environment variables or the file system, English only, published from a GitHub Action with a provenance statement, Node 24, the community-nodes lint and the package scan must pass. Triggers are written in the programmatic style. The official scaffold ships no test runner | The specification carries these. Caching state has to use n8n's own static data. A test runner is part of the bootstrap |
+| No n8n node exists for this API | None found on npm for MET, metno or Yr. The name `n8n-nodes-met-norway` is free | That is the package and repository name |
+
+Not yet verified, and checked in step 1 before anything depends on it: Data Tables on the Community edition, API key scopes on the Community edition (two n8n pages disagree), whether n8n sends a predefined credential to an internal host, a waiting execution surviving a restart, and Docker access from a sandboxed Claude Code session.
+
+## Architecture
+
+```
+ agentic-lab (private, the loop)                          n8n-nodes-met-norway (private, the subject)
+
+ n8n 3.4.3   one workflow, two triggers                   GitHub App: branches, pull requests, checks
+   |         every credential lives here       ------------------------------------------------------>
+   |
+   +--> control   policy rules, schemas, router,          Linear: issues, comments, links
+   |              run log, evidence. No secrets.     <----------------------------------------------->
+   |
+   +--> runner    workspaces, containers, push
+   |      |
+   |      +--> writer container --> egress proxy --> api.anthropic.com or api.fireworks.ai, nothing else
+   |
+   +--> Anthropic API (review), Fireworks (gate classifier)
+```
+
+Compose runs four long-lived services, and the runner starts short-lived containers.
+
+- **n8n** with its task-runner sidecar, bound to 127.0.0.1. It holds every credential.
+- **control**, a TypeScript HTTP service with no secrets and no Docker access. It holds the logic that has to be deterministic and tested: policy rules, JSON Schema validation of every model decision, path and diff checks, automatic-merge eligibility, router arithmetic, the run log and routing table, the budget ledger, evidence rendering and the stop switch.
+- **runner**, a TypeScript HTTP service that reaches Docker through a socket proxy limited to container and network calls. It prepares workspaces, starts sandbox containers, verifies and pushes.
+- **egress proxy**, one instance per run on a network created for that run.
+
+n8n stays the visible orchestrator. The deterministic logic sits in `control` because it needs unit tests, and because n8n 3.0 stops a Code node task after 60 seconds.
+
+## Sandbox design
+
+The owner reviews this design, written out in `docs/sandbox.md`, before the first run. One run is one container from one image, whichever model writes.
+
+**Workspace.** The runner clones the node's repository into a fresh Docker volume and installs dependencies there with registry access and with install scripts disabled. The writer's container then mounts that volume and has no registry access, so a writer cannot add a dependency.
+
+**No GitHub credential in the sandbox.** The writer commits locally. After it exits, the runner checks the commits against the policy (paths touched, size, author fields, no model identifiers) and pushes exactly one branch. A writer cannot push anywhere else, cannot merge, and cannot read anything on GitHub.
+
+**Network.** The container sits on an internal Docker network whose only other member is that run's egress proxy. The proxy forwards to one upstream, chosen for the run. There is no DNS, no other host, and no route to n8n, to the control service or to this repository.
+
+**Model key.** The writer holds a placeholder. n8n sends the real key as the authentication header of its request to the runner, the runner hands it in memory to that run's proxy, and the proxy adds it to upstream requests. Nothing is written to disk, and no key exists outside n8n's credential store. If n8n will not send a credential to an internal host, the fallback is a git-ignored `.env` that the owner fills in, protected by a Read deny rule.
+
+**Hardening.** Non-root user, all capabilities dropped, `no-new-privileges`, read-only root file system, a temporary home directory, and limits on memory, CPU and process count. This follows Anthropic's guidance on deploying the Agent SDK securely.
+
+**Harness.** `@anthropic-ai/claude-agent-sdk`, pinned. Its version and the bundled Claude Code version go into every run log row. Settings: `settingSources: []`, `strictMcpConfig: true`, permission mode `dontAsk` with an explicit tool list (read, edit, write, search, shell), no web tools and no subagents. The system prompt is this project's own text, identical for every writer, and it does not claim that the model is Claude. The writer instructions are read from the base commit of the node's repository and appended by the harness. Commit attribution lines are off.
+
+**Limits.** Turns are capped in the harness. Cost and tokens are capped at the proxy, which stops forwarding when the cap is reached. Time is capped by the runner, which stops the container. One command stops every run and unpublishes the workflow.
+
+Planner runs use the same container with a planner role. A review is a single API call from n8n and needs no sandbox.
+
+## Identity
+
+Every commit, issue and pull request in this repository is made under one identity. CI fails on any commit whose author or committer differs from it or that carries a co-author line. Merges are made locally and pushed, because a merge made by GitHub records GitHub as the committer.
+
+In the node's repository the loop acts through the GitHub App, so pull requests show the app as author and the owner can approve them. Each model has one pseudonym for the whole project, a name that reads like a person's, used as author and committer on its commits and named in the pull request text. Its address is under `.invalid`, a reserved domain that cannot belong to anyone. The reviewer and the other agents see only the pseudonym. The mapping from pseudonym to model is `config/pseudonyms.yaml` here and nowhere else until release.
+
+n8n's built-in App credential issues one-hour tokens with the app's full permission set. Narrowing a token to one stage would need a hand-written token exchange, which is left out and listed in the ideas backlog.
+
+## The workflow
+
+One workflow, two triggers, eight lanes from left to right. A sticky note labels each lane, and colour marks the kind of step: automated, decided by a rule or a person, or evaluation. About fifty nodes with plain English names.
+
+| Lane | Steps |
+|---|---|
+| Intake | Check Linear on a schedule. Evaluation Trigger. Read the issue and its context. Keep a copy of the issue text. Draft a raw request into an issue and wait for a person to confirm it. Readiness check, which sends a weak issue back with its reasons in plain words |
+| Safety gate | Apply the policy rules. Classify the task with a small open model, as JSON checked against a schema. Combine the two. Allow, refuse or send to a person, and record why |
+| Plan and route | Prepare a workspace. Plan the change and write the tests, in the sandbox, with the strongest model. Validate the plan and the mapping from each acceptance criterion to a named test. Commit the tests and tag them. Choose the writer and the effort level from the routing table |
+| Sandboxed run | Run the writer on Anthropic or on Fireworks. Push the branch. Wait for CI. In a replay, verify locally in place of the push and CI |
+| Review | Deterministic checks: CI result, files touched against the policy, size of the change. Review by a more capable model in a separate session that sees only the pseudonym. Validate the verdict. Pass, rework within the round cap, or fail with a named cause |
+| Evidence | Render the evidence. Open the pull request. Put the link and the outcome on the Linear issue |
+| Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for the owner's review on the pull request. Record the decision |
+| Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, open a GitHub issue here when the loop misbehaves |
+
+**Human approval** is the owner's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
+
+**Model output is untrusted input.** The gate verdict, the plan, the route and the review verdict are JSON validated in `control` against schemas in this repository, and anything invalid goes to a person. A blocking finding that names no acceptance criterion, test, policy rule or behavioural defect is treated as a comment, and pass or fail is recomputed from the findings that remain. A request refused by a model's safety classifier also goes to a person. There is no fallback to another model, because every result has to carry the exact model it came from.
+
+**Frozen tests.** The planner's tests are committed before any code, under `test/acceptance/<issue>/`, and tagged `tests/<issue>/v1`. A corrected set becomes `v2`, and earlier results for that task are marked as measured against `v1`.
+
+**Originals.** The specification and every issue are kept here exactly as written, under `subjects/met-norway/`, and Linear is filled from them. What the planner adds (instructions per writer tier, extra detail) is stored separately under `subjects/met-norway/planner-additions/`.
+
+**Replays** differ from live runs only in what `control` and the runner do with side effects. The prompts, the workspace and the harness are the same.
+
+**Records.** `control` writes issue copies, task records and run log exports into `records/`. They are committed in a session under the repository's identity. The loop holds no credential that can write to this repository, apart from a token that can only open issues.
+
+## Guardrails and where each is enforced
+
+| Guardrail | While the node's repository is private | Added when it is public |
+|---|---|---|
+| A writer cannot push to main, merge or touch another branch | No GitHub credential exists in the sandbox. The runner pushes one branch | Ruleset on main: pull request required, required checks, no bypass |
+| A writer cannot change CI | The App has no Workflows permission, so GitHub rejects such a push. The runner checks paths before pushing. The guard job checks again | Code owner review on `.github/**` |
+| Tests cannot be bent | A guard job compares the acceptance tests with the tag, and fails on deleted or skipped tests and on lower coverage of the lines touched. It runs from the definition on main, so a branch cannot alter it | Code owner review on the acceptance tests |
+| Every acceptance criterion maps to a named test | Checked in `control` when the plan is validated, and again in the guard job | |
+| No new dependency without approval | No registry access in the sandbox. Lockfile check in the guard job | |
+| Secrets | A secret scanner in CI. No secret enters the sandbox | GitHub secret scanning and push protection |
+| Types and lint | Strict type checking and the community-nodes lint as failing checks | |
+| A merge needs the owner or the automatic path | Only the workflow's credential can merge, after rule checks in `control`. Eligibility is a rule on the kind of task, the files touched, the size of the diff, green checks and a valid verdict. A kind of task earns the automatic path only after a run of approvals without rework | Required approving review |
+| The policy and the workflow are out of reach | They live in this repository, and nothing in the sandbox can reach it | |
+| Limits on a run | Caps on turns, cost and time. One attempt at a time per issue, with a cap on attempts. A stop command. The hash of the policy file is in every run log row | |
+
+What is missing while the repository is private: GitHub itself will not stop a merge. The absence of credentials in the sandbox and the workflow's own checks do that job until the rulesets can be applied.
+
+## Evaluation and routing
+
+**Task set.** About thirty graded tasks, ten each at simple, medium and hard, with six of each ten for calibration and four held back for testing. A handful of canary tasks that the gate must refuse. Changes with a planted fault that the review must catch. The split and the canary and fault markers exist only in this repository. A merged change becomes a replayable task: the issue copy, the parent commit, the tests tag, the instruction variants and the fixtures.
+
+**Setups.** The routed setup against a baseline that skips planning and routing and gives Claude Opus 5.5 the issue and the frozen tests as its only instruction. Then the adaptive router against fixed routing rules, on the held-back tasks.
+
+**Metrics per run.** Frozen tests passed, policy violations, agreement between writer and reviewer (no blocking finding on the first hand-back), cost including planning and routing, and time. Mutation testing on changed code runs in the evaluation only, where its slowness costs less.
+
+**Routing table.** Per kind of task, writer and effort level: runs, first-pass passes, rework, cost, time, and misses counted by cause. Every figure carries the number of runs behind it, the exact model id and the date. Published benchmark figures seed the table as a few pseudo-runs, each with its source and date, so that this project's own runs outweigh them quickly.
+
+**Rules.** A cheaper writer becomes the default when its pass rate exceeds its price as a fraction of the current writer's price. After n clean replays the pass rate is taken to be above 1 minus 3 divided by n. A margin applies in both directions so that the default does not flip back and forth, and no default changes on fewer runs than a configured minimum. Live escalation follows cost and the reviewer's judgement of capability. The same rule applies to effort level. The arithmetic is deterministic and lives in `control`. The planner may override it with a recorded reason, and overrides are scored like every other route.
+
+**Training mode** is the evaluation entry with a dataset of tasks by writers by repeats, cheapest first.
+
+**Results.** `npm run results` regenerates `eval/results/table.md` and one chart from the exported run log. The closing paragraph takes a position and gives the number of tasks behind each claim.
+
+Defaults move on their own inside these rules, because they follow from data. A change to the rules themselves (thresholds, margins, the formula, the seeds) is a pull request here with the numbers attached, merged by the owner.
+
+## The subject
+
+The node's repository is bootstrapped with what the guardrails depend on and nothing else: licence, the toolchain from n8n's own scaffold with its example node removed, a test runner, the CI and guard workflows, a release workflow with provenance that stays inactive until the owner says otherwise, `AGENTS.md` for the writers, a change log, an engineering decision log and the specification. It contains no node code. The set of development dependencies is approved once by the owner.
+
+`AGENTS.md` is the instruction file because the harness reads it when no `CLAUDE.md` exists, and because it is the neutral convention in an open-source repository. It says what a contributor needs: the commands, the rule that tests come first, behaviour-driven scenarios for behaviour a user would recognise, and an entry in the change log and the decision log with each change.
+
+Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise and Oceanforecast, with Airqualityforecast, Tidalwater and Textforecast as candidates. Tasks that predict ground heating or icing are out of scope. Real responses are recorded once, after the owner has approved the exact list of requests, and tests never call the live API.
+
+In Linear there is a neutral label that marks an issue as ready for an agent, which only the owner applies, and labels for the kind of task and the kind of requester. The expected count is below 60 of the 250 issues the free plan allows.
+
+## Budget
+
+Prices are known. The cost of one run is not, and it is not guessed here. Step 1 measures a planner run, a writer run on each tier and a review, and the calibration grid is sized from those figures before it starts.
+
+What can be said already: every task by every writer by several repeats comes to about 270 writer runs for the calibration part alone, and at Opus prices that is unlikely to fit beside building the node. Repeats are therefore spent where the routing decision is (Haiku 5.5, Sonnet 5.5 and the open models), Opus gets its live runs plus one replay per calibration task, and reviews of replays go through the Batch API at half price.
+
+Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice to the owner at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
+
+## Models and effort for building the loop
+
+| Work | Model and effort |
+|---|---|
+| Planning, specification, policy, review of every subagent's output, decisions | Claude Fable 5.2 in the main session, high |
+| Egress proxy metering, runner isolation, router arithmetic, guard job | Claude Opus 5.5 subagents, high |
+| Control service endpoints, harness entry point, report script, workflow code | Claude Opus 5.5 subagents, medium |
+| Backlog issues drafted from the specification and checked against it | Claude Opus 5.5 in a multi-agent workflow, reviewed by Fable 5.2 |
+| CI files, compose, fixtures, seed scripts | Claude Sonnet 5.5 or Haiku 5.5, medium or low |
+| Independent review before loop code is merged | A Claude Opus 5.5 subagent that is given the code and not the author's conclusions |
+
+The decision log records what was used for each kind of work and what changed after seeing the results.
+
+## Order of work
+
+**Step 0.** Identity check. This plan, the licence, the change log, the decision log, the ideas backlog, a short `CLAUDE.md` and CI with the identity check. GitHub issues and milestones for steps 1 to 4. From then on, one branch and one pull request per issue. Changes to the policy or to the routing rules wait for the owner.
+
+**Step 1, a thin slice that works end to end.** Compose file and n8n. The owner then sets up the account, the registration, MCP access and credentials. Bootstrap of the node's repository. Rulesets written as files. Sandbox design for review. Runner, egress proxy and harness image. Harness probes on Anthropic and on Fireworks. A thin workflow from a labelled issue through a workspace, one writer run, a push and CI to evidence on a pull request. Measured unit costs.
+
+**Step 2.** The policy file and the gate, with a comparison of two or three small classifiers. Plan and route. Review with rounds and causes. The run log. The specification and backlog in Linear. The evaluation entry, training mode, the routing table and the results command. The loop then builds the node from the calibration tasks, and the whole calibration set runs.
+
+**Step 3.** The return path, the canary tasks and the planted faults. Then the canvas screenshot and the README.
+
+**Step 4.** The scheduled check for new models, as a small workflow of its own. Drafting raw requests into issues.
+
+Skills under `.claude/skills` are written when the work has shown what each one needs. A skill with side effects outside this repository runs only when the owner invokes it.
+
+## What the owner provides
+
+- An n8n owner account, the free registration, MCP access switched on, and an n8n API key with `workflow:read`, `workflow:list`, `execution:read`, `execution:list`, `testRun:create` and `testRun:list`, and no credential scopes.
+- The repository `n8n-nodes-met-norway`, private and empty.
+- A GitHub App installed on that repository only, with Contents read and write, Pull requests read and write, Checks read, Commit statuses read, Actions read and Metadata read. No Workflows permission and no Administration permission.
+- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers, a Fireworks key, and a fine-grained token on this repository with Issues read and write only.
+- Approval of the development dependency set, the list of requests to record, and the sandbox design.
+- The agent label on each confirmed issue, and the word before anything is published to npm or made public.
+
+## Repository layout
+
+```
+docs/            plan.md, decisions.md, ideas.md, sandbox.md
+CHANGELOG.md  README.md  LICENSE  CLAUDE.md  compose.yaml  .env.example
+config/          loop.yaml (targets and caps), models.yaml, pseudonyms.yaml, routing.yaml
+policy/          policy.yaml and its schema
+schemas/         gate verdict, plan, route, review verdict, run log row
+services/        control/, runner/, egress/
+harness/         writer image and Agent SDK entry point
+workflows/       exported n8n workflows with credentials stripped
+subjects/met-norway/   spec/, issues/, fixtures/, planner-additions/, tasks/, rulesets/
+eval/            datasets/, results/
+records/         written by the loop, committed in a session
+scripts/         export-workflow, capture-canvas, seed-linear, apply-rulesets, stop-all, results
+.claude/         settings.json, skills/
+.github/workflows/ci.yml
+```
+
+The target repository and the Linear workspace are configuration in `config/loop.yaml`, so that the whole experiment can be repeated against a fresh repository and a fresh workspace.
+
+## How each part is verified
+
+- **Identity.** A CI job on every push.
+- **Services.** Unit tests for the policy rules, schema validation, router arithmetic and proxy metering, the last against recorded response streams. Type checking, lint and tests run in CI.
+- **Sandbox.** A test starts a writer container and asserts that it cannot resolve or reach GitHub, n8n, the control service or the package registry, that it holds no real key, and that it cannot write outside the workspace. A probe run reports which instruction files the harness loaded.
+- **Thin slice.** One labelled Linear issue ends as a pull request from the App with evidence that quotes CI, a run log row, and a link on the issue.
+- **Guard job.** A branch that edits an acceptance test, one that skips a test and one that edits CI are each failed or rejected.
+- **Evaluation.** A replay of a merged task produces a run log row and no side effect on GitHub or Linear. The results command reproduces the table from the export.
+- **Export.** A CI script checks that the exported workflow holds credential names and ids only.
