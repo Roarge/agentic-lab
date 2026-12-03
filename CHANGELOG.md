@@ -12,6 +12,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `CLAUDE.md` with the few rules an agent could not work out from the repository.
 - A CI job that fails on any commit whose author or committer is not the repository's identity or that carries a co-author line.
 - `compose.yaml` for n8n 3.4.3 with its task-runner sidecar, bound to 127.0.0.1, and `scripts/init-env.sh`, which generates the two instance secrets into a git-ignored `.env`. Started on this machine: both JavaScript and Python runners registered with the broker.
+- `docs/sandbox.md`, the design for containing one run of a loop agent, written for the owner's review before any run. It lists the tests that have to pass first and the risks that remain.
+- The n8n instance is registered. `n8n license:info` reports the plan Registered Community with `quota:evaluations:maxWorkflows` at 1, which confirms metric-based evaluation on one workflow.
 
 ### Changed
 

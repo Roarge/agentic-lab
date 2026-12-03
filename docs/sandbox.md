@@ -1,0 +1,141 @@
+# Sandbox design
+
+How one run of a loop agent is contained on this machine. This is a design for review. Nothing here has run yet, and no run happens before the owner has read it. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
+
+## What the sandbox has to guarantee
+
+A writer is a language model driving a shell. It should be treated as a competent contributor that may also do something nobody asked for, because its instructions come partly from an issue text that anyone could have written and from files in a repository it is itself changing. The design does not depend on the model behaving.
+
+Four guarantees follow from that.
+
+1. A writer can change files in its own working copy of the node's repository and nothing else.
+2. A writer can talk to one model API and to no other host. It cannot reach GitHub, the package registry, n8n, the control service or the rest of this machine.
+3. A writer never holds a secret. It has no model key, no GitHub credential and no credential for n8n or Linear.
+4. A run ends. It cannot exceed its caps on time, turns and cost, and one command stops every run.
+
+Nothing the container says about itself is trusted. Commits are inspected from outside, cost is measured outside, and tests are run again outside.
+
+## The parts
+
+```
+ loop network                          run network (internal, one per run)        out network
+ ┌─────────┐      ┌──────────┐         ┌──────────────────┐     ┌──────────────┐
+ │  n8n    │─────►│  runner  │         │ writer container │────►│ egress proxy │────► one model API
+ └─────────┘      └────┬─────┘         │  harness + shell │     └──────▲───────┘
+                       │               │  /workspace      │            │ admin port
+                       │ Docker API    └──────────────────┘            │ (runner side only)
+                       ▼ through a socket proxy                        │
+                  starts and stops the two containers ─────────────────┘
+```
+
+**Runner.** A small HTTP service on the loop network. n8n is its only caller. It is the one component that can start containers, and it reaches Docker through a socket proxy that allows container, network, volume and image calls and refuses the rest. It never runs model-written code in its own process.
+
+**Egress proxy.** One instance per run. It listens for the writer on the run network and forwards to exactly one upstream host over TLS. It has a second listener, reachable only from the runner, through which the runner hands it the upstream, the real key, the prices and the caps for that run.
+
+**Writer container.** One image for every writer, whichever model is behind it. It holds the pinned Agent SDK, git, Node 24 and the harness entry point.
+
+**Verification container.** The same image with no network at all. It runs the repository's own check script on a copy of the workspace.
+
+## The life of one run
+
+1. **Workspace.** The runner creates a Docker volume and clones the node's repository into it at the requested commit. The GitHub token arrives in the header of n8n's request and is passed to git for that one command through its environment. It is not written into the clone's configuration, and the remote URL in the workspace carries no credential.
+2. **Dependencies.** The runner mounts a dependency cache keyed by the hash of the lockfile. The cache is built once per lockfile, outside any run, with registry access and with install scripts disabled. A run never contacts the registry.
+3. **Network.** The runner creates an internal network for the run and starts the proxy on it. It then arms the proxy through the admin listener with the upstream and the key that n8n sent for this run.
+4. **Agent.** The runner starts the writer container on the run network only, with the workspace mounted read-write, a placeholder where the key would be, and the task as a file. The harness runs the agent, which reads, edits, runs the tests and commits locally under its pseudonym.
+5. **Stop.** The container exits on its own, or the runner stops it when the time cap is reached. The proxy stops forwarding when the cost cap is reached, which ends the agent's turn loop with an error.
+6. **Inspection.** With the writer gone, the runner reads the commits from the volume: paths against the policy, size of the change, author and committer fields, a scan for secrets and for model identifiers. The harness's own report is recorded and not relied on.
+7. **Verification.** In a replay, and before any push, the verification container runs the check script with no network.
+8. **Push.** In a live run, the runner pushes the one branch for this task, with a token that arrives in the header of that request. Nothing is pushed in a replay.
+9. **Clean-up.** The runner removes the containers, the network and, once the result is stored, the volume.
+
+A planner run is the same sequence with a planner task. A review is one API call from n8n over text the control service assembles, so it needs no sandbox.
+
+## Network
+
+The run network is created as internal, so Docker gives it no route out. The writer's only peer on it is the proxy.
+
+The proxy is not a general forward proxy. The harness is pointed at it with `ANTHROPIC_BASE_URL`, and it accepts requests for the model API's paths, rewrites the host, adds the key and forwards. It refuses any other path and does not implement `CONNECT`. A writer cannot ask it to reach anything else.
+
+Two things have to be shown by test and are not assumed:
+
+- That a name outside the run network does not resolve from inside it. Docker's embedded resolver sits on the host side, and whether it forwards queries for containers on an internal network has changed between Docker versions. If it does forward on Docker 29, the writer container gets a resolver that answers nothing.
+- That the proxy's admin listener cannot be reached from the writer's side.
+
+The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, telemetry off). If it tries anyway, the request has nowhere to go.
+
+## Files
+
+| Path in the writer container | What it is | Access |
+|---|---|---|
+| `/workspace` | The run's clone of the node's repository, on its own volume | Read and write |
+| `/workspace/node_modules` | Dependency cache for this lockfile | Read only |
+| `/task` | The issue text, the plan, the instructions | Read only |
+| `/home/agent` and `/tmp` | Temporary file systems that vanish with the container | Read and write, no execute on `/tmp` |
+| Everything else | The image | Read only |
+
+No path from this machine is mounted. That covers this repository, the Docker socket, the home directory and any credential file. The Agent SDK has a sandbox of its own, based on bubblewrap, which is left off because the container is the boundary and nesting the two needs a weakened mode.
+
+The harness loads no settings, hooks, skills or MCP servers from the workspace (`settingSources: []`, `strictMcpConfig: true`). It reads the writer instructions from the base commit and passes them in the system prompt, so a writer that edits the instruction file in its branch changes nothing about its own run.
+
+## Credentials
+
+| Credential | Where it lives | Who can use it | Reaches the writer |
+|---|---|---|---|
+| Model key for writers | n8n's credential store | n8n sends it to the runner with each run request. The runner passes it to that run's proxy over the admin listener. Held in memory for one run | No. The writer holds a placeholder |
+| GitHub App token | Issued by n8n from the App's key, valid for one hour | Sent to the runner with the workspace and push requests | No |
+| Model key for planning and review | n8n's credential store | n8n, for direct API calls | No |
+| Linear, Fireworks for the gate | n8n's credential store | n8n | No |
+
+The key is handed to the proxy over a network call and not as a container environment variable, because Docker stores a container's environment on disk for as long as the container exists.
+
+Not yet verified: that n8n will attach a stored credential to a request whose host is the runner. If it will not, the fallback is a git-ignored `.env` read by the runner, which the owner fills in and which coding agents are denied from reading. That would be a second place where keys live, so it is the fallback and not the design.
+
+## Hardening of the writer container
+
+- Runs as an unprivileged user with a fixed id.
+- All Linux capabilities dropped, and `no-new-privileges` set.
+- Read-only root file system.
+- Limits on memory, CPU and number of processes, set in `config/loop.yaml` and recorded with the run.
+- Docker's default seccomp profile.
+- Images pinned by digest.
+
+Permission mode in the harness is `dontAsk` with an explicit list of tools: read, edit, write, search and shell. Web tools and subagents are off. The bypass mode is not used.
+
+## Limits
+
+| Limit | Enforced by | Why there |
+|---|---|---|
+| Turns | The harness (`maxTurns`) | The only place that counts turns |
+| Cost and tokens | The proxy, from the usage block of each response and the prices in configuration | The harness's own figure is an estimate and is unknown for models it does not recognise |
+| Time | The runner, which stops the container | The harness has no wall-clock limit |
+| One attempt at a time per issue, and a cap on attempts | The control service | It owns the run log |
+| Stop everything | `scripts/stop-all.sh` stops every container that carries the run label, sets the stop flag that each stage checks, and unpublishes the workflow | One command, usable when n8n itself is the problem |
+
+## What a writer can still do
+
+Stating the remaining risks plainly is part of the design.
+
+- **Spend up to its caps.** A writer that loops burns its budget for the run and no more.
+- **Put anything into its own branch.** The inspection step and the guard job in CI check paths, size, secrets and tests. The review reads the rest.
+- **Try to steer the reviewer** through comments, commit messages or test output. The reviewer's verdict is validated against a schema, the deterministic checks do not depend on it, and no model output can make a change eligible for automatic merge. A persuaded reviewer can still pass a poor change for human approval, which is why a person approves everything that is not simple.
+- **Send workspace content to the model provider.** That is what calling a model means. The workspace holds a repository that will be public and no secret.
+- **Attack the container boundary itself.** A kernel exploit is outside what this design defends against. Docker here runs inside the WSL 2 virtual machine, which is a second boundary before Windows. A stronger runtime such as gVisor is in the ideas backlog.
+
+## Tests that have to pass before the first real run
+
+Run from the repository with one command, against the real images:
+
+1. From inside a writer container: resolving and connecting to `github.com`, `registry.npmjs.org`, the n8n container, the control service and the runner all fail.
+2. The proxy refuses a `CONNECT` request and a request for a path outside the model API.
+3. The proxy's admin listener is unreachable from the run network.
+4. The container's environment, its file system and `docker inspect` of it contain no real key.
+5. A write outside `/workspace`, `/home/agent` and `/tmp` fails.
+6. A run that ignores its limits is stopped on time, and one that exceeds its cost cap is cut off at the proxy.
+7. A probe task reports which instruction text the agent received, and it matches the base commit and not the branch.
+8. The stop command ends a run in progress.
+
+## Decisions for the owner
+
+1. **The runner reaches Docker through a socket proxy.** Whoever controls the Docker API controls this machine's Docker, so the runner is trusted code and is kept small. The alternative is to run it as a host process outside compose, which removes the mounted socket and adds a manual start step.
+2. **Keys travel from n8n to the runner per run**, with the `.env` fallback if n8n refuses.
+3. **Default caps** on time, turns and cost per tier are proposed after the harness probes have shown what an ordinary run uses.
