@@ -1,0 +1,218 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { credentialFromAuthorization, modelKeyFromHeaders, Secret } from '../src/secret.js';
+import {
+  parseIdentityScanRequest,
+  parsePushRequest,
+  parseRunRequest,
+  parseTagRequest,
+  parseVerifyRequest,
+  parseWorkspaceRequest,
+  ValidationError,
+} from '../src/validate.js';
+
+const HOSTS = new Set(['api.anthropic.com', 'api.fireworks.ai', 'fake:8443']);
+
+export function runBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    role: 'writer',
+    upstream: 'https://api.anthropic.com',
+    auth_header: 'x-api-key',
+    model: 'claude-haiku-5-5',
+    prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
+    caps: { cost_usd: 2.5, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+    allowed_betas: [],
+    system_prompt: 'You contribute to a small package.',
+    prompt: 'Add a helper.',
+    git_author: { name: 'Test Author', email: 'author@example.invalid' },
+    effort: 'medium',
+    max_output_tokens: 16000,
+    policy: { allowed_paths: ['src/**'], forbidden_paths: ['.github/**'], max_files: 20, max_changed_lines: 800 },
+    identity_terms: ['haiku', 'claude-haiku'],
+    ...overrides,
+  };
+}
+
+describe('workspace request', () => {
+  it('accepts owner/name and a ref', () => {
+    assert.deepEqual(parseWorkspaceRequest({ repo: 'owner/name', ref: 'main' }), { repo: 'owner/name', ref: 'main' });
+    assert.equal(parseWorkspaceRequest({ repo: 'o/n', ref: 'a'.repeat(40) }).ref.length, 40);
+  });
+
+  it('refuses unknown fields and bad values', () => {
+    const bad: unknown[] = [
+      { repo: 'owner/name', ref: 'main', extra: 1 },
+      { repo: 'owner', ref: 'main' },
+      { repo: '../x', ref: 'main' },
+      { repo: 'o/n/x', ref: 'main' },
+      { repo: 'o/..', ref: 'main' },
+      { repo: 'o/n', ref: '-x' },
+      { repo: 'o/n', ref: 'a..b' },
+      { repo: 'o/n', ref: 'x.lock' },
+      { repo: 'o/n', ref: 'a b' },
+      { repo: 'o/n' },
+      [],
+      null,
+      'o/n',
+    ];
+    for (const body of bad) assert.throws(() => parseWorkspaceRequest(body), ValidationError, JSON.stringify(body));
+  });
+});
+
+describe('agent run request', () => {
+  it('accepts a full body', () => {
+    const run = parseRunRequest(runBody(), HOSTS);
+    assert.equal(run.upstream_host, 'api.anthropic.com');
+    assert.deepEqual(run.identity_terms, ['haiku', 'claude-haiku']);
+    assert.deepEqual(parseRunRequest(runBody({ identity_terms: [] }), HOSTS).identity_terms, []);
+  });
+
+  it('accepts the optional fields', () => {
+    const run = parseRunRequest(
+      runBody({
+        long_prompt: { threshold_tokens: 200000, input: 2, output: 10, cache_read: 0.2, cache_write_5m: 2.5, cache_write_1h: 4 },
+        drop_system_blocks: ['x'],
+        max_structural_tokens: 1000,
+        upstream: 'https://api.fireworks.ai/inference',
+        auth_header: 'bearer',
+        policy: { allowed_paths: ['**'], forbidden_paths: [], max_files: 1, max_changed_lines: 1 },
+      }),
+      HOSTS,
+    );
+    assert.equal(run.long_prompt?.threshold_tokens, 200000);
+    assert.deepEqual(run.drop_system_blocks, ['x']);
+    assert.equal(run.upstream, 'https://api.fireworks.ai/inference');
+  });
+
+  it('refuses an unknown field at every level', () => {
+    assert.throws(() => parseRunRequest(runBody({ key: 'x' }), HOSTS), /not accepted/);
+    assert.throws(() => parseRunRequest(runBody({ caps: { ...(runBody()['caps'] as object), extra: 1 } }), HOSTS), /not accepted/);
+    assert.throws(() => parseRunRequest(runBody({ policy: { ...(runBody()['policy'] as object), x: 1 } }), HOSTS), /not accepted/);
+    assert.throws(() => parseRunRequest(runBody({ git_author: { name: 'A', email: 'a@b.c', date: 1 } }), HOSTS), /not accepted/);
+    assert.throws(() => parseRunRequest(runBody({ prices: { ...(runBody()['prices'] as object), batch: 1 } }), HOSTS), /not accepted/);
+  });
+
+  it('refuses an upstream that is not https or not allowed', () => {
+    for (const upstream of ['http://api.anthropic.com', 'https://evil.example', 'https://user@api.anthropic.com', 'https://api.anthropic.com/?x=1', 'ftp://x', 42]) {
+      assert.throws(() => parseRunRequest(runBody({ upstream }), HOSTS), ValidationError, String(upstream));
+    }
+  });
+
+  it('refuses bad caps, author, effort, betas and policy', () => {
+    const bad: Record<string, unknown>[] = [
+      { caps: { cost_usd: 0, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { cost_usd: 1, requests: 1, max_in_flight: 17, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 5, max_turns: 1 } },
+      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1001 } },
+      { caps: { cost_usd: 1, requests: 1.5, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { git_author: { name: 'A <b>', email: 'a@b.c' } },
+      { git_author: { name: 'A', email: 'not-an-email' } },
+      { git_author: { name: ' A', email: 'a@b.c' } },
+      { effort: 'extreme' },
+      { effort: undefined },
+      { max_output_tokens: 0 },
+      { allowed_betas: ['UPPER'] },
+      { allowed_betas: ['a', 'a'] },
+      { role: 'Writer!' },
+      { model: '-bad' },
+      { prompt: '' },
+      { prompt: '   ' },
+      { system_prompt: 7 },
+      { policy: { allowed_paths: [], forbidden_paths: [], max_files: 1, max_changed_lines: 1 } },
+      { policy: { allowed_paths: ['../x'], forbidden_paths: [], max_files: 1, max_changed_lines: 1 } },
+      { policy: { allowed_paths: ['**'], forbidden_paths: [], max_files: 1, max_changed_lines: 1, message_patterns: ['x'] } },
+      { identity_terms: undefined },
+      { identity_terms: 'opus' },
+      { identity_terms: ['o'] },
+      { identity_terms: ['x'.repeat(81)] },
+      { identity_terms: ['op(us|al)'] },
+      { identity_terms: ['a\u0000b'] },
+      { identity_terms: Array.from({ length: 201 }, (_, i) => `term${String(i)}`) },
+      { drop_system_blocks: 'x' },
+      { max_structural_tokens: -1 },
+    ];
+    for (const overrides of bad) assert.throws(() => parseRunRequest(runBody(overrides), HOSTS), ValidationError, JSON.stringify(Object.keys(overrides)));
+  });
+
+  it('never repeats a value in an error', () => {
+    try {
+      parseRunRequest(runBody({ upstream: 'https://secret-host-value.example' }), HOSTS);
+      assert.fail('expected an error');
+    } catch (err) {
+      assert.ok(err instanceof ValidationError);
+      assert.ok(!err.message.includes('secret-host-value'));
+    }
+  });
+});
+
+describe('identity scan request', () => {
+  it('accepts terms and named texts', () => {
+    assert.deepEqual(parseIdentityScanRequest({ terms: ['opus'], texts: { branch: 'issue/x', body: 'text' } }).terms, ['opus']);
+  });
+
+  it('refuses too many texts, too much text, bad names and missing terms', () => {
+    const many = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`t${String(i)}`, 'x']));
+    assert.throws(() => parseIdentityScanRequest({ terms: [], texts: many }), ValidationError);
+    assert.throws(() => parseIdentityScanRequest({ terms: [], texts: { a: 'x'.repeat(200_001) } }), ValidationError);
+    assert.throws(() => parseIdentityScanRequest({ terms: [], texts: { 'a b': 'x' } }), ValidationError);
+    assert.throws(() => parseIdentityScanRequest({ texts: { a: 'x' } }), ValidationError);
+    assert.throws(() => parseIdentityScanRequest({ terms: [], texts: { a: 1 } }), ValidationError);
+    assert.throws(() => parseIdentityScanRequest({ terms: [], texts: {}, extra: 1 }), ValidationError);
+  });
+
+  it('never repeats a term in an error', () => {
+    try {
+      parseIdentityScanRequest({ terms: ['ok-term', 'secret(term)'], texts: {} });
+      assert.fail('expected an error');
+    } catch (err) {
+      assert.ok(err instanceof ValidationError);
+      assert.ok(!err.message.includes('secret'));
+    }
+  });
+});
+
+describe('verify, push and tag requests', () => {
+  it('accepts good bodies', () => {
+    assert.deepEqual(parseVerifyRequest({ command: ['npm', 'run', 'check'], timeout_s: 600 }), { command: ['npm', 'run', 'check'], timeout_s: 600 });
+    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1' }), { branch: 'issue/abc-1', force: false });
+    assert.deepEqual(parsePushRequest({ branch: 'issue/abc-1', force: true }), { branch: 'issue/abc-1', force: true });
+    assert.deepEqual(parseTagRequest({ tag: 'tests/abc/v1' }), { tag: 'tests/abc/v1' });
+  });
+
+  it('refuses bad bodies', () => {
+    assert.throws(() => parseVerifyRequest({ command: [], timeout_s: 1 }), ValidationError);
+    assert.throws(() => parseVerifyRequest({ command: ['a\u0000'], timeout_s: 1 }), ValidationError);
+    assert.throws(() => parseVerifyRequest({ command: ['a'], timeout_s: 0 }), ValidationError);
+    assert.throws(() => parseVerifyRequest({ command: ['a'], timeout_s: 1, env: {} }), ValidationError);
+    assert.throws(() => parsePushRequest({ branch: 'issue/x', force: 'yes' }), ValidationError);
+    assert.throws(() => parsePushRequest({ branch: '-f' }), ValidationError);
+    assert.throws(() => parsePushRequest({ branch: 'a', remote: 'x' }), ValidationError);
+    assert.throws(() => parseTagRequest({ tag: 'a..b' }), ValidationError);
+  });
+});
+
+describe('credentials from headers', () => {
+  it('takes the credential of any Authorization scheme', () => {
+    assert.equal(credentialFromAuthorization('Bearer abcdefgh123')?.reveal(), 'abcdefgh123');
+    assert.equal(credentialFromAuthorization('token abcdefgh123')?.reveal(), 'abcdefgh123');
+    assert.equal(credentialFromAuthorization('abcdefgh123'), undefined);
+    assert.equal(credentialFromAuthorization('Bearer short'), undefined);
+    assert.equal(credentialFromAuthorization(undefined), undefined);
+  });
+
+  it('takes the model key from x-api-key or Bearer', () => {
+    assert.equal(modelKeyFromHeaders({ 'x-api-key': 'sk-test-12345678' })?.reveal(), 'sk-test-12345678');
+    assert.equal(modelKeyFromHeaders({ authorization: 'Bearer fw-test-12345678' })?.reveal(), 'fw-test-12345678');
+    assert.equal(modelKeyFromHeaders({ authorization: 'Basic abcdefghijk' }), undefined);
+  });
+
+  it('never serialises a secret', () => {
+    const s = new Secret('very-secret-value');
+    assert.equal(JSON.stringify({ s }), '{"s":"[secret]"}');
+    assert.equal(String(s), '[secret]');
+    assert.equal(s.redact('a very-secret-value b'), 'a [secret] b');
+    s.forget();
+    assert.throws(() => s.reveal());
+  });
+});

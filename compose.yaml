@@ -1,8 +1,11 @@
-# n8n for the loop. Self-hosted Community edition, reachable from this machine only.
+# n8n for the loop, and the runner that starts the writers' containers.
+# Self-hosted Community edition, reachable from this machine only.
 #
 #   scripts/init-env.sh        create .env with generated instance secrets (once)
+#   scripts/build-images.sh    build the harness, egress and runner images
 #   docker compose up -d       start
-#   docker compose down        stop, keeping the data volume
+#   docker compose down        stop, keeping the data volumes
+#   scripts/stop-all.sh        stop every writer run at once
 #
 # The n8n and runners images must carry the same version.
 
@@ -56,9 +59,107 @@ services:
     networks:
       - loop
 
+  # The only holder of the Docker socket, read-only, and reachable only from
+  # the runner on the ctl network. It passes the few API calls the runner
+  # makes and refuses the rest, bind mounts included. The regular
+  # expressions are matched against the whole path, version prefix included.
+  socket-proxy:
+    # wollomatic/socket-proxy 1.14.0, pinned by the digest of its multi-platform index as pulled on 3 December 2026.
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    restart: unless-stopped
+    # The socket belongs to root and to a group whose id depends on the host.
+    # On Docker Desktop it is 1001. Find it with:
+    #   docker run --rm -v /var/run/docker.sock:/s:ro busybox stat -c %g /s
+    user: "65534:65534"
+    group_add:
+      - "${DOCKER_SOCKET_GID:-1001}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    mem_limit: 64m
+    command:
+      - -loglevel=info
+      - -logjson
+      - -listenip=0.0.0.0
+      - -proxyport=2375
+      - -allowfrom=runner
+      - -shutdowngracetime=5
+      # No bind mount is ever allowed: this directory does not exist.
+      - -allowbindmountfrom=/nonexistent/no-bind-mounts
+      - -allowGET=/v1\.47/(_ping|containers/json|containers/[A-Za-z0-9_.-]+/(json|logs)|networks|networks/[A-Za-z0-9_.-]+|images/[A-Za-z0-9_./:@-]+/json)
+      - -allowPOST=/v1\.47/(containers/create|containers/[A-Za-z0-9_.-]+/(start|stop|wait)|networks/create)
+      - -allowDELETE=/v1\.47/(containers|networks)/[A-Za-z0-9_.-]+
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - ctl
+
+  # Prepares workspaces, runs one writer at a time per workspace beside its
+  # own egress proxy, inspects the commits and pushes one branch. Called by
+  # n8n only. It publishes no port and holds no secret: tokens and keys
+  # arrive in the headers of n8n's requests.
+  runner:
+    image: ${RUNNER_IMAGE:-agentic-lab/runner}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    environment:
+      RUNNER_DOCKER_URL: http://socket-proxy:2375
+      RUNNER_DATA_VOLUME: ${RUNNER_DATA_VOLUME:-agentic-lab_runner_data}
+      RUNNER_OUT_NETWORK: ${RUNNER_OUT_NETWORK:-agentic-lab_out}
+      RUNNER_HARNESS_IMAGE: ${RUNNER_HARNESS_IMAGE:-agentic-lab/harness}
+      RUNNER_EGRESS_IMAGE: ${RUNNER_EGRESS_IMAGE:-agentic-lab/egress}
+      # npm ci for the dependency cache, and npm run check in verification,
+      # need npm, which the harness image does not have.
+      RUNNER_NPM_IMAGE: node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+      RUNNER_VERIFY_IMAGE: ${RUNNER_VERIFY_IMAGE:-node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f}
+      RUNNER_INSTANCE: ${RUNNER_INSTANCE:-agentic-lab}
+      RUNNER_NAME_PREFIX: ${RUNNER_NAME_PREFIX:-sandbox-run}
+      RUNNER_GIT_BASE_URL: ${RUNNER_GIT_BASE_URL:-https://github.com}
+      RUNNER_ALLOWED_UPSTREAM_HOSTS: ${RUNNER_ALLOWED_UPSTREAM_HOSTS:-api.anthropic.com,api.fireworks.ai}
+      RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-2}
+      # Empty means the default in services/runner/src/config.ts.
+      RUNNER_BRANCH_PATTERN: ${RUNNER_BRANCH_PATTERN:-}
+      RUNNER_TAG_PATTERN: ${RUNNER_TAG_PATTERN:-}
+    volumes:
+      - runner_data:/data
+    networks:
+      - loop
+      - ctl
+      - out
+    depends_on:
+      - socket-proxy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8090/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
 volumes:
   n8n_data:
+  # Workspaces, run directories, the dependency cache and the runner's
+  # records. Writer containers see only their own directories of it.
+  runner_data:
+    name: ${RUNNER_DATA_VOLUME:-agentic-lab_runner_data}
 
 networks:
   # n8n and the loop's own services. Writer containers are never attached to it.
   loop:
+  # The runner and the socket proxy, and nothing else. No route out.
+  ctl:
+    internal: true
+  # A route out, for the runner (git, the dependency cache) and the per-run
+  # egress proxies. Docker hands out addresses from ip_range. The runner
+  # gives each proxy a fixed address from the rest of the subnet and binds
+  # the proxy's admin listener to it, which keeps that listener off the run
+  # network.
+  out:
+    name: ${RUNNER_OUT_NETWORK:-agentic-lab_out}
+    ipam:
+      config:
+        - subnet: ${RUNNER_OUT_SUBNET:-10.231.0.0/24}
+          ip_range: ${RUNNER_OUT_DYNAMIC_RANGE:-10.231.0.0/25}

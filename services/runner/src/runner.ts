@@ -1,0 +1,1066 @@
+// The runner's work: workspaces, agent runs, export, apply, inspection,
+// verification, push and tag. Git runs here only in the clean clone and in
+// directories the runner has just created. Everything an agent wrote is read
+// as data, with size limits and without following links.
+
+import { createHash, randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+
+import {
+  containerOutput,
+  createContainer,
+  createNetwork,
+  runNetworkIsolated,
+  type Docker,
+  inspectContainer,
+  inspectNetwork,
+  listContainers,
+  listNetworks,
+  removeContainer,
+  removeNetwork,
+  startContainer,
+  stopContainer,
+  waitContainer,
+} from './docker.js';
+import type { Config } from './config.js';
+import { listUntrustedFiles, readUntrusted, removeTree, writeAtomic } from './fsutil.js';
+import { git, GitError, SHA } from './git.js';
+import { compileTerms, scanText } from './identity.js';
+import { commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, pathFindings } from './inspect.js';
+import type { Logger } from './log.js';
+import { pickStaticAddress } from './net.js';
+import { patchPaths } from './patch.js';
+import {
+  agentSpec,
+  dataVolume,
+  depsSpec,
+  exportSpec,
+  LABEL_RUNNER,
+  PROXY_ADMIN_PORT,
+  proxySpec,
+  verifySpec,
+  type Volume,
+} from './sandbox.js';
+import type { Secret } from './secret.js';
+import { isActive, move, type RunStatus, Slots } from './state.js';
+import type { RunRecord, Store, WorkspaceRecord } from './store.js';
+import type { PushRequest, RunRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+
+/** An error with an HTTP status, for refusals the caller should see. */
+export class RunnerError extends Error {
+  override name = 'RunnerError';
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const MAX_PATCHES = 500;
+const MAX_PATCH_BYTES = 64 * 1024 * 1024;
+const MAX_RESULT_BYTES = 4 * 1024 * 1024;
+export const MAX_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
+const WORK_BRANCH = 'work';
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+function newId(prefix: 'w' | 'r' | 'v'): string {
+  return `${prefix}${randomBytes(8).toString('hex')}`;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function short(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.slice(0, 500);
+}
+
+interface ActiveRun {
+  cancel: AbortController;
+  /** Settles when the run's own code has finished, the workspace freed included. */
+  done: Promise<void>;
+}
+
+// Short enough that scripts/stop-all.sh, which waits eight seconds, sees the answer.
+const STOP_WAIT_MS = 6_000;
+
+export class Runner {
+  readonly #config: Config;
+  readonly #docker: Docker;
+  readonly #store: Store;
+  readonly #log: Logger;
+  readonly #volume: Volume;
+  readonly #slots: Slots;
+  readonly #active = new Map<string, ActiveRun>();
+  readonly #locks = new Map<string, Promise<unknown>>();
+  readonly #reservedAddresses = new Set<string>();
+  readonly #depsBuilds = new Map<string, Promise<void>>();
+
+  constructor(config: Config, docker: Docker, store: Store, log: Logger) {
+    this.#config = config;
+    this.#docker = docker;
+    this.#store = store;
+    this.#log = log;
+    this.#volume = dataVolume(config.dataVolume);
+    this.#slots = new Slots(config.maxConcurrentRuns);
+  }
+
+  // ------------------------------------------------------------ paths
+
+  #rel(wsId: string, ...parts: string[]): string {
+    return path.posix.join('ws', wsId, ...parts);
+  }
+
+  #abs(rel: string): string {
+    return path.join(this.#config.dataDir, rel);
+  }
+
+  #repoUrl(repo: string): string {
+    return `${this.#config.gitBaseUrl}/${repo}.git`;
+  }
+
+  #auth(token: Secret): { token: Secret; urlBase: string } {
+    return { token, urlBase: this.#config.gitBaseUrl };
+  }
+
+  /** Runs fn with no other locked operation on the same workspace at the same time. */
+  async #withLock<T>(wsId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.#locks.get(wsId) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(fn);
+    this.#locks.set(wsId, next);
+    try {
+      return await next;
+    } finally {
+      if (this.#locks.get(wsId) === next) this.#locks.delete(wsId);
+    }
+  }
+
+  // ------------------------------------------------------------ start-up
+
+  /** Marks runs that were in flight at the last stop as failed and removes what they left behind. */
+  async recover(): Promise<void> {
+    await fs.mkdir(this.#abs('ws'), { recursive: true });
+    await fs.mkdir(this.#abs('deps'), { recursive: true });
+    for (const run of this.#store.inFlight()) {
+      run.status = 'failed';
+      run.error = 'the runner restarted while the run was in flight';
+      run.timings['finished_at'] = now();
+      await this.#store.saveRun(run);
+      this.#log('run_failed', { run_id: run.id, workspace_id: run.workspace_id, reason: 'runner_restarted' });
+    }
+    for (const ws of this.#store.workspaces.values()) {
+      if (ws.active_run !== null) {
+        ws.active_run = null;
+        await this.#store.saveWorkspace(ws);
+      }
+    }
+    const removed = await this.#removeAllResources();
+    if (removed.containers + removed.networks > 0) this.#log('leftovers_removed', removed);
+  }
+
+  async #removeAllResources(): Promise<{ containers: number; networks: number }> {
+    const label = `${LABEL_RUNNER}=${this.#config.instance}`;
+    const containers = await listContainers(this.#docker, [label]);
+    await Promise.all(containers.map((c) => removeContainer(this.#docker, c.Id).catch(() => undefined)));
+    const networks = await listNetworks(this.#docker, [label]);
+    await Promise.all(networks.map((n) => removeNetwork(this.#docker, n.Id).catch(() => undefined)));
+    return { containers: containers.length, networks: networks.length };
+  }
+
+  // ------------------------------------------------------------ workspaces
+
+  workspace(id: string): WorkspaceRecord {
+    const ws = this.#store.workspaces.get(id);
+    if (ws === undefined) throw new RunnerError(404, 'no such workspace');
+    return ws;
+  }
+
+  async createWorkspace(req: WorkspaceRequest, token: Secret): Promise<{ workspace_id: string; base_sha: string; deps: WorkspaceRecord['deps'] }> {
+    const id = newId('w');
+    const started = Date.now();
+    const dir = this.#abs(this.#rel(id));
+    await fs.mkdir(path.join(dir, 'runs'), { recursive: true, mode: 0o755 });
+    try {
+      const base = path.join(dir, 'base');
+      try {
+        await git(['clone', '-q', '--no-checkout', '--origin', 'origin', '--', this.#repoUrl(req.repo), base], {
+          cwd: dir,
+          auth: this.#auth(token),
+          timeoutMs: 600_000,
+        });
+      } catch (err) {
+        throw new RunnerError(502, `clone failed: ${short(err)}`);
+      }
+      const sha = await this.#resolveRef(base, req.ref);
+      if (sha === undefined) throw new RunnerError(404, 'the ref was not found in the repository');
+      await git(['checkout', '-q', '-f', '--detach', sha], { cwd: base });
+      let defaultBranch: string | null = null;
+      try {
+        defaultBranch = (await git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: base })).trim().replace(/^origin\//, '');
+      } catch {
+        defaultBranch = null;
+      }
+      const ws: WorkspaceRecord = {
+        id,
+        repo: req.repo,
+        ref: req.ref,
+        base_sha: sha,
+        default_branch: defaultBranch,
+        head_sha: sha,
+        created_at: now(),
+        deps: { key: null, status: 'none' },
+        last_inspection: null,
+        created_branches: [],
+        pushes: [],
+        tags: [],
+        active_run: null,
+        runs: [],
+        identity_terms: [],
+      };
+      ws.deps = await this.#prepareDeps(ws);
+      await this.#recreateWork(ws);
+      await this.#store.saveWorkspace(ws);
+      this.#log('workspace_created', { workspace_id: id, base_sha: sha, deps: ws.deps.status, duration_ms: Date.now() - started });
+      return { workspace_id: id, base_sha: sha, deps: ws.deps };
+    } catch (err) {
+      await removeTree(dir);
+      this.#log('workspace_failed', { duration_ms: Date.now() - started, error: err instanceof RunnerError ? err.message : 'internal' });
+      throw err;
+    }
+  }
+
+  async #resolveRef(repo: string, ref: string): Promise<string | undefined> {
+    const candidates = SHA.test(ref) ? [ref] : [`refs/remotes/origin/${ref}`, `refs/tags/${ref}`];
+    if (/^[0-9a-f]{7,39}$/.test(ref)) candidates.push(ref);
+    for (const candidate of candidates) {
+      try {
+        const out = (await git(['rev-parse', '--verify', '-q', '--end-of-options', `${candidate}^{commit}`], { cwd: repo })).trim();
+        if (SHA.test(out)) return out;
+      } catch {
+        // try the next form
+      }
+    }
+    return undefined;
+  }
+
+  /** Builds the dependency cache for the base commit's lockfile, once per lockfile. */
+  async #prepareDeps(ws: WorkspaceRecord): Promise<WorkspaceRecord['deps']> {
+    const base = this.#abs(this.#rel(ws.id, 'base'));
+    let lock: string;
+    let manifest: string;
+    try {
+      lock = await git(['cat-file', 'blob', `${ws.base_sha}:package-lock.json`], { cwd: base });
+      manifest = await git(['cat-file', 'blob', `${ws.base_sha}:package.json`], { cwd: base });
+    } catch {
+      return { key: null, status: 'none' };
+    }
+    const key = createHash('sha256').update(lock).digest('hex');
+    const dir = this.#abs(path.posix.join('deps', key));
+    try {
+      await fs.access(path.join(dir, 'ready.json'));
+      return { key, status: 'ready' };
+    } catch {
+      // not built yet
+    }
+    let build = this.#depsBuilds.get(key);
+    if (build === undefined) {
+      build = this.#buildDeps(key, manifest, lock).finally(() => this.#depsBuilds.delete(key));
+      this.#depsBuilds.set(key, build);
+    }
+    try {
+      await build;
+      return { key, status: 'ready' };
+    } catch (err) {
+      return { key, status: 'failed', error: short(err) };
+    }
+  }
+
+  async #buildDeps(key: string, manifest: string, lock: string): Promise<void> {
+    const rel = path.posix.join('deps', key);
+    const dir = this.#abs(rel);
+    await removeTree(dir);
+    await fs.mkdir(dir, { recursive: true, mode: 0o755 });
+    // Only the manifest and the lockfile. No .npmrc, so no registry or
+    // credential setting from the repository reaches npm.
+    await fs.writeFile(path.join(dir, 'package.json'), manifest);
+    await fs.writeFile(path.join(dir, 'package-lock.json'), lock);
+    const id = `deps-${key.slice(0, 16)}`;
+    const name = `${this.#config.namePrefix}-${id}-${randomBytes(3).toString('hex')}`;
+    const started = Date.now();
+    const container = await createContainer(
+      this.#docker,
+      name,
+      depsSpec({ image: this.#config.npmImage, instance: this.#config.instance, id, volume: this.#volume, depsRel: rel, network: this.#config.outNetwork }),
+    );
+    try {
+      await startContainer(this.#docker, container);
+      const code = await waitContainer(this.#docker, container, AbortSignal.timeout(this.#config.depsTimeoutMs));
+      if (code !== 0) throw new Error(`npm ci exited with ${String(code)}`);
+      const nm = await fs.lstat(path.join(dir, 'node_modules')).catch(() => null);
+      if (nm === null) await fs.mkdir(path.join(dir, 'node_modules'));
+      else if (!nm.isDirectory()) throw new Error('node_modules is not a directory');
+      await writeAtomic(path.join(dir, 'ready.json'), JSON.stringify({ key, at: now() }));
+      this.#log('deps_ready', { key, duration_ms: Date.now() - started });
+    } catch (err) {
+      this.#log('deps_failed', { key, duration_ms: Date.now() - started });
+      throw err;
+    } finally {
+      await removeContainer(this.#docker, container).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Replaces the work copy with a fresh clone of the clean clone at the
+   * workspace head. The old copy, which an agent may have written, is
+   * removed without running anything in it.
+   */
+  async #recreateWork(ws: WorkspaceRecord): Promise<void> {
+    const dir = this.#abs(this.#rel(ws.id));
+    const work = path.join(dir, 'work');
+    await removeTree(work);
+    await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-hardlinks', '--no-checkout', '--', path.join(dir, 'base'), work], { cwd: dir });
+    await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, ws.head_sha], { cwd: work });
+    await git(['remote', 'remove', 'origin'], { cwd: work });
+    if (ws.deps.status === 'ready') {
+      const nm = await fs.lstat(path.join(work, 'node_modules')).catch(() => null);
+      if (nm === null) await fs.mkdir(path.join(work, 'node_modules'));
+      else if (!nm.isDirectory() || nm.isSymbolicLink()) throw new RunnerError(409, 'node_modules in the repository is not a directory, so the dependency cache cannot be mounted');
+    }
+  }
+
+  async deleteWorkspace(id: string): Promise<void> {
+    const ws = this.workspace(id);
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    await this.#withLock(id, async () => {
+      await removeTree(this.#abs(this.#rel(id)));
+      await this.#store.deleteWorkspace(id);
+    });
+    this.#log('workspace_deleted', { workspace_id: id });
+  }
+
+  async diff(id: string, base: string | undefined, forReview: boolean): Promise<Record<string, unknown>> {
+    const ws = this.workspace(id);
+    const from = base ?? ws.base_sha;
+    if (!SHA.test(from)) throw new RunnerError(400, 'base must be a full commit id');
+    return this.#withLock(id, async () => {
+      const repo = this.#abs(this.#rel(id, 'base'));
+      try {
+        await git(['cat-file', '-e', `${from}^{commit}`], { cwd: repo });
+      } catch {
+        throw new RunnerError(404, 'base is not a commit in this workspace');
+      }
+      const opts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
+      const diff = await git(['diff', ...opts, from, ws.head_sha, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
+      const names = (await git(['diff', '--name-status', '-z', '--no-renames', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
+      const files: { status: string; path: string }[] = [];
+      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: names[i] ?? '', path: names[i + 1] ?? '' });
+      if (forReview) {
+        // Exactly what a reviewer may see: no ids, no model, no cost, no run.
+        const commits = (await commitsBetween(repo, from, ws.head_sha)).map((c) => ({
+          message: c.message,
+          author_name: c.info.author_name,
+          date: c.info.author_date,
+        }));
+        return { diff, files, commits };
+      }
+      return { base: from, head: ws.head_sha, files, diff };
+    });
+  }
+
+  // ------------------------------------------------------------ verify
+
+  async verify(id: string, req: VerifyRequest): Promise<{ exit_code: number | null; timed_out: boolean; duration_ms: number; head_sha: string; output: string; output_truncated: boolean }> {
+    const ws = this.workspace(id);
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    const vid = newId('v');
+    const copyRel = this.#rel(id, 'verify', vid);
+    const copy = this.#abs(copyRel);
+    const head = ws.head_sha;
+    await this.#withLock(id, async () => {
+      await fs.mkdir(path.dirname(copy), { recursive: true });
+      await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-hardlinks', '--no-checkout', '--', this.#abs(this.#rel(id, 'base')), copy], { cwd: path.dirname(copy) });
+    });
+    let containerId: string | null = null;
+    const started = Date.now();
+    try {
+      await git(['checkout', '-q', '-f', '--detach', head], { cwd: copy });
+      await git(['remote', 'remove', 'origin'], { cwd: copy });
+      const depsRel = ws.deps.status === 'ready' && ws.deps.key !== null ? path.posix.join('deps', ws.deps.key, 'node_modules') : null;
+      if (depsRel !== null) {
+        const nm = await fs.lstat(path.join(copy, 'node_modules')).catch(() => null);
+        if (nm === null) await fs.mkdir(path.join(copy, 'node_modules'));
+        else if (!nm.isDirectory()) throw new RunnerError(409, 'node_modules in the repository is not a directory');
+      }
+      containerId = await createContainer(
+        this.#docker,
+        `${this.#config.namePrefix}-${id}-${vid}`,
+        verifySpec({
+          image: this.#config.verifyImage,
+          instance: this.#config.instance,
+          id: `verify-${vid}`,
+          volume: this.#volume,
+          copyRel,
+          depsRel,
+          command: req.command,
+          memoryBytes: this.#config.agentMemoryBytes,
+          pidsLimit: this.#config.agentPidsLimit,
+        }),
+      );
+      await startContainer(this.#docker, containerId);
+      let timedOut = false;
+      let code: number | null = null;
+      const timeout = AbortSignal.timeout(req.timeout_s * 1000);
+      try {
+        code = await waitContainer(this.#docker, containerId, timeout);
+      } catch (err) {
+        if (!timeout.aborted) throw err;
+        timedOut = true;
+        await stopContainer(this.#docker, containerId, 2).catch(() => undefined);
+        code = (await inspectContainer(this.#docker, containerId))?.State.ExitCode ?? null;
+      }
+      const limit = this.#config.verifyOutputBytes;
+      const raw = await containerOutput(this.#docker, containerId, limit + 1);
+      const duration = Date.now() - started;
+      this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, duration_ms: duration });
+      return {
+        exit_code: code,
+        timed_out: timedOut,
+        duration_ms: duration,
+        head_sha: head,
+        output: raw.length > limit ? raw.slice(raw.length - limit) : raw,
+        output_truncated: Buffer.byteLength(raw) > limit,
+      };
+    } finally {
+      if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
+      await removeTree(copy);
+    }
+  }
+
+  // ------------------------------------------------------------ push and tag
+
+  #pushable(ws: WorkspaceRecord): void {
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    if (ws.head_sha === ws.base_sha) throw new RunnerError(409, 'no commits have been applied to this workspace');
+    const last = ws.last_inspection;
+    if (last?.head_sha !== ws.head_sha) throw new RunnerError(409, 'the branch head has not been inspected');
+    if (last.findings.length > 0) throw new RunnerError(409, `the last inspection has ${String(last.findings.length)} finding(s)`);
+  }
+
+  async #remoteRef(repo: string, ref: string, token: Secret): Promise<string | null> {
+    const out = await git(['ls-remote', '--', 'origin', ref], { cwd: repo, auth: this.#auth(token), timeoutMs: 120_000 });
+    const line = out.split('\n').find((l) => l.endsWith(`\t${ref}`));
+    return line === undefined ? null : (line.split('\t')[0] ?? null);
+  }
+
+  async #remoteDefaultBranch(repo: string, token: Secret): Promise<string | null> {
+    const out = await git(['ls-remote', '--symref', '--', 'origin', 'HEAD'], { cwd: repo, auth: this.#auth(token), timeoutMs: 120_000 });
+    const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(out);
+    return m?.[1] ?? null;
+  }
+
+  async push(id: string, req: PushRequest, token: Secret): Promise<{ branch: string; sha: string; created: boolean; forced: boolean }> {
+    const ws = this.workspace(id);
+    if (!this.#config.branchPattern.test(req.branch)) throw new RunnerError(403, 'the branch name does not match the allowed pattern');
+    if (req.branch === ws.default_branch) throw new RunnerError(403, 'the default branch is never pushed');
+    if (compileTerms(ws.identity_terms).lineHits(req.branch).length > 0) throw new RunnerError(403, 'the branch name contains an identity term');
+    this.#pushable(ws);
+    return this.#withLock(id, async () => {
+      const repo = this.#abs(this.#rel(id, 'base'));
+      const ref = `refs/heads/${req.branch}`;
+      try {
+        const remoteDefault = await this.#remoteDefaultBranch(repo, token);
+        if (remoteDefault === req.branch) throw new RunnerError(403, 'the default branch is never pushed');
+        const existing = await this.#remoteRef(repo, ref, token);
+        const sha = ws.head_sha;
+        let forced = false;
+        const args = ['push', '--porcelain', '--no-verify', '--no-follow-tags'];
+        if (existing !== null && existing !== sha) {
+          const ours = ws.created_branches.includes(req.branch);
+          let fastForward = false;
+          try {
+            await git(['merge-base', '--is-ancestor', existing, sha], { cwd: repo });
+            fastForward = true;
+          } catch {
+            fastForward = false;
+          }
+          if (!fastForward) {
+            if (!req.force) throw new RunnerError(409, 'the remote branch has diverged and force was not asked for');
+            if (!ours) throw new RunnerError(403, 'force push is refused for a branch this workspace did not create');
+            args.push(`--force-with-lease=${ref}:${existing}`);
+            forced = true;
+          }
+        }
+        args.push('--', 'origin', `${sha}:${ref}`);
+        await git(args, { cwd: repo, auth: this.#auth(token), timeoutMs: 600_000 });
+        const created = existing === null;
+        if (created && !ws.created_branches.includes(req.branch)) ws.created_branches.push(req.branch);
+        ws.pushes.push({ branch: req.branch, sha, at: now() });
+        await this.#store.saveWorkspace(ws);
+        this.#log('pushed', { workspace_id: id, sha, created, forced });
+        return { branch: req.branch, sha, created, forced };
+      } catch (err) {
+        if (err instanceof RunnerError) throw err;
+        throw new RunnerError(502, `push failed: ${short(err)}`);
+      }
+    });
+  }
+
+  async tag(id: string, tag: string, token: Secret): Promise<{ tag: string; sha: string }> {
+    const ws = this.workspace(id);
+    if (!this.#config.tagPattern.test(tag)) throw new RunnerError(403, 'the tag name does not match the allowed pattern');
+    this.#pushable(ws);
+    return this.#withLock(id, async () => {
+      const repo = this.#abs(this.#rel(id, 'base'));
+      const ref = `refs/tags/${tag}`;
+      const sha = ws.head_sha;
+      try {
+        const existing = await this.#remoteRef(repo, ref, token);
+        if (existing !== null) {
+          if (existing === sha) return { tag, sha };
+          throw new RunnerError(409, 'the tag exists and points elsewhere, and tags are never moved');
+        }
+        await git(['tag', '-f', tag, sha], { cwd: repo });
+        // No + in the refspec and no --force: the remote refuses to move a tag that appeared meanwhile.
+        await git(['push', '--porcelain', '--no-verify', '--', 'origin', `${ref}:${ref}`], { cwd: repo, auth: this.#auth(token), timeoutMs: 600_000 });
+        ws.tags.push({ tag, sha, at: now() });
+        await this.#store.saveWorkspace(ws);
+        this.#log('tagged', { workspace_id: id, sha });
+        return { tag, sha };
+      } catch (err) {
+        if (err instanceof RunnerError) throw err;
+        throw new RunnerError(502, `tag push failed: ${short(err)}`);
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ runs
+
+  run(id: string): RunRecord {
+    const run = this.#store.runs.get(id);
+    if (run === undefined) throw new RunnerError(404, 'no such run');
+    return run;
+  }
+
+  async transcript(id: string): Promise<Buffer | null> {
+    const run = this.run(id);
+    return readUntrusted(this.#abs(this.#rel(run.workspace_id, 'runs', run.id, 'out', 'transcript.jsonl')), MAX_TRANSCRIPT_BYTES);
+  }
+
+  async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
+    const ws = this.workspace(wsId);
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
+    const id = newId('r');
+    const run: RunRecord = {
+      id,
+      workspace_id: wsId,
+      role: req.role,
+      model: req.model,
+      status: 'queued',
+      error: null,
+      created_at: now(),
+      caps: req.caps,
+      policy: req.policy,
+      git_author: req.git_author,
+      start_sha: ws.head_sha,
+      head_sha: null,
+      branch: null,
+      applied: false,
+      timings: { queued_at: now() },
+      exit: null,
+      result: null,
+      usage: null,
+      cost_usd: null,
+      export: null,
+      commits: [],
+      files: [],
+      stats: null,
+      findings: [],
+      summary_findings: [],
+    };
+    ws.active_run = id;
+    ws.runs.push(id);
+    await this.#store.saveRun(run);
+    await this.#store.saveWorkspace(ws);
+    const active: ActiveRun = { cancel: new AbortController(), done: Promise.resolve() };
+    this.#active.set(id, active);
+    this.#log('run_queued', { run_id: id, workspace_id: wsId, role: req.role, slots_free: this.#slots.free });
+    active.done = this.#execute(run, ws, req, key, active);
+    return id;
+  }
+
+  async #setStatus(run: RunRecord, to: RunStatus): Promise<void> {
+    run.status = move(run.status, to);
+    run.timings[`${to}_at`] = now();
+    await this.#store.saveRun(run);
+  }
+
+  async #execute(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, key: Secret, active: ActiveRun): Promise<void> {
+    const signal = active.cancel.signal;
+    let slot = false;
+    const started = Date.now();
+    try {
+      await this.#slots.acquire(run.id);
+      slot = true;
+      if (signal.aborted) throw new Error('stopped');
+      await this.#setStatus(run, 'running');
+      // The work copy may hold what a previous agent left. Start clean.
+      run.start_sha = ws.head_sha;
+      await this.#withLock(ws.id, () => this.#recreateWork(ws));
+      await this.#runAgent(run, ws, req, key, signal);
+      key.forget();
+      if (signal.aborted) throw new Error('stopped');
+      await this.#setStatus(run, 'exporting');
+      await this.#exportAndApply(run, ws, req, signal);
+      if (signal.aborted) throw new Error('stopped');
+      run.timings['duration_ms'] = Date.now() - started;
+      await this.#setStatus(run, 'done');
+      this.#log('run_done', {
+        run_id: run.id,
+        workspace_id: ws.id,
+        commits: run.stats?.commits ?? 0,
+        findings: run.findings.length,
+        applied: run.applied,
+        timed_out: run.exit?.timed_out ?? false,
+        duration_ms: Date.now() - started,
+      });
+    } catch (err) {
+      key.forget();
+      if (isActive(run.status)) {
+        run.error = signal.aborted ? 'stopped by stop-all' : short(err);
+        run.timings['duration_ms'] = Date.now() - started;
+        await this.#setStatus(run, 'failed').catch(() => undefined);
+        this.#log('run_failed', { run_id: run.id, workspace_id: ws.id, reason: signal.aborted ? 'stopped' : 'error', duration_ms: Date.now() - started });
+      }
+    } finally {
+      if (slot) this.#slots.release();
+      this.#active.delete(run.id);
+      ws.active_run = null;
+      await this.#store.saveWorkspace(ws).catch(() => undefined);
+    }
+  }
+
+  async #allocateProxyAddress(): Promise<string> {
+    const net = await inspectNetwork(this.#docker, this.#config.outNetwork);
+    const ipam = net.IPAM.Config?.[0];
+    if (ipam?.Subnet === undefined || ipam.IPRange === undefined || ipam.IPRange === '') {
+      throw new Error('the out network needs a subnet and an ip_range');
+    }
+    const taken = new Set(this.#reservedAddresses);
+    for (const c of Object.values(net.Containers ?? {})) taken.add(c.IPv4Address.split('/')[0] ?? '');
+    const address = pickStaticAddress(ipam.Subnet, ipam.IPRange, ipam.Gateway, taken);
+    if (address === undefined) throw new Error('no free address for a proxy on the out network');
+    this.#reservedAddresses.add(address);
+    return address;
+  }
+
+  async #admin(address: string, token: string, method: string, route: string, body?: unknown, timeoutMs = 10_000, stop?: AbortSignal): Promise<{ status: number; json: unknown }> {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const init: RequestInit = {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      signal: stop === undefined ? timeout : AbortSignal.any([timeout, stop]),
+    };
+    if (body !== undefined) init.body = JSON.stringify(body);
+    const res = await fetch(`http://${address}:${String(PROXY_ADMIN_PORT)}${route}`, init);
+    const text = await res.text();
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json };
+  }
+
+  /** Steps 1 to 3: network, proxy, agent, time cap, usage, clean-up. */
+  async #runAgent(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, key: Secret, signal: AbortSignal): Promise<void> {
+    const prefix = `${this.#config.namePrefix}-${run.id}`;
+    const runDirRel = this.#rel(ws.id, 'runs', run.id);
+    for (const sub of ['task', 'out', 'export']) await fs.mkdir(this.#abs(path.posix.join(runDirRel, sub)), { recursive: true, mode: 0o755 });
+
+    const task = {
+      model: req.model,
+      system_prompt: req.system_prompt,
+      prompt: req.prompt,
+      max_turns: req.caps.max_turns,
+      git_author: req.git_author,
+      effort: req.effort,
+      max_output_tokens: req.max_output_tokens,
+    };
+    await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o644 });
+
+    const labels = { 'agentic-lab.runner': this.#config.instance, 'agentic-lab.run': run.id, 'agentic-lab.kind': 'run-network' };
+    let networkId: string | null = null;
+    let proxyId: string | null = null;
+    let agentId: string | null = null;
+    let address: string | null = null;
+    const adminToken = randomBytes(32).toString('hex');
+    try {
+      networkId = await createNetwork(this.#docker, `${prefix}-net`, labels);
+      if (!runNetworkIsolated(await inspectNetwork(this.#docker, networkId))) {
+        throw new Error('the run network has a host address on its bridge. Docker Engine 28 or later is needed for an isolated gateway');
+      }
+      address = await this.#allocateProxyAddress();
+      proxyId = await createContainer(
+        this.#docker,
+        `${prefix}-proxy`,
+        proxySpec({
+          image: this.#config.egressImage,
+          instance: this.#config.instance,
+          run: run.id,
+          runNetwork: `${prefix}-net`,
+          outNetwork: this.#config.outNetwork,
+          outAddress: address,
+          adminToken,
+          upstreamHost: req.upstream_host,
+        }),
+      );
+      await startContainer(this.#docker, proxyId);
+      let healthy = false;
+      for (let i = 0; i < 100 && !signal.aborted; i++) {
+        try {
+          if ((await this.#admin(address, adminToken, 'GET', '/healthz', undefined, 2000)).status === 200) {
+            healthy = true;
+            break;
+          }
+        } catch {
+          // not listening yet
+        }
+        await sleep(200);
+      }
+      if (!healthy) throw new Error('the egress proxy did not become ready');
+
+      const model: Record<string, unknown> = { ...req.prices };
+      if (req.long_prompt !== undefined) model['long_prompt'] = req.long_prompt;
+      const arm: Record<string, unknown> = {
+        upstream: req.upstream,
+        auth_header: req.auth_header,
+        key: key.reveal(),
+        allowed_betas: req.allowed_betas,
+        models: { [req.model]: model },
+        caps: { cost_usd: req.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
+      };
+      if (req.drop_system_blocks !== undefined) arm['drop_system_blocks'] = req.drop_system_blocks;
+      if (req.max_structural_tokens !== undefined) arm['max_structural_tokens'] = req.max_structural_tokens;
+      const armed = await this.#admin(address, adminToken, 'POST', '/arm', arm);
+      arm['key'] = null;
+      key.forget();
+      if (armed.status !== 200) {
+        // The proxy's errors name fields and never repeat values.
+        const errors = (armed.json as { errors?: unknown } | null)?.errors;
+        throw new Error(`the egress proxy refused to arm (${String(armed.status)})${Array.isArray(errors) ? `: ${errors.map(String).join('; ').slice(0, 400)}` : ''}`);
+      }
+      if (signal.aborted) throw new Error('stopped');
+
+      const depsRel = ws.deps.status === 'ready' && ws.deps.key !== null ? path.posix.join('deps', ws.deps.key, 'node_modules') : null;
+      agentId = await createContainer(
+        this.#docker,
+        `${prefix}-agent`,
+        agentSpec({
+          image: this.#config.harnessImage,
+          instance: this.#config.instance,
+          run: run.id,
+          role: req.role,
+          network: `${prefix}-net`,
+          volume: this.#volume,
+          workRel: this.#rel(ws.id, 'work'),
+          taskRel: path.posix.join(runDirRel, 'task'),
+          outRel: path.posix.join(runDirRel, 'out'),
+          depsRel,
+          memoryBytes: this.#config.agentMemoryBytes,
+          pidsLimit: this.#config.agentPidsLimit,
+        }),
+      );
+      await startContainer(this.#docker, agentId);
+      const agentStarted = Date.now();
+      run.timings['agent_started_at'] = now();
+      await this.#store.saveRun(run);
+      this.#log('agent_started', { run_id: run.id, workspace_id: ws.id });
+
+      let timedOut = false;
+      let code: number | null = null;
+      const timeout = AbortSignal.timeout(req.caps.wall_clock_s * 1000);
+      try {
+        code = await waitContainer(this.#docker, agentId, AbortSignal.any([signal, timeout]));
+      } catch (err) {
+        if (signal.aborted) throw new Error('stopped', { cause: err });
+        if (!timeout.aborted) throw err;
+        timedOut = true;
+        await stopContainer(this.#docker, agentId, 5);
+      }
+      const state = await inspectContainer(this.#docker, agentId);
+      if (state !== null && code === null) code = state.State.ExitCode;
+      run.exit = { code, timed_out: timedOut, oom_killed: state?.State.OOMKilled ?? false, stopped: timedOut };
+      run.timings['agent_finished_at'] = now();
+      run.timings['agent_ms'] = Date.now() - agentStarted;
+      this.#log('agent_exited', { run_id: run.id, code, timed_out: timedOut, duration_ms: Date.now() - agentStarted });
+
+      try {
+        // A stop cuts these short: the proxy may already be gone.
+        const usage = await this.#admin(address, adminToken, 'GET', '/usage', undefined, 10_000, signal);
+        if (usage.status === 200) {
+          run.usage = usage.json;
+          const totals = (usage.json as { totals?: { cost_usd?: unknown } } | null)?.totals;
+          run.cost_usd = typeof totals?.cost_usd === 'string' ? totals.cost_usd : null;
+        }
+      } catch {
+        run.usage = null;
+      }
+      await this.#admin(address, adminToken, 'POST', '/disarm', undefined, 10_000, signal).catch(() => undefined);
+      await this.#store.saveRun(run);
+    } finally {
+      key.forget();
+      if (agentId !== null) await removeContainer(this.#docker, agentId).catch(() => undefined);
+      if (proxyId !== null) await removeContainer(this.#docker, proxyId).catch(() => undefined);
+      if (address !== null) this.#reservedAddresses.delete(address);
+      if (networkId !== null) await removeNetwork(this.#docker, networkId).catch(() => undefined);
+    }
+  }
+
+  /**
+   * The final message of the writer: from result.json if the harness puts it
+   * there, otherwise from the result message at the end of the transcript.
+   */
+  async #summaryText(result: unknown, outDir: string): Promise<string | null> {
+    const pick = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+    if (typeof result === 'object' && result !== null) {
+      const r = result as Record<string, unknown>;
+      const sdk = typeof r['sdk_result'] === 'object' && r['sdk_result'] !== null ? (r['sdk_result'] as Record<string, unknown>) : {};
+      const found = pick(r['final_message']) ?? pick(r['summary']) ?? pick(sdk['result']);
+      if (found !== null) return found;
+    }
+    let transcript: Buffer | null;
+    try {
+      transcript = await readUntrusted(path.join(outDir, 'transcript.jsonl'), MAX_TRANSCRIPT_BYTES);
+    } catch {
+      return null;
+    }
+    if (transcript === null) return null;
+    let last: string | null = null;
+    for (const line of transcript.toString('utf8').split('\n')) {
+      if (!line.includes('"result"')) continue;
+      try {
+        const m = JSON.parse(line) as Record<string, unknown>;
+        if (m['type'] === 'result' && typeof m['result'] === 'string') last = m['result'];
+      } catch {
+        // a line that is not JSON is skipped
+      }
+    }
+    return last;
+  }
+
+  /** Steps 4 to 6: export in a container, apply in the clean clone, inspect. */
+  async #exportAndApply(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, signal: AbortSignal): Promise<void> {
+    const runDirRel = this.#rel(ws.id, 'runs', run.id);
+    const outDir = this.#abs(path.posix.join(runDirRel, 'out'));
+    try {
+      const raw = await readUntrusted(path.join(outDir, 'result.json'), MAX_RESULT_BYTES);
+      run.result = raw === null ? null : (JSON.parse(raw.toString('utf8')) as unknown);
+    } catch (err) {
+      run.result = { unreadable: short(err) };
+    }
+    const identity = compileTerms(req.identity_terms);
+    // The terms of the last run are the ones the push checks the branch name against.
+    ws.identity_terms = req.identity_terms;
+    // The writer's hand-over summary. Hits are listed apart and do not block a push.
+    const summary = await this.#summaryText(run.result, outDir);
+    run.summary_findings =
+      summary === null ? [] : scanText(identity, summary).map((h) => ({ rule: 'identity_term', path: 'summary', line: h.line, term_index: h.term_index }));
+
+    const exportRel = path.posix.join(runDirRel, 'export');
+    const exportDir = this.#abs(exportRel);
+    const container = await createContainer(
+      this.#docker,
+      `${this.#config.namePrefix}-${run.id}-export`,
+      exportSpec({
+        image: this.#config.harnessImage,
+        instance: this.#config.instance,
+        run: run.id,
+        volume: this.#volume,
+        workRel: this.#rel(ws.id, 'work'),
+        exportRel,
+        startSha: run.start_sha,
+      }),
+    );
+    let code: number;
+    try {
+      await startContainer(this.#docker, container);
+      code = await waitContainer(this.#docker, container, AbortSignal.any([signal, AbortSignal.timeout(this.#config.exportTimeoutMs)]));
+    } finally {
+      await removeContainer(this.#docker, container).catch(() => undefined);
+    }
+    run.timings['exported_at'] = now();
+    if (code !== 0) throw new Error(`the export container exited with ${String(code)}`);
+
+    // What the export container wrote is untrusted: a hostile repository
+    // configuration may have run inside it.
+    let hint: Record<string, unknown> = {};
+    try {
+      const raw = await readUntrusted(path.join(exportDir, 'export.json'), 64 * 1024);
+      const parsed = raw === null ? null : (JSON.parse(raw.toString('utf8')) as unknown);
+      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) hint = parsed as Record<string, unknown>;
+    } catch {
+      hint = { unreadable: true };
+    }
+    run.export = hint;
+    const findings: Finding[] = [];
+    if (hint['ancestor'] === false) findings.push({ rule: 'history_rewritten', path: '', detail: 'the agent head does not descend from the start commit' });
+    if (typeof hint['merges'] === 'number' && hint['merges'] > 0) findings.push({ rule: 'merge_commit', path: '', detail: 'merge commits are not exported' });
+    try {
+      const committers = (await readUntrusted(path.join(exportDir, 'committers.tsv'), 1024 * 1024))?.toString('utf8') ?? '';
+      for (const line of committers.split('\n').filter((l) => l !== '')) {
+        const [sha = '', name = '', email = ''] = line.split('\t');
+        if (name !== req.git_author.name || email !== req.git_author.email) {
+          findings.push({ rule: 'committer_mismatch', path: `commit:${sha.replace(/[^0-9a-f]/g, '').slice(0, 64)}`, detail: 'as reported by the export' });
+        }
+      }
+    } catch {
+      findings.push({ rule: 'export_unreadable', path: 'committers.tsv' });
+    }
+
+    let names: string[] = [];
+    try {
+      names = (await listUntrustedFiles(path.join(exportDir, 'patches'), MAX_PATCHES)).filter((n) => /^[0-9]{4}-[A-Za-z0-9._-]*\.patch$/.test(n)).sort();
+    } catch (err) {
+      const missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+      if (!missing) findings.push({ rule: 'export_unreadable', path: 'patches', detail: short(err) });
+    }
+    const texts: Buffer[] = [];
+    let total = 0;
+    for (const name of names) {
+      const data = await readUntrusted(path.join(exportDir, 'patches', name), MAX_PATCH_BYTES);
+      if (data === null) continue;
+      total += data.length;
+      if (total > MAX_PATCH_BYTES) throw new Error('the patches are larger than the limit');
+      texts.push(data);
+    }
+
+    if (texts.length === 0) {
+      run.findings = findings;
+      run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
+      if (findings.length > 0) {
+        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings };
+        await this.#store.saveWorkspace(ws);
+      }
+      await this.#store.saveRun(run);
+      return;
+    }
+
+    const mbox = Buffer.concat(texts);
+    const scanned = patchPaths(mbox.toString('utf8'));
+    if (scanned.bad.length > 0) {
+      for (const bad of scanned.bad) findings.push({ rule: bad.rule, path: bad.path });
+      findings.push(...pathFindings(scanned.paths, req.policy), ...identityPathFindings(scanned.paths, identity));
+      findings.push({ rule: 'patch_not_applied', path: '', detail: 'a patch names a path outside the working tree' });
+      run.findings = maskIdentityPaths(findings, null, identity);
+      ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
+      await this.#store.saveWorkspace(ws);
+      await this.#store.saveRun(run);
+      return;
+    }
+
+    await this.#withLock(ws.id, async () => {
+      const base = this.#abs(this.#rel(ws.id, 'base'));
+      const branch = `run/${run.id}`;
+      const gitIdentity = {
+        GIT_COMMITTER_NAME: req.git_author.name,
+        GIT_COMMITTER_EMAIL: req.git_author.email,
+        // Used only if a patch has no author line, which git am refuses anyway.
+        GIT_AUTHOR_NAME: req.git_author.name,
+        GIT_AUTHOR_EMAIL: req.git_author.email,
+      };
+      await git(['am', '--abort'], { cwd: base }).catch(() => undefined);
+      await git(['checkout', '-q', '-f', '-B', branch, run.start_sha], { cwd: base });
+      try {
+        await git(['am', '-q', '--no-3way', '--whitespace=nowarn', '--no-gpg-sign'], { cwd: base, env: gitIdentity, input: mbox });
+      } catch (err) {
+        await git(['am', '--abort'], { cwd: base }).catch(() => undefined);
+        await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: base }).catch(() => undefined);
+        await git(['branch', '-q', '-D', branch], { cwd: base }).catch(() => undefined);
+        findings.push(...pathFindings(scanned.paths, req.policy), ...identityPathFindings(scanned.paths, identity));
+        findings.push({ rule: 'patch_not_applied', path: '', detail: err instanceof GitError ? 'git am refused the patches' : 'apply failed' });
+        run.findings = maskIdentityPaths(findings, null, identity);
+        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
+        await this.#store.saveWorkspace(ws);
+        await this.#store.saveRun(run);
+        return;
+      }
+      const head = (await git(['rev-parse', 'HEAD'], { cwd: base })).trim();
+      const options = { policy: req.policy, author: req.git_author, maxFileBytes: this.#config.maxFileBytes, identity };
+      const own = await inspectRange(base, run.start_sha, head, options);
+      // The push gate looks at the whole branch since the workspace base,
+      // so that a clean run cannot carry an earlier run's findings out.
+      const whole = run.start_sha === ws.base_sha ? own : await inspectRange(base, ws.base_sha, head, options);
+      run.findings = maskIdentityPaths(
+        [...findings, ...own.findings],
+        own.files.map((f) => f.path),
+        identity,
+      );
+      run.commits = own.commits;
+      run.files = own.files;
+      run.stats = own.stats;
+      run.head_sha = head;
+      run.branch = branch;
+      run.applied = true;
+      ws.head_sha = head;
+      ws.last_inspection = {
+        run_id: run.id,
+        head_sha: head,
+        findings: maskIdentityPaths(
+          [...findings, ...whole.findings],
+          whole.files.map((f) => f.path),
+          identity,
+        ),
+      };
+      await this.#store.saveWorkspace(ws);
+      await this.#store.saveRun(run);
+      // Step 7: the next run continues from here. The work copy is made
+      // again from the clean clone, not carried over from the agent.
+      await this.#recreateWork(ws);
+    });
+  }
+
+  // ------------------------------------------------------------ stop-all
+
+  async stopAll(): Promise<{ runs: number; containers: number; networks: number }> {
+    const runs = [...this.#active.entries()];
+    for (const [id, active] of runs) {
+      active.cancel.abort();
+      this.#slots.cancel(id, new Error('stopped'));
+    }
+    const removed = await this.#removeAllResources();
+    // Wait for the stopped runs to unwind, so that their workspaces are free
+    // when this returns. A run stuck past the wait keeps its workspace.
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.allSettled(runs.map(([, active]) => active.done)),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, STOP_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    let marked = 0;
+    for (const [id] of runs) {
+      const run = this.#store.runs.get(id);
+      if (run !== undefined && isActive(run.status)) {
+        run.status = move(run.status, 'failed');
+        run.error = 'stopped by stop-all';
+        run.timings['failed_at'] = now();
+        await this.#store.saveRun(run);
+        marked += 1;
+      }
+    }
+    this.#log('stop_all', { runs: runs.length, marked_here: marked, ...removed });
+    return { runs: runs.length, ...removed };
+  }
+
+  status(): { active_runs: number; queued_runs: number; slots_free: number } {
+    return { active_runs: this.#active.size, queued_runs: this.#slots.waiting, slots_free: this.#slots.free };
+  }
+}
