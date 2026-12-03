@@ -1,0 +1,21 @@
+# Secrets and local overrides. Nothing here is ever committed.
+.env
+.env.local
+secrets/
+*.pem
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Runtime data kept in Docker volumes or local directories
+data/
+*.sqlite
+*.sqlite-journal
+
+# Local tooling
+.claude/settings.local.json
+.remember/
+.DS_Store
