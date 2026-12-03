@@ -38,6 +38,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - 41 responses recorded from api.met.no under `subjects/met-norway/fixtures/`, with the list of every request made (D-024).
 - The n8n workflow `Issue to pull request`, with its source in `workflows/src/`, the `Run log` and `Loop configuration` data tables, and `scripts/push-loop-config.py`, which sends the generated configuration to n8n (D-029).
 - A record of the first workflow executions against simulated responses, in `records/probes/`.
+- Exports of the four n8n workflows under `workflows/`, `scripts/export-workflow.py` and a CI check that the exports agree with their sources (D-029).
 
 ### Changed
 

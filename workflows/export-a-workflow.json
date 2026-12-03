@@ -1,0 +1,142 @@
+{
+  "connections": {
+    "Check the request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get the workflow",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get the workflow": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Keep the definition",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Keep the definition": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the request",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Gives a script on this machine the definition of one workflow, without owners, credential ids or webhook paths. Published only while the script runs.",
+  "name": "Export a workflow",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "149c625b-ac62-4c4e-8372-1a78ee1f9501",
+      "name": "Receive request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "d5ed0e2d-a826-42d8-a9d1-04e89968c335",
+      "name": "Check the request",
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst id = body && typeof body.id === 'string' ? body.id : '';\nif (!/^[A-Za-z0-9]{8,32}$/.test(id)) {\n  throw new Error('The body does not name a workflow');\n}\nreturn [{ json: { id } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "n8nApi": {
+          "name": "n8n account"
+        }
+      },
+      "id": "e8e00cc0-a4e4-4def-9656-83fa6ef9730c",
+      "name": "Get the workflow",
+      "parameters": {
+        "operation": "get",
+        "resource": "workflow",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.id }}"
+        }
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.n8n",
+      "typeVersion": 1
+    },
+    {
+      "id": "d3032548-d9e3-456b-a3e3-9d67f384c4e3",
+      "name": "Keep the definition",
+      "parameters": {
+        "jsCode": "// An allow list. Anything not named here stays in n8n: owners, sharing, ids of\n// credentials, webhook paths, static data, pinned data and version history.\nconst w = $input.first().json;\nconst nodeKeys = ['id', 'name', 'type', 'typeVersion', 'position', 'parameters', 'disabled', 'notes',\n  'alwaysOutputData', 'executeOnce', 'onError', 'retryOnFail', 'maxTries', 'waitBetweenTries'];\nconst nodes = (w.nodes || []).map((n) => {\n  const out = {};\n  for (const k of nodeKeys) if (n[k] !== undefined) out[k] = n[k];\n  if (n.type === 'n8n-nodes-base.webhook' && out.parameters && typeof out.parameters.path === 'string') {\n    out.parameters = { ...out.parameters, path: 'set-when-imported' };\n  }\n  if (n.credentials && typeof n.credentials === 'object') {\n    out.credentials = {};\n    for (const type of Object.keys(n.credentials)) {\n      out.credentials[type] = { name: String((n.credentials[type] || {}).name || '') };\n    }\n  }\n  return out;\n});\nconst settings = {};\nfor (const k of ['executionOrder', 'timezone', 'executionTimeout']) {\n  if (w.settings && w.settings[k] !== undefined) settings[k] = w.settings[k];\n}\nreturn [{ json: {\n  name: w.name,\n  description: w.description || '',\n  nodes,\n  connections: w.connections || {},\n  nodeGroups: w.nodeGroups || [],\n  settings,\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "05ee5bed-49ef-467e-b7fe-e1a27a52bf17",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        896,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

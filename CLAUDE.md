@@ -54,7 +54,7 @@ The MCP server cannot start an evaluation run or delete an execution. For those,
 
 Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table. The exception is a test run in which every HTTP Request node had a simulated answer, because nothing real is stored.
 
-The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together.
+The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
 
 ## What the owner has delegated
 

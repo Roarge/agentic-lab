@@ -1,0 +1,169 @@
+{
+  "connections": {
+    "Receive configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Shape the row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Shape the row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Store configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Store configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Takes the generated loop configuration from a script on this machine and keeps it in the Loop configuration data table. Published only while the script runs.",
+  "name": "Store loop configuration",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "8289bed2-f221-48f8-a441-70edb3a7a284",
+      "name": "Receive configuration",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "25bdb859-3a13-43e9-b5a1-4916b8ab9223",
+      "name": "Shape the row",
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body;\nconst ok = !!body && typeof body === 'object' && typeof body.inputs_sha256 === 'string'\n  && !!body.models && !!body.prompts && Array.isArray(body.identity_terms);\nif (!ok) {\n  throw new Error('The body is not a generated loop configuration');\n}\nreturn [{ json: {\n  name: 'loop',\n  inputs_sha256: body.inputs_sha256,\n  value: JSON.stringify(body),\n  stored_at: new Date().toISOString(),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "abf05eda-bfbe-4520-89c1-4a84a71f602e",
+      "name": "Store configuration",
+      "parameters": {
+        "columns": {
+          "mappingMode": "defineBelow",
+          "schema": [
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "name",
+              "id": "name",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "inputs_sha256",
+              "id": "inputs_sha256",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "value",
+              "id": "value",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "canBeUsedToMatch": true,
+              "defaultMatch": false,
+              "display": true,
+              "displayName": "stored_at",
+              "id": "stored_at",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "value": {
+            "inputs_sha256": "={{ $json.inputs_sha256 }}",
+            "name": "={{ $json.name }}",
+            "stored_at": "={{ $json.stored_at }}",
+            "value": "={{ $json.value }}"
+          }
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Loop configuration",
+          "mode": "id",
+          "value": "KdqeuJdfTzCn26uy"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "name",
+              "keyValue": "loop"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "upsert",
+        "resource": "row"
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "a730b1d6-f435-4528-afa4-c8c99c06c31f",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ stored: true, inputs_sha256: $(\"Shape the row\").first().json.inputs_sha256, bytes: $(\"Shape the row\").first().json.value.length }) }}"
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,129 @@
+{
+  "connections": {
+    "Call Linear": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Return result",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Pick fixed operation": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Call Linear",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive filing request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Pick fixed operation",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Takes one of four fixed Linear operations (create, update, relate, read) from a local request and runs it with the stored Linear credential. Published only while issues are being filed.",
+  "name": "File backlog issues in Linear",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "ebcd25b5-93a0-4c42-afa7-d40ed47a16ec",
+      "name": "Receive filing request",
+      "parameters": {
+        "authentication": "none",
+        "httpMethod": "POST",
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "a7ab872f-36eb-43a3-84af-ed937c29a2a1",
+      "name": "Pick fixed operation",
+      "parameters": {
+        "jsCode": "const Q = {\n  create: 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier } } }',\n  update: 'mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier } } }',\n  relate: 'mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success issueRelation { id } } }',\n  read: 'query($id: String!) { issue(id: $id) { id identifier title description state { name } labels { nodes { name } } } }',\n};\nconst b = $input.first().json.body || {};\nif (!Object.prototype.hasOwnProperty.call(Q, b.op)) { throw new Error('unknown operation'); }\nreturn [{ json: { query: Q[b.op], variables: b.variables || {} } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "2ced49cd-f072-485e-bdd3-c26b86874130",
+      "name": "Call Linear",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ query: $json.query, variables: $json.variables }) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "3ac8035e-1c49-46fb-816e-f3f466d1348f",
+      "name": "Return result",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

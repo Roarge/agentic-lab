@@ -62,3 +62,5 @@ jobs:
         run: python scripts/build-loop-config.py --check
       - name: The backlog agrees with the specification and the grading
         run: python scripts/check-backlog.py
+      - name: The exported workflows agree with their sources
+        run: python scripts/check-workflows.py
