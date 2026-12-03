@@ -1,6 +1,6 @@
-# Response fixtures
+# Fixtures
 
-Every file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses will be added later, in their own files, and named as recordings.
+Every response file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses will be added later, in their own files, and named as recordings.
 
 Sources used:
 
@@ -15,5 +15,6 @@ Sources used:
 | `fireworks-stream.sse` | Fireworks stream with zeros in `message_start` and the counts in the final `message_delta` |
 | `anthropic-message.json` | Anthropic non-streaming response with the full `usage` object |
 | `fireworks-message.json` | Fireworks non-streaming response |
+| `agent-sdk-requests.jsonl` | Three request bodies, with their `anthropic-beta` and `anthropic-version` headers, captured from the Agent SDK 0.3.335 talking to a scripted stand-in on 3 December 2026. Nothing in them comes from a real model. The other headers were left out, and the device and session ids and the operating system version were replaced with placeholders |
 
 The model id `accounts/fireworks/models/example-open-model` is a placeholder and not a real model.

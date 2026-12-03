@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import { performance } from 'node:perf_hooks';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 
 import { WRITER_MESSAGES } from '../src/server.js';
@@ -46,6 +47,7 @@ interface UsageReport {
   log: {
     path: string;
     priced_as: string | null;
+    system_blocks_dropped: number;
     model: string;
     status: number | null;
     streamed: boolean;
@@ -845,6 +847,58 @@ describe('egress proxy end to end', () => {
     const reply = await postMessage(running, messageRequest(), { ...WRITER_HEADERS, 'anthropic-beta': 'interleaved-thinking-2025-05-14' });
     assert.equal(reply.status, 400);
     assert.equal(upstream.requests.length, 0);
+  });
+
+  it('forwards every captured Agent SDK request, with the SDK system line removed', async () => {
+    const sdkLine = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+    const captured = fixture('agent-sdk-requests.jsonl')
+      .toString('utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { url: string; headers: Record<string, string>; body: Record<string, unknown> });
+    const betas = captured[0]?.headers['anthropic-beta']?.split(',') ?? [];
+    await admin(running, 'POST', '/arm', armBody(upstream, { allowed_betas: betas, drop_system_blocks: [sdkLine] }));
+    for (const request of captured) {
+      const reply = await send(running.writerPort, {
+        path: request.url,
+        headers: { ...request.headers, 'x-api-key': PLACEHOLDER_KEY },
+        body: JSON.stringify(request.body),
+      });
+      assert.equal(reply.status, 200, reply.text);
+    }
+    assert.equal(upstream.requests.length, captured.length);
+    captured.forEach((request, i) => {
+      const seen = upstream.requests[i];
+      assert.ok(seen);
+      const sent = JSON.parse(seen.body.toString('utf8')) as Record<string, unknown>;
+      const system = request.body['system'] as { text: string }[];
+      // Everything else reaches upstream as the SDK sent it.
+      assert.deepEqual(sent, { ...request.body, system: system.filter((b) => b.text !== sdkLine) });
+      assert.equal((sent['system'] as unknown[]).length, system.length - 1);
+      assert.ok(!seen.body.toString('utf8').includes(sdkLine));
+    });
+    const report = await usage(running);
+    assert.deepEqual(
+      report.log.map((r) => r.system_blocks_dropped),
+      captured.map(() => 1),
+    );
+    assert.ok(!JSON.stringify(report).includes('Claude Agent SDK'));
+    assert.ok(!running.logs.join('\n').includes('Claude Agent SDK'));
+  });
+
+  it('refuses a body of very many tiny values quickly, before parsing it', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    // About 15 MiB of empty objects inside metadata, under the default size limit.
+    const hostile = `{"model":"claude-opus-5-5","max_tokens":1,"messages":[],"metadata":{"x":[${'{},'.repeat(5_000_000)}{}]}}`;
+    const started = performance.now();
+    const reply = await postMessage(running, hostile);
+    const elapsed = performance.now() - started;
+    assert.equal(reply.status, 400);
+    // Parsing a body of this shape took seconds in review. The scan takes a small part of that.
+    assert.ok(elapsed < 3_000, `took ${String(Math.round(elapsed))} ms`);
+    assert.equal(upstream.requests.length, 0);
+    const report = await usage(running);
+    assert.equal(report.requests.refused_names['body_too_complex:structural_tokens'], 1);
   });
 
   it('passes back only the allowed response headers', async () => {

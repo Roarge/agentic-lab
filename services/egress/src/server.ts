@@ -12,7 +12,7 @@ import { parseArm, type ArmConfig } from './arm.js';
 import { createLogger, stdoutSink, type LogSink, type Logger } from './log.js';
 import { Meter, RefusalCounter, type Outcome, type RefusalReason } from './meter.js';
 import { formatPicoUsd } from './money.js';
-import { checkBetas, checkRequestFields, nestsTooDeep } from './request.js';
+import { checkBetas, checkRequestFields, dropSystemBlocks, scanJson } from './request.js';
 import { readJsonUsage, StreamMeter, type UsageResult } from './usage.js';
 
 export interface EgressOptions {
@@ -418,8 +418,9 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       refuse(req, res, 'body_not_json');
       return;
     }
-    if (nestsTooDeep(text)) {
-      refuse(req, res, 'body_too_complex', 'nesting');
+    const tooComplex = scanJson(text, cfg.maxStructuralTokens);
+    if (tooComplex !== undefined) {
+      refuse(req, res, 'body_too_complex', tooComplex);
       return;
     }
     let parsed: unknown;
@@ -439,6 +440,9 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       refuse(req, res, check.reason, check.name);
       return;
     }
+    // Removal only takes blocks away from the checked object. The model and
+    // cap checks below read the same object that is then written out and sent.
+    const systemBlocksDropped = dropSystemBlocks(fields, cfg.dropSystemBlocks);
     const model = fields['model'];
     if (typeof model !== 'string') {
       refuse(req, res, 'model_missing');
@@ -468,7 +472,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     // repeated at any depth, which another parser might read differently,
     // reaches upstream once, with the value checked here.
     const checked = Buffer.from(JSON.stringify(fields), 'utf8');
-    forward(req, res, cfg, m, { path, query, model, body: checked, key, beta: betas.header });
+    forward(req, res, cfg, m, { path, query, model, body: checked, key, beta: betas.header, systemBlocksDropped });
   }
 
   function capCheck(m: Meter, cfg: ArmConfig): RefusalReason | undefined {
@@ -483,7 +487,15 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     res: http.ServerResponse,
     cfg: ArmConfig,
     m: Meter,
-    call: { path: string; query: string | undefined; model: string; body: Buffer; key: string; beta: string | undefined },
+    call: {
+      path: string;
+      query: string | undefined;
+      model: string;
+      body: Buffer;
+      key: string;
+      beta: string | undefined;
+      systemBlocksDropped: number;
+    },
   ): void {
     const id = m.newId();
     const started = performance.now();
@@ -612,6 +624,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
         metered,
         tokens: usage?.tokens ?? null,
         cost_usd: formatPicoUsd(cost),
+        system_blocks_dropped: call.systemBlocksDropped,
         flags,
       });
       log('request_forwarded', {
@@ -626,6 +639,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
         input_tokens: usage?.tokens.input ?? null,
         output_tokens: usage?.tokens.output ?? null,
         cost_usd: formatPicoUsd(cost),
+        system_blocks_dropped: call.systemBlocksDropped,
         flags,
       });
       if (m.capReachedAt !== undefined && !loggedCap) {
@@ -837,6 +851,8 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       max_in_flight: cfg.maxInFlight,
       upstream_timeout_ms: cfg.upstreamTimeoutMs,
       max_request_bytes: cfg.maxRequestBytes,
+      max_structural_tokens: cfg.maxStructuralTokens,
+      drop_system_blocks: cfg.dropSystemBlocks.size,
     });
     sendJson(res, 200, { state });
   }

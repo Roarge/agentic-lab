@@ -244,3 +244,27 @@ A second independent review of these checks found nothing serious. Its four less
 
 **Reason.** The key is handled like every other key the loop uses and never enters a session. The scheduled model check needs the same credential to start a calibration, so nothing is added that the plan did not already require. On 3 December 2026 a list call and a delete call through the credential succeeded. The delete removed an execution whose stored data held a temporary clone token that GitHub includes in its repository object.
 
+## D-020 The proxy removes the identity line the Agent SDK adds, and the harness fixes effort and output length
+
+*2026-12-03*
+
+**Context.** D-009 gave every writer one system prompt of our own. The first runs of the harness against a scripted stand-in for a model showed what the Agent SDK 0.3.335 sends around it. It puts a block before our prompt that reads "You are a Claude agent, built on Anthropic's Claude Agent SDK.", whichever model is behind the proxy, and it has no switch for that. It picks effort and output length by model: medium and 128,000 tokens for a Claude id, high and 32,000 for another id. It tells the agent to end each commit message with a `Co-Authored-By` line naming a Claude model. It also sends a message that names the model, which is the id the run was given and is therefore true.
+
+**Decision.** The proxy takes a list of system blocks to drop when it is armed, and removes a block whose text equals an entry before it forwards the request. The identity line is on that list for every writer, Claude models included. The harness sets effort and the output limit from the task for every run and never leaves them to the SDK. The attribution line and the billing header block are switched off in the harness.
+
+**Reason.** The loop's agents are told nothing false, and the line is false for an open-weights model. Removing it for every writer keeps the prompt the same across models, which is what the routing table compares. The proxy is the place for it because it already forwards its own serialisation of the request it checked. Effort and output length are routed and logged parameters, so a default that differs by model would have been measured as a difference between models.
+
+A third review of the proxy found one more thing: a request body under the size limit with half a million keys cost about 0.9 s to parse. The limit on structural characters is now 250,000, and the same body is refused in about 0.1 s.
+
+## D-021 Why each model works under a pseudonym
+
+*2026-12-03*
+
+**Context.** The owner set this rule at the start and it was built into the plan without its reason being written down. Each model has one pseudonym for the whole project, used as commit author and in the pull request text. The list of which pseudonym is which model stays in this repository until release.
+
+**Reason.** The reviewer and the other agents should judge a change and not the reputation of the model that wrote it. Agreement between writer and reviewer is one of the scores, and a reviewer that knows which model it is reading may review differently.
+
+**What limits it.** A writer learns its own model id from the Agent SDK, so the blinding covers the reviewer and the other agents and not a writer about itself. A writer could repeat its model's name in a commit message or in code, so the runner's inspection looks for model and vendor names before a branch is pushed. A name that reads like a person's may lead a reviewing model to assume a human author. No agent is told so, and the node repository's instructions speak of contributors who are human or AI.
+
+Addition to D-011, the same day: two small documentation lookups ran on Claude Haiku 5.5, because the agent types used for them run on it by default and no model was set. Claude Sonnet 5.5 has not been used. The small files so far (CI, compose, the identity script) were written in the main session on Fable 5.2, which was more model than they needed. Mechanical work from here on goes to Sonnet 5.5 or Haiku 5.5 with the model set.
+

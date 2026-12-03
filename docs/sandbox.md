@@ -60,6 +60,8 @@ One host being reachable is not the same as one host being contacted. A model AP
 
 The check goes below the top level. Every content block in the system prompt and the messages is held to an allow list of block types, and an image or a document is accepted only with its data inline, because a source given as a URL has the provider fetch that address. Beta flags in the request header are held to a list set for the run. The proxy then forwards its own serialisation of the body it checked and not the bytes it received, so the provider cannot read a request differently from the proxy.
 
+The proxy also removes one line from every request. The Agent SDK opens the system prompt with a sentence saying that the agent is a Claude agent, whichever model is behind the proxy, and that is untrue for an open-weights model (D-020).
+
 ### What a first probe showed
 
 On 3 December 2026 a throwaway container was started on an internal network with Docker 29.10.1 (Docker Desktop), with the same hardening flags the writer container will have. A second container on the same network stood in for the proxy. From inside:

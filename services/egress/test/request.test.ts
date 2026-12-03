@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { checkBetas, checkRequestFields, MAX_CONTENT_BLOCKS, MAX_NESTING_DEPTH, nestsTooDeep } from '../src/request.js';
+import {
+  checkBetas,
+  checkRequestFields,
+  DEFAULT_MAX_STRUCTURAL_TOKENS,
+  dropSystemBlocks,
+  MAX_CONTENT_BLOCKS,
+  MAX_NESTING_DEPTH,
+  scanJson,
+} from '../src/request.js';
+import { fixture } from './helpers.js';
 
 const PNG = 'iVBORw0KGgo=';
 
@@ -78,6 +87,53 @@ describe('content blocks', () => {
     });
   }
 
+  it('refuses a key that is not in the reference for its source or block', () => {
+    const image = (source: Record<string, unknown>, extra: Record<string, unknown> = {}): unknown[] => [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG, ...source }, ...extra },
+    ];
+    assert.deepEqual(refusal(body(image({ url: 'http://x.invalid/' }))), { reason: 'content_not_allowed', name: 'image:base64.url' });
+    assert.deepEqual(refusal(body(image({ file_id: 'f' }))), { reason: 'content_not_allowed', name: 'image:base64.file_id' });
+    assert.deepEqual(refusal(body(image({}, { url: 'http://x.invalid/' }))), { reason: 'content_not_allowed', name: 'image.url' });
+    assert.equal(refusal(body(image({}, { cache_control: { type: 'ephemeral' }, transformations: { oversized_image: 'error' } }))), undefined);
+    const doc = { type: 'document', source: { type: 'text', media_type: 'text/plain', data: 'x', url: 'http://x.invalid/' } };
+    assert.deepEqual(refusal(body([doc])), { reason: 'content_not_allowed', name: 'document:text.url' });
+    const contentDoc = { type: 'document', source: { type: 'content', content: 'x', file_id: 'f' } };
+    assert.deepEqual(refusal(body([contentDoc])), { reason: 'content_not_allowed', name: 'document:content.file_id' });
+    assert.deepEqual(refusal(body([{ type: 'text', text: 'x', source: { type: 'url' } }])), {
+      reason: 'content_not_allowed',
+      name: 'text.source',
+    });
+    assert.deepEqual(refusal(body([{ type: 'thinking', thinking: 'x', signature: 's', extra: 1 }])), {
+      reason: 'content_not_allowed',
+      name: 'thinking.extra',
+    });
+    assert.deepEqual(refusal(body([{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'text', text: 'x', url: 'u' }] }])), {
+      reason: 'content_not_allowed',
+      name: 'text.url',
+    });
+    assert.deepEqual(refusal({ ...body('x'), system: [{ type: 'text', text: 'x', extra: 1 }] }), {
+      reason: 'content_not_allowed',
+      name: 'text.extra',
+    });
+  });
+
+  it('accepts a tool use called by the model and refuses one called by a server tool', () => {
+    const use = (caller: unknown): unknown[] => [{ type: 'tool_use', id: 'toolu_1', name: 'run', input: {}, caller }];
+    assert.equal(refusal(body(use({ type: 'direct' }))), undefined);
+    assert.equal(refusal(body(use({ type: 'code_execution_20260120', tool_id: 'srvtoolu_1' })))?.name, 'tool_use.caller');
+    assert.equal(refusal(body(use({ type: 'direct', tool_id: 'srvtoolu_1' })))?.name, 'tool_use.caller');
+  });
+
+  it('accepts every request the Agent SDK sent in the captured session', () => {
+    const lines = fixture('agent-sdk-requests.jsonl').toString('utf8').trim().split('\n');
+    assert.equal(lines.length, 3);
+    for (const line of lines) {
+      const { body: captured } = JSON.parse(line) as { body: Record<string, unknown> };
+      assert.equal(refusal(captured), undefined);
+      assert.equal(scanJson(JSON.stringify(captured)), undefined);
+    }
+  });
+
   it('refuses a URL source nested in a tool result or in a document', () => {
     const urlImage = { type: 'image', source: { type: 'url', url: 'https://x.invalid/?d=secret' } };
     assert.deepEqual(refusal(body([{ type: 'tool_result', tool_use_id: 't', content: [urlImage] }])), {
@@ -115,13 +171,22 @@ describe('content blocks', () => {
   });
 });
 
-describe('nesting depth', () => {
-  it('counts brackets outside strings only', () => {
-    assert.equal(nestsTooDeep('[[[]]]', 3), false);
-    assert.equal(nestsTooDeep('[[[[]]]]', 3), true);
-    assert.equal(nestsTooDeep('{"a":"[[[[[[\\"[[[["}', 1), false);
-    assert.equal(nestsTooDeep(`{"a":${'['.repeat(MAX_NESTING_DEPTH - 1)}${']'.repeat(MAX_NESTING_DEPTH - 1)}}`), false);
-    assert.equal(nestsTooDeep(`{"a":${'['.repeat(MAX_NESTING_DEPTH)}${']'.repeat(MAX_NESTING_DEPTH)}}`), true);
+describe('scan before parsing', () => {
+  it('counts nesting depth outside strings only', () => {
+    assert.equal(scanJson('[[[]]]', 100, 3), undefined);
+    assert.equal(scanJson('[[[[]]]]', 100, 3), 'nesting');
+    assert.equal(scanJson('{"a":"[[[[[[\\"[[[["}', 100, 1), undefined);
+    assert.equal(scanJson(`{"a":${'['.repeat(MAX_NESTING_DEPTH - 1)}${']'.repeat(MAX_NESTING_DEPTH - 1)}}`), undefined);
+    assert.equal(scanJson(`{"a":${'['.repeat(MAX_NESTING_DEPTH)}${']'.repeat(MAX_NESTING_DEPTH)}}`), 'nesting');
+  });
+
+  it('counts brackets, commas and colons outside strings against the token limit', () => {
+    // {"a":[1,2]} has { : [ , ] } outside its strings.
+    assert.equal(scanJson('{"a":[1,2]}', 6), undefined);
+    assert.equal(scanJson('{"a":[1,2]}', 5), 'structural_tokens');
+    assert.equal(scanJson('{"a":"{},{},{},{}:::"}', 3), undefined);
+    const many = `{"metadata":{"x":[${'{},'.repeat(DEFAULT_MAX_STRUCTURAL_TOKENS / 3)}{}]}}`;
+    assert.equal(scanJson(many), 'structural_tokens');
   });
 });
 
@@ -151,5 +216,51 @@ describe('anthropic-beta', () => {
       name: 'files-api-2025-04-14',
     });
     assert.deepEqual(checkBetas('a b c', new Set<string>()), { ok: false, name: '(name not shown)' });
+  });
+});
+
+describe('dropping system blocks', () => {
+  const sdkLine = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+  const drop = new Set([sdkLine, 'Second line to drop.']);
+
+  it('removes matching text blocks after trimming and leaves the rest as it was', () => {
+    const fields: Record<string, unknown> = {
+      model: 'm',
+      system: [
+        { type: 'text', text: 'Billing line.' },
+        { type: 'text', text: `  ${sdkLine}\n`, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: `${sdkLine} And more.` },
+        { type: 'text', text: 'Our own prompt.', cache_control: { type: 'ephemeral' } },
+      ],
+      messages: [{ role: 'user', content: sdkLine }],
+    };
+    assert.equal(dropSystemBlocks(fields, drop), 1);
+    assert.deepEqual(fields, {
+      model: 'm',
+      system: [
+        { type: 'text', text: 'Billing line.' },
+        { type: 'text', text: `${sdkLine} And more.` },
+        { type: 'text', text: 'Our own prompt.', cache_control: { type: 'ephemeral' } },
+      ],
+      messages: [{ role: 'user', content: sdkLine }],
+    });
+  });
+
+  it('removes the field when nothing is left or a plain string matches', () => {
+    const emptied: Record<string, unknown> = { system: [{ type: 'text', text: sdkLine }, { type: 'text', text: 'Second line to drop.' }] };
+    assert.equal(dropSystemBlocks(emptied, drop), 2);
+    assert.deepEqual(emptied, {});
+    const plain: Record<string, unknown> = { system: ` ${sdkLine} ` };
+    assert.equal(dropSystemBlocks(plain, drop), 1);
+    assert.deepEqual(plain, {});
+  });
+
+  it('changes nothing when nothing matches or nothing is listed', () => {
+    const fields: Record<string, unknown> = { system: [], other: 1 };
+    assert.equal(dropSystemBlocks(fields, drop), 0);
+    assert.deepEqual(fields, { system: [], other: 1 });
+    const listed: Record<string, unknown> = { system: [{ type: 'text', text: sdkLine }] };
+    assert.equal(dropSystemBlocks(listed, new Set()), 0);
+    assert.deepEqual(listed, { system: [{ type: 'text', text: sdkLine }] });
   });
 });

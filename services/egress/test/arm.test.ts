@@ -189,6 +189,26 @@ describe('arm validation', () => {
     errorsFor({ ...valid(), allowed_betas: Array.from({ length: 65 }, (_, i) => `beta-${String(i)}`) });
   });
 
+  it('reads the system blocks to drop and the structural token limit, with defaults', () => {
+    const defaults = parseArm(valid(), OPTIONS);
+    assert.ok(defaults.ok);
+    assert.equal(defaults.config.dropSystemBlocks.size, 0);
+    assert.equal(defaults.config.maxStructuralTokens, 250_000);
+    assert.equal(defaults.config.maxRequestBytes, 16 * 1024 * 1024);
+    const set = parseArm({ ...valid(), drop_system_blocks: ['  A line. ', 'B'], max_structural_tokens: 5000 }, OPTIONS);
+    assert.ok(set.ok);
+    assert.deepEqual([...set.config.dropSystemBlocks], ['A line.', 'B']);
+    assert.equal(set.config.maxStructuralTokens, 5000);
+    errorsFor({ ...valid(), drop_system_blocks: 'A' });
+    errorsFor({ ...valid(), drop_system_blocks: [''] });
+    errorsFor({ ...valid(), drop_system_blocks: ['   '] });
+    errorsFor({ ...valid(), drop_system_blocks: [5] });
+    errorsFor({ ...valid(), drop_system_blocks: ['x'.repeat(501)] });
+    errorsFor({ ...valid(), drop_system_blocks: Array.from({ length: 17 }, (_, i) => `line ${String(i)}`) });
+    errorsFor({ ...valid(), max_structural_tokens: 999 });
+    errorsFor({ ...valid(), max_structural_tokens: 1.5 });
+  });
+
   it('refuses a body that is not an object', () => {
     errorsFor(null);
     errorsFor([]);

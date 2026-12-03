@@ -37,13 +37,35 @@ const MESSAGE_BLOCKS = new Set(['text', 'image', 'document', 'tool_use', 'tool_r
 const SYSTEM_BLOCKS = new Set(['text']);
 const TOOL_RESULT_BLOCKS = new Set(['text', 'image', 'document']);
 const DOCUMENT_CONTENT_BLOCKS = new Set(['text', 'image']);
-const IMAGE_SOURCES = new Set(['base64']);
-const DOCUMENT_SOURCES = new Set(['base64', 'text', 'content']);
+
+// Keys each block and source may carry, from the Messages API reference. A
+// key outside these lists is refused, so a field added to a source cannot ask
+// the provider for something the checks above did not see.
+const BLOCK_KEYS: Readonly<Record<string, ReadonlySet<string>>> = {
+  text: new Set(['type', 'text', 'cache_control', 'citations']),
+  // transformations only chooses between downsizing an oversized image and an error.
+  image: new Set(['type', 'source', 'cache_control', 'transformations']),
+  document: new Set(['type', 'source', 'cache_control', 'citations', 'context', 'title']),
+  tool_use: new Set(['type', 'id', 'name', 'input', 'cache_control', 'caller', 'toolset_name']),
+  tool_result: new Set(['type', 'tool_use_id', 'content', 'is_error', 'cache_control', 'toolset_name']),
+  thinking: new Set(['type', 'thinking', 'signature']),
+  redacted_thinking: new Set(['type', 'data']),
+};
+const IMAGE_SOURCES: Readonly<Record<string, ReadonlySet<string>>> = {
+  base64: new Set(['type', 'media_type', 'data']),
+};
+const DOCUMENT_SOURCES: Readonly<Record<string, ReadonlySet<string>>> = {
+  base64: new Set(['type', 'media_type', 'data']),
+  text: new Set(['type', 'media_type', 'data']),
+  content: new Set(['type', 'content']),
+};
 
 /** Bracket depth allowed anywhere in a body. Tool schemas are the deepest part a harness sends. */
 export const MAX_NESTING_DEPTH = 128;
 /** Content blocks allowed in one request, nested ones included. */
 export const MAX_CONTENT_BLOCKS = 100_000;
+/** Default limit on structural characters, the brackets, commas and colons outside strings. */
+export const DEFAULT_MAX_STRUCTURAL_TOKENS = 250_000;
 
 export type Check = { ok: true } | { ok: false; reason: RefusalReason; name: string };
 
@@ -59,28 +81,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Whether the JSON text nests deeper than the limit. Run before parsing, so a
- * body of a million open brackets costs one pass over its bytes and never
- * reaches the parser or the serialiser, which recurses and can run out of stack.
+ * One pass over the JSON text before it is parsed. It refuses nesting deeper
+ * than the limit, which the serialiser would recurse into until it ran out of
+ * stack, and more structural characters than the limit. A body of millions
+ * of tiny values costs the parser seconds and hundreds of MiB, enough to stall
+ * the admin routes. Counting them costs one cheap pass.
  */
-export function nestsTooDeep(text: string, limit = MAX_NESTING_DEPTH): boolean {
+export function scanJson(
+  text: string,
+  maxTokens = DEFAULT_MAX_STRUCTURAL_TOKENS,
+  maxDepth = MAX_NESTING_DEPTH,
+): 'nesting' | 'structural_tokens' | undefined {
   let depth = 0;
+  let tokens = 0;
   let inString = false;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
     if (inString) {
       if (c === 0x5c) i += 1;
       else if (c === 0x22) inString = false;
-    } else if (c === 0x22) {
+      continue;
+    }
+    if (c === 0x22) {
       inString = true;
-    } else if (c === 0x7b || c === 0x5b) {
+      continue;
+    }
+    if (c === 0x7b || c === 0x5b) {
       depth += 1;
-      if (depth > limit) return true;
+      if (depth > maxDepth) return 'nesting';
     } else if (c === 0x7d || c === 0x5d) {
       depth -= 1;
+    } else if (c !== 0x2c && c !== 0x3a) {
+      continue;
     }
+    tokens += 1;
+    if (tokens > maxTokens) return 'structural_tokens';
   }
-  return false;
+  return undefined;
 }
 
 function refusedBlock(type: unknown, sourceName?: string): Check {
@@ -112,6 +149,16 @@ class ContentWalk {
     if (!isRecord(block)) return { ok: false, reason: 'content_not_allowed', name: '(block is not an object)' };
     const type = block['type'];
     if (typeof type !== 'string' || !allowed.has(type)) return refusedBlock(type);
+    const keys = BLOCK_KEYS[type];
+    const extra = keys === undefined ? undefined : Object.keys(block).find((key) => !keys.has(key));
+    if (extra !== undefined) return { ok: false, reason: 'content_not_allowed', name: `${type}.${loggableName(extra)}` };
+    // A caller other than the model itself means a server tool made the call.
+    if (type === 'tool_use' && block['caller'] !== undefined) {
+      const caller = block['caller'];
+      if (!isRecord(caller) || caller['type'] !== 'direct' || Object.keys(caller).length !== 1) {
+        return { ok: false, reason: 'content_not_allowed', name: 'tool_use.caller' };
+      }
+    }
     switch (type) {
       case 'image':
         return this.source(block, IMAGE_SOURCES);
@@ -128,12 +175,15 @@ class ContentWalk {
     }
   }
 
-  private source(block: Record<string, unknown>, allowed: ReadonlySet<string>): Check {
+  private source(block: Record<string, unknown>, allowed: Readonly<Record<string, ReadonlySet<string>>>): Check {
     const source = block['source'];
     const sourceType = isRecord(source) ? source['type'] : undefined;
-    if (typeof sourceType !== 'string' || !allowed.has(sourceType)) {
+    const keys = typeof sourceType === 'string' && Object.hasOwn(allowed, sourceType) ? allowed[sourceType] : undefined;
+    if (!isRecord(source) || keys === undefined) {
       return refusedBlock(block['type'], sourceType === undefined ? '(no source type)' : loggableName(sourceType));
     }
+    const extra = Object.keys(source).find((key) => !keys.has(key));
+    if (extra !== undefined) return refusedBlock(block['type'], `${loggableName(sourceType)}.${loggableName(extra)}`);
     return { ok: true };
   }
 }
@@ -205,4 +255,30 @@ export function checkBetas(header: string | string[] | undefined, allowed: Reado
     values.add(value);
   }
   return { ok: true, header: values.size === 0 ? undefined : [...values].join(',') };
+}
+
+function matchesDropped(text: unknown, drop: ReadonlySet<string>): boolean {
+  return typeof text === 'string' && drop.has(text.trim());
+}
+
+/**
+ * Removes system text blocks that the run asked to drop, matched on the whole
+ * text after trimming. Runs after the checks, on the object that is then
+ * written out and sent. Returns how many blocks were removed.
+ */
+export function dropSystemBlocks(fields: Record<string, unknown>, drop: ReadonlySet<string>): number {
+  if (drop.size === 0) return 0;
+  const system = fields['system'];
+  if (typeof system === 'string') {
+    if (!matchesDropped(system, drop)) return 0;
+    delete fields['system'];
+    return 1;
+  }
+  if (!Array.isArray(system)) return 0;
+  const kept = system.filter((block) => !(isRecord(block) && block['type'] === 'text' && matchesDropped(block['text'], drop)));
+  const removed = system.length - kept.length;
+  if (removed === 0) return 0;
+  if (kept.length === 0) delete fields['system'];
+  else fields['system'] = kept;
+  return removed;
 }

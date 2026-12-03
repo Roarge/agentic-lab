@@ -3,6 +3,7 @@
 // values, so the key cannot come back in an error.
 
 import { PRICE_DECIMALS, toScaledInteger } from './money.js';
+import { DEFAULT_MAX_STRUCTURAL_TOKENS } from './request.js';
 import { Secret } from './secret.js';
 import type { ModelPricing, PriceSet } from './usage.js';
 
@@ -32,6 +33,10 @@ export interface ArmConfig {
   maxInFlight: number;
   upstreamTimeoutMs: number;
   maxRequestBytes: number;
+  /** Brackets, commas and colons outside strings allowed in one request body. */
+  maxStructuralTokens: number;
+  /** System text blocks removed before forwarding, trimmed. */
+  dropSystemBlocks: ReadonlySet<string>;
 }
 
 export interface ArmOptions {
@@ -43,7 +48,7 @@ export type ArmResult = { ok: true; config: ArmConfig } | { ok: false; errors: s
 
 export const DEFAULT_ALLOWED_PATHS = ['/v1/messages', '/v1/messages/count_tokens'] as const;
 export const DEFAULT_UPSTREAM_TIMEOUT_MS = 600_000;
-export const DEFAULT_MAX_REQUEST_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 
 const TOP_LEVEL_FIELDS = new Set([
   'upstream',
@@ -55,6 +60,8 @@ const TOP_LEVEL_FIELDS = new Set([
   'caps',
   'upstream_timeout_ms',
   'max_request_bytes',
+  'max_structural_tokens',
+  'drop_system_blocks',
 ]);
 const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
 const LONG_PROMPT_FIELDS = new Set<string>([...PRICE_FIELDS, 'threshold_tokens']);
@@ -256,6 +263,24 @@ function parseAllowedBetas(value: unknown, errors: string[]): Set<string> | unde
   return betas;
 }
 
+function parseDropSystemBlocks(value: unknown, errors: string[]): Set<string> | undefined {
+  if (value === undefined) return new Set();
+  const message = 'drop_system_blocks must be a list of up to 16 texts of 1 to 500 characters, not only whitespace';
+  if (!Array.isArray(value) || value.length > 16) {
+    errors.push(message);
+    return undefined;
+  }
+  const texts = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string' || item.length < 1 || item.length > 500 || item.trim() === '') {
+      errors.push(message);
+      return undefined;
+    }
+    texts.add(item.trim());
+  }
+  return texts;
+}
+
 export function parseArm(body: unknown, options: ArmOptions): ArmResult {
   const errors: string[] = [];
   if (!isRecord(body)) return { ok: false, errors: ['body must be a JSON object'] };
@@ -278,6 +303,7 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
 
   const allowedPaths = parseAllowedPaths(body['allowed_paths'], errors);
   const allowedBetas = parseAllowedBetas(body['allowed_betas'], errors);
+  const dropSystemBlocks = parseDropSystemBlocks(body['drop_system_blocks'], errors);
   const models = parseModels(body['models'], errors);
 
   let costCapMicro: bigint | undefined;
@@ -315,6 +341,13 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
     else maxRequestBytes = parsed;
   }
 
+  let maxStructuralTokens = DEFAULT_MAX_STRUCTURAL_TOKENS;
+  if (body['max_structural_tokens'] !== undefined) {
+    const parsed = boundedInteger(body['max_structural_tokens'], 1_000, 20_000_000);
+    if (parsed === undefined) errors.push('max_structural_tokens must be a whole number from 1000 to 20000000');
+    else maxStructuralTokens = parsed;
+  }
+
   if (
     errors.length > 0 ||
     upstream === undefined ||
@@ -322,6 +355,7 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
     key === undefined ||
     allowedPaths === undefined ||
     allowedBetas === undefined ||
+    dropSystemBlocks === undefined ||
     models === undefined ||
     costCapMicro === undefined ||
     requestCap === undefined ||
@@ -344,6 +378,8 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
       maxInFlight,
       upstreamTimeoutMs,
       maxRequestBytes,
+      maxStructuralTokens,
+      dropSystemBlocks,
     },
   };
 }

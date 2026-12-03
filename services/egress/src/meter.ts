@@ -26,6 +26,8 @@ export interface RequestRecord {
   metered: boolean;
   tokens: TokenCounts | null;
   cost_usd: string;
+  /** System blocks removed before forwarding, as the run asked. */
+  system_blocks_dropped: number;
   flags: string[];
 }
 
