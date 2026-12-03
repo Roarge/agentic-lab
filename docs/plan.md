@@ -103,7 +103,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | Review | Deterministic checks: CI result, files touched against the policy, size of the change. Review by a more capable model in a separate session that sees only the pseudonym. Validate the verdict. Pass, rework within the round cap, or fail with a named cause |
 | Evidence | Render the evidence. Open the pull request. Put the link and the outcome on the Linear issue |
 | Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for the owner's review on the pull request. Record the decision |
-| Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, open a GitHub issue here when the loop misbehaves |
+| Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, queue a GitHub issue for this repository when the loop misbehaves |
 
 **Human approval** is the owner's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
 
@@ -115,7 +115,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 
 **Replays** differ from live runs only in what `control` and the runner do with side effects. The prompts, the workspace and the harness are the same.
 
-**Records.** `control` writes issue copies, task records and run log exports into `records/`. They are committed in a session under the repository's identity. The loop holds no credential that can write to this repository, apart from a token that can only open issues.
+**Records.** `control` writes issue copies, task records and run log exports into `records/`. They are committed in a session under the repository's identity. The loop holds no credential for this repository. When the workflow has something to report about the loop itself, `control` writes a file to `records/outbox/`, and `scripts/file-issues.sh` opens the GitHub issue from this machine with the owner's existing login. The script runs in a session, and can be put on a timer if issues should appear unattended.
 
 ## Guardrails and where each is enforced
 
@@ -164,9 +164,11 @@ In Linear there is a neutral label that marks an issue as ready for an agent, wh
 
 ## Budget
 
+The budget covers what the loop itself runs: the planner, the writers, the reviewer and the gate classifier, in live runs and in replays. Building the loop with Claude Code is not paid from it.
+
 Prices are known. The cost of one run is not, and it is not guessed here. Step 1 measures a planner run, a writer run on each tier and a review, and the calibration grid is sized from those figures before it starts.
 
-What can be said already: every task by every writer by several repeats comes to about 270 writer runs for the calibration part alone, and at Opus prices that is unlikely to fit beside building the node. Repeats are therefore spent where the routing decision is (Haiku 5.5, Sonnet 5.5 and the open models), Opus gets its live runs plus one replay per calibration task, and reviews of replays go through the Batch API at half price.
+The full grid is 18 calibration tasks by 5 writers by 3 repeats, which is 270 writer runs, 54 of them on Opus, on the same credits as the live runs in which the loop builds the node. Whether that fits is decided by the measured cost per run. If it does not, repeats are kept where the routing decision is (Haiku 5.5, Sonnet 5.5 and the open models), Opus keeps its live runs plus one replay per calibration task, and reviews of replays go through the Batch API at half price.
 
 Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice to the owner at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
 
@@ -202,7 +204,7 @@ Skills under `.claude/skills` are written when the work has shown what each one 
 - An n8n owner account, the free registration, MCP access switched on, and an n8n API key with `workflow:read`, `workflow:list`, `execution:read`, `execution:list`, `testRun:create` and `testRun:list`, and no credential scopes.
 - The repository `n8n-nodes-metno`, private and empty. It exists already.
 - A GitHub App installed on that repository only, with Contents read and write, Pull requests read and write, Checks read, Commit statuses read, Actions read and Metadata read. No Workflows permission and no Administration permission.
-- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers and a Fireworks key. From step 3, a fine-grained token on this repository with Issues read and write only, which the workflow uses to open an issue here when the loop misbehaves or a new model appears. n8n runs in a container and holds no other credential for this repository.
+- Credentials entered in n8n and referred to by name: the GitHub App, a Linear API key, an Anthropic key for planning and review, a second Anthropic key for writers and a Fireworks key. n8n holds no credential for this repository.
 - Approval of the development dependency set, the list of requests to record, and the sandbox design.
 - The agent label on each confirmed issue, and the word before anything is published to npm or made public.
 
@@ -220,7 +222,7 @@ workflows/       exported n8n workflows with credentials stripped
 subjects/met-norway/   spec/, issues/, fixtures/, planner-additions/, tasks/, rulesets/
 eval/            datasets/, results/
 records/         written by the loop, committed in a session
-scripts/         export-workflow, capture-canvas, seed-linear, apply-rulesets, stop-all, results
+scripts/         export-workflow, capture-canvas, seed-linear, apply-rulesets, file-issues, stop-all, results
 .claude/         settings.json, skills/
 .github/workflows/ci.yml
 ```

@@ -135,3 +135,15 @@ Left out for now: narrowing each token to the permissions of one stage. n8n's cr
 **What was used so far.** Planning ran on Fable 5.2 at high effort. Four documentation checks ran as Opus 5.5 subagents at medium effort and used about 91,000, 115,000, 107,000 and 261,000 tokens. They overturned four assumptions: the n8n version line, the Agent SDK's default for repository settings, rulesets on private Free repositories, and the claim that open models are the cheap writers. One check, on Fireworks, was done in the main session with a handful of page fetches, because it was small.
 
 This entry is extended as results come in.
+
+## D-012 The loop holds no credential for this repository
+
+*2026-12-03*
+
+**Context.** The workflow has to raise a GitHub issue here when the loop misbehaves, when evaluation scores drop, and when a new or deprecated model is found. n8n runs in a container and has no access to the owner's login on this machine. The GitHub App (D-002) is installed on the node's repository only.
+
+**Options.** A fine-grained token in n8n's credential store, limited to Issues on this repository. Mount the owner's gh configuration into the n8n container. Have the workflow write each finding to a file, and open the issue from this machine with the login that already exists.
+
+**Decision.** The file route. `control` writes to `records/outbox/`, and `scripts/file-issues.sh` opens the issues.
+
+**Reason.** The owner's login on this machine already has the access, so a second credential would add something to create, store and rotate for no new capability. Mounting the gh configuration would hand n8n a token with full repository scope, which is far more than the job needs. With the file route n8n holds nothing for this repository, so a fault in the workflow cannot reach the policy file or the code here. The cost is that an issue appears when the script next runs and not at the moment of the finding. A timer on this machine closes that gap if it matters.
