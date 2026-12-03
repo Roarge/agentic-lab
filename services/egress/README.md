@@ -4,11 +4,15 @@ A reverse proxy that runs once per writer run. The writer's harness is pointed a
 
 ## Listeners
 
-**Writer listener**, port `WRITER_PORT` (default 8080) on all interfaces. It accepts `POST` to the armed paths, by default `/v1/messages` and `/v1/messages/count_tokens`, with `?beta=true` as the only query allowed. Anything else gets an Anthropic-shaped error: other methods and paths, `CONNECT`, upgrades, absolute-form targets, bodies over the size limit, bodies that are not a JSON object or repeat a top-level field, and a model that was not armed. Before arming, every request gets 503.
+**Writer listener**, port `WRITER_PORT` (default 8080) on all interfaces. It accepts `POST` to the armed paths, by default `/v1/messages` and `/v1/messages/count_tokens`, with `?beta=true` as the only query allowed. Anything else gets an Anthropic-shaped error: other methods and paths, `CONNECT`, upgrades, absolute-form targets, bodies over the size limit, bodies that are not a JSON object, bodies nested more than 128 brackets deep, and a model that was not armed. Before arming, every request gets 503.
 
 The request body is checked against an allow list of top-level fields: `model`, `messages`, `system`, `max_tokens`, `stream`, `stop_sequences`, `temperature`, `top_p`, `top_k`, `metadata`, `tools`, `tool_choice`, `thinking`, `output_config`, `output_format` and `context_management`. Any other field is refused, `mcp_servers` and `container` among them, and the refusal is counted under the field's name in `/usage` so that a field the harness really needs can be found and added. `service_tier` may only be `standard_only`, `speed` only `standard` and `inference_geo` only `global`, because the armed prices do not cover priority capacity, fast mode or US-only inference. A tool must have no `type` or the type `custom`. Server tools such as web search, web fetch and code execution are refused rather than priced, since they charge per use and make the provider contact other hosts for the writer. A response that still reports server tool use is flagged.
 
-Accepted requests go upstream byte for byte. Request headers come from a short allow list (`content-type`, `accept`, `anthropic-version`, `anthropic-beta`, `user-agent`, `x-app`, `x-claude-code-session-id`, `x-stainless-*`), and the proxy sets `host`, `content-length`, `accept-encoding: identity` and the credential. Response headers go back from an allow list too: `content-type`, `content-length`, `request-id`, `x-request-id`, `retry-after`, `x-should-retry` and the `anthropic-ratelimit-*` and `x-ratelimit-*` headers. Responses stream back unbuffered.
+Content blocks in `system` and in every message are checked against an allow list too, including the blocks inside a `tool_result` and inside a document with a `content` source. A message may hold `text`, `image`, `document`, `tool_use`, `tool_result`, `thinking` and `redacted_thinking` blocks, and `system` only `text`. Images must be sent as `base64`, and documents as `base64`, `text` or `content`. A source by URL would have the provider fetch an address the writer chose, which is a way to send data out through the one allowed host. A `file` source and `container_upload` refer to what is held on the provider's side. Both are refused, as are search results, MCP blocks, server tool blocks and any type not on the list. The refusal is counted by block type and source type, such as `image:url`, and never by content. At most 100,000 blocks are checked in one request.
+
+The `anthropic-beta` header is read as a comma-separated list, with repeated headers read as one. A value missing from the armed `allowed_betas` is refused and counted under its name, because a beta flag can switch on a feature or a price by header alone.
+
+An accepted body goes upstream as the checked object written out again with `JSON.stringify`, so a key repeated at any depth reaches upstream once, with the value that was checked. Whitespace and key escapes can change on the way. A number beyond double precision, such as an integer above 2^53, would reach upstream rounded. Request headers come from a short allow list (`content-type`, `accept`, `anthropic-version`, `user-agent`, `x-app`, `x-claude-code-session-id`, `x-stainless-*`), and the proxy sets `host`, `content-length`, `accept-encoding: identity`, the credential and `anthropic-beta` rebuilt from the values it checked. Response headers go back from an allow list too: `content-type`, `content-length`, `request-id`, `x-request-id`, `retry-after`, `x-should-retry` and the `anthropic-ratelimit-*` and `x-ratelimit-*` headers. Responses stream back unbuffered.
 
 Caps are checked before each request is forwarded:
 
@@ -39,6 +43,7 @@ Environment: `ADMIN_TOKEN` (per run, at least 32 characters), `ADMIN_BIND` (one 
   "auth_header": "x-api-key",
   "key": "...",
   "allowed_paths": ["/v1/messages"],
+  "allowed_betas": ["interleaved-thinking-2025-05-14"],
   "models": {
     "claude-haiku-5-5": {
       "input": 0.1, "output": 0.5, "cache_read": 0.01, "cache_write_5m": 0.125, "cache_write_1h": 0.2,
@@ -54,7 +59,7 @@ Environment: `ADMIN_TOKEN` (per run, at least 32 characters), `ADMIN_BIND` (one 
 }
 ```
 
-`auth_header` is `x-api-key` (Anthropic) or `bearer` (Fireworks, with `https://api.fireworks.ai/inference` as the upstream). Prices are USD per million tokens with at most six decimals. `long_prompt` is optional. When a request's prompt (uncached input, cache reads and cache writes together) is over `threshold_tokens`, the whole request, output included, is priced from it. That is the rule the Anthropic pricing page gives for Claude Haiku 5.5. `caps.cost_usd`, `caps.requests` and `caps.max_in_flight` (1 to 16) are required. `allowed_paths`, `upstream_timeout_ms` (idle time on the upstream socket, default 600000) and `max_request_bytes` (default 32 MiB) are optional. Unknown fields are refused.
+`auth_header` is `x-api-key` (Anthropic) or `bearer` (Fireworks, with `https://api.fireworks.ai/inference` as the upstream). Prices are USD per million tokens with at most six decimals. `long_prompt` is optional. When a request's prompt (uncached input, cache reads and cache writes together) is over `threshold_tokens`, the whole request, output included, is priced from it. That is the rule the Anthropic pricing page gives for Claude Haiku 5.5. `caps.cost_usd`, `caps.requests` and `caps.max_in_flight` (1 to 16) are required. So is `allowed_betas`, a list of up to 64 lower-case beta names, which may be empty. `allowed_paths`, `upstream_timeout_ms` (idle time on the upstream socket, default 600000) and `max_request_bytes` (default 32 MiB) are optional. Unknown fields are refused.
 
 ## Metering
 

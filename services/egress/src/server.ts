@@ -9,11 +9,10 @@ import type { AddressInfo, Socket } from 'node:net';
 import { performance } from 'node:perf_hooks';
 
 import { parseArm, type ArmConfig } from './arm.js';
-import { hasDuplicateTopLevelKey } from './json.js';
 import { createLogger, stdoutSink, type LogSink, type Logger } from './log.js';
 import { Meter, RefusalCounter, type Outcome, type RefusalReason } from './meter.js';
 import { formatPicoUsd } from './money.js';
-import { checkRequestFields } from './request.js';
+import { checkBetas, checkRequestFields, nestsTooDeep } from './request.js';
 import { readJsonUsage, StreamMeter, type UsageResult } from './usage.js';
 
 export interface EgressOptions {
@@ -92,10 +91,10 @@ const REFUSALS: Record<RefusalReason, Refusal> = {
     close: true,
   },
   body_not_json: { status: 400, type: 'invalid_request_error', message: 'The request body is not a valid JSON object.' },
-  duplicate_field: {
+  body_too_complex: {
     status: 400,
     type: 'invalid_request_error',
-    message: 'The request body repeats a top-level field.',
+    message: 'The request body is nested too deeply or holds too many content blocks.',
   },
   field_not_allowed: {
     status: 400,
@@ -106,6 +105,18 @@ const REFUSALS: Record<RefusalReason, Refusal> = {
     status: 400,
     type: 'invalid_request_error',
     message: 'Only tools defined by the client are accepted here. Server tools are not available.',
+  },
+  content_not_allowed: {
+    status: 400,
+    type: 'invalid_request_error',
+    message:
+      'The request has a content block that is not accepted here. Text, tool use, tool results, thinking, ' +
+      'and images and documents sent inline are accepted. Sources by URL or file id are not.',
+  },
+  beta_not_allowed: {
+    status: 400,
+    type: 'invalid_request_error',
+    message: 'The anthropic-beta header names a beta that is not available here.',
   },
   model_missing: { status: 400, type: 'invalid_request_error', message: 'The request body must name a model.' },
   model_not_armed: { status: 400, type: 'invalid_request_error', message: 'The requested model is not available here.' },
@@ -148,7 +159,6 @@ const FORWARDED_REQUEST_HEADERS = new Set([
   'content-type',
   'accept',
   'anthropic-version',
-  'anthropic-beta',
   'user-agent',
   'x-app',
   'x-claude-code-session-id',
@@ -240,12 +250,15 @@ function upstreamRequestHeaders(
   config: ArmConfig,
   bodyLength: number,
   key: string,
+  beta: string | undefined,
 ): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(incoming)) {
     if (value === undefined) continue;
     if (FORWARDED_REQUEST_HEADERS.has(name) || name.startsWith('x-stainless-')) out[name] = value;
   }
+  // Rebuilt from the checked values, never copied from the request.
+  if (beta !== undefined) out['anthropic-beta'] = beta;
   out['host'] = config.upstream.host;
   out['content-length'] = String(bodyLength);
   // Compressed responses could not be read for usage on the way through.
@@ -373,6 +386,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       refuse(req, res, 'content_type');
       return;
     }
+    const betas = checkBetas(req.headers['anthropic-beta'], cfg.allowedBetas);
+    if (!betas.ok) {
+      refuse(req, res, 'beta_not_allowed', betas.name);
+      return;
+    }
     const capRefusal = capCheck(m, cfg);
     if (capRefusal !== undefined) {
       refuse(req, res, capRefusal);
@@ -394,9 +412,18 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       return;
     }
     let text: string;
-    let parsed: unknown;
     try {
       text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    } catch {
+      refuse(req, res, 'body_not_json');
+      return;
+    }
+    if (nestsTooDeep(text)) {
+      refuse(req, res, 'body_too_complex', 'nesting');
+      return;
+    }
+    let parsed: unknown;
+    try {
       parsed = JSON.parse(text);
     } catch {
       refuse(req, res, 'body_not_json');
@@ -404,10 +431,6 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     }
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
       refuse(req, res, 'body_not_json');
-      return;
-    }
-    if (hasDuplicateTopLevelKey(text)) {
-      refuse(req, res, 'duplicate_field');
       return;
     }
     const fields = parsed as Record<string, unknown>;
@@ -441,7 +464,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       refuse(req, res, 'disarmed');
       return;
     }
-    forward(req, res, cfg, m, { path, query, model, body, key });
+    // Upstream gets the object that was checked, written out again. A key
+    // repeated at any depth, which another parser might read differently,
+    // reaches upstream once, with the value checked here.
+    const checked = Buffer.from(JSON.stringify(fields), 'utf8');
+    forward(req, res, cfg, m, { path, query, model, body: checked, key, beta: betas.header });
   }
 
   function capCheck(m: Meter, cfg: ArmConfig): RefusalReason | undefined {
@@ -456,7 +483,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     res: http.ServerResponse,
     cfg: ArmConfig,
     m: Meter,
-    call: { path: string; query: string | undefined; model: string; body: Buffer; key: string },
+    call: { path: string; query: string | undefined; model: string; body: Buffer; key: string; beta: string | undefined },
   ): void {
     const id = m.newId();
     const started = performance.now();
@@ -474,7 +501,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       port: cfg.upstream.port,
       method: 'POST',
       path: upstreamPath,
-      headers: upstreamRequestHeaders(req.headers, cfg, call.body.length, call.key),
+      headers: upstreamRequestHeaders(req.headers, cfg, call.body.length, call.key, call.beta),
       ...(agent === undefined ? {} : { agent }),
       timeout: cfg.upstreamTimeoutMs,
     });
@@ -804,6 +831,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       auth_header: cfg.auth,
       models: [...cfg.models.keys()],
       allowed_paths: [...cfg.allowedPaths],
+      allowed_betas: [...cfg.allowedBetas],
       cost_cap_usd: formatPicoUsd(meter.capPico()),
       request_cap: cfg.requestCap,
       max_in_flight: cfg.maxInFlight,

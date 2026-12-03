@@ -18,6 +18,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `services/egress`, the per-run proxy between a writer and one model API. It swaps in the real key, reads request bodies against an allow list, meters tokens and cost from every response and stops forwarding at the caps. 81 tests, built and reviewed as recorded in D-011, with the design changes in D-015.
 - An npm workspace at the root and a CI job that type checks, lints and tests every service on Node 24 (D-014).
 - Checks on the running n8n, recorded on issue 2: Data Tables work on the registered edition, a waiting execution survived a restart, and a stored credential is attached to a request for an internal host.
+- The egress proxy checks content blocks and beta flags and forwards its own serialisation of the checked body (D-016). 106 tests.
 
 ### Changed
 

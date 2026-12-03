@@ -175,6 +175,7 @@ export function armBody(upstream: FakeUpstream, overrides: Record<string, unknow
     key: REAL_KEY,
     models: { 'claude-opus-5-5': OPUS_PRICES },
     caps: { cost_usd: 5, requests: 100, max_in_flight: 4 },
+    allowed_betas: [],
     upstream_timeout_ms: 5000,
     ...overrides,
   };

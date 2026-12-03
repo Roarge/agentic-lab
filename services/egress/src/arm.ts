@@ -23,6 +23,8 @@ export interface ArmConfig {
   auth: AuthForm;
   key: Secret;
   allowedPaths: ReadonlySet<string>;
+  /** Values the writer may send in anthropic-beta. Empty means none. */
+  allowedBetas: ReadonlySet<string>;
   models: ReadonlyMap<string, ModelPricing>;
   /** Cost cap in micro-USD. */
   costCapMicro: bigint;
@@ -48,6 +50,7 @@ const TOP_LEVEL_FIELDS = new Set([
   'auth_header',
   'key',
   'allowed_paths',
+  'allowed_betas',
   'models',
   'caps',
   'upstream_timeout_ms',
@@ -60,6 +63,9 @@ const MAX_IN_FLIGHT = 16;
 
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
 const API_PATH = /^\/v1(\/[a-z0-9_]+)+$/;
+// Beta names in use look like interleaved-thinking-2025-05-14.
+export const BETA_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const MAX_BETAS = 64;
 const PATH_SEGMENT = /^[A-Za-z0-9._~-]+$/;
 const VISIBLE_ASCII = /^[\x21-\x7e]+$/;
 const MAX_PRICE_USD = 1_000_000;
@@ -229,6 +235,27 @@ function parseAllowedPaths(value: unknown, errors: string[]): Set<string> | unde
   return paths;
 }
 
+function parseAllowedBetas(value: unknown, errors: string[]): Set<string> | undefined {
+  // Required, so that a run cannot get beta features without someone listing them.
+  if (!Array.isArray(value) || value.length > MAX_BETAS) {
+    errors.push(`allowed_betas must be a list of at most ${String(MAX_BETAS)} names, which may be empty`);
+    return undefined;
+  }
+  const betas = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string' || !BETA_NAME.test(item)) {
+      errors.push('allowed_betas may hold only lower-case names of letters, digits, dots, dashes and underscores');
+      return undefined;
+    }
+    betas.add(item);
+  }
+  if (betas.size !== value.length) {
+    errors.push('allowed_betas has a duplicate');
+    return undefined;
+  }
+  return betas;
+}
+
 export function parseArm(body: unknown, options: ArmOptions): ArmResult {
   const errors: string[] = [];
   if (!isRecord(body)) return { ok: false, errors: ['body must be a JSON object'] };
@@ -250,6 +277,7 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
   }
 
   const allowedPaths = parseAllowedPaths(body['allowed_paths'], errors);
+  const allowedBetas = parseAllowedBetas(body['allowed_betas'], errors);
   const models = parseModels(body['models'], errors);
 
   let costCapMicro: bigint | undefined;
@@ -293,6 +321,7 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
     auth === undefined ||
     key === undefined ||
     allowedPaths === undefined ||
+    allowedBetas === undefined ||
     models === undefined ||
     costCapMicro === undefined ||
     requestCap === undefined ||
@@ -308,6 +337,7 @@ export function parseArm(body: unknown, options: ArmOptions): ArmResult {
       auth,
       key,
       allowedPaths,
+      allowedBetas,
       models,
       costCapMicro,
       requestCap,

@@ -188,3 +188,17 @@ This entry is extended as results come in.
 
 The same review set three more rules. The proxy reads a response to its end after the client has gone, so that hanging up does not avoid the charge. A required limit on requests in flight bounds how far the cost cap can be passed. Each usage count keeps the highest value seen in a stream.
 
+## D-016 The proxy forwards what it checked, down to content blocks and beta flags
+
+*2026-12-03*
+
+**Context.** D-015 checked top-level fields and tools. An automated security review of the merged code then pointed at three gaps. An image or document block whose source is a URL has the provider fetch that URL, which the top-level check did not see. A key repeated inside a nested object could be read one way by the proxy and another way by the provider, since only top-level repeats were refused. The `anthropic-beta` header was passed on unchecked, and a beta flag can switch on a feature or a price tier by itself.
+
+**Decision.** Content blocks in the system prompt and the messages are held to an allow list of block types and inline sources, including blocks nested in tool results and documents. The body sent upstream is the proxy's own serialisation of the object it checked, which replaces the check for repeated keys. Beta flags are held to a list given when the proxy is armed, and the header sent upstream is rebuilt from the values that passed.
+
+**Reason.** Forwarding what was checked removes the whole class of parser disagreements instead of one case of it. The cost is that a number beyond double precision would reach the provider rounded, which is stated in the service's README. An earlier instruction to forward the original bytes unchanged is withdrawn.
+
+A second independent review of these checks found nothing serious. Its four lesser findings are tracked on issue 5: a very large hostile body can stall the proxy for seconds, extra keys inside a source object are passed on, numbers change in serialisation, and two request shapes the provider accepts are refused.
+
+**What the two rounds showed about method.** The builder's tests passed each time, 64 and then 81, while a reviewer or a scanner found a real gap. Passing tests written by the author of the code are not evidence that a boundary holds. The builder used about 163,000 tokens for this round and the reviewer about 213,000.
+

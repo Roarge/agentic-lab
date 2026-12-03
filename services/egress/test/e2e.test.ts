@@ -147,8 +147,8 @@ describe('egress proxy end to end', () => {
     assert.ok(!reply.text.includes(REAL_KEY));
   });
 
-  it('replaces the client credential with the real key and passes the body through unchanged', async () => {
-    await admin(running, 'POST', '/arm', armBody(upstream));
+  it('replaces the client credential with the real key and forwards the checked body', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream, { allowed_betas: ['some-beta-2026-01-01'] }));
     const body = messageRequest();
     const reply = await postMessage(running, body, {
       ...WRITER_HEADERS,
@@ -277,8 +277,6 @@ describe('egress proxy end to end', () => {
 
     assert.equal(await status(messageRequest('claude-fable-5-2')), 400);
     assert.equal(await status(JSON.stringify({ max_tokens: 5, messages: [] })), 400);
-    assert.equal(await status('{"model":"claude-fable-5-2","model":"claude-opus-5-5","messages":[]}'), 400);
-    assert.equal(await status('{"model":"claude-opus-5-5","mod\\u0065l":"claude-fable-5-2","messages":[]}'), 400);
     assert.equal(await status('not json'), 400);
     assert.equal(await status('[1,2]'), 400);
     assert.equal(await status(messageRequest('claude-opus-5-5', { speed: 'fast' })), 400);
@@ -729,6 +727,124 @@ describe('egress proxy end to end', () => {
     assert.ok(running.logs.some((l) => l.includes('"name":"mcp_servers"')));
     assert.ok(!running.logs.join('\n').includes(marker));
     assert.ok(!JSON.stringify(report).includes(marker));
+  });
+
+  it('forwards a normal request with an inline image and tool results', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    const body = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 1024,
+      system: [{ type: 'text', text: 'You write code.' }],
+      messages: [
+        { role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } }] },
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'run', input: { cmd: 'ls' } }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: [{ type: 'text', text: 'a.ts' }] }] },
+      ],
+    });
+    const reply = await postMessage(running, body);
+    assert.equal(reply.status, 200);
+    assert.equal(upstream.requests[0]?.body.toString('utf8'), body);
+  });
+
+  it('refuses content that would make the provider fetch or hold something, naming only types', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    const marker = 'value-that-must-not-be-recorded';
+    const withContent = (content: unknown): string =>
+      messageRequest('claude-opus-5-5', { messages: [{ role: 'user', content }] });
+    const cases: [unknown, string][] = [
+      [[{ type: 'image', source: { type: 'url', url: `https://${marker}.invalid/?q=${marker}` } }], 'image:url'],
+      [[{ type: 'document', source: { type: 'url', url: `https://${marker}.invalid/a.pdf` } }], 'document:url'],
+      [[{ type: 'document', source: { type: 'file', file_id: marker } }], 'document:file'],
+      [
+        [{ type: 'tool_result', tool_use_id: 't', content: [{ type: 'image', source: { type: 'url', url: `https://${marker}.invalid/` } }] }],
+        'image:url',
+      ],
+      [[{ type: 'block_from_the_future', text: marker }], 'block_from_the_future'],
+    ];
+    for (const [content, name] of cases) {
+      const reply = await postMessage(running, withContent(content));
+      assert.equal(reply.status, 400, name);
+      assert.equal((JSON.parse(reply.text) as { error: { type: string } }).error.type, 'invalid_request_error');
+      assert.ok(running.logs.some((l) => l.includes(`"name":"${name}"`)), name);
+    }
+    assert.equal(upstream.requests.length, 0);
+    const report = await usage(running);
+    assert.equal(report.requests.refused['content_not_allowed'], 5);
+    assert.equal(report.requests.refused_names['content_not_allowed:image:url'], 2);
+    assert.ok(!running.logs.join('\n').includes(marker));
+    assert.ok(!JSON.stringify(report).includes(marker));
+  });
+
+  it('refuses a deeply nested body before parsing it', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    const depth = 200_000;
+    const deep = `{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"n","input":${'['.repeat(depth)}${']'.repeat(depth)}}]}]}`;
+    const reply = await postMessage(running, deep);
+    assert.equal(reply.status, 400);
+    assert.equal(upstream.requests.length, 0);
+    const report = await usage(running);
+    assert.equal(report.requests.refused_names['body_too_complex:nesting'], 1);
+  });
+
+  it('sends upstream only the value it checked when a nested key is repeated', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    // JSON.parse keeps the last of a repeated key. A parser that kept the first
+    // would see a server tool if these bytes were forwarded as they came.
+    const body =
+      '{"model":"claude-opus-5-5","max_tokens":1,"messages":[{"role":"user","content":"x"}],' +
+      '"tools":[{"type":"web_search_20260209","name":"web_search","input_schema":{"type":"object"},"type":"custom"}]}';
+    const reply = await postMessage(running, body);
+    assert.equal(reply.status, 200);
+    const seen = upstream.requests[0];
+    assert.ok(seen);
+    const text = seen.body.toString('utf8');
+    assert.ok(!text.includes('web_search_20260209'));
+    assert.equal(text.match(/"type":"custom"/g)?.length, 1);
+    assert.deepEqual((JSON.parse(text) as { tools: unknown[] }).tools, [
+      { type: 'custom', name: 'web_search', input_schema: { type: 'object' } },
+    ]);
+    assert.equal(seen.headers['content-length'], String(seen.body.length));
+
+    // The same holds at the top level, escaped key names included.
+    const top = await postMessage(running, '{"model":"claude-fable-5-2","mod\\u0065l":"claude-opus-5-5","max_tokens":1,"messages":[]}');
+    assert.equal(top.status, 200);
+    assert.equal(upstream.requests[1]?.body.toString('utf8'), '{"model":"claude-opus-5-5","max_tokens":1,"messages":[]}');
+  });
+
+  it('refuses a beta that is not listed and rebuilds the header from listed ones', async () => {
+    await admin(
+      running,
+      'POST',
+      '/arm',
+      armBody(upstream, { allowed_betas: ['interleaved-thinking-2025-05-14', 'context-1m-2025-08-07'] }),
+    );
+    const unlisted = await postMessage(running, messageRequest(), { ...WRITER_HEADERS, 'anthropic-beta': 'interleaved-thinking-2025-05-14,mcp-client-2025-11-20' });
+    assert.equal(unlisted.status, 400);
+    // A second header line is read with the first, so it cannot slip a value past.
+    const hidden = await postMessage(running, messageRequest(), {
+      ...WRITER_HEADERS,
+      'anthropic-beta': ['interleaved-thinking-2025-05-14', 'files-api-2025-04-14'],
+    });
+    assert.equal(hidden.status, 400);
+    assert.equal(upstream.requests.length, 0);
+
+    const both = await postMessage(running, messageRequest(), {
+      ...WRITER_HEADERS,
+      'anthropic-beta': ['interleaved-thinking-2025-05-14', ' context-1m-2025-08-07 , interleaved-thinking-2025-05-14'],
+    });
+    assert.equal(both.status, 200);
+    assert.equal(upstream.requests[0]?.headers['anthropic-beta'], 'interleaved-thinking-2025-05-14,context-1m-2025-08-07');
+
+    const report = await usage(running);
+    assert.equal(report.requests.refused_names['beta_not_allowed:mcp-client-2025-11-20'], 1);
+    assert.equal(report.requests.refused_names['beta_not_allowed:files-api-2025-04-14'], 1);
+  });
+
+  it('refuses every beta when none is listed', async () => {
+    await admin(running, 'POST', '/arm', armBody(upstream));
+    const reply = await postMessage(running, messageRequest(), { ...WRITER_HEADERS, 'anthropic-beta': 'interleaved-thinking-2025-05-14' });
+    assert.equal(reply.status, 400);
+    assert.equal(upstream.requests.length, 0);
   });
 
   it('passes back only the allowed response headers', async () => {

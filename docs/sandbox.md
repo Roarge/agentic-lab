@@ -58,6 +58,8 @@ The proxy is not a general forward proxy. The harness is pointed at it with `ANT
 
 One host being reachable is not the same as one host being contacted. A model API can be asked to fetch web pages, run code or connect to an MCP server on the caller's behalf, and a writer with a shell can write such a request by hand. The proxy therefore reads each request body against an allow list of fields, refuses `mcp_servers`, `container` and every tool that the provider would run on its own side, and records the name of any refused field. The same allow list refuses the options that change the price of a request.
 
+The check goes below the top level. Every content block in the system prompt and the messages is held to an allow list of block types, and an image or a document is accepted only with its data inline, because a source given as a URL has the provider fetch that address. Beta flags in the request header are held to a list set for the run. The proxy then forwards its own serialisation of the body it checked and not the bytes it received, so the provider cannot read a request differently from the proxy.
+
 ### What a first probe showed
 
 On 3 December 2026 a throwaway container was started on an internal network with Docker 29.10.1 (Docker Desktop), with the same hardening flags the writer container will have. A second container on the same network stood in for the proxy. From inside:

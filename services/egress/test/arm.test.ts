@@ -4,7 +4,6 @@ import { inspect } from 'node:util';
 
 import { parseArm, type ArmOptions } from '../src/arm.js';
 import { adminBindProblem } from '../src/bind.js';
-import { hasDuplicateTopLevelKey, topLevelKeys } from '../src/json.js';
 import { REAL_KEY } from './helpers.js';
 
 const OPTIONS: ArmOptions = {
@@ -30,6 +29,7 @@ function valid(): Record<string, unknown> {
     key: REAL_KEY,
     models: { 'claude-opus-5-5': { ...PRICES } },
     caps: { cost_usd: 2.5, requests: 200, max_in_flight: 4 },
+    allowed_betas: [],
   };
 }
 
@@ -170,23 +170,29 @@ describe('arm validation', () => {
     errorsFor({ ...valid(), allowed_paths: ['/v1/messages?x=1'] });
   });
 
+  it('requires allowed_betas, which may be empty, and reads its names', () => {
+    const result = parseArm({ ...valid(), allowed_betas: ['interleaved-thinking-2025-05-14', 'context-1m-2025-08-07'] }, OPTIONS);
+    assert.ok(result.ok);
+    assert.deepEqual([...result.config.allowedBetas], ['interleaved-thinking-2025-05-14', 'context-1m-2025-08-07']);
+    const empty = parseArm(valid(), OPTIONS);
+    assert.ok(empty.ok);
+    assert.equal(empty.config.allowedBetas.size, 0);
+    const without = valid();
+    delete without['allowed_betas'];
+    errorsFor(without);
+    errorsFor({ ...valid(), allowed_betas: 'a' });
+    errorsFor({ ...valid(), allowed_betas: ['Upper-Case'] });
+    errorsFor({ ...valid(), allowed_betas: ['a,b'] });
+    errorsFor({ ...valid(), allowed_betas: ['a b'] });
+    errorsFor({ ...valid(), allowed_betas: [''] });
+    errorsFor({ ...valid(), allowed_betas: ['a', 'a'] });
+    errorsFor({ ...valid(), allowed_betas: Array.from({ length: 65 }, (_, i) => `beta-${String(i)}`) });
+  });
+
   it('refuses a body that is not an object', () => {
     errorsFor(null);
     errorsFor([]);
     errorsFor('x');
-  });
-});
-
-describe('duplicate top-level keys', () => {
-  it('lists top-level keys only, decoding escapes', () => {
-    assert.deepEqual(topLevelKeys('{"a":1,"b":{"a":2},"c":[{"a":3}],"d":"x,\\"e\\":1"}'), ['a', 'b', 'c', 'd']);
-    assert.deepEqual(topLevelKeys('{"mod\\u0065l":"x"}'), ['model']);
-  });
-
-  it('finds a repeated key even when escaped', () => {
-    assert.equal(hasDuplicateTopLevelKey('{"model":"a","model":"b"}'), true);
-    assert.equal(hasDuplicateTopLevelKey('{"model":"a","mod\\u0065l":"b"}'), true);
-    assert.equal(hasDuplicateTopLevelKey('{"model":"a","x":{"model":"b"}}'), false);
   });
 });
 
