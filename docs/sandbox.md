@@ -56,10 +56,26 @@ The run network is created as internal, so Docker gives it no route out. The wri
 
 The proxy is not a general forward proxy. The harness is pointed at it with `ANTHROPIC_BASE_URL`, and it accepts requests for the model API's paths, rewrites the host, adds the key and forwards. It refuses any other path and does not implement `CONNECT`. A writer cannot ask it to reach anything else.
 
-Two things have to be shown by test and are not assumed:
+### What a first probe showed
 
-- That a name outside the run network does not resolve from inside it. Docker's embedded resolver sits on the host side, and whether it forwards queries for containers on an internal network has changed between Docker versions. If it does forward on Docker 29, the writer container gets a resolver that answers nothing.
-- That the proxy's admin listener cannot be reached from the writer's side.
+On 3 December 2026 a throwaway container was started on an internal network with Docker 29.10.1 (Docker Desktop), with the same hardening flags the writer container will have. A second container on the same network stood in for the proxy. From inside:
+
+| Tried | Result |
+|---|---|
+| Resolve `github.com` and `registry.npmjs.org` | `SERVFAIL`. The embedded resolver does not forward for an internal network |
+| Resolve `n8n`, a container on another network | `SERVFAIL` |
+| Resolve `host.docker.internal` | `SERVFAIL` |
+| Connect to a public address by number | Network is unreachable. The only route is the run network's own subnet |
+| Connect to the n8n container's address on the loop network | Network is unreachable |
+| Fetch from the stand-in on the same network | Answered |
+| Connect to the bridge's own address on n8n's port | Connection refused |
+| Write to `/etc` and `/tmp` with a read-only root | Read-only file system |
+
+One result needs a follow-up. The bridge's own address answered with a refusal and not with silence, so the address is reachable and only the port was closed. n8n's port is published on 127.0.0.1 and is not exposed there. Anything inside Docker Desktop's environment that listens on every interface would be. The test suite therefore scans that address from inside a writer container and fails on any open port.
+
+This was a probe with a stock image. The same checks run again against the real images in the test suite below.
+
+Still to be shown by test: that the proxy's admin listener cannot be reached from the writer's side.
 
 The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, telemetry off). If it tries anyway, the request has nowhere to go.
 
@@ -119,13 +135,13 @@ Stating the remaining risks plainly is part of the design.
 - **Put anything into its own branch.** The inspection step and the guard job in CI check paths, size, secrets and tests. The review reads the rest.
 - **Try to steer the reviewer** through comments, commit messages or test output. The reviewer's verdict is validated against a schema, the deterministic checks do not depend on it, and no model output can make a change eligible for automatic merge. A persuaded reviewer can still pass a poor change for human approval, which is why a person approves everything that is not simple.
 - **Send workspace content to the model provider.** That is what calling a model means. The workspace holds a repository that will be public and no secret.
-- **Attack the container boundary itself.** A kernel exploit is outside what this design defends against. Docker here runs inside the WSL 2 virtual machine, which is a second boundary before Windows. A stronger runtime such as gVisor is in the ideas backlog.
+- **Attack the container boundary itself.** A kernel exploit is outside what this design defends against. `docker info` reports Docker Desktop as the engine's operating system, so the engine does not run in the Ubuntu distribution that holds this repository. How strong that separation is has not been examined here. A stronger runtime such as gVisor is in the ideas backlog.
 
 ## Tests that have to pass before the first real run
 
 Run from the repository with one command, against the real images:
 
-1. From inside a writer container: resolving and connecting to `github.com`, `registry.npmjs.org`, the n8n container, the control service and the runner all fail.
+1. From inside a writer container: resolving and connecting to `github.com`, `registry.npmjs.org`, the n8n container, the control service and the runner all fail. A scan of the bridge's own address finds no open port.
 2. The proxy refuses a `CONNECT` request and a request for a path outside the model API.
 3. The proxy's admin listener is unreachable from the run network.
 4. The container's environment, its file system and `docker inspect` of it contain no real key.

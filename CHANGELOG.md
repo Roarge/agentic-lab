@@ -14,6 +14,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `compose.yaml` for n8n 3.4.3 with its task-runner sidecar, bound to 127.0.0.1, and `scripts/init-env.sh`, which generates the two instance secrets into a git-ignored `.env`. Started on this machine: both JavaScript and Python runners registered with the broker.
 - `docs/sandbox.md`, the design for containing one run of a loop agent, written for the owner's review before any run. It lists the tests that have to pass first and the risks that remain.
 - The n8n instance is registered. `n8n license:info` reports the plan Registered Community with `quota:evaluations:maxWorkflows` at 1, which confirms metric-based evaluation on one workflow.
+- A first probe of an internal Docker network on this machine, recorded in `docs/sandbox.md`. Outside names do not resolve and outside addresses have no route. The bridge's own address is reachable, which adds a port scan to the tests.
 
 ### Changed
 
