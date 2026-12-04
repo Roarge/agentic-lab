@@ -14,7 +14,8 @@ const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, confi
 
 // A replay runs one named issue on one named model down the same path and
 // leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
-// and optionally effort and cost_cap_usd.
+// and optionally effort and cost_cap_usd. It is started by hand in n8n and
+// never over the network, so the path answers to n8n's own machine alone.
 const replayRequest = trigger({
   type: 'n8n-nodes-base.webhook',
   version: 2.2,
@@ -24,7 +25,7 @@ const replayRequest = trigger({
       httpMethod: 'POST',
       path: 'set-when-imported',
       responseMode: 'onReceived',
-      options: { ipWhitelist: '127.0.0.1,::1,172.16.0.0/12' }
+      options: { ipWhitelist: '127.0.0.1,::1' }
     }
   }
 });
@@ -65,8 +66,9 @@ if (replayRan) {
   replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0 };
   if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
   if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
+  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url } }';
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
   + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
@@ -121,7 +123,8 @@ const replay = base.replay;
 let issue;
 if (replay) {
   issue = res.data.issue;
-  if (!issue || issue.identifier !== replay.issue_key) throw new Error('no such issue: ' + replay.issue_key);
+  // A replay takes an issue of the loop's own team and no other.
+  if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);
 } else {
   // One attempt at a time.
   if (res.data.busy.nodes.length > 0) return [];
@@ -937,6 +940,7 @@ const getTheChangeForReview = node({
   version: 4.5,
   config: {
     name: 'Get the change for review',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review'),
@@ -987,7 +991,7 @@ const reviewer = config.reviewer;
 const change = got.statusCode === 200 && got.body && typeof got.body.diff === 'string' && Array.isArray(got.body.files) && Array.isArray(got.body.commits) ? got.body : null;
 let cause = '';
 let detail = '';
-if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + got.statusCode; }
+if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }
 // The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.
 const tests = [];
 if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.plan === 'string' && planRow.plan !== '') {
@@ -999,12 +1003,13 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.pla
 }
 // Without the plan the reviewer would be told that no tests were agreed, which would be false.
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
-// A change whose CI did not pass is not sent to review.
+// A change whose CI did not pass is not sent to review, whatever else is the matter.
 const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
+if (!ciPassed) { cause = ''; detail = ''; }
 const wanted = cause === '' && ciPassed;
 const tick = String.fromCharCode(96);
 // The marker is chosen now, after the change was written, so nothing in the change can close a block early.
-const marker = (Math.random().toString(36) + Math.random().toString(36)).replace(/[^a-z0-9]/g, '').slice(0, 16);
+const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
 let request = null;
 const scanBody = { terms: config.identity_terms, texts: {} };
 if (wanted) {
@@ -1058,6 +1063,7 @@ const scanTheReviewRequest = node({
   version: 4.5,
   config: {
     name: 'Scan the review request',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
@@ -1077,7 +1083,7 @@ const sendTheReview = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Compose the review").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Compose the review").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -1085,11 +1091,14 @@ const sendTheReview = ifElse({
 });
 
 // One request to the model's own API. It holds what Compose the review put in it and nothing else.
+// Like the other requests of this lane it goes on when it fails or times out, and Assess the review
+// reads the failure, so that the attempt still ends in a pull request for a person and a row.
 const askTheReviewer = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
     name: 'Ask the reviewer',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Compose the review").first().json.reviewer.url }}'),
@@ -1111,6 +1120,7 @@ const validateTheVerdict = node({
   version: 4.5,
   config: {
     name: 'Validate the verdict',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.control }}/validate/review-verdict'),
@@ -1124,18 +1134,21 @@ const validateTheVerdict = node({
 });
 
 // The verdict is model output that people and later attempts will read, so it is scanned like any other text.
+// What is scanned is every string in it, each on lines of its own. Its JSON form would write a line break
+// as a backslash and a letter, and a name straight after one would no longer stand as a word.
 const scanTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
     name: 'Scan the verdict',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: JSON.stringify(($json.body && $json.body.value) || {}) } }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify({ value: ($json.body && $json.body.value) || {}, effective: ($json.body && $json.body.effective) || {} }, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1157,7 +1170,9 @@ const scan = first('Scan the review request');
 const asked = first('Ask the reviewer');
 const validated = first('Validate the verdict');
 const verdictScan = first('Scan the verdict');
-const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings);
+const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);
+// A scan is clean when it found no name and no letter from outside the allowed alphabets.
+const hits = (r) => r.body.findings.concat(r.body.mixed_script);
 let cause = compose.cause;
 let detail = compose.detail;
 const review = {
@@ -1173,11 +1188,13 @@ const review = {
   blocking: null,
   comments: null,
   downgraded: null,
+  model_outcome: '',
+  overruled: false,
   findings: [],
 };
 if (compose.wanted) {
-  if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + (scan ? scan.statusCode : 'none'); }
-  else if (scan.body.findings.length > 0) { cause = 'review_request_refused'; detail = JSON.stringify(scan.body.findings.slice(0, 20).map((f) => f.name + ':' + f.line)); }
+  if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }
+  else if (hits(scan).length > 0) { cause = 'review_request_refused'; detail = JSON.stringify({ names: scan.body.findings.slice(0, 20).map((f) => f.name + ':' + f.line), letters: scan.body.mixed_script.slice(0, 20).map((f) => f.name + ':' + f.line) }); }
   else if (!asked) { cause = 'review_error'; detail = 'the request was not sent'; }
   else {
     const b = asked.body && typeof asked.body === 'object' ? asked.body : {};
@@ -1190,7 +1207,8 @@ if (compose.wanted) {
       const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
       const split = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;
       const write5m = split ? n(split.ephemeral_5m_input_tokens) : n(u.cache_creation_input_tokens);
-      const write1h = split ? n(split.ephemeral_1h_input_tokens) : 0;
+      // Cache writes the split does not account for are charged at the dearer rate.
+      const write1h = (split ? n(split.ephemeral_1h_input_tokens) : 0) + (split ? Math.max(0, n(u.cache_creation_input_tokens) - n(split.ephemeral_5m_input_tokens) - n(split.ephemeral_1h_input_tokens)) : 0);
       const p = config.models[compose.reviewer.model].prices;
       const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
       review.cost_usd = Math.round(usd * 1e9) / 1e9;
@@ -1198,15 +1216,18 @@ if (compose.wanted) {
       review.output_tokens = n(u.output_tokens);
     }
     const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
-    if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }
+    // A request that timed out or could not be made has no status, only what n8n said of it.
+    const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');
+    if (asked.statusCode === undefined) { cause = 'review_error'; detail = ('no answer: ' + said).slice(0, 200); }
+    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }
     else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }
     else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }
     else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + String(b.stop_reason).slice(0, 40); }
-    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + (validated ? validated.statusCode : 'none') + ' ' + String(v.error || '').slice(0, 300); }
+    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + String(v.error || '').slice(0, 300); }
     else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = JSON.stringify(v.errors || []).slice(0, 600); }
-    else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + (verdictScan ? verdictScan.statusCode : 'none'); }
-    // A verdict that names a model or a vendor is shown to nobody.
-    else if (verdictScan.body.findings.length > 0) { cause = 'review_withheld'; }
+    else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }
+    // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.
+    else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }
     else {
       review.made = true;
       review.outcome = v.outcome;
@@ -1215,6 +1236,9 @@ if (compose.wanted) {
       review.blocking = review.findings.filter((f) => f.severity === 'blocking').length;
       review.comments = review.findings.length - review.blocking;
       review.downgraded = Array.isArray(v.downgraded) ? v.downgraded.length : 0;
+      review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';
+      // The reviewer said fail and every blocking finding rested on nothing that could be checked.
+      review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
       if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
     }
   }
@@ -1228,10 +1252,11 @@ const notes = {
   review_cut_short: 'No review was made, because the answer was cut short.',
   review_invalid: 'No review was made, because the answer did not hold up as a verdict.',
   review_check_error: 'No review was made, because the answer could not be checked.',
-  review_withheld: 'A review was made and is withheld, because its text names a tool.',
+  review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
 };
 let note = '';
-if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
+if (review.made && review.overruled) note = 'A review of the change against the issue ended as a fail, and none of its blocking findings rested on something that could be checked. They are shown as comments, ' + review.comments + ' in all, for a person to read.';
+else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
 return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, review } }];`
@@ -1270,8 +1295,23 @@ const reviewed = $('Assess the review').first().json;
 const review = reviewed.review;
 const tick = String.fromCharCode(96);
 const m = assess.metrics;
-// A finding is the reviewer's text. It goes in as one plain line that can mention nobody.
-const plain = (t) => String(t).replace(/\\s+/g, ' ').replace(/@(?=[A-Za-z0-9])/g, '@ ').replace(/[<>]/g, ' ').trim().slice(0, 1000);
+// Text a model wrote goes in so that it can mention nobody, link nothing, load nothing and close nothing:
+// no HTML, no mention, no issue or pull request number, no address, no Markdown link or image,
+// and no key of another issue of the team, which the tracker would link after a word such as closes.
+const team = pick.issue.key.split('-')[0];
+const inert = (t) => String(t)
+  .replace(/[<>]/g, ' ')
+  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
+  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
+  .replace(/#(?=[0-9])/g, '# ')
+  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
+  .replace(/:\\/\\//g, ': //')
+  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
+  .replace(/!\\[/g, '! [')
+  .replace(/\\](?=[(\\[:])/g, '] ')
+  .replace(/\\b([A-Z][A-Z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k !== team || m0 === pick.issue.key ? m0 : k + '- ' + d));
+// A finding is the reviewer's text, and goes in as one such line.
+const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
@@ -1281,13 +1321,14 @@ const basis = (r) => {
   return '';
 };
 const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
-const reviewPassed = review.made && review.outcome === 'pass';
+// A pass that overruled the reviewer's own fail is left for a person, like a fail.
+const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const lines = [
   'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
   '',
   '## Summary from the author',
   '',
-  assess.summary || 'The author left no summary.',
+  assess.summary ? inert(assess.summary) : 'The author left no summary.',
   '',
   '## Evidence',
   '',
@@ -1500,6 +1541,8 @@ const row = {
   review_blocking: n(rv.blocking),
   review_comments: n(rv.comments),
   review_next_attempt: rv.next_attempt,
+  review_model_outcome: rv.model_outcome || '',
+  review_downgraded: n(rv.downgraded),
   review_findings: findingsText,
   config_sha: base.config_sha,
   execution_id: String($execution.id),

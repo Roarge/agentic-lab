@@ -595,6 +595,8 @@ Which trigger started the execution decides whether it is a replay, and nothing 
 
 **Before the loop is published.** The webhook's path is random and kept out of the repository, like the helper workflows' paths. The loop has only been started by hand so far.
 
+Addition, 4 December 2026. A replay is started by hand in n8n and never over the network, so the trigger now answers to n8n's own machine alone and no longer to the Docker bridge. A replay's effort has to be one of the known levels, and its issue has to belong to the loop's own team in Linear. The cost cap a request carries was already held to `replay.max_cost_usd`. No shared secret is added to the trigger: the owner runs this on one machine as a record of experiments, n8n listens on the loopback address, and the writers' network cannot reach it.
+
 ## D-039 Planning is an execution of its own, and the tests tag is its state
 
 *2026-12-04*
@@ -635,9 +637,11 @@ The request says the same in a live run and in a replay. A live run has a CI res
 
 **The scan before and after.** The whole request, instructions included, goes through the runner's `identity-scan` route with the terms generated from `config/models.yaml`. A hit stops the review with the cause `review_request_refused`. The commits, the diff and the summary were scanned once before the push (D-022), so a hit here would come from the issue text or from the loop's own words, and it does not count against the writer. The verdict is scanned the same way before anyone reads it, and a verdict that names a model or a vendor is kept out of the pull request and the Run log with the cause `review_withheld`.
 
+Either scan is clean only when it reports no term and no letter from outside the alphabets a writer may use. A name written with a Cyrillic or Greek letter that looks like a Latin one is not a term, and the runner's check for such letters is what catches it. What is scanned of the verdict is each of its strings on lines of its own, and never its JSON form, in which a line break is written as a backslash and the letter n. A lower-case name straight after a line break then follows a letter and no longer stands as a word, and the match misses it.
+
 The scan takes 200,000 bytes. A request larger than that is refused by the runner and the review is not made. The limits on a change allow 4,000 changed lines, which can be more than that, so a very large change ends as a draft without a review. That is the safe side, and it has not happened.
 
-**Material is not instruction.** The issue, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and the owner's approval do not depend on the reviewer.
+**Material is not instruction.** The issue, the names of the agreed tests, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and the owner's approval do not depend on the reviewer.
 
 **The verdict.** The answer has to be one JSON object. The control service validates it, downgrades a blocking finding that rests on nothing it can name, and works out pass or fail again from what remains (`/validate/review-verdict`). The request does not use the API's own structured output, because the schema uses conditions that a constrained format may not accept, and the validation has to happen on our side whatever the API promises.
 
@@ -646,18 +650,40 @@ The scan takes 200,000 bytes. A request larger than that is refused by the runne
 | Ending | Cause | Live run | Replay |
 |---|---|---|---|
 | Passed | none | pull request, issue to In Review | outcome `verified` |
+| Passed only because every blocking finding was downgraded | none | draft pull request with the findings as comments, issue to In Review | outcome `verified`, with `review_model_outcome` `fail` |
 | Blocking findings | `review_blocking` | draft pull request with the findings, issue to Backlog without the label | outcome `failed` |
 | Request refused by the scan | `review_request_refused` | draft pull request, no review | `failed` |
-| The API refused or failed, the answer was cut short, or the model declined | `review_error`, `review_cut_short`, `review_declined` | draft pull request, no review | `failed` |
+| The API refused, failed or did not answer in time, the answer was cut short, or the model declined | `review_error`, `review_cut_short`, `review_declined` | draft pull request, no review | `failed` |
 | The answer is no valid verdict, or could not be checked | `review_invalid`, `review_check_error` | draft pull request, no review | `failed` |
-| The verdict names a model or a vendor | `review_withheld` | draft pull request, review not shown | `failed` |
+| The verdict names a model or a vendor, or holds a letter from outside the allowed alphabets | `review_withheld` | draft pull request, review not shown | `failed` |
 | CI did not pass | none | draft pull request as before, no review asked for | does not arise |
 
 There is no second model to fall back on. Every result has to carry the model it came from, and a review that could not be had goes to a person.
 
+**A fail that the rule turns into a pass.** The control service downgrades a blocking finding whose basis it cannot match, and the match is exact: criterion `2.` is not criterion `2`. A reviewer that meant to stop a change can therefore end as a pass through a slip of form. Such a pass does not open a pull request as ready. It is a draft, the findings are shown as comments, the note says what happened, and the Run log keeps the reviewer's own outcome next to the one that counted. In a replay the outcome stays `verified`, because the rule is the rule, and the two columns let the evaluation count how often it bites.
+
+**A request that does not come back.** The five requests of the lane continue when they fail or time out, and `Assess the review` reads the failure. n8n's setting for never failing covers a status code and not a timeout, so without this a slow answer would have stopped the execution before the node that writes the Run log, with the branch pushed, no pull request, and the issue left In Progress where it blocks the queue.
+
 **The reviewer.** `reviewer` in `config/loop.yaml`: Claude Opus 5.5 at high effort, 12,000 output tokens and four minutes, API version 2026-10-21. The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. When the writer was the same model the reviewer is still that model, in a session that knows nothing of the first. Whether a reviewer that is no stronger than the writer finds less is a question for the evaluation.
 
-**The Run log.** Eleven columns: `review_outcome`, `review_model`, `review_effort`, `review_cost_usd`, `review_input_tokens`, `review_output_tokens`, `review_seconds`, `review_blocking`, `review_comments`, `review_next_attempt` and `review_findings`. The cost is worked out in the workflow from the usage the API reported and the list prices in `config/models.yaml`, since this request does not pass the egress proxy. `cost_usd` stays the writer's cost alone.
+**The Run log.** Thirteen columns: `review_outcome`, `review_model`, `review_effort`, `review_cost_usd`, `review_input_tokens`, `review_output_tokens`, `review_seconds`, `review_blocking`, `review_comments`, `review_next_attempt`, `review_model_outcome`, `review_downgraded` and `review_findings`. The cost is worked out in the workflow from the usage the API reported and the list prices in `config/models.yaml`, since this request does not pass the egress proxy. `cost_usd` stays the writer's cost alone.
 
-**Not yet.** No rework: a failed review ends the attempt, and the reviewer's `next_attempt` is recorded and not acted on. That comes with the return path. The findings in a pull request are written as plain lines in which an at sign cannot mention anyone. The author's summary in the same pull request is not treated that way yet. The Anthropic credential in n8n now needs `api.anthropic.com` among its allowed domains as well as the runner.
+**Model-written text in the pull request.** The findings and the author's summary go into the pull request through one function that makes them inert. It removes angle brackets, and it puts a space into every mention, issue or pull request number, web address, Markdown link and image, and HTML entity, so that nothing in them notifies a person, loads a remote file or closes an issue when the pull request is merged. Linear links an issue from a pull request description when a word such as closes stands before its key, so the key of any issue but the pull request's own is broken the same way: `ROA- 11`. A finding is one line. The summary keeps its line breaks.
+
+**Not yet.** No rework: a failed review ends the attempt, and the reviewer's `next_attempt` is recorded and not acted on. That comes with the return path. Commit messages are the writer's own text and reach GitHub and Linear as they are, so a commit message can still carry a closing word. The Anthropic credential in n8n needs `api.anthropic.com` among its allowed domains as well as the runner.
+
+**What an independent review found.** The lane was read by a Claude Opus 5.5 subagent at high effort that was given the code and seven properties to break, and not this entry. It ran the workflow's Code nodes under Node with stubs and called the runner's matcher directly. It would not have merged the first version, and it was right.
+
+- The verdict scan missed a lower-case name after a line break or a tab, for the reason given above. Reproduced, and fixed.
+- Both gates ignored the runner's report of unusual letters. Reproduced, and fixed.
+- A timeout of the request to the reviewer would have ended the execution without a record. Read from the code, and fixed. It is tested in n8n below.
+- Links, remote images and closing words in a finding survived into the pull request. Fixed for findings and for the author's summary.
+- The names of the agreed tests stood outside the marked blocks. An automated check of the commit said the same. Fixed.
+- One sentence of the reviewer's instructions said the author would see the finding. There is no return path yet, so it now says what a finding has to be, and nothing about who reads it.
+- With CI failed in a live run, a change that could not be read ended as a failed review where the table above says no review is asked for. Fixed.
+- The marker always began with the same character. It no longer does.
+
+Left as they are, on purpose. The term match does not catch a name that a writer sets out to hide: split over two lines, spelt with spaces or digits, reversed, encoded, or built from pieces in code. Nothing a writer is told asks for that, and the scan was never a proof (D-022). The diff the reviewer reads is not compared once more with the pushed commit, because nothing can start a second run in the same workspace. And the matching of a finding's basis stays exact in the control service, with the draft above as the answer to its cost.
+
+What held under test: the template is filled in one pass, so a placeholder or a replacement pattern inside the issue, a commit, a path or the diff stays literal text. The request has six top-level fields and no more. The scanned texts are exactly the instructions and the message that are sent. A scan that answers with an error, a refusal for size or another shape closes the gate.
 
