@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -1390,9 +1390,10 @@ describe('the journal file under a running ledger', () => {
       const one = open(dir, budget, { fs, onProblem: (p) => seen.push(p) });
       peer.other = open(dir);
       armed = true;
-      assert.deepEqual(one.settle({ ref: 'mine', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.changed } });
+      assert.deepEqual(one.settle({ ref: 'mine', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } });
       assert.equal(theirs?.status, 200);
       assert.deepEqual(seen, ['changed']);
+      assert.equal(one.health, 'changed');
       assert.ok(journal(dir).includes('"ref":"theirs"'));
     });
   });
@@ -1418,8 +1419,41 @@ describe('the journal file under a running ledger', () => {
       armed = true;
       // This line is longer than the other writer's release, so the size alone would pass.
       const mine = one.settle({ ref: `m${'m'.repeat(63)}`, provider: F, usd: 1, model: 'm'.repeat(100), source: 's'.repeat(32) });
-      assert.deepEqual(mine, { status: 503, body: { error: LEDGER_TEXT.changed } });
+      // Nothing of this line reached the file, but the ledger cannot tell that from what it finds.
+      assert.deepEqual(mine, { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } });
       assert.ok(lines(dir).at(-1)?.startsWith('{"op":"release","ref":"t"'));
+    });
+  });
+
+  it('says the outcome is unknown when its line is whole, another writer appends a line, and then its sync fails', () => {
+    within(tempDir(), (dir) => {
+      // The other writer is a raw append, because a second Ledger checks the
+      // file before it writes and would stop at this ledger's new line.
+      let armed = false;
+      const fs: LedgerFs = {
+        ...REAL_LEDGER_FS,
+        fsync: (fd) => {
+          if (armed) {
+            armed = false;
+            appendFileSync(file(dir), '{"op":"settle","ref":"theirs","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"1000000000"}\n');
+            throw Object.assign(new Error('EIO'), { code: 'EIO' });
+          }
+          REAL_LEDGER_FS.fsync(fd);
+        },
+      };
+      const seen: string[] = [];
+      const one = open(dir, budget, { fs, onProblem: (p) => seen.push(p) });
+      armed = true;
+      assert.deepEqual(one.reserve({ ref: 'mine', provider: F, usd: 30 }), { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } });
+      // The ledger stops as changed, since memory lacks the other writer's line too.
+      assert.deepEqual([one.problem, one.health, seen], ['changed', 'changed', ['changed']]);
+      assert.deepEqual(one.reserve({ ref: 'next', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.changed } });
+      assert.equal(one.view().status, 503);
+      // Both lines are whole, so the next start counts both, as the answer warned it might.
+      const back = open(dir, budget, { createIfMissing: false });
+      assert.equal(back.problem, undefined);
+      assert.equal(providerOf(back, F)['reserved_usd'], 30);
+      assert.equal(providerOf(back, F)['spent_usd'], 1);
     });
   });
 

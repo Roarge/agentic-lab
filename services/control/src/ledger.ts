@@ -1021,6 +1021,11 @@ export class Ledger {
    * start of what this ledger tried to write are cut. Anything else is another
    * writer's, and cutting it would erase a line that writer was answered for,
    * so the ledger stops instead.
+   *
+   * In that case this caller's line may still be whole in the file, before or
+   * after the other writer's, so the caller is told the outcome is not known.
+   * The ledger itself stops as changed: memory now lacks the other writer's
+   * lines as well, so it is no basis for a read, possibly stale or not.
    */
   private cutBack(tried: Buffer): LedgerAnswer {
     if (this.fd === undefined) return this.refusal();
@@ -1028,7 +1033,7 @@ export class Ledger {
       const now = this.fs.fstat(this.fd);
       if (now.size < this.size || now.size > this.size + tried.length || !this.endIsOurs(now.size, tried)) {
         this.fail('changed', 'a write failed and the journal holds bytes this service did not write');
-        return this.refusal();
+        return { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } };
       }
       this.fs.truncate(this.fd, this.size);
       this.fs.fsync(this.fd);
