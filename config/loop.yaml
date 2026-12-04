@@ -90,6 +90,10 @@ gate:
     # The four classifications run before this was set cost under USD 0.0005
     # each on the two cheapest models.
     reserve_usd: 0.05
+  # A gate that gives no answer is asked again by the next execution. After
+  # this many tries in a row the issue goes to a person. Twelve is an hour
+  # of a provider being away at one try every five minutes.
+  tries_without_answer: 12
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
 

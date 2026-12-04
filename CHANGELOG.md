@@ -26,6 +26,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `records/gate/2026-12-04-classifiers.md`: three classifiers on all 58 issue texts. `claude-haiku-5-5` stays as the classifier, now on a comparison (D-041).
 - `gate_errors` in the Run log and in the Replay set: the names of the checks an unusable classifier answer failed, and nothing of the answer.
 - The loop's workflow holds its budget in the ledger before anything is asked of a model and settles before the record is written (D-045). A reservation that is refused ends the attempt with the cause `budget_stop` and leaves the issue as it is.
+- A limit on asking a silent gate again: after twelve tries without an answer since the issue last changed, the issue goes back to Backlog with a comment and the cause `gate_gave_up` (D-046).
 - Three columns in the Run log, `budget_reserved_usd`, `budget_settled_usd` and `budget_notice`, and `reserve_usd` for the classifier and the reviewer in `config/loop.yaml`.
 - `scripts/gate-set.py` and `scripts/gate-results.py`, which write the rows that put every issue text to the gate and score the classifiers from the finished rows.
 - `records/unit-costs/2026-12-04-plan-and-write-roa-9.md`: the first issue through both stages, ROA-9 on 4 December 2026, planned on `claude-opus-5-5` for USD 0.68 and written on `claude-haiku-5-5` for USD 0.018, ending as pull request 3 in the node's repository with CI green.

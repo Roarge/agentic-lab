@@ -303,6 +303,9 @@ def build():
     for limit, top in (("max_output_tokens", 8000), ("timeout_s", 120)):
         if not isinstance(classifier[limit], int) or isinstance(classifier[limit], bool) or not 1 <= classifier[limit] <= top:
             fail(f"loop.yaml: gate.classifier.{limit} must be a whole number from 1 to {top}")
+    tries = gate.get("tries_without_answer")
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 1 <= tries <= 100:
+        fail("loop.yaml: gate.tries_without_answer must be a whole number from 1 to 100")
     # The labels that carry an issue's kind and requester. The control service takes at most 40 characters of each.
     for group in ("kinds", "requesters"):
         names = gate[group]

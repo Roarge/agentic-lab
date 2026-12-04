@@ -839,3 +839,19 @@ One reservation for each provider, taken at the start and settled at the end, co
 
 **Left open.** An execution that n8n stops on an error, outside the paths that end in a record, leaves its reservations held. That errs towards refusing work, and `GET /ledger` lists what is held and since when, but nothing settles them. An n8n error workflow that settles at the amount held is the fix, and `docs/ideas.md` has it.
 
+## D-046 A gate that stays silent gives up on the issue after twelve tries
+
+*2026-12-04. Closes the gap that D-041 left open and that an automated review of the gate lane pointed at.*
+
+**Context.** A gate that gives no answer leaves the issue ready, and the next execution asks again (D-041). The loop takes the lowest-numbered ready issue every time, so one issue that the provider fails on at every try held the queue for as long as nobody looked.
+
+**Decision.** In a live run, a try without an answer reads the Run log for the earlier tries of the same issue that ended the same way. Only those made since the issue last changed in Linear count. At the twelfth the attempt ends with the cause `gate_gave_up`, and the issue is treated as one that needs a person: a comment, the ready label off, back to Backlog. The comment says how many tries got no answer and holds nothing a model wrote. The limit is `gate.tries_without_answer` in `config/loop.yaml`.
+
+**Why the issue's own time is the starting point.** A try without an answer writes nothing to Linear, so the time of the issue's last change stands still while such tries pile up. It moves when the label is put back or the text is edited, and the count then starts from nothing with no state kept anywhere else. When Linear gives no time, every earlier try counts, which gives up sooner and never later.
+
+**What this costs.** The count cannot tell one issue the provider refuses from a provider that is away for everyone, because the queue never gets past the first issue to find out. Through a long outage the loop therefore moves one issue back to Backlog an hour, where the first version of the gate moved one every five minutes and the second none at all. Twelve is the number that makes that an hour. Skipping the silent issue and trying the next would keep every label, and it needs a queue that remembers what it skipped, which the loop does not have.
+
+**Replays are left out.** A replay of the gate that gets no answer ends as `gate_unavailable` whatever came before, and its rows are not counted, so a set of replays cannot move an issue.
+
+**How it was checked.** Fifteen cases against the nodes' own code outside n8n: the count at ten and eleven earlier tries, tries from before the issue changed, rows of another issue, another cause or a replay, a missing time, and the record and comment at and under the limit. No silent provider has been met in a live run since, so the path has not run inside n8n.
+

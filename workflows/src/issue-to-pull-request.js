@@ -89,10 +89,10 @@ if (from) {
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
   if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
   + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
 return [{ json: {
   config,
@@ -155,7 +155,7 @@ if (replay) {
   issue = ready[0];
 }
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)) },
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
   // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
   tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
 } }];`
@@ -634,6 +634,66 @@ if (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');
 let note = reasons.join(' ');
 if (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';
 return [{ json: { ok, retry, cause, detail, note, gate } }];`
+    }
+  }
+});
+
+// A gate that gives no answer is asked again by the next execution. That has a limit, so that one issue
+// the provider fails on every time cannot hold the queue.
+const gateAwayInALiveRun = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Gate away in a live run?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.retry === true && $("Pick one issue").first().json.replay === false }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readEarlierTries = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read earlier tries',
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
+        { keyName: 'cause', condition: 'eq', keyValue: 'gate_unavailable' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
+const countTheTries = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Count the tries',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The tries that ended without an answer since the issue last changed in Linear. Such a try writes nothing to
+// Linear, so the issue's own time stands still while they pile up, and moves when a person touches the issue.
+const config = $('Parse configuration').first().json.config;
+const issue = $('Choose the issue').first().json.issue;
+const since = Date.parse(issue.updated_at);
+const earlier = $input.all().map((i) => i.json).filter((r) => {
+  if (!r || r.issue_key !== issue.key || r.cause !== 'gate_unavailable' || r.source !== 'loop') return false;
+  // Without a time for the issue every such try counts, which gives up sooner and never later.
+  return Number.isFinite(since) ? new Date(r.createdAt).getTime() > since : true;
+}).length;
+const limit = config.gate.tries_without_answer;
+return [{ json: { earlier, limit, over: earlier + 1 >= limit } }];`
     }
   }
 });
@@ -1845,6 +1905,10 @@ const gateAway = gated !== null && gated.retry === true;
 const gateStopped = gated !== null && !gated.ok && !gateAway;
 // A budget that is spent, or a ledger that cannot be asked, says nothing about the issue either.
 const budgetAway = budget !== null && !budget.ok;
+// After too many tries without an answer the issue goes to a person, as it would on an answer nobody could read.
+const tries = first('Count the tries');
+const gateGaveUp = gateAway && tries !== null && tries.over === true;
+if (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries without an answer'; }
 if (!cause && gateOnly && !gated) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
@@ -1890,6 +1954,16 @@ if (outcome === 'pull_request') {
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
+  };
+} else if (gateGaveUp) {
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: 'This issue was not started. The check that every issue passes first got no answer in ' + (tries.earlier + 1) + ' tries. It is back in the backlog and is no longer marked as ready.',
+    },
   };
 } else if (gateAway || budgetAway) {
   // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
@@ -2285,7 +2359,11 @@ const afterReview = assessTheReview.to(
 const gateLane = composeTheGate.to(
   anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate))
 );
-const afterGate = combineTheGate.to(assessTheGate).to(goOn.onTrue(liveRun).onFalse(buildTheRecord));
+const afterGate = combineTheGate.to(assessTheGate).to(
+  gateAwayInALiveRun
+    .onTrue(readEarlierTries.to(countTheTries).to(buildTheRecord))
+    .onFalse(goOn.onTrue(liveRun).onFalse(buildTheRecord))
+);
 
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
   ciFinished.onTrue(reviewLane).onFalse(waitForCi)

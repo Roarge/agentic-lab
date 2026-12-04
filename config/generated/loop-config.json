@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "e38573175c12cc75e74d767b7500dcf16793169e44bcbc1aaf543c7e410a6585",
+  "inputs_sha256": "6a6132e2a6ba3f7885c34ee8f856d459798ead04f47559a1731eb492b15540dc",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -73,6 +73,7 @@
       "timeout_s": 60,
       "reserve_usd": 0.05
     },
+    "tries_without_answer": 12,
     "kinds": [
       "Feature",
       "Bug",
