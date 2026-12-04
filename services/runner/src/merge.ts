@@ -40,9 +40,9 @@ export const MERGED_REF = 'refs/runner/merged';
 
 /**
  * The runner's settings for the merge, given on the command line, where they
- * win over any file. git merge-tree detects renames whatever merge.renames
- * says (its merge-ort backend ignores the setting in git 2.39 and 2.43), so
- * the runner fixes the rest: renames on, git's own similarity threshold, a
+ * win over any file. git merge-tree detected renames with merge.renames set
+ * to false in git 2.43, and no other version was tried, so the runner sets
+ * detection on and fixes the rest: git's own similarity threshold, a
  * fixed limit, and a file that one side adds inside a directory the other
  * side renamed is a conflict, never moved. diff3 marks show the merge base
  * between the two sides.
