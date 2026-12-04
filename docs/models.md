@@ -129,6 +129,7 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Review of the review stage | Opus 5.5, high | 273,000 for its second look | D-011 |
 | The 25 issue texts for measuring the gate | Opus 5.5, high | 199,000 | D-041 |
 | Review of the gate | Opus 5.5, high | 164,000 | D-041 |
+| Budget ledger | Opus 5.5, high, six rounds with five review passes | 1.30 million to build and fix, 0.99 million to review | D-043 |
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 
