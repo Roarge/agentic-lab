@@ -1425,7 +1425,7 @@ const values = {
 const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
 const fill = (text) => fillWith(text, values);
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
-// What the next writer is told of the earlier attempts: what the last review that failed a change asked for and found, and
+// What the next writer is told of the earlier attempts: what the last review that failed a change found, and
 // what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
 // after they were written, so nothing in them can close a block early, and nothing in them is filled in.
 const tick = String.fromCharCode(96);
@@ -1438,6 +1438,8 @@ const markerFor = (texts) => {
 };
 const notes = [];
 if (reviewedRow !== null) {
+  // The findings alone. The review's next_attempt is a judgement about who should write next, not a request to the writer,
+  // and it is never put to one.
   let findings = [];
   try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
   if (!Array.isArray(findings)) findings = [];
@@ -1450,20 +1452,18 @@ if (reviewedRow !== null) {
     return '';
   };
   const lines = [];
-  const asked = clean(reviewedRow.review_next_attempt || '').trim().slice(0, 2000);
-  if (asked) lines.push(asked, '');
-  let size = asked.length;
+  let size = 0;
   for (const f of findings) {
-    if (!f || typeof f !== 'object') continue;
+    if (!f || typeof f !== 'object' || typeof f.message !== 'string' || one(f.message) === '') continue;
     const where = typeof f.path === 'string' && f.path ? ', in ' + tick + one(f.path).split(tick).join("'") + tick + (Number.isInteger(f.line) ? ' at line ' + f.line : '') : '';
     const line = '- ' + (f.severity === 'blocking' ? 'blocking' : 'comment') + where + ': ' + one(f.message) + basis(f.rests_on);
     if (size + line.length > 8000) { lines.push('- and more findings that do not fit here'); break; }
     lines.push(line);
-    size += line.length;
+    size += line.length + 1;
   }
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  const reviewText = lines.length > 0 ? lines.join('\\n') : '(not kept)';
-  notes.push(fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) }));
+  const reviewText = lines.join('\\n');
+  notes.push(lines.length > 0 ? fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) })
+    : config.prompts.writer_earlier_review_unshown.trim());
 }
 if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
   const output = typeof lastRow.verify_output === 'string' ? lastRow.verify_output : '';
@@ -4277,7 +4277,7 @@ if (returned) {
       body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
         + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')
         + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '
-        + (cause === 'review_blocking' ? 'what the review asked for.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
+        + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
     },
   };
 } else if (outcome === 'pull_request') {

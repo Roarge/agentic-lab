@@ -164,7 +164,7 @@ const checkFailed = (cause = 'check_failed') => ({ ...ranOk, 'Assess checks': { 
 const reviewFailed = (extra = {}) => ({ ...ranOk, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 6000 }, 'Check push': { ok: true, sha: sha('a') },
   'Read CI': { done: true, conclusion: 'success', url: 'https://github.com/x/runs/1' },
   'Assess the review': { ok: false, cause: 'review_blocking', detail: '2 blocking', note: 'A review of the change against the issue found 2 blocking findings.', returned: true,
-    review: { made: true, outcome: 'fail', model: 'claude-opus-5-5', effort: 'high', blocking: 2, comments: 0, next_attempt: 'Read the forecast from the cache.', findings: [] } }, ...extra });
+    review: { made: true, outcome: 'fail', model: 'claude-opus-5-5', effort: 'high', blocking: 2, comments: 0, next_attempt: 'same_author', findings: [] } }, ...extra });
 const goesRound = (rec) => rec.report !== null && /commentCreate/.test(rec.report.query) && /issueUpdate/.test(rec.report.query) && !/issueRemoveLabel/.test(rec.report.query)
   && rec.report.variables.state === states['Todo'] && !('label' in rec.report.variables) && rec.report.variables.id === 'uuid-ROA-11';
 const goesBack = (rec) => rec.report !== null && /issueRemoveLabel/.test(rec.report.query) && rec.report.variables.state === states['Backlog'] && rec.report.variables.label === config.linear.label_ready;
@@ -249,11 +249,11 @@ ok('a check that did not finish says so', pickWith({ rows: [plannedRow(), attemp
 const unshown = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: '' })] }).run_body.prompt;
 ok('an output that was not kept is said to be missing, and no empty block is shown', unshown.includes('What the check printed is not available here.') && !unshown.includes('-----BEGIN OUTPUT'), unshown.slice(unshown.indexOf('An earlier'), unshown.indexOf('An earlier') + 400));
 // A review that failed the change left its branch on GitHub with no pull request. The next attempt starts again from the
-// agreed tests all the same, on a branch of its own, and its writer is told what the review asked for.
+// agreed tests all the same, on a branch of its own, and its writer is told what the review found.
 const FINDINGS = JSON.stringify([{ severity: 'blocking', path: 'src/forecast.ts', line: 12, message: 'The cache is never read.', rests_on: { kind: 'acceptance_criterion', criterion: '2' } },
   { severity: 'comment', message: 'A name could be clearer.' }, { severity: 'blocking', message: 'Times are off by an hour.', rests_on: { kind: 'behavioural_defect', expected: '12:00 UTC', observed: '13:00' } }]);
 const reviewedRow = (extra = {}) => attemptRow({ cause: 'review_blocking', detail: '2 blocking', verify_output: '', ci_conclusion: 'success', review_outcome: 'fail', head_sha: sha('3'),
-  branch: 'issue/ROA-11-read-the-forecast', review_next_attempt: 'Read the forecast from the cache first.', review_findings: FINDINGS, ...extra });
+  branch: 'issue/ROA-11-read-the-forecast', review_next_attempt: 'stronger_author', review_findings: FINDINGS, ...extra });
 next = pickWith({ rows: [plannedRow(), reviewedRow()] });
 const afterReview = next.run_body.prompt;
 marker = markerOf(afterReview, 'REVIEW');
@@ -261,15 +261,49 @@ ok('after a failed review the next attempt starts again from the agreed tests wi
   JSON.stringify(next.workspace_body) === JSON.stringify(first.workspace_body) && next.workspace_body.ref === TAG && takes(() => runnerCheck.parseWorkspaceRequest(next.workspace_body)) === true, JSON.stringify(next.workspace_body));
 ok('on a branch of its own, since the one the review left is on GitHub and the runner only moves it forward', next.branch === 'issue/ROA-11-read-the-forecast-2'
   && /^issue\/[A-Za-z0-9._-]+$/.test(next.branch) && JSON.stringify(next.left_branches) === JSON.stringify(['issue/ROA-11-read-the-forecast']), next.branch);
-ok('and its writer is told that the change is not on its branch, and what the review asked for and found, between two marker lines',
+ok('and its writer is told that the change is not on its branch, and what the review found, between two marker lines',
   afterReview.includes('Your working branch ' + tick + 'work' + tick + ' starts from ' + tick + 'main' + tick + '.')
-  && afterReview.includes('An earlier attempt at this issue did not pass its review. Its change is not on your branch, which starts again from the agreed tests.') && marker !== ''
-  && afterReview.includes('-----BEGIN REVIEW ' + marker + '-----\nRead the forecast from the cache first.\n\n- blocking, in ' + tick + 'src/forecast.ts' + tick + ' at line 12: The cache is never read. It rests on criterion 2.\n- comment: A name could be clearer.\n- blocking: Times are off by an hour. Expected: 12:00 UTC. Observed: 13:00.\n-----END REVIEW ' + marker + '-----'),
+  && afterReview.includes('An earlier attempt at this issue did not pass its review. Its change is not on your branch, which starts again from the agreed tests.')
+  && afterReview.includes('What the review found in that change is quoted between the two lines that hold ' + marker + '.') && marker !== ''
+  && afterReview.includes('-----BEGIN REVIEW ' + marker + '-----\n- blocking, in ' + tick + 'src/forecast.ts' + tick + ' at line 12: The cache is never read. It rests on criterion 2.\n- comment: A name could be clearer.\n- blocking: Times are off by an hour. Expected: 12:00 UTC. Observed: 13:00.\n-----END REVIEW ' + marker + '-----'),
   afterReview.slice(afterReview.indexOf('An earlier'), afterReview.indexOf('An earlier') + 900));
-next = pickWith({ rows: [plannedRow(), reviewedRow({ started_at: '2026-12-04T09:00:00.000Z', review_next_attempt: 'First.' }),
-  reviewedRow({ started_at: '2026-12-04T09:30:00.000Z', branch: 'issue/ROA-11-read-the-forecast-2', review_next_attempt: 'Second.' })] });
-ok('after two failed reviews the third attempt has a branch of its own too, and is told what the last review asked for', next.attempt === 3 && next.branch === 'issue/ROA-11-read-the-forecast-3'
-  && next.run_body.prompt.includes('-----\nSecond.\n') && !next.run_body.prompt.includes('First.') && next.left_branches.length === 2, next.branch);
+const findingOf = (message) => JSON.stringify([{ severity: 'blocking', message, rests_on: { kind: 'acceptance_criterion', criterion: '1' } }]);
+next = pickWith({ rows: [plannedRow(), reviewedRow({ started_at: '2026-12-04T09:00:00.000Z', review_findings: findingOf('First.') }),
+  reviewedRow({ started_at: '2026-12-04T09:30:00.000Z', branch: 'issue/ROA-11-read-the-forecast-2', review_findings: findingOf('Second.') })] });
+ok('after two failed reviews the third attempt has a branch of its own too, and is told what the last review found', next.attempt === 3 && next.branch === 'issue/ROA-11-read-the-forecast-3'
+  && next.run_body.prompt.includes(': Second. It rests on criterion 1.') && !next.run_body.prompt.includes('First.') && next.left_branches.length === 2, next.branch);
+ok('the routing label of a review is never put to the next writer, nor anything about who writes', ['same_author', 'stronger_author'].every((label) => {
+  const t = pickWith({ rows: [plannedRow(), reviewedRow({ review_next_attempt: label })] }).run_body.prompt;
+  const told = t.slice(t.indexOf('An earlier attempt'), t.indexOf('You have at most'));
+  return !t.includes(label) && !/asked of the next attempt|author|stronger|weaker/i.test(told);
+}));
+const unread = pickWith({ rows: [plannedRow(), reviewedRow({ review_findings: 'not json' })] }).run_body.prompt;
+ok('findings that cannot be read are said to be missing, and no empty block is shown', unread.includes('What the review found is not available here.') && !unread.includes('-----BEGIN REVIEW'),
+  unread.slice(unread.indexOf('An earlier'), unread.indexOf('An earlier') + 300));
+// A review as the control service's own validator takes it, from the reviewer's answer to the next writer's task.
+const control = async (file) => import(new URL('../../services/control/dist/src/' + file, import.meta.url));
+const { checkReviewVerdict } = await control('decisions.js');
+const { loadSchemas } = await control('schemas.js');
+const { loadPolicy } = await control('policy.js');
+const schemas = loadSchemas(new URL('../../schemas', import.meta.url).pathname);
+const fixturePolicy = loadPolicy(new URL('../../services/control/test/fixtures/policy.yaml', import.meta.url).pathname, new URL('../../schemas/policy.schema.json', import.meta.url).pathname);
+for (const label of ['same_author', 'stronger_author']) {
+  const answer = JSON.stringify({ outcome: 'fail', next_attempt: label, findings: [
+    { severity: 'blocking', message: 'The cache is never read.', path: 'src/forecast.ts', line: 12, rests_on: { kind: 'acceptance_criterion', criterion: '2' } },
+    { severity: 'blocking', message: 'Times are off by an hour.', path: 'src/time.ts', rests_on: { kind: 'behavioural_defect', expected: '12:00 UTC', observed: '13:00' } }] });
+  const checked = checkReviewVerdict(schemas, answer, { criteria: ['1', '2'], tests: [], policy: fixturePolicy, changedPaths: ['src/forecast.ts', 'src/time.ts'], treePaths: undefined });
+  const assessed = run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': first,
+    'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: config.reviewer.model, effort: 'high' }, started_ms: Date.now() },
+    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Validate the verdict': { statusCode: 200, body: { ...checked, policy_sha256: 'a'.repeat(64) } }, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
+  const sent = rec(first, { ...ranOk, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 1 }, 'Check push': { ok: true, sha: sha('a') },
+    'Read CI': { done: true, conclusion: 'success' }, 'Assess the review': assessed });
+  const told = pickWith({ rows: [plannedRow(), { ...sent.row, id: 30, run_id: 'r30' }] }).run_body.prompt;
+  ok('a review the validator takes, with ' + label + ', reaches the next writer as its findings alone', checked.valid === true && sent.returned === true && sent.row.review_next_attempt === label
+    && told.includes('- blocking, in ' + tick + 'src/forecast.ts' + tick + ' at line 12: The cache is never read. It rests on criterion 2.')
+    && told.includes('- blocking, in ' + tick + 'src/time.ts' + tick + ': Times are off by an hour. Expected: 12:00 UTC. Observed: 13:00.') && !told.includes(label),
+    told.slice(told.indexOf('An earlier'), told.indexOf('An earlier') + 700));
+}
 next = pickWith({ rows: [plannedRow(), reviewedRow({ started_at: '2026-12-04T09:00:00.000Z' }), attemptRow({ started_at: '2026-12-04T09:30:00.000Z', verify_output: OUTPUT, branch: 'issue/ROA-11-read-the-forecast-2' })] });
 const both = next.run_body.prompt;
 ok('after a failed review and then a failed check, the next is told of both, in that order', next.attempt === 3 && next.branch === 'issue/ROA-11-read-the-forecast-3'
@@ -300,7 +334,7 @@ const change = { statusCode: 200, body: { diff: 'diff --git a/src/forecast.ts b/
 const planOf = { tests_tag: TAG, head_sha: commitOf(TAG), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-11/a.test.ts', name: 'works' }] }] }) };
 const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...cont, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': change,
   'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
-ok('the reviewer is told nothing of the earlier review or of what a check printed', reviewRequest.wanted === true && !JSON.stringify(reviewRequest.request).includes('cache first')
+ok('the reviewer is told nothing of the earlier review or of what a check printed', reviewRequest.wanted === true
   && !JSON.stringify(reviewRequest.request).includes('The cache is never read') && !JSON.stringify(reviewRequest.request).includes('An earlier attempt'));
 const prOf = (p) => run(code('Compose pull request'), { 'Pick one issue': { ...p, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...p.issue, url: 'https://linear.app/x/ROA-11' } },
   'Assess run': { ...assessRun, metrics: { files_changed: 1, lines_added: 2, lines_deleted: 0, turns: 10 }, harness: '{}', summary: 'Reads the cache.' }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
@@ -308,11 +342,11 @@ const prOf = (p) => run(code('Compose pull request'), { 'Pick one issue': { ...p
   'Get the change for review': change }, {})[0].json.pull_request.body;
 const laterBody = prOf(cont);
 ok('the pull request of a later attempt gives the size of its run, which is all its branch holds, and holds nothing of an earlier attempt',
-  laterBody.includes('It touches 1 file with 2 lines added and 0 deleted') && laterBody === prOf(first) && !laterBody.includes('cache first') && !laterBody.includes('expected 3 to be 4'));
+  laterBody.includes('It touches 1 file with 2 lines added and 0 deleted') && laterBody === prOf(first) && !laterBody.includes('cache is never read') && !laterBody.includes('expected 3 to be 4'));
 // The comments say which branches stay on GitHub, and never what is quoted to the writer.
 roundRec = rec(first, reviewFailed());
-ok('a review that sends the issue round says its branch stays, and that the next attempt starts again and is told what the review asked for', roundRec.report.variables.body.endsWith('Its branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick
-  + ' stays on GitHub without a pull request. The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told what the review asked for.')
+ok('a review that sends the issue round says its branch stays, and that the next attempt starts again and is told what the review found', roundRec.report.variables.body.endsWith('Its branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick
+  + ' stays on GitHub without a pull request. The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told what the review found.')
   && !roundRec.report.variables.body.includes('cache') && plain(roundRec.report.variables.body), roundRec.report.variables.body);
 roundRec = rec(first, checkFailed());
 ok('a failed check that sends it round says the next attempt is told what the check printed', roundRec.report.variables.body.endsWith('so the loop makes another attempt, which starts again from the agreed tests and is told what the check printed.'), roundRec.report.variables.body);
@@ -336,7 +370,7 @@ ok('it is in no comment on the issue', !leakyRec.report.variables.body.includes(
 const leakyLater = { ...pickWith({ rows: [plannedRow(), reviewedRow({ started_at: '2026-12-04T08:30:00.000Z' }), { ...attemptRow(), ...leakyRec.row, id: 99, run_id: 'r99' }] }), criteria: ['1'] };
 ok('nor in what the reviewer is sent, nor in the pull request', leakyLater.run_body.prompt.includes(SENTINEL)
   && !JSON.stringify(run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': leakyLater, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': change, 'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json).includes(SENTINEL)
-  && !prOf(leakyLater).includes(SENTINEL) && !prOf(leakyLater).includes('cache first'));
+  && !prOf(leakyLater).includes(SENTINEL) && !prOf(leakyLater).includes('cache is never read'));
 ok('nor in any comment the record of a later attempt makes', [checkFailed(), reviewFailed(), { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks first.', gate: { outcome: 'person' } } }]
   .map((steps) => rec(leakyLater, steps)).every((x) => x.report === null || !JSON.stringify(x.report).includes(SENTINEL)));
 
