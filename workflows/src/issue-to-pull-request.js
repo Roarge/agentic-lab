@@ -1875,7 +1875,7 @@ return [{ json: {
   detail,
   workspace_id: made ? body.workspace_id : '',
   // The ref's head. After a merge the workspace's head is the merge, and base_sha stays where the ref was.
-  base_sha: made ? body.base_sha : '',
+  base_sha: made && sha(body.base_sha) ? body.base_sha : '',
   provider: pick.provider,
   merge,
   merge_paths: refusedPaths,
@@ -3726,15 +3726,16 @@ const row = {
   workspace_id: prep ? prep.workspace_id : '',
   run_id: note && note.started ? note.run_id : '',
   branch: pick.branch,
-  // The ref's head. For an update it is the pull request's head, as GitHub gave it when the runner could not say.
-  base_sha: prep && prep.base_sha ? prep.base_sha : (update && pull ? pull.head_sha : ''),
+  // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the
+  // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.
+  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : ''),
   head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),
   pr_number: pr ? pr.number : (update && pull ? pull.number : null),
   pr_url: pr ? pr.url : (update && pull ? pull.url : ''),
   // The merge of the default branch, when one was asked for. With base_sha these are the two heads the update was for,
   // and the look at open pull requests hands nothing back again for the same two.
   merge_outcome: merge ? merge.outcome : '',
-  merge_default_sha: merge ? merge.default_sha : (update && pull ? String(pull.default_sha || '') : ''),
+  merge_default_sha: update ? (merge && prep.base_sha ? merge.default_sha : (pull ? String(pull.default_sha || '') : '')) : (merge ? merge.default_sha : ''),
   merge_conflicts: merge && merge.conflicts.length > 0 ? JSON.stringify(merge.conflicts) : '',
   merge_appended: merge && merge.appended.length > 0 ? JSON.stringify(merge.appended) : '',
   ci_conclusion: ci ? ci.conclusion : '',

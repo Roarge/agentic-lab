@@ -759,4 +759,13 @@ for (const outcome of ['up_to_date', 'merged', 'conflict']) {
 }
 prep = prepare(update, (() => { const a = answer('merged', { base: HEAD }); delete a.body.merge.default_branch; return a; })());
 ok('a merge that does not name its branch is no merge either', prep.ok === false && prep.merge === null);
+// The two heads an update's row is for: the runner's, where it answered with its merge, and the look's where it did not.
+const NEWER_HEAD = sha('9');
+r = record(update, { 'Prepare run': prepare(update, (() => { const a = answer('merged', { base: NEWER_HEAD }); a.body.merge.default_sha = sha('8'); return a; })()), 'Assess the update': { ok: true, head_sha: MERGED, settled: false } });
+ok('the row holds the ref head and the default branch head the runner merged', r.row.base_sha === NEWER_HEAD && r.row.merge_default_sha === sha('8'));
+r = record(update, { 'Prepare run': prepare(update, otherBranch('merged', { base: NEWER_HEAD })) });
+ok('a workspace whose merge was not taken keeps the pair the look saw, never half of each', r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN);
+r = record(update, { 'Prepare run': prepare(update, (() => { const a = answer('merged', { base: 'not a sha' }); return a; })()) });
+ok('a ref head that is not a commit id is not taken', r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN);
+
 end();
