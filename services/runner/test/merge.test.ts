@@ -27,6 +27,7 @@ import {
   mergedTreeProblem,
   MergeRefused,
   parseMergeTree,
+  pathRefusedInConflict,
   refusalOfType,
   settledMarkLines,
   settleFindings,
@@ -641,6 +642,38 @@ describe('the merge of the default branch', () => {
     // Changes far apart: git merges the manifest, and nothing is in conflict.
     const clean = build({ 'package.json': pkg('base') }, { 'package.json': pkg('ref') }, { 'package.json': pkg('base', '2.0.0') });
     assert.equal((await mergeDefault(input(clean))).outcome, 'merged');
+  });
+
+  it('refuses a conflict in a path the inspection refuses whatever it holds, and names it', async () => {
+    const code = 'merge_path_refused';
+    const deep = `${Array.from({ length: 65 }, (_, i) => `d${String(i)}`).join('/')}/f.txt`;
+    const names = ['a\\b.txt', '.gitattributes', 'docs/.gitattributes', 'x/node_modules/y.txt', deep];
+    const side = (v: string): Files => ({ 'ok.txt': 'ok\n', ...Object.fromEntries(names.map((n) => [n, `${v}\n`])) });
+    const err = await refusedAs(build(side('a'), side('r'), side('d')), code);
+    // A backslash is shown as \x5c, as everywhere a path is named.
+    assert.deepEqual(err.paths, ['a\\x5cb.txt', '.gitattributes', 'docs/.gitattributes', 'x/node_modules/y.txt', deep].sort());
+    // Each alone, so that no one of them is refused only for the company it keeps.
+    for (const n of names) {
+      const one = (v: string): Files => ({ 'ok.txt': 'ok\n', [n]: `${v}\n` });
+      assert.equal((await refusedAs(build(one('a'), one('r'), one('d')), code)).paths.length, 1, n);
+    }
+    // 64 directories deep is still within the limit.
+    const deepest = `${Array.from({ length: 64 }, (_, i) => `d${String(i)}`).join('/')}/f.txt`;
+    const one = (v: string): Files => ({ [deepest]: `${v}\n` });
+    assert.equal((await mergeDefault(input(build(one('a'), one('r'), one('d'))))).outcome, 'conflict');
+    // Such a path that git merges cleanly is no refusal.
+    const clean = build({ 'a\\b.txt': 'a\n', 'x.txt': 'x\n' }, { 'a\\b.txt': 'a\n', 'x.txt': 'r\n' }, { 'a\\b.txt': 'd\n', 'x.txt': 'x\n' });
+    assert.equal((await mergeDefault(input(clean))).outcome, 'merged');
+    // Paths git will not check out on this system, so that no test repository can hold them in a conflict, read the same way.
+    for (const n of ['sub/git~1/f.txt', '.git/x', 'a/.GIT/b', 'a/../b', 'a//b', './a', `${'l'.repeat(4091)}/f.txt`]) assert.equal(pathRefusedInConflict(n), true, n.slice(0, 20));
+    for (const n of ['a.txt', 'gitattributes', 'node_modules.txt', '.npmrc', `${'l'.repeat(4090)}/f.txt`, 'a.git/b']) assert.equal(pathRefusedInConflict(n), false, n.slice(0, 20));
+  });
+
+  it('refuses a conflict in a package manager setting as a dependency file', async () => {
+    for (const n of ['.npmrc', 'sub/.yarnrc.yml', '.yarnrc', 'pnpm-workspace.yaml', 'tools/.pnpmfile.cjs']) {
+      const one = (v: string): Files => ({ 'ok.txt': 'ok\n', [n]: `${v}\n` });
+      assert.deepEqual((await refusedAs(build(one('a'), one('r'), one('d')), 'merge_dependency_file')).paths, [n]);
+    }
   });
 
   it(`refuses more than ${String(MAX_CONFLICTS)} paths in conflict`, async () => {

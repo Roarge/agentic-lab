@@ -17,7 +17,8 @@ import path from 'node:path';
 import { compileGlobs } from './glob.js';
 import { ATTRIBUTE_RESET, git, gitBuffer, GitError, type GitOptions, gitStatus, timeLeft } from './git.js';
 import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
-import { type Finding, LOCKFILES, readBlobs } from './inspect.js';
+import { type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
+import { pathLimitProblem, pathProblem } from './patch.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
 export const DEFAULT_MARKER_SIZE = 7;
@@ -98,7 +99,8 @@ export const MERGE_REFUSALS = {
   merge_binary: 'a file in conflict is binary',
   merge_not_content: 'a conflict is not about the content of one file: a file deleted on one side and changed on the other, a rename, a file against a directory, a change of type or of mode, or a symlink',
   merge_closed_path: 'a path that the request closes to every writer is in conflict',
-  merge_dependency_file: 'package.json or a lockfile is in conflict, and a writer could not settle it without a dependency change',
+  merge_dependency_file: 'package.json, a lockfile or a package manager setting is in conflict, and a writer could not settle it without a dependency change',
+  merge_path_refused: 'a path in conflict is one the inspection refuses whatever the file holds, so no settlement of it could be published',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
   merge_rename_limit: `a side that both added and deleted paths added and deleted more than ${String(RENAME_LIMIT)} of them, which git would all compare to find renames, while the other side changed the tree`,
@@ -802,6 +804,9 @@ class Merger {
     // and the rule is not used on them either.
     const dependency = paths.filter(isDependencyFile);
     if (dependency.length > 0) throw new MergeRefused('merge_dependency_file', dependency);
+    // A path the inspection refuses by its name alone could never be settled, so it is never handed to a writer.
+    const refusedPaths = paths.filter(pathRefusedInConflict);
+    if (refusedPaths.length > 0) throw new MergeRefused('merge_path_refused', refusedPaths);
 
     // Every message of git's that names a conflict other than one of content is a refusal of its own kind.
     if (first.messages === null) throw new MergeRefused('merge_not_content', paths);
@@ -900,10 +905,30 @@ class Merger {
   }
 }
 
-/** package.json, or a file the inspection treats as a lockfile, at any depth. */
+/**
+ * package.json, a file the inspection treats as a lockfile, or a package
+ * manager setting, whose change the inspection reports as a dependency
+ * change, at any depth.
+ */
 function isDependencyFile(p: string): boolean {
   const name = p.slice(p.lastIndexOf('/') + 1);
-  return name === 'package.json' || LOCKFILES.has(name);
+  return name === 'package.json' || LOCKFILES.has(name) || isPackageManagerConfig(name);
+}
+
+/**
+ * Whether a change to this path, as the merge shows it, is refused by the
+ * inspection whatever the file holds: a path that the inspection shows other
+ * than as its own bytes (a backslash, shown as \x5c, and any byte that is
+ * not UTF-8), a path the tree rules refuse (outside the repository, a part
+ * that git or a file system reads as .git, a part named node_modules), one
+ * the patch limits refuse (more than MAX_PATCH_PATH_DEPTH directories deep or
+ * longer than MAX_PATCH_PATH_BYTES), or a .gitattributes file. A path the
+ * run's policy forbids depends on the run, and the request's closed list
+ * stands for it at merge time.
+ */
+export function pathRefusedInConflict(p: string): boolean {
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  return p.includes('\\') || pathProblem(p) !== undefined || p.split('/').includes('node_modules') || pathLimitProblem([p]) !== undefined || name === '.gitattributes';
 }
 
 function sameStages(a: ReadonlyMap<string, StageEntry[]>, b: ReadonlyMap<string, StageEntry[]>): boolean {
