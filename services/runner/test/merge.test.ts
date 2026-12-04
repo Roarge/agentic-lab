@@ -3,7 +3,7 @@
 // merge itself on repositories built from objects alone.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ import { after, describe, it } from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import { loadConfig } from '../src/config.js';
-import { ATTRIBUTE_RESET } from '../src/git.js';
+import { ATTRIBUTE_RESET, gitProgram } from '../src/git.js';
 import {
   appendBoth,
   checkFailed,
@@ -42,7 +42,7 @@ import {
   shownLines,
   splitLines,
 } from '../src/merge.js';
-import { byteTree, commitOf, type Files, plumb, type Plumb } from './plumbing.js';
+import { byteTree, commitOf, type Files, PLAIN_ENV, plumb, type Plumb } from './plumbing.js';
 
 const roots: string[] = [];
 after(() => {
@@ -336,6 +336,38 @@ function deepTree(p: Plumb, depth: number): string {
 /** The tree of a commit with a directory d added that holds a tree depth directories deep. */
 function withDeep(p: Plumb, commit: string, depth: number): string {
   return p.git(['mktree'], `${p.git(['ls-tree', `${commit}^{tree}`])}\n040000 tree ${deepTree(p, depth)}\td\n`);
+}
+
+/** Whether the git on this machine reads both trees to compare them, as the runner's diff-tree must. */
+function gitReads(p: Plumb, from: string, to: string): boolean {
+  return spawnSync('git', ['diff-tree', '-r', '-z', '--name-only', from, to, '--'], { cwd: p.dir, env: PLAIN_ENV, maxBuffer: 1 << 24 }).status === 0;
+}
+
+/**
+ * How git fails on a tree it will not read: git 2.43 ends with status 128 and
+ * a fatal line on one more than 2,048 directories deep, and git 2.39.5 is
+ * ended by SIGSEGV on one of 50,000.
+ */
+const GIT_FAILURES = [
+  { how: "echo 'fatal: exceeded maximum allowed tree depth' >&2\n  exit 128", ending: 'ended with status 128' },
+  { how: 'ulimit -c 0\n  kill -SEGV $$', ending: 'was ended by SIGSEGV' },
+] as const;
+
+/**
+ * Runs work with a stand-in for git that passes every command to git but
+ * diff-tree, which fails as how says, so that the failure is the same
+ * whatever the version of git on the machine.
+ */
+async function withFailingDiffTree<T>(how: string, work: () => Promise<T>): Promise<T> {
+  const file = path.join(temp(), 'git');
+  const args = 'skip=\ncmd=\nfor a in "$@"; do\n  if [ -n "$skip" ]; then skip=; continue; fi\n  case "$a" in\n    -c) skip=1 ;;\n    -*) ;;\n    *) cmd=$a; break ;;\n  esac\ndone\n';
+  writeFileSync(file, `#!/bin/sh\n${args}if [ "$cmd" = diff-tree ]; then\n  ${how}\nfi\nexec git "$@"\n`, { mode: 0o755 });
+  gitProgram.file = file;
+  try {
+    return await work();
+  } finally {
+    gitProgram.file = 'git';
+  }
 }
 
 function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
@@ -797,20 +829,40 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
   });
 
-  it('refuses a merge that git fails on, such as one with a tree deeper than git reads, with a code of its own', async () => {
-    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
-    const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
-    const err = await mergeDefault(input({ ...b, def })).then(
-      (o) => o,
-      (e: unknown) => e,
-    );
-    assert.ok(err instanceof MergeRefused, JSON.stringify(err));
-    assert.equal(err.code, 'merge_git_failed');
-    assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ended with status 128`);
-    assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
-    // A tree within git's depth merges.
-    const shallow = commitOf(b.p, withDeep(b.p, b.def, 100), [b.base], 'Not so deep');
-    assert.equal((await mergeDefault(input({ ...b, def: shallow }))).outcome, 'conflict');
+  it('refuses a merge with merge_git_failed when git fails on what it reads, by its status or by a signal, whatever the version of git', async () => {
+    for (const { how, ending } of GIT_FAILURES) {
+      const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+      const err = await withFailingDiffTree(how, () => mergeDefault(input(b))).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      assert.ok(err instanceof MergeRefused, JSON.stringify(err));
+      assert.equal(err.code, 'merge_git_failed');
+      assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ${ending}`);
+      assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+    }
+  });
+
+  it('merges a tree 2,100 directories deep where this git reads it, and refuses it with merge_git_failed where it does not', async () => {
+    // git 2.43 will not read such a tree and git 2.39.5 reads it. A higher
+    // core.maxTreeDepth in the repository stands for a git that reads it, so
+    // both answers are tried where git is 2.43.
+    for (const maxTreeDepth of [null, '100000']) {
+      const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+      if (maxTreeDepth !== null) b.p.git(['config', 'core.maxTreeDepth', maxTreeDepth]);
+      const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
+      const got = await mergeDefault(input({ ...b, def })).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      if (gitReads(b.p, b.base, def)) {
+        assert.equal((got as MergeOutcome).outcome, 'conflict', got instanceof Error ? got.message : '');
+      } else {
+        assert.ok(got instanceof MergeRefused, got instanceof Error ? got.message : JSON.stringify(got));
+        assert.equal(got.code, 'merge_git_failed');
+        assert.match(got.message, /: git diff-tree (ended with status \d+|was ended by SIG[A-Z]+)$/);
+      }
+    }
   });
 
   it('counts the paths each side changed before it reads them, and refuses a side that changed more than the cap', async () => {
@@ -1145,16 +1197,39 @@ describe('paths that are not strict UTF-8', () => {
     assert.ok(Date.now() - started < 30_000);
   });
 
-  it('gives a finding of its own when git fails on a settling change, such as one that adds a tree deeper than git reads', async () => {
+  it('gives the check of a settling change a finding of merge_git_failed when git fails on what it reads, by its status or by a signal, whatever the version of git', async () => {
     const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
     const out = await mergeDefault(input(b));
     assert.equal(out.outcome, 'conflict');
     if (out.outcome !== 'conflict') return;
     const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
     const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
-    const findings = await settleFindings(b.p.dir, from, withDeep(b.p, out.conflict_commit, 2100), settle, 1 << 20);
-    assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
-    assert.match(findings[0]?.detail ?? '', /git diff-tree ended with status 128$/);
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    for (const { how, ending } of GIT_FAILURES) {
+      const findings = await withFailingDiffTree(how, () => settleFindings(b.p.dir, from, to, settle, 1 << 20));
+      assert.deepEqual(
+        findings.map((f) => [f.rule, f.detail]),
+        [['merge_git_failed', `the check of the settled files could not be made: git diff-tree ${ending}`]],
+      );
+    }
+  });
+
+  it('checks a settling change that adds a tree 2,100 directories deep where this git reads it, and gives merge_git_failed where it does not', async () => {
+    // As for the merge, a higher core.maxTreeDepth stands for a git that reads the tree.
+    for (const maxTreeDepth of [null, '100000']) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      if (maxTreeDepth !== null) b.p.git(['config', 'core.maxTreeDepth', maxTreeDepth]);
+      const out = await mergeDefault(input(b));
+      assert.equal(out.outcome, 'conflict');
+      if (out.outcome !== 'conflict') return;
+      const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+      const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+      // f.txt settled, and the deep tree added beside it, which is outside the conflicts.
+      const settled = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+      const to = withDeep(b.p, settled, 2100);
+      const rules = (await settleFindings(b.p.dir, from, to, settle, 1 << 20)).map((f) => f.rule);
+      assert.deepEqual(rules, gitReads(b.p, from, to) ? ['merge_path_not_in_conflict'] : ['merge_git_failed'], String(maxTreeDepth));
+    }
   });
 
   it('runs one merge or check at a time, and a request that waits for its turn spends its own time limit', { timeout: 60_000 }, async () => {

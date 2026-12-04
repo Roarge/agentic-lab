@@ -101,6 +101,13 @@ export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string
   return env;
 }
 
+/**
+ * The program the runner starts as git. Only tests change it, to put in a
+ * stand-in that fails as git can fail on what a repository holds, whatever
+ * the version of git on the machine.
+ */
+export const gitProgram = { file: 'git' };
+
 export function git(args: string[], options: GitOptions): Promise<string> {
   return gitBuffer(args, options).then((b) => b.toString('utf8'));
 }
@@ -118,7 +125,7 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
   const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      'git',
+      gitProgram.file,
       full,
       {
         cwd: options.cwd,
@@ -176,7 +183,7 @@ export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'ma
   const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
   const maxField = options.maxField ?? 1024 * 1024;
   return new Promise((resolve, reject) => {
-    const child = spawn('git', full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(gitProgram.file, full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
     let carry = Buffer.alloc(0);
     let stderr = '';
     let reason: 'timeout' | 'output' | undefined;
