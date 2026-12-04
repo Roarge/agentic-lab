@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { readRunResult, sanitiseResult } from '../src/result.js';
+import { removeTreeUnder } from '../src/fsutil.js';
+import { keepRunOutput, readRunResult, sanitiseResult } from '../src/result.js';
 
 const dirs: string[] = [];
 after(() => {
@@ -54,6 +55,57 @@ describe('result.json', () => {
     const result = await readRunResult(path.join(d, 'result.json'));
     assert.doesNotThrow(() => JSON.stringify(result));
     assert.deepEqual(result, { outcome: 'completed', final_message: 'ok', result_trusted: false });
+  });
+});
+
+describe('the output a run leaves', () => {
+  /** An out directory, and a removal as the runner's that notes each entry it could not remove. */
+  const setup = (): { out: string; failed: string[]; remove: (entry: string) => Promise<void> } => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'out-'));
+    dirs.push(dir);
+    const out = path.join(dir, 'out');
+    mkdirSync(out);
+    const failed: string[] = [];
+    const remove = (entry: string): Promise<void> =>
+      removeTreeUnder(entry, out, { timeoutMs: 10_000 }).catch(() => {
+        failed.push(path.basename(entry));
+      });
+    return { out, failed, remove };
+  };
+
+  it('cuts a transcript the container made read-only or unreadable, as any other', async () => {
+    for (const mode of [0o444, 0o000]) {
+      const { out, failed, remove } = setup();
+      const transcript = path.join(out, 'transcript.jsonl');
+      writeFileSync(transcript, '{"x":1}\n'.repeat(262_144));
+      chmodSync(transcript, mode);
+      const cut = await keepRunOutput(out, 1 << 20, remove);
+      const st = lstatSync(transcript);
+      assert.ok(st.isFile());
+      assert.ok(st.size <= (1 << 20) + 256, `${mode.toString(8)}: ${String(st.size)} bytes kept`);
+      assert.deepEqual(cut, { kept_bytes: 1 << 20, truncated: true });
+      assert.deepEqual(failed, []);
+    }
+  });
+
+  it('reports result.json when it can neither be rewritten nor removed, and leaves nothing the container wrote in its place', async () => {
+    const { out, failed, remove } = setup();
+    writeFileSync(path.join(out, 'result.json'), JSON.stringify(GOOD));
+    // A directory the container made read-only takes no new name and gives none up.
+    chmodSync(out, 0o555);
+    try {
+      await keepRunOutput(out, 1 << 20, remove);
+    } finally {
+      chmodSync(out, 0o755);
+    }
+    assert.deepEqual(failed, ['result.json']);
+    // Writable again, the same output is rewritten.
+    const again = setup();
+    writeFileSync(path.join(again.out, 'result.json'), JSON.stringify({ ...GOOD, extra: 'x' }));
+    chmodSync(path.join(again.out, 'result.json'), 0o000);
+    await keepRunOutput(again.out, 1 << 20, again.remove);
+    assert.deepEqual(again.failed, []);
+    assert.equal(lstatSync(path.join(again.out, 'result.json')).mode & 0o777, 0o644);
   });
 });
 
