@@ -161,6 +161,8 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Fixes after the two passes, eleven commits | Opus 5.5, effort not set | 181,000 after the first round, 241,000 after the second | D-064 |
 | The workflow side of the month's budget and its 58 cases | Fable 5.2, high, main session | not counted | D-064 |
 | The workflows brought to their sources in n8n, the month's refusal with pinned answers and the first four runs | Opus 5.5, effort not set | 241,000 | D-064 |
+| The gate's instructions on unclear issues and changes to the specification, sets that ask about each issue several times, and the gate's holds of ordinary issues on the results page | Opus 5.5, effort not recorded | 316,000 | D-067 |
+| Review of those instructions, with a narrower wording and four issue texts | Opus 5.5, effort not recorded | not recorded here | D-067 |
 
 `records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 
