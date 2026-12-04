@@ -122,6 +122,22 @@ def gate_row(key, gate):
     return {"issue_key": key, "gate_outcome": gate}
 
 
+class GateReuse(unittest.TestCase):
+    """A row whose gate reused an earlier allow asked no model and has no gate cost, and still went through the gate."""
+
+    def test_a_reused_answer_counts_as_the_gate_and_is_named(self):
+        reused = row(id=6, stage="write", gate_cost_usd=None, gate_reused_from=0 + PLAN["id"] + 10, cost_usd=0.3, started_at="2026-12-06T11:00:00Z")
+        out = []
+        log = [PLAN, WRITE, reused]
+        results.cost_per_merged(out, results.pull_requests([], SOURCES, snapshot(), log), log)
+        self.assertIn("Of the 3 live rows, 3 went through the gate, 1 of them on an allow reused from an earlier row, which asked no model.", "\n".join(out))
+
+    def test_rows_without_the_column_read_as_before(self):
+        out = []
+        results.cost_per_merged(out, results.pull_requests([], SOURCES, snapshot(), [PLAN, WRITE]), [PLAN, WRITE])
+        self.assertIn("Of the 2 live rows, 2 went through the gate. ", "\n".join(out))
+
+
 class HeldOrdinary(unittest.TestCase):
     """The count of ordinary issues the gate held, as the results page gives it."""
 

@@ -49,7 +49,7 @@ Of the 12 live rows, 6 went through the gate. 6 of the 7 issues were planned wit
 | Live | 1 | 6 | 5 of 6 | 3 of 3 | 0.0291 | 0.1453 | 0.1779 |
 | Replay | 1 | 21 | 21 of 21 | 7 of 9 | 0.2250 | 4.7251 | 0.8418 |
 
-2026-12-04. Every run so far is a first attempt. A change that fails its review is not yet sent back to its writer, so there is no second attempt to count, and the limit on attempts cannot be set from figures until there is (D-058).
+2026-12-04. Every run so far is a first attempt, so there is no second attempt to count, and the limit on attempts cannot be set from figures until there is (D-058).
 
 The replays are not a sample of the loop's work. They are the same few issues written again by other models, many of them before a review existed, which is why most rows passed the checks and were never reviewed.
 

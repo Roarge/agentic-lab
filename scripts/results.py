@@ -201,14 +201,17 @@ def cost_per_merged(out, everything, log):
     # A hand-back puts an issue back in the queue and asks no model, so its row is not counted among the attempts.
     backs = [r for r in live if is_hand_back(r)]
     asked = [r for r in live if not is_hand_back(r)]
-    gated = sum(1 for r in asked if r["gate_cost_usd"] is not None)
+    # A row that reused an earlier allow of the gate went through the gate without asking its classifier, at no cost.
+    reused = sum(1 for r in asked if r.get("gate_reused_from"))
+    gated = sum(1 for r in asked if r["gate_cost_usd"] is not None or r.get("gate_reused_from"))
     planned = sum(1 for r in live if r["stage"] == "plan")
     writes = [r for r in live if r["stage"] == "write"]
     reviewed = sum(1 for r in writes if r["review_cost_usd"] is not None)
     short = gated < len(asked) or planned < len(issues) or reviewed < len(writes)
     rows_text = f"{len(asked)} live rows" + (" that record an attempt" if backs else "")
     backs_text = f"{count(len(backs), 'more row records', 'more rows record')} a hand-back, which asks no model. " if backs else ""
-    out += [f"Of the {rows_text}, {gated} went through the gate. {backs_text}{planned} of the {len(issues)} issues were planned with agreed tests, "
+    reused_text = f", {reused} of them on an allow reused from an earlier row, which asked no model" if reused else ""
+    out += [f"Of the {rows_text}, {gated} went through the gate{reused_text}. {backs_text}{planned} of the {len(issues)} issues were planned with agreed tests, "
             f"and {reviewed} of the {len(writes)} writer runs {'was' if reviewed == 1 else 'were'} followed by a review."
             + (" A run that lacked a stage cost less than a run through every stage will." if short else ""), ""]
 
@@ -231,8 +234,8 @@ def attempts(out, log):
     out += table(["Kind of run", "Attempt", "Runs", "Passed the checks", "Passed the review, of those reviewed", "Mean cost of the writer, USD",
                   "Writers in all, USD", "Reviews in all, USD"], rows)
     later = [r for r in writes if r["attempt"] > 1]
-    out += ["", f"{span(writes)}. " + ("Every run so far is a first attempt. A change that fails its review is not yet sent back to its writer, "
-            "so there is no second attempt to count, and the limit on attempts cannot be set from figures until there is (D-058)."
+    out += ["", f"{span(writes)}. " + ("Every run so far is a first attempt, so there is no second attempt to count, and the limit on attempts "
+            "cannot be set from figures until there is (D-058)."
             if not later else f"{count(len(later), 'run was', 'runs were')} a second or later attempt."), "",
             "The replays are not a sample of the loop's work. They are the same few issues written again by other models, many of them "
             "before a review existed, which is why most rows passed the checks and were never reviewed.", ""]
