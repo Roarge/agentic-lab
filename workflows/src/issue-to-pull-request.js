@@ -524,8 +524,10 @@ for (const p of res.body) {
     draft: p.draft === true,
   });
 }
-// A list of 100 may have more behind it. The count is then at least that, which is all the limit needs.
+// GitHub gives one page of at most 100, opened by anyone, so a full page may have more of the loop's behind it. The
+// count of the loop's is then not known, and with a limit set that counts as being at it. Those seen are still looked at.
 const count = all.length;
+const countKnown = res.body.length < 100;
 // A draft is left for a person and is never handed back. The others are looked at, the oldest first, at most 50 in one execution.
 const looked = all.filter((p) => !p.draft).slice(0, 50);
 // One query for the issues of all of them, by their numbers in the team. An issue that no longer exists is simply not in the answer.
@@ -534,7 +536,7 @@ const issuesQuery = {
   query: 'query Theirs($team: ID!, $numbers: [Float!]) { issues(first: 100, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } } } }',
   variables: { team: config.linear.team_id, numbers },
 };
-const common = { known: true, all, count, issues_query: issuesQuery };
+const common = { known: true, all, count, count_known: countKnown, issues_query: issuesQuery };
 if (looked.length === 0) return [{ json: { none: true, ...common } }];
 return looked.map((p) => ({ json: { none: false, ...common, pr: p } }));`
     }
@@ -650,8 +652,9 @@ const config = $('Parse configuration').first().json.config;
 const read = $('Read the open pull requests').first().json;
 const limit = config.merge.open_pull_requests;
 const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
-// Without the list nothing is known: no issue is handed back, and no new issue is taken while a limit is set.
-const atLimit = limit > 0 && (read.known !== true || read.count >= limit);
+// Without the list nothing is known: no issue is handed back, and no new issue is taken while a limit is set. A count
+// that is not known, from a full page, is at the limit too.
+const atLimit = limit > 0 && (read.known !== true || read.count_known !== true || read.count >= limit);
 let defaultSha = '';
 let hand = null;
 const notKnown = [];
@@ -704,6 +707,7 @@ return [{ json: {
   known: read.known === true,
   detail: read.detail || '',
   count: read.count,
+  count_known: read.known === true && read.count_known === true,
   limit,
   at_limit: atLimit,
   default_sha: defaultSha,

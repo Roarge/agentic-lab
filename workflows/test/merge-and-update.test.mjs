@@ -122,6 +122,15 @@ ok('so does one without the App\'s account', takes(() => readOpen({ statusCode: 
 const many = Array.from({ length: 70 }, (_, i) => pr(100 + i, 'issue/ROA-' + (100 + i) + '-x'));
 read = readOpen({ statusCode: 200, body: many }, { rows: many.map((x) => openedRow(x.number, x.head.ref)) });
 ok('at most 50 are looked at in one execution, the oldest first, and all are counted', read.length === 50 && read[0].pr.number === 100 && read[0].count === 70);
+// GitHub gives one page of at most 100 open pull requests against the default branch, by anyone, oldest first.
+const byPeople = Array.from({ length: 99 }, (_, i) => pr(1000 + i, 'feature/x-' + i, { user: { type: 'User', login: 'someone' } }));
+read = readOpen({ statusCode: 200, body: [...byPeople, pr(50, 'issue/ROA-50-x')] }, { rows: [openedRow(50, 'issue/ROA-50-x'), openedRow(1200, 'issue/ROA-51-x')] });
+ok('a full page of 100 may have the loop\'s own behind it: the count is not known, and the one seen is still looked at',
+  read[0].known === true && read[0].count_known === false && read[0].count === 1 && read.length === 1 && read[0].pr.number === 50, JSON.stringify({ known: read[0].known, count_known: read[0].count_known, count: read[0].count }));
+read = readOpen({ statusCode: 200, body: byPeople });
+ok('a page of 99 is the whole list: the count is known', read[0].count_known === true && read[0].count === 0);
+const fullPage = readOpen({ statusCode: 200, body: [...byPeople, pr(14, 'issue/ROA-14-a-draft', { draft: true })] });
+ok('a full page with nothing to look at: the count is still not known', fullPage[0].none === true && fullPage[0].count_known === false);
 const readsRows = SOURCE.slice(SOURCE.indexOf("name: 'Read the opened pull requests'"), SOURCE.indexOf("name: 'Read the opened pull requests'") + 900);
 ok('the rows are read from the Run log: the loop\'s own attempts at writing, whatever their outcome',
   /keyName: 'source', condition: 'eq', keyValue: 'loop'/.test(readsRows) && /keyName: 'stage', condition: 'eq', keyValue: 'write'/.test(readsRows) && !/keyName: 'outcome'/.test(readsRows));
@@ -206,6 +215,10 @@ look = choose({ looked: unknown, limit: 3 });
 ok('with a limit set and no list from GitHub, the loop counts as at its limit', look.at_limit === true && look.known === false && look.pull_requests.length === 0 && look.hand_back === null);
 look = choose({ looked: unknown, limit: 0 });
 ok('without a limit and without the list, nothing is known all the same', look.at_limit === false && look.known === false);
+look = choose({ looked: fullPage, limit: 5 });
+ok('a count that is not known is at the limit when a limit is set', look.at_limit === true && look.known === true && look.count_known === false);
+look = choose({ looked: fullPage, limit: 0 });
+ok('and is no matter without a limit', look.at_limit === false && look.known === true);
 const draftsOnly = readOpen({ statusCode: 200, body: [pr(14, 'issue/ROA-14-a-draft', { draft: true })] });
 look = choose({ looked: draftsOnly, limit: 1 });
 ok('nothing to look at: the count still holds the limit', look.at_limit === true && look.hand_back === null && look.pull_requests.length === 1);
