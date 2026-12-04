@@ -749,4 +749,14 @@ for (const [rule, words] of [['dependency', 'A change to a dependency of any `pa
 }
 ok('nor do the prompts say anything of measuring', [settleSystem, writerSystem, config.prompts.writer_settle_task].every((s) => !/\b(evaluation|calibration|canary|replay|demo|benchmark)\b/i.test(s)));
 
+// ---- the merge the runner says it made
+const otherBranch = (outcome, extra = {}) => { const a = answer(outcome, extra); a.body.merge.default_branch = 'release'; return a; };
+for (const outcome of ['up_to_date', 'merged', 'conflict']) {
+  prep = prepare(update, otherBranch(outcome, { base: HEAD }));
+  ok('a merge of another branch than the default branch is no merge (' + outcome + '): the attempt ends', prep.ok === false && prep.cause === 'workspace_failed' && prep.merge === null && /release/.test(prep.detail), JSON.stringify(prep).slice(0, 300));
+  prep = prepare(write, otherBranch(outcome));
+  ok('the same at a write (' + outcome + ')', prep.ok === false && prep.cause === 'workspace_failed' && prep.merge === null);
+}
+prep = prepare(update, (() => { const a = answer('merged', { base: HEAD }); delete a.body.merge.default_branch; return a; })());
+ok('a merge that does not name its branch is no merge either', prep.ok === false && prep.merge === null);
 end();

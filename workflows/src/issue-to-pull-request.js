@@ -1841,9 +1841,11 @@ const paths = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') 
 // The runner's account of the merge it was asked for. One that cannot be read is no merge.
 const m = made && asked && body.merge && typeof body.merge === 'object' ? body.merge : null;
 let merge = null;
-if (m && ['up_to_date', 'merged', 'conflict'].includes(m.outcome) && sha(m.default_sha) && sha(m.head_sha) && paths(m.conflicts) && paths(m.appended)
+// A merge of any other branch than the configured default branch is no merge of it, and the attempt ends.
+const otherBranch = m !== null && m.default_branch !== pick.default_branch;
+if (m && !otherBranch && ['up_to_date', 'merged', 'conflict'].includes(m.outcome) && sha(m.default_sha) && sha(m.head_sha) && paths(m.conflicts) && paths(m.appended)
   && (m.outcome !== 'conflict' || (Number.isInteger(m.marker_size) && m.marker_size >= 7 && m.marker_size < 200 && m.conflicts.length > 0))) {
-  merge = { outcome: m.outcome, default_branch: String(m.default_branch || ''), default_sha: m.default_sha, head_sha: m.head_sha, conflicts: paths(m.conflicts), appended: paths(m.appended), marker_size: m.outcome === 'conflict' ? m.marker_size : null };
+  merge = { outcome: m.outcome, default_branch: m.default_branch, default_sha: m.default_sha, head_sha: m.head_sha, conflicts: paths(m.conflicts), appended: paths(m.appended), marker_size: m.outcome === 'conflict' ? m.marker_size : null };
 }
 // A merge the runner refused names its reason in a code of its own, and the paths concerned. Every such code ends the
 // attempt, a code this workflow does not know as well, and nothing is left of the workspace.
@@ -1858,6 +1860,10 @@ let cause = '';
 let detail = '';
 if (refusedCode) { cause = refusedCode; detail = ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
 else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300); }
+else if (asked && otherBranch) {
+  cause = 'workspace_failed';
+  detail = typeof m.default_branch === 'string' ? 'the runner merged ' + JSON.stringify(m.default_branch).slice(0, 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
+}
 else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
 // A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
 else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
