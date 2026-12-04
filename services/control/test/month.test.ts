@@ -121,6 +121,51 @@ describe('the month budget in the configuration', () => {
   });
 });
 
+describe('the budget as scripts/build-loop-config.py reads it', () => {
+  // Spellings on which the two once disagreed. scripts/test_build_loop_config.py holds the same five.
+  const text = (stop: string, notice: string, monthly: string, key = 'monthly_usd'): string =>
+    `budget:\n  stop_fraction: ${stop}\n  notice_fraction: ${notice}\n  providers:\n    anthropic:\n      usd: 240\n      ${key}: ${monthly}\n`;
+
+  it('works out the lines exactly however many digits are written', () => {
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const cases: [string, string, string][] = [
+        ['0.95', '0.5', '0.0000000019999999999999999999999999999'],
+        ['1', '0.99999999999999999999999999999999999999', '0.000000001'],
+        ['1', '0.5', '0.0000000019999999999999999999999999999'],
+        ['1', '0.33333333333333333333333333333333333333', '0.000000003'],
+      ];
+      for (const [stop, notice, monthly] of cases) {
+        writeFileSync(f, text(stop, notice, monthly));
+        assert.throws(() => loadBudget(f), /^BudgetError: budget\.providers\.anthropic\.monthly_usd is too small to draw a line in nano-dollars$/, `${stop} ${notice} ${monthly}`);
+      }
+    });
+  });
+
+  it('refuses a tag on a key, and on a mapping, anywhere in the budget section', () => {
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const sources = [
+        text('0.95', '0.5', '60', '!!str monthly_usd'),
+        text('0.95', '0.5', '60').replace('    anthropic:\n', '    !!str anthropic:\n'),
+        text('0.95', '0.5', '60').replace('  providers:\n', '  providers: !!map\n'),
+        text('0.95', '0.5', '60').replace('budget:\n', 'budget: !!map\n'),
+        text('0.95', '0.5', '60').replace('  stop_fraction:', '  !!str stop_fraction:'),
+      ];
+      for (const source of sources) {
+        writeFileSync(f, source);
+        assert.throws(() => loadBudget(f), /has a YAML tag, which is not accepted/, source);
+      }
+      // The non-specific tag makes the key a value that is not a string, which the parser refuses on its own.
+      writeFileSync(f, text('0.95', '0.5', '60', '! monthly_usd'));
+      assert.throws(() => loadBudget(f), /not valid YAML: NON_STRING_KEY/);
+      // The same file without the tag is read.
+      writeFileSync(f, text('0.95', '0.5', '60'));
+      assert.equal(loadBudget(f).providers.get(A)?.monthNano, 60_000_000_000n);
+    });
+  });
+});
+
 // ------------------------------------------------------------ the month's line
 
 describe("the month's line", () => {

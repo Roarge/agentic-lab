@@ -36,7 +36,7 @@
 import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 
-import { isScalar, parseDocument } from 'yaml';
+import { isMap, isNode, isPair, isScalar, isSeq, parseDocument } from 'yaml';
 
 import { isRecord, parseJsonText } from './json.js';
 import { isIssueKey } from './paths.js';
@@ -235,6 +235,10 @@ export function loadBudget(file: string): Budget {
   const doc = parseDocument(text, { schema: 'core', uniqueKeys: true, stringKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) throw new BudgetError(`the budget file is not valid YAML: ${doc.errors[0]?.code ?? 'error'}`);
   if (doc.warnings.length > 0) throw new BudgetError(`the budget file has a YAML warning: ${doc.warnings[0]?.code ?? 'warning'}`);
+  // A tag on a key or a mapping is refused anywhere in the section, as the configuration script refuses it.
+  // A tagged number is refused below, where its text is read.
+  const tagged = taggedIn(doc.get('budget', true), 'budget');
+  if (tagged !== undefined) throw new BudgetError(`${tagged} has a YAML tag, which is not accepted`);
   let data: unknown;
   try {
     data = doc.toJS({ maxAliasCount: 0 });
@@ -250,6 +254,27 @@ export function loadBudget(file: string): Budget {
     return isScalar(node) && node.type === 'PLAIN' && node.tag === undefined && typeof node.source === 'string' ? node.source : undefined;
   };
   return budgetFromData(data, sourceOf);
+}
+
+/**
+ * Where under a node of the budget section a key or a collection carries an
+ * explicit tag, named as the configuration script names it: a tagged key by
+ * the mapping it is in. Undefined when there is none.
+ */
+function taggedIn(node: unknown, where: string): string | undefined {
+  if (!isMap(node) && !isSeq(node)) return undefined;
+  if (node.tag !== undefined) return where;
+  for (const [i, item] of node.items.entries()) {
+    if (isPair(item)) {
+      if (isNode(item.key) && item.key.tag !== undefined) return where;
+      const found = taggedIn(item.value, `${where}.${isScalar(item.key) ? String(item.key.value) : '?'}`);
+      if (found !== undefined) return found;
+    } else {
+      const found = taggedIn(item, `${where}[${String(i)}]`);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 }
 
 /** A whole small file, read with the same care as the journal: no link followed, a regular file only. */

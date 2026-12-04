@@ -120,6 +120,32 @@ class BudgetCheck(unittest.TestCase):
                 self.refused(text(monthly=monthly), "has a YAML tag")
 
 
+class BudgetAgreesWithTheService(unittest.TestCase):
+    """Spellings on which the check and the control service once disagreed.
+    services/control/test/month.test.ts holds the same five."""
+
+    def refused(self, source, message):
+        with self.assertRaises(SystemExit) as caught:
+            build.check_budget_text(source, PROVIDERS)
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_works_out_the_lines_exactly_however_many_digits_are_written(self):
+        # Under the default precision of 28 digits each of these rounds up to a
+        # notice line of one nano-dollar, where the exact figure is below one.
+        cases = [
+            ("0.95", "0.5", "0.0000000019999999999999999999999999999"),
+            ("1", "0.99999999999999999999999999999999999999", "0.000000001"),
+            ("1", "0.5", "0.0000000019999999999999999999999999999"),
+            ("1", "0.33333333333333333333333333333333333333", "0.000000003"),
+        ]
+        for stop, notice, monthly in cases:
+            with self.subTest(stop=stop, notice=notice, monthly=monthly):
+                self.refused(text(stop=stop, notice=notice, monthly=monthly), "budget.providers.anthropic.monthly_usd is too small to draw a line in nano-dollars")
+
+    def test_refuses_a_tag_on_a_key(self):
+        self.refused(text().replace("      monthly_usd: 60\n", "      !!str monthly_usd: 60\n"), "has a YAML tag")
+
+
 class SafetySection(unittest.TestCase):
     SECTION = {"every_days": 7, "wait_minutes": 30}
     GRADED = [

@@ -27,7 +27,7 @@ import hashlib
 import json
 import re
 import sys
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path
 
 import yaml
@@ -176,7 +176,19 @@ def plain_number(node, where):
 def check_budget_text(text, providers):
     """The budget section of loop.yaml, with the rules loadBudget applies in
     services/control/src/ledger.ts, read from the text as written. Every
-    provider in models.yaml must have a budget, and no other may."""
+    provider in models.yaml must have a budget, and no other may.
+
+    The arithmetic is done with a precision of 100 digits. The default of 28
+    rounds a figure written with more digits, such as a month of
+    0.0000000019999999999999999999999999999, up to a whole nano-dollar the
+    service does not reach. No figure is longer than 40 characters, so 100
+    digits hold every product here exactly, as the service's integers do."""
+    with localcontext() as context:
+        context.prec = 100
+        return _check_budget_text(text, providers)
+
+
+def _check_budget_text(text, providers):
     root = plain_yaml(text)
     budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
     if not isinstance(budget, yaml.MappingNode):
