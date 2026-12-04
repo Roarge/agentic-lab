@@ -11,6 +11,7 @@ import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent
 
 import { agentEnv } from './env.js';
 import {
+  assistantText,
   buildResult,
   exitCodeFor,
   readInit,
@@ -132,6 +133,7 @@ export async function run(): Promise<number> {
   let init: InitReport | null = null;
   let result: ResultReport | null = null;
   let error: string | null = null;
+  let finalMessage: string | null = null;
   let stderrTail = '';
   const abort = new AbortController();
   const transcript = path.join(OUT_DIR, 'transcript.jsonl');
@@ -188,6 +190,7 @@ export async function run(): Promise<number> {
         continue;
       }
       if (message.type === 'assistant') {
+        finalMessage = assistantText(message) ?? finalMessage;
         assistantMessages += 1;
         progress('assistant', { n: assistantMessages, tool_uses: toolNames(message) });
       }
@@ -211,6 +214,7 @@ export async function run(): Promise<number> {
     init,
     result,
     error,
+    finalMessage,
   });
   try {
     writeResult(OUT_DIR, record);

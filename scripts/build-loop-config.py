@@ -15,11 +15,18 @@ what is scanned before a reviewer sees anything (D-022).
 A model without scan terms of its own, without a pseudonym, or with a
 pseudonym that is itself an identity term stops the build. That is the check
 that a new model is covered the day it is added.
+
+The budget section of loop.yaml is checked here with the rules the control
+service applies at start, and every provider in models.yaml must have a
+budget. It is not copied into the generated file: the control service reads
+it from the loop.yaml baked into its image, and the ledger is the one place
+that answers what is spent.
 """
 import hashlib
 import json
 import re
 import sys
+from decimal import ROUND_FLOOR, Decimal
 from pathlib import Path
 
 import yaml
@@ -47,6 +54,129 @@ def prices(block, where):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
             fail(f"{where}: price {key} is not a number of zero or more")
     return {key: block[key] for key in PRICE_KEYS}
+
+
+# How the budget's numbers must be written. PyYAML reads YAML 1.1 and the
+# control service reads YAML 1.2, and they read 017, 0x10, 2_40 or 2.4e2
+# differently or not at all. A plain decimal means the same to both.
+PLAIN_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
+PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def plain_yaml(text):
+    """The node tree of loop.yaml, refusing what the control service refuses
+    anywhere in the file: a YAML alias and a key repeated in one mapping.
+    PyYAML would keep the last of two keys without a word."""
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent):
+            fail("loop.yaml: uses a YAML alias, which the control service does not accept")
+    root = yaml.compose(text, Loader=TagNoticingLoader)
+
+    def walk(node, where):
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key_node, value in node.value:
+                key = key_node.value if isinstance(key_node, yaml.ScalarNode) else None
+                if key in seen:
+                    fail(f"loop.yaml: {where or 'the top level'} repeats the key {key}")
+                seen.add(key)
+                walk(value, f"{where}.{key}" if where else str(key))
+        elif isinstance(node, yaml.SequenceNode):
+            for i, value in enumerate(node.value):
+                walk(value, f"{where}[{i}]")
+
+    walk(root, "")
+    return root
+
+
+def child(node, key):
+    for key_node, value in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+            return value
+    return None
+
+
+def keys_of(node):
+    return [k.value for k, _ in node.value]
+
+
+class TagNoticingLoader(yaml.SafeLoader):
+    """Marks every node that was written with an explicit tag, which the
+    composed node does not show when the tag is the one it would have had."""
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        node = super().compose_node(parent, index)
+        tag = getattr(event, "tag", None)
+        # The non-specific tag ! counts too: PyYAML reads ! 240 as a string.
+        if node is not None and tag is not None:
+            node.explicit_tag = True
+        return node
+
+
+def untagged(node, where):
+    """Refuses an explicit tag such as !!str, !!int or !!float anywhere under
+    node. The control service refuses them all, so the check does too."""
+    if getattr(node, "explicit_tag", False):
+        fail(f"loop.yaml: {where} has a YAML tag, which the control service does not accept")
+    if isinstance(node, yaml.MappingNode):
+        for key_node, value in node.value:
+            untagged(key_node, where)
+            untagged(value, f"{where}.{key_node.value}")
+    elif isinstance(node, yaml.SequenceNode):
+        for i, value in enumerate(node.value):
+            untagged(value, f"{where}[{i}]")
+
+
+def plain_number(node, where):
+    if not isinstance(node, yaml.ScalarNode) or node.style is not None or len(node.value) > 40 or not PLAIN_DECIMAL.match(node.value):
+        fail(f"loop.yaml: {where} must be written as a plain decimal number, such as 240 or 0.95")
+    return Decimal(node.value)
+
+
+def check_budget_text(text, providers):
+    """The budget section of loop.yaml, with the rules loadBudget applies in
+    services/control/src/ledger.ts, read from the text as written. Every
+    provider in models.yaml must have a budget, and no other may."""
+    root = plain_yaml(text)
+    budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
+    if not isinstance(budget, yaml.MappingNode):
+        fail("loop.yaml: budget is missing or not a mapping")
+    untagged(budget, "budget")
+    extra = set(keys_of(budget)) - {"stop_fraction", "notice_fraction", "providers"}
+    if extra:
+        fail(f"loop.yaml: budget.{sorted(extra)[0]} is not accepted")
+    fractions = {}
+    for key in ("stop_fraction", "notice_fraction"):
+        value = plain_number(child(budget, key), f"budget.{key}")
+        if not 0 < value <= 1:
+            fail(f"loop.yaml: budget.{key} must be a number above 0 and at most 1")
+        fractions[key] = value
+    if fractions["notice_fraction"] > fractions["stop_fraction"]:
+        fail("loop.yaml: budget.notice_fraction must not be above budget.stop_fraction")
+    entries = child(budget, "providers")
+    if not isinstance(entries, yaml.MappingNode) or not entries.value:
+        fail("loop.yaml: budget.providers must name the providers")
+    names = keys_of(entries)
+    for name in names:
+        if not isinstance(name, str) or not PROVIDER_NAME.match(name):
+            fail("loop.yaml: budget.providers has a name that is not accepted")
+    if set(names) != set(providers):
+        fail("loop.yaml: budget.providers must name exactly the providers in models.yaml")
+    out = {}
+    for name in names:
+        entry = child(entries, name)
+        if not isinstance(entry, yaml.MappingNode) or keys_of(entry) != ["usd"]:
+            fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
+        usd = plain_number(child(entry, "usd"), f"budget.providers.{name}.usd")
+        if not 0 < usd <= 1_000_000:
+            fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
+        # Nano-dollars, rounded down, as the service draws its lines.
+        budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+        if int((budget_nano * fractions["notice_fraction"]).to_integral_value(rounding=ROUND_FLOOR)) < 1:
+            fail(f"loop.yaml: budget.providers.{name}.usd is too small to draw a line in nano-dollars")
+        out[name] = usd
+    return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
 
 
 def id_terms(model_id):
@@ -126,12 +256,56 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
+    check_budget_text(LOOP.read_text(), providers)
 
+    if not loop["control"]["url"].startswith("http://control-api:"):
+        fail("loop.yaml: the control service is reached by its name on the loop network only")
     if loop["without_router"]["writer_model"] not in out_models:
         fail("loop.yaml: without_router.writer_model is not in models.yaml")
     prompt_files = sorted((ROOT / "prompts").glob("*.md"))
     prompts = {f.stem.replace(".", "_").replace("-", "_"): f.read_text().strip() + "\n" for f in prompt_files}
-    for name in ("writer_system", "writer_task", "writer_acceptance_none"):
+    planner = loop["planner"]
+    if planner["model"] not in out_models:
+        fail("loop.yaml: planner.model is not in models.yaml")
+    author = planner["author"]
+    if not author["email"].endswith(".invalid"):
+        fail("loop.yaml: the planner's address must be under .invalid")
+    if author["name"] in seen_names:
+        fail("loop.yaml: the planner's name is the pseudonym of a writer")
+    if set(re.split(r"[^a-z0-9]+", (author["name"] + " " + author["email"]).lower())) & every_term:
+        fail("loop.yaml: the planner's name contains an identity term")
+    reviewer = loop["reviewer"]
+    if reviewer["model"] not in out_models:
+        fail("loop.yaml: reviewer.model is not in models.yaml")
+    # The review is one request in the shape of Anthropic's Messages API, sent with the Anthropic credential.
+    if out_models[reviewer["model"]]["provider"] != "anthropic":
+        fail("loop.yaml: reviewer.model must be an Anthropic model")
+    if reviewer["url"] != "https://api.anthropic.com/v1/messages":
+        fail("loop.yaml: reviewer.url must be Anthropic's Messages API")
+    if reviewer["effort"] not in ("low", "medium", "high", "xhigh", "max"):
+        fail("loop.yaml: reviewer.effort is not an effort level")
+    if not isinstance(reviewer["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", reviewer["api_version"]):
+        fail("loop.yaml: reviewer.api_version must be a date")
+    for limit, top in (("max_output_tokens", 64000), ("timeout_s", 280)):
+        if not isinstance(reviewer[limit], int) or isinstance(reviewer[limit], bool) or not 1 <= reviewer[limit] <= top:
+            fail(f"loop.yaml: reviewer.{limit} must be a whole number from 1 to {top}")
+    gate = loop["gate"]
+    classifier = gate["classifier"]
+    if classifier["model"] not in out_models:
+        fail("loop.yaml: gate.classifier.model is not in models.yaml")
+    if not isinstance(classifier["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", classifier["api_version"]):
+        fail("loop.yaml: gate.classifier.api_version must be a date")
+    for limit, top in (("max_output_tokens", 8000), ("timeout_s", 120)):
+        if not isinstance(classifier[limit], int) or isinstance(classifier[limit], bool) or not 1 <= classifier[limit] <= top:
+            fail(f"loop.yaml: gate.classifier.{limit} must be a whole number from 1 to {top}")
+    # The labels that carry an issue's kind and requester. The control service takes at most 40 characters of each.
+    for group in ("kinds", "requesters"):
+        names = gate[group]
+        if not isinstance(names, list) or not names or len(set(names)) != len(names) or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,39}", x) for x in names):
+            fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
+    if set(gate["kinds"]) & set(gate["requesters"]):
+        fail("loop.yaml: a label cannot be both a kind and a requester")
+    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
@@ -159,8 +333,14 @@ def build():
             "label_ready": workspace["labels"]["ready"],
         },
         "runner": loop["runner"],
+        "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "planner": planner,
+        "gate": gate,
+        "reviewer": reviewer,
+        "probe": loop["probe"],
+        "replay": loop["replay"],
         "prompts": prompts,
         "change_limits": loop["change_limits"],
         "identity_terms": sorted(every_term),

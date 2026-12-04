@@ -1,7 +1,9 @@
 // Entry point. Configuration comes from the environment. The key never does:
 // it arrives through the admin listener after start.
 
-import { adminBindProblem } from './bind.js';
+import { networkInterfaces } from 'node:os';
+
+import { adminBindProblem, writerBindAddress } from './bind.js';
 import { createLogger, stdoutSink } from './log.js';
 import { createEgressProxy } from './server.js';
 
@@ -29,6 +31,17 @@ const adminBind = process.env['ADMIN_BIND'];
 const bindProblem = adminBindProblem(adminBind);
 if (bindProblem !== undefined || adminBind === undefined) fail(bindProblem ?? 'ADMIN_BIND must be set');
 
+// WRITER_BIND names the address in a test. In a run it is left unset and the
+// proxy's run-network address is found, so the model port never listens on out.
+let writerBind = process.env['WRITER_BIND'];
+if (writerBind === undefined || writerBind === '') {
+  const found = writerBindAddress(networkInterfaces(), adminBind);
+  if ('problem' in found) fail(found.problem);
+  writerBind = found.address;
+} else if (adminBindProblem(writerBind) !== undefined) {
+  fail('WRITER_BIND must be one IP address that is not unspecified');
+}
+
 const hostPattern = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 const allowedUpstreamHosts = new Set(
   (process.env['ALLOWED_UPSTREAM_HOSTS'] ?? '')
@@ -47,6 +60,7 @@ try {
     adminToken,
     adminHost: adminBind,
     adminPort: port('ADMIN_PORT', 8081),
+    writerHost: writerBind,
     writerPort: port('WRITER_PORT', 8080),
     allowedUpstreamHosts,
   });

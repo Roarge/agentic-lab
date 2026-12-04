@@ -20,6 +20,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { FINAL_TEXT } from '../fake-upstream.js';
+
 const REPO = path.resolve(import.meta.dirname, '../../../..');
 const ID = randomBytes(3).toString('hex');
 const PREFIX = `lab-harness-test-${ID}`;
@@ -628,6 +630,7 @@ async function main(): Promise<void> {
   check(main1.result?.['sdk_version'] === '0.3.335', 'result.json has the SDK version', main1.result?.['sdk_version']);
   check(typeof main1.result?.['cost_usd_estimate'] === 'number', 'result.json has the SDK cost estimate');
   check(main1.result?.['turns'] === 3, 'result.json counts three turns', main1.result?.['turns']);
+  check(main1.result?.['final_message'] === FINAL_TEXT && main1.result['final_message_truncated'] === false, 'result.json holds the agent\'s final message', main1.result?.['final_message']);
   findings['tools_reported_by_init'] = main1.result?.['tools'];
 
   log('run 2: max_turns 1');

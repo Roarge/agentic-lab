@@ -44,6 +44,9 @@
       "parameters": {
         "authentication": "none",
         "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
         "path": "set-when-imported",
         "responseMode": "responseNode"
       },
@@ -58,7 +61,7 @@
       "id": "a7ab872f-36eb-43a3-84af-ed937c29a2a1",
       "name": "Pick fixed operation",
       "parameters": {
-        "jsCode": "const Q = {\n  create: 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier } } }',\n  update: 'mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier } } }',\n  relate: 'mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success issueRelation { id } } }',\n  read: 'query($id: String!) { issue(id: $id) { id identifier title description state { name } labels { nodes { name } } } }',\n};\nconst b = $input.first().json.body || {};\nif (!Object.prototype.hasOwnProperty.call(Q, b.op)) { throw new Error('unknown operation'); }\nreturn [{ json: { query: Q[b.op], variables: b.variables || {} } }];",
+        "jsCode": "// Four fixed operations, each with the exact shape the filing script sends.\n// Anything else is refused before Linear is called.\nconst TEAM = '652844d6-7b88-418b-8d11-236fa88d2c24';\nconst UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;\nconst Q = {\n  create: 'mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier } } }',\n  update: 'mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier } } }',\n  relate: 'mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success issueRelation { id } } }',\n  read: 'query($id: String!) { issue(id: $id) { id identifier title description state { name } labels { nodes { name } } } }',\n};\nconst b = $input.first().json.body || {};\nif (!Object.prototype.hasOwnProperty.call(Q, b.op)) { throw new Error('unknown operation'); }\nconst v = b.variables;\nconst only = (o, keys) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));\nconst id = (x) => typeof x === 'string' && UUID.test(x);\nlet ok = false;\nif (b.op === 'create') {\n  ok = only(v, ['input']) && only(v.input, ['teamId', 'stateId', 'title', 'labelIds'])\n    && v.input.teamId === TEAM && id(v.input.stateId)\n    && typeof v.input.title === 'string' && v.input.title.length > 0 && v.input.title.length <= 200\n    && Array.isArray(v.input.labelIds) && v.input.labelIds.length <= 4 && v.input.labelIds.every(id);\n}\nif (b.op === 'update') {\n  ok = only(v, ['id', 'input']) && id(v.id) && only(v.input, ['description'])\n    && typeof v.input.description === 'string' && v.input.description.length <= 60000;\n}\nif (b.op === 'relate') {\n  ok = only(v, ['input']) && only(v.input, ['issueId', 'relatedIssueId', 'type'])\n    && id(v.input.issueId) && id(v.input.relatedIssueId) && v.input.type === 'blocks';\n}\nif (b.op === 'read') {\n  ok = only(v, ['id']) && id(v.id);\n}\nif (!ok) { throw new Error('the request is not one this workflow files'); }\nreturn [{ json: { query: Q[b.op], variables: v } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },

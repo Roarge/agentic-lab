@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { compileTerms, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+
+function hits(terms: string[], text: string): number[] {
+  return compileTerms(terms).lineHits(text);
+}
+
+describe('identity term matcher', () => {
+  it('matches a whole token, case-insensitively', () => {
+    assert.deepEqual(hits(['opus'], 'Opus 5.5'), [0]);
+    assert.deepEqual(hits(['opus'], 'written by opus.'), [0]);
+    assert.deepEqual(hits(['opus'], 'claude-opus-5-5'), [0]);
+    assert.deepEqual(hits(['opus'], 'OPUS'), [0]);
+    assert.deepEqual(hits(['opus'], '(opus)'), [0]);
+  });
+
+  it('does not match inside a longer lower-case word', () => {
+    assert.deepEqual(hits(['opus'], 'opusculum'), []);
+    assert.deepEqual(hits(['opus'], 'magnum-opusx'), []);
+    assert.deepEqual(hits(['opus'], 'xopus'), []);
+    assert.deepEqual(hits(['opus'], 'Ωopus'), []);
+  });
+
+  it('splits tokens at camel-case and letter-to-digit boundaries', () => {
+    assert.deepEqual(hits(['claude', 'opus'], 'class ClaudeOpusClient {}'), [0, 1]);
+    assert.deepEqual(hits(['opus', 'gpt', 'gpt-5'], 'tuned for opus5 and gpt5'), [0, 1, 2]);
+    assert.deepEqual(hits(['opus'], 'OPUSClient'), [0]);
+    assert.deepEqual(hits(['opus'], '5opus'), [0]);
+    assert.deepEqual(hits(['claude-opus'], 'claudeOpus'), [0]);
+  });
+
+  it('removes default-ignorable code points and combining marks before matching', () => {
+    const cases = {
+      zero_width_space: 'Written by Cla\u200bude',
+      zero_width_joiner: 'Written by Cla\u200dude',
+      soft_hyphen: 'Written by Clau\u00adde',
+      word_joiner: 'Written by Clau\u2060de',
+      combining_overlay: 'Written by Cl\u0335aude',
+      accent: 'Written by Cl\u00e1ude',
+      variation_selector: 'Written by Claude\ufe0f',
+      bidi_isolate: 'Written by \u2066Claude\u2069',
+      bidi_mark: 'Cla\u200eude',
+    };
+    for (const [name, text] of Object.entries(cases)) assert.deepEqual(hits(['claude'], text), [0], name);
+  });
+
+  it('treats any dash or space inside a term alike', () => {
+    for (const text of ['claude\u2013opus', 'claude\u2011opus', 'claude\u00a0opus', 'claude\u2014opus']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
+  });
+
+  it('flags every look-alike spelling a review found, and the plain name as a term', () => {
+    const terms = compileTerms(['claude', 'anthropic', 'opus', 'claude-opus']);
+    const lookAlikes: Record<string, string> = {
+      latin_small_cap_c: 'Written by \u1d04laude',
+      latin_alpha: 'Written by Cl\u0251ude',
+      dotless_i: 'Anthrop\u0131c',
+      armenian_mix: 'Cla\u057dde',
+      all_nonlatin: '\u0421\u04cf\u0430\u057d\u0501\u0435',
+      cherokee: '\u13df\u13de\u13aa',
+      cyrillic_mix: 'Cl\u0430ude',
+      opus_greek_upsilon: '\u043e\u0440\u03c5\u0455',
+    };
+    for (const [name, text] of Object.entries(lookAlikes)) assert.equal(hasUnusualLetter(text), true, name);
+    assert.deepEqual(terms.lineHits('Written by Claude'), [0]);
+    assert.deepEqual(scanUnusualLetters('fine\nby \u0441laude\n'), [2]);
+  });
+
+  it('accepts English, Norwegian and Sami letters', () => {
+    for (const text of ['Troms\u00f8', 'K\u00e1r\u00e1\u0161johka', 'V\u00e6rnes', '\u00c5lesund', '\u010c\u0111\u014a\u0161\u0167\u017e \u00c1', 'plain ASCII 10 + 2', 'A\u030alesund', '\u00b0C \u00d7 \u00f7 \u2014 \u201cquoted\u201d \u2192 \u2713']) {
+      assert.equal(hasUnusualLetter(text), false, text);
+    }
+    // Every letter of Latin-1 Supplement is allowed: the micro sign in µg/m³ and the ordinal indicators included.
+    for (const text of ['PM2.5 in 10 \u00b5g/m\u00b3', '1\u00aa', 'n\u00ba 3']) assert.equal(hasUnusualLetter(text), false, text);
+    // Other Latin letters, Greek letters and full-width letters are outside the list.
+    for (const text of ['\u0142\u00f3d\u017a', '\u03c0 = 3.14', '\uff23laude', 'Gda\u0144sk', '\u03bcs']) assert.equal(hasUnusualLetter(text), true, text);
+  });
+
+  it('folds the Nordic and Sami letters for matching, so a look-alike made from allowed letters is a term', () => {
+    const terms = compileTerms(['anthropic', 'opus', 'claude', 'sonnet', 'haiku']);
+    const lookAlikes: Record<string, string> = {
+      o_slash: 'Anthr\u00f8pic',
+      o_slash_start: '\u00f8pus',
+      capital_o_slash: '\u00d8PUS',
+      d_stroke: 'Clau\u0111e',
+      capital_eth: 'CLAU\u00d0E',
+      eth: 'clau\u00f0e',
+      t_stroke: 'An\u0167hropic',
+      capital_t_stroke: 'AN\u0166HROPIC',
+      eng: 'A\u014bthropic',
+      capital_eng: 'A\u014aTHROPIC',
+      a_ring: 'h\u00e5iku',
+      micro_sign: 'Written by Cla\u00b5de',
+      micro_sign_opus: 'model: Op\u00b5s',
+      greek_mu: 'Cla\u03bcde',
+    };
+    for (const [name, text] of Object.entries(lookAlikes)) assert.notDeepEqual(terms.lineHits(text), [], name);
+    // æ, þ and ß fold to two letters.
+    assert.deepEqual(hits(['caesar', 'thor', 'strasse'], 'C\u00e6sar \u00feor stra\u00dfe'), [0, 1, 2]);
+    assert.deepEqual(hits(['caesar', 'thor'], 'C\u00c6SAR \u00deOR'), [0, 1]);
+    // A term spelt with such a letter matches its plain spelling too.
+    assert.deepEqual(hits(['tr\u00f8ndelag'], 'trondelag'), [0]);
+    // Only the copy that is matched is folded. Ordinary Norwegian words stay clear of the terms.
+    assert.deepEqual(terms.lineHits('V\u00e6ret i Troms\u00f8, s\u00f8nnavind og \u00f8st p\u00e5 Bj\u00f8rn\u00f8ya'), []);
+  });
+
+  it('matches at the start and at the end of the text', () => {
+    assert.deepEqual(hits(['haiku'], 'haiku wrote this'), [0]);
+    assert.deepEqual(hits(['haiku'], 'this was haiku'), [0]);
+    assert.deepEqual(hits(['haiku'], 'haiku'), [0]);
+  });
+
+  it('normalises with NFKD, so a full-width spelling matches', () => {
+    assert.deepEqual(hits(['opus'], 'ｏｐｕｓ'), [0]);
+    assert.deepEqual(hits(['opus'], 'ＯＰＵＳ 5'), [0]);
+    assert.deepEqual(hits(['ｏｐｕｓ'], 'opus'), [0]);
+  });
+
+  it('treats a hyphen, underscore or space inside a term as any one of the three', () => {
+    for (const text of ['claude-opus', 'claude opus', 'claude_opus', 'CLAUDE_OPUS-5']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
+    assert.deepEqual(hits(['claude opus'], 'claude-opus'), [0]);
+    assert.deepEqual(hits(['claude-opus'], 'claudeopus'), []);
+    assert.deepEqual(hits(['claude-opus'], 'claude--opus'), []);
+    assert.deepEqual(hits(['claude-opus'], 'claude.opus'), []);
+  });
+
+  it('matches dots and slashes literally', () => {
+    assert.deepEqual(hits(['accounts/fireworks'], 'model accounts/fireworks/models/x'), [0]);
+    assert.deepEqual(hits(['opus 5.5'], 'Opus 5.5 is here'), [0]);
+    assert.deepEqual(hits(['opus 5.5'], 'Opus 5x5'), []);
+  });
+
+  it('returns every term that matches, by index', () => {
+    assert.deepEqual(hits(['anthropic', 'claude', 'opus'], 'Claude Opus by Anthropic'), [0, 1, 2]);
+  });
+
+  it('matches nothing with an empty list', () => {
+    assert.deepEqual(hits([], 'claude opus'), []);
+    assert.deepEqual(scanText(compileTerms([]), 'claude'), []);
+  });
+
+  it('reports one-based line numbers', () => {
+    assert.deepEqual(scanText(compileTerms(['opus', 'haiku']), 'first\nby Opus\nthird haiku and opus'), [
+      { line: 2, term_index: 0 },
+      { line: 3, term_index: 0 },
+      { line: 3, term_index: 1 },
+    ]);
+  });
+
+  it('refuses terms that are too short, too long, or carry pattern syntax', () => {
+    for (const bad of ['o', '', 'x'.repeat(81), 'op(us)', 'a*', 'a|b', 'a\nb', 7]) {
+      assert.notEqual(termProblem(bad), undefined, String(bad));
+    }
+    assert.throws(() => compileTerms(['ok', 'b[']), IdentityTermError);
+    assert.throws(() => compileTerms(Array.from({ length: 201 }, (_, i) => `t${String(i)}x`)), IdentityTermError);
+    assert.equal(termProblem('claude-opus 5.5/x_y'), undefined);
+  });
+});

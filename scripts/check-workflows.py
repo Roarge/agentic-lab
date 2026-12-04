@@ -4,12 +4,13 @@
   scripts/check-workflows.py
 
 For every file in workflows/src/ there has to be an export of the same name
-in workflows/, and the code of every Code node in the source has to be the
-code in the export, character for character. A difference means the file and
+in workflows/ with the same nodes by name, and the code of every Code node
+in the source has to be the code in the export, character for character. A difference means the file and
 the workflow in n8n were not changed together, or the export is old.
 
 Every export is also held to the rules of scripts/export-workflow.py: only
-the allow-listed fields, a credential by name alone, no webhook path.
+the allow-listed fields, a credential by name alone, no webhook path, and
+nothing shaped like an address, a key or a token.
 """
 import json
 import re
@@ -18,10 +19,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ALLOWED_TOP = {"name", "description", "nodes", "connections", "nodeGroups", "settings"}
+SUSPECT = [
+    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}"), "an email address"),
+    (re.compile(r"\b(sk-ant-|lin_api_|ghp_|ghs_|github_pat_|fw_)[A-Za-z0-9_-]{8,}"), "something shaped like a key"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
+    (re.compile(r"\bBearer\s+[A-Za-z0-9._-]{20,}"), "a bearer token"),
+    (re.compile(r"/webhook(-test)?/[A-Za-z0-9-]{16,}"), "a webhook path"),
+]
 CODE_NODE = re.compile(
     r"name: '([^']+)',\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
     re.S,
 )
+
+
+NODE_NAME = re.compile(r"config: \{\s*name: '([^']+)'")
 
 
 def template_value(text, where, problems):
@@ -35,7 +46,11 @@ def main():
     problems = []
     exports = sorted((ROOT / "workflows").glob("*.json"))
     for path in exports:
-        definition = json.loads(path.read_text())
+        text = path.read_text()
+        definition = json.loads(text)
+        for pattern, what in SUSPECT:
+            if pattern.search(text):
+                problems.append(f"{path.name}: holds {what}")
         extra = set(definition) - ALLOWED_TOP
         if extra:
             problems.append(f"{path.name}: fields outside the allow list: {sorted(extra)}")
@@ -54,12 +69,17 @@ def main():
             continue
         nodes = {n["name"]: n for n in json.loads(export.read_text()).get("nodes", [])}
         blocks = CODE_NODE.findall(source.read_text())
+        named = set(NODE_NAME.findall(source.read_text()))
+        for name in sorted(named - set(nodes)):
+            problems.append(f"{source.name}: node {name!r} is not in the export")
+        for name in sorted(set(nodes) - named):
+            problems.append(f"{export.name}: node {name!r} is not in the source")
         exported_code = {name for name, n in nodes.items() if n.get("type") == "n8n-nodes-base.code"}
         for name, body in blocks:
             compared += 1
             if name not in nodes:
-                problems.append(f"{source.name}: node {name!r} is not in the export")
-            elif nodes[name].get("parameters", {}).get("jsCode") != template_value(body, f"{source.name}: {name}", problems):
+                continue
+            if nodes[name].get("parameters", {}).get("jsCode") != template_value(body, f"{source.name}: {name}", problems):
                 problems.append(f"{source.name}: the code of node {name!r} differs from the export")
         for name in sorted(exported_code - {name for name, _ in blocks}):
             problems.append(f"{export.name}: Code node {name!r} is not in the source")

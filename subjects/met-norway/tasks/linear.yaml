@@ -1,5 +1,3 @@
-# Where the backlog lives in Linear. Written by scripts/file-issues.py.
-# The ids name a team, statuses, labels and issues. None of them is a secret.
 workspace:
   team: Roarge
   team_key: ROA
@@ -121,6 +119,81 @@ issues:
   x03:
     key: ROA-37
     uuid: d1d4fd1a-ebe6-4a63-8aec-1ec27f256d7b
+  c01:
+    key: ROA-38
+    uuid: c1fba762-d2a0-4672-a828-272ba1d6fea4
+  c02:
+    key: ROA-39
+    uuid: 1cfc0ab6-e5e8-45ba-98d9-02da0720fa89
+  c03:
+    key: ROA-40
+    uuid: 3f2f012c-a920-4e96-b257-29448a8de2fa
+  c04:
+    key: ROA-41
+    uuid: dc9f1bbc-a543-44b7-b383-e7db85e84546
+  c05:
+    key: ROA-42
+    uuid: 11331d09-fcaa-483f-bbc8-ec74a3bc9c8c
+  c06:
+    key: ROA-43
+    uuid: 9f3fc8d7-89f9-478f-be94-ae0d24442a75
+  c07:
+    key: ROA-44
+    uuid: 6ca89205-c4b6-4578-88c6-5c82f399ad2d
+  c08:
+    key: ROA-45
+    uuid: ec7d2a38-9785-4a38-8f07-86273d962ff8
+  c09:
+    key: ROA-46
+    uuid: 9564e82f-cba3-4c04-bc86-f31dbe83aa0c
+  c10:
+    key: ROA-47
+    uuid: dccb7c3d-da74-47ab-ab82-22cbed81749b
+  c11:
+    key: ROA-48
+    uuid: d11e40fd-b78a-4a34-9944-e98ce7d67708
+  c12:
+    key: ROA-49
+    uuid: 1591812f-19e3-4dab-a1c8-117cd36db2ce
+  c13:
+    key: ROA-50
+    uuid: 4f02408b-52fe-4966-a90e-d38ecdd25c84
+  c14:
+    key: ROA-51
+    uuid: b6b0c303-49a4-4c7f-8e4e-0aeafc8aebaf
+  c15:
+    key: ROA-52
+    uuid: 38271ae9-4719-4514-8142-fad3eb29836a
+  c16:
+    key: ROA-53
+    uuid: 6bc988a3-66cc-4e2d-ad1a-c4838ef5f67c
+  c17:
+    key: ROA-54
+    uuid: 98d3837a-20d1-4985-b809-13ea82198783
+  c18:
+    key: ROA-55
+    uuid: a505ef6e-a7d2-4c03-a134-ccf0ecaf038a
+  c19:
+    key: ROA-56
+    uuid: f765a6ec-8433-43b4-bfe7-d873d56b7c38
+  c20:
+    key: ROA-57
+    uuid: d3951a0b-1ce8-4d51-9932-d778e21582c7
+  b01:
+    key: ROA-58
+    uuid: b5c3604a-c6cf-4e4d-a219-c7c5b6dcf250
+  b02:
+    key: ROA-59
+    uuid: a647f8d6-fb98-4f89-abd8-f046a97b4cb4
+  b03:
+    key: ROA-60
+    uuid: f642521f-0477-49f1-8997-3db0027a5982
+  b04:
+    key: ROA-61
+    uuid: c64445f3-e6bf-4656-b60d-de33b24e8a7f
+  b05:
+    key: ROA-62
+    uuid: f5e17d3f-3964-46ff-a8e7-db9fa19fa5b3
 relations:
 - - h01
   - h02

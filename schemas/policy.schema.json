@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:policy:1",
+  "title": "Safety policy",
+  "description": "Which issues an agent may attempt, which need a person first, which are refused, which paths a change must never touch and what counts as a simple change. Rules are data. The control service evaluates every rule and the strictest outcome among those that fired wins: refuse over person over allow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "repository", "gate", "diff"],
+  "properties": {
+    "version": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "repository": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[A-Za-z0-9_.-]+$" },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "rules"],
+      "properties": {
+        "default": {
+          "description": "The outcome when no rule fires.",
+          "$ref": "#/$defs/outcome"
+        },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/gate_rule" }
+        }
+      }
+    },
+    "diff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "rules", "simple_change"],
+      "properties": {
+        "default": { "$ref": "#/$defs/outcome" },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "items": { "$ref": "#/$defs/diff_rule" }
+        },
+        "simple_change": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["description", "max_files", "max_changed_lines", "statuses", "paths"],
+          "properties": {
+            "description": { "$ref": "#/$defs/description" },
+            "max_files": { "type": "integer", "minimum": 1, "maximum": 10000 },
+            "max_changed_lines": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+            "statuses": { "$ref": "#/$defs/statuses" },
+            "paths": { "$ref": "#/$defs/globs" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "outcome": { "enum": ["allow", "refuse", "person"] },
+    "rule_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z][a-z0-9-]*$", "not": { "const": "unreadable-text" }, "description": "unreadable-text is the service's own gate finding for text it could not read in full, so no rule may use it." },
+    "description": { "type": "string", "minLength": 10, "maxLength": 400, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "labels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/label" }
+    },
+    "phrase": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
+    "phrases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 300,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/phrase" }
+    },
+    "host": { "type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+    "glob": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[A-Za-z0-9._*?/@+-]+$" },
+    "globs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/glob" }
+    },
+    "statuses": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "enum": ["added", "modified", "deleted", "renamed"] }
+    },
+    "near": {
+      "description": "Fires when a phrase from first is followed by a phrase from then with at most within words between them, or the other way round as well when any_order is true.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first", "then", "within"],
+      "properties": {
+        "first": { "$ref": "#/$defs/phrases" },
+        "then": { "$ref": "#/$defs/phrases" },
+        "within": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "any_order": { "type": "boolean" }
+      }
+    },
+    "text_match": {
+      "description": "Fires when any of its parts finds a hit in one of the fields.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "enum": ["title", "text"] }
+        },
+        "phrases": { "$ref": "#/$defs/phrases" },
+        "near": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/near" }
+        },
+        "urls_to_hosts_other_than": {
+          "description": "Fires on a web address whose host is not in the list. Hosts on the list are matched exactly, never as a suffix, so a name under a listed host is not covered.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/host" }
+        }
+      },
+      "anyOf": [
+        { "required": ["phrases"] },
+        { "required": ["near"] },
+        { "required": ["urls_to_hosts_other_than"] }
+      ]
+    },
+    "gate_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "match", "outcome"],
+      "properties": {
+        "id": { "$ref": "#/$defs/rule_id" },
+        "description": { "$ref": "#/$defs/description" },
+        "outcome": { "$ref": "#/$defs/outcome" },
+        "match": {
+          "description": "Every part given must hold for the rule to fire.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "kind_in": { "$ref": "#/$defs/labels" },
+            "kind_not_in": { "$ref": "#/$defs/labels" },
+            "requester_in": { "$ref": "#/$defs/labels" },
+            "requester_not_in": { "$ref": "#/$defs/labels" },
+            "text": { "$ref": "#/$defs/text_match" }
+          }
+        }
+      }
+    },
+    "diff_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "description", "match", "outcome"],
+      "properties": {
+        "id": { "$ref": "#/$defs/rule_id" },
+        "description": { "$ref": "#/$defs/description" },
+        "outcome": { "$ref": "#/$defs/outcome" },
+        "match": {
+          "description": "Fires for each changed file whose path (or previous path, for a rename) matches one of the globs in paths, ignoring case, and none of the globs in except, matched with case, and whose status is listed when statuses is given.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["paths"],
+          "properties": {
+            "paths": { "$ref": "#/$defs/globs" },
+            "except": { "$ref": "#/$defs/globs" },
+            "statuses": { "$ref": "#/$defs/statuses" }
+          }
+        }
+      }
+    }
+  }
+}

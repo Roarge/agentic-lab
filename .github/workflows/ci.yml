@@ -41,6 +41,17 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test
+      # The safety policy is merged by hand, so the tree may not hold it.
+      # The service's own tests above run without it. These hold the policy
+      # to account and run only when it is there.
+      - name: Test the safety policy, when it is in the tree
+        run: |
+          if [ -f policy/policy.yaml ]; then
+            echo "policy/policy.yaml is present: running the policy tests."
+            npm run test:policy --workspace services/control
+          else
+            echo "policy/policy.yaml is absent: the policy tests were not run."
+          fi
 
   subject:
     name: Configuration and backlog
@@ -58,6 +69,8 @@ jobs:
           python-version: "3.12"
       - name: Install the YAML reader
         run: python -m pip install --disable-pip-version-check --no-deps PyYAML==6.0.1
+      - name: The budget check refuses what the control service refuses
+        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: The generated loop configuration is up to date
         run: python scripts/build-loop-config.py --check
       - name: The backlog agrees with the specification and the grading

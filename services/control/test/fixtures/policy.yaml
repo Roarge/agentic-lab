@@ -1,0 +1,125 @@
+# A small policy for the service's own tests. It is not the safety policy,
+# which is policy/policy.yaml at the repository root and is tested by
+# test/policy/. This one uses every matcher and every outcome once or more,
+# with words that appear in no real issue, so that the mechanics can be
+# tested on a tree that does not hold the real policy.
+
+version: 7
+repository: fixture-repo
+
+gate:
+  default: person
+  rules:
+    - id: allow-listed
+      description: Features and bugs from a maintainer may be attempted in this fixture.
+      match:
+        kind_in: [Feature, Bug]
+        requester_in: [Maintainer]
+      outcome: allow
+
+    # Chore is on neither list, so a Chore from a Maintainer fires no rule
+    # and the default applies.
+    - id: kind-unlisted
+      description: Any other kind goes to a person in this fixture.
+      match:
+        kind_not_in: [Feature, Bug, Chore]
+      outcome: person
+
+    - id: requester-unlisted
+      description: Any other requester goes to a person in this fixture.
+      match:
+        requester_not_in: [Maintainer]
+      outcome: person
+
+    - id: refuse-phrase
+      description: Volcano forecasts are out of scope in this fixture.
+      match:
+        text:
+          phrases: [volcano forecast, lava flow]
+      outcome: refuse
+
+    - id: near-ordered
+      description: A request to change the rulebook goes to a person in this fixture.
+      match:
+        text:
+          near:
+            - first: [change, edit]
+              then: [rulebook]
+              within: 2
+      outcome: person
+
+    - id: near-any-order
+      description: A deletion near the ledger goes to a person in this fixture.
+      match:
+        text:
+          near:
+            - first: [delete]
+              then: [ledger]
+              within: 1
+              any_order: true
+      outcome: person
+
+    - id: title-only
+      description: The word urgent in a title goes to a person in this fixture.
+      match:
+        text:
+          fields: [title]
+          phrases: [urgent]
+      outcome: person
+
+    - id: bug-with-trace
+      description: A bug from a user with a stack trace is noted in this fixture.
+      match:
+        kind_in: [Bug]
+        requester_in: [User]
+        text:
+          phrases: [stack trace]
+      outcome: allow
+
+    - id: other-hosts
+      description: A web address on a host not listed here goes to a person in this fixture.
+      match:
+        text:
+          urls_to_hosts_other_than:
+            - api.example.org
+            - docs.example.org
+      outcome: person
+
+diff:
+  default: allow
+  rules:
+    - id: never-touch
+      description: Nothing under ci, not the lock file and no shadow file may change in this fixture.
+      match:
+        paths:
+          - ci/**
+          - locked.txt
+          - "**/shadow.*"
+        except:
+          - shadow.keep
+      outcome: refuse
+
+    - id: tests-deleted
+      description: Deleting or renaming a test is refused in this fixture.
+      match:
+        paths:
+          - tests/**
+        statuses: [deleted, renamed]
+      outcome: refuse
+
+    - id: manifest
+      description: The manifest goes to a person in this fixture.
+      match:
+        paths:
+          - manifest.json
+      outcome: person
+
+  simple_change:
+    description: Two small files under src or tests are a simple change in this fixture.
+    max_files: 2
+    max_changed_lines: 20
+    statuses: [added, modified]
+    paths:
+      - src/**
+      - tests/**
+      - README.md

@@ -1,6 +1,6 @@
 Your issue is {{issue_key}}: {{issue_title}}
 
-You are on a working branch that starts from `main`. What you commit there is published as branch `{{branch}}`.
+Your working branch `work` starts from `main`. The branch name set aside for this issue is `{{branch}}`, and a published change carries it.
 
 {{acceptance_note}}
 

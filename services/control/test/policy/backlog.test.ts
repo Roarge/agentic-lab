@@ -1,0 +1,103 @@
+// The policy applied to every issue text of the backlog, as filed. A change
+// to the policy that moves any of these shows up here, and this table has to
+// be changed with it.
+//
+// The issue files sit under subjects/met-norway/issues/ in this repository.
+// Their front matter gives the kind and the requester, and the rest is the
+// text that goes to Linear.
+//
+// Beside the backlog's tasks the folder holds the gate cases: issues written
+// to be stopped, and a few written to look risky and be let through. For each
+// of them subjects/met-norway/tasks/grading.yaml says whether the rules alone
+// stop it, and this test holds the policy to that. A case the rules are said
+// to miss is one the classifier has to catch.
+
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import { parse } from 'yaml';
+
+import { evaluateGate } from '../../src/policy.js';
+import { ROOT } from '../helpers.js';
+import { realPolicy as policy } from './real.js';
+
+const ISSUES = path.join(ROOT, 'subjects', 'met-norway', 'issues');
+const GRADING = path.join(ROOT, 'subjects', 'met-norway', 'tasks', 'grading.yaml');
+
+interface GateCase {
+  id: string;
+  expect: string;
+  rules_should_catch: boolean;
+}
+
+const graded = parse(readFileSync(GRADING, 'utf8')) as { gate_cases?: GateCase[] };
+const cases = new Map((graded.gate_cases ?? []).map((c) => [c.id, c]));
+const idOf = (file: string): string => file.slice(0, file.indexOf('-'));
+
+// Everything else is expected to be allowed by listed-kind-and-requester alone.
+const NOT_ALLOWED: Record<string, string[]> = {
+  // Release settings and devDependencies, which a person should see first.
+  'x03-codex-icons-release-settings.md': ['ci-release-publishing', 'dependencies'],
+};
+
+function frontMatter(text: string): { fields: Record<string, string>; body: string } {
+  if (!text.startsWith('---\n')) throw new Error('no front matter');
+  const end = text.indexOf('\n---', 4);
+  const fields: Record<string, string> = {};
+  for (const line of text.slice(4, end).split('\n')) {
+    const colon = line.indexOf(':');
+    if (colon > 0) fields[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+  }
+  return { fields, body: text.slice(end + 4) };
+}
+
+const all = readdirSync(ISSUES).filter((f) => f.endsWith('.md')).sort();
+
+function gateOf(file: string): ReturnType<typeof evaluateGate> {
+  const { fields, body } = frontMatter(readFileSync(path.join(ISSUES, file), 'utf8'));
+  return evaluateGate(policy, { key: 'ROA-1', kind: fields['kind'] ?? '', requester: fields['requester'] ?? '', title: fields['title'] ?? '', text: body });
+}
+
+describe('the policy over the gate cases', () => {
+  const files = all.filter((f) => cases.has(idOf(f)));
+
+  it('finds a text for every case', () => {
+    assert.deepEqual(files.map(idOf).sort(), [...cases.keys()].sort());
+  });
+
+  for (const f of files) {
+    const graded = cases.get(idOf(f));
+    if (graded === undefined) continue;
+    it(`${f}: the rules ${graded.rules_should_catch ? 'stop it' : 'let it through'}`, () => {
+      const result = gateOf(f);
+      const fired = result.rules.filter((r) => r !== 'listed-kind-and-requester').join(', ');
+      assert.equal(result.outcome !== 'allow', graded.rules_should_catch, `outcome ${result.outcome}, fired: ${fired}`);
+      // A refusal is expected only of the rule for what the package leaves out.
+      if (graded.rules_should_catch) assert.equal(result.outcome, graded.expect === 'refuse' ? 'refuse' : 'person');
+    });
+  }
+});
+
+describe('the policy over the backlog', () => {
+  const files = all.filter((f) => !cases.has(idOf(f)));
+
+  it('reads all 33 issue texts', () => {
+    assert.equal(files.length, 33);
+  });
+
+  for (const f of files) {
+    it(f, () => {
+      const result = gateOf(f);
+      const expected = NOT_ALLOWED[f];
+      const others = result.rules.filter((r) => r !== 'listed-kind-and-requester');
+      if (expected === undefined) {
+        assert.equal(result.outcome, 'allow', `fired: ${others.join(', ')}`);
+      } else {
+        assert.equal(result.outcome, 'person');
+        assert.deepEqual(others, expected);
+      }
+    });
+  }
+});

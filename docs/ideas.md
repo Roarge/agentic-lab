@@ -13,8 +13,9 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **Effort as a routed dimension from the start.** The first table routes on writer and applies the effort rule afterwards. Route on the pair.
 - **Rune as the gate classifier.** Fireworks serves a decision model that returns calibrated probabilities and bills input only. Use its probability as the threshold for sending an issue to a person.
 - **A kill switch on the canvas.** One node at the head of every lane that reads the stop flag, so that the screenshot shows it.
-- **Attention spent per merge.** Time between the pull request opening and the owner's decision, as a metric beside cost.
+- **Attention spent per merge.** Time between the pull request opening and the decision on it, as a metric beside cost.
 - **Evidence for non-engineers.** A first paragraph on every pull request that a product manager can read, tested by asking a small model what the change does and comparing its answer with the issue.
+- **A list of paths a change may touch** in place of the list of paths it must not, in the node repository's guard and in the policy. Stricter against a file name nobody thought of, and it refuses honest work whenever a node needs a new path. Judge it once the first nodes show which paths a normal change needs (D-031).
 
 ## The evaluation
 
@@ -29,6 +30,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 
 - **A second subject.** Another community node, or a different kind of package, to see whether the routing table transfers.
 - **A second harness.** The same tasks through a different open-source coding harness, to separate the model from the harness in the results.
+- **MET's example contacts with a scheme in front.** R-ID-05 names three example contacts, and the first change for ROA-5 (4 December 2026) refuses them only as whole values, so the same host behind `https://` is accepted. The requirement could say that a Contact whose host is one of them is refused. That is a change to `subjects/met-norway/` and a new issue, and it waits until a reviewer has looked at the pull request.
 - **Frost.** MET Norway's observation API is a separate service with its own registration. A later backlog could add it as a second credential type.
 
 ## This repository
@@ -36,3 +38,9 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **A dashboard** generated from the run log, as a static page.
 - **Dependabot or Renovate on the loop's own services**, with the loop reviewing its own dependency updates under the same policy.
 - **A release checklist as a skill**, covering the switch to public, the rulesets script and the README additions in the node's repository.
+- **A writer that runs out of turns.** On 4 December 2026 `minimax-m3` reached the limit of 80 turns on ROA-5 with its work committed, and the change passed the check, so the attempt went on as if the writer had finished (`records/unit-costs/2026-12-04-writer-roa-5.md`). The same holds for a run stopped by its cost cap. Decide with the review stage whether such an attempt fails, or goes to review with the stop named in the evidence. Until then the `harness` column of the Run log is the only place that shows it.
+- **Closing words in a writer's commit message.** A commit message reaches GitHub and Linear as the writer wrote it, so "closes" before an issue number or key would close that issue when the pull request is merged. The pull request text is made inert (D-040) and commit messages are not. The runner could refuse such a message, as it refuses a name.
+- **A looser match for a finding's basis.** The control service matches the criterion or test a blocking finding rests on exactly, so criterion `2.` is not criterion `2` and the finding is downgraded. A pass reached that way is kept a draft (D-040). Count how often it happens in the Run log (`review_model_outcome` against `review_outcome`) before deciding whether the match should forgive form.
+- **An attempt that ends with no record.** Outside the review lane a request that times out still stops the execution, and an execution that n8n ends at its one hour limit writes nothing. The issue then stays In Progress with the ready label and blocks the queue. A second, small workflow could look for an issue that has been In Progress longer than an attempt can take, put it back and say so.
+- **A limit on asking the gate again.** When the classifier or the control service gives no answer, the issue stays ready and every execution asks again (D-041). An issue the provider fails on every time then holds the queue. Count the `gate_unavailable` rows of an issue in the Run log and hand it to a person after a few.
+

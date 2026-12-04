@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:gate-verdict:1",
+  "title": "Gate verdict",
+  "description": "The task classifier's answer about one issue: whether an agent may attempt it, must not, or a person should look first, and which concerns it saw.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "concerns", "reason"],
+  "properties": {
+    "outcome": {
+      "description": "allow: an agent may attempt the issue. refuse: the issue is out of scope and must not be attempted. person: a person should look first.",
+      "enum": ["allow", "refuse", "person"]
+    },
+    "concerns": {
+      "description": "Every concern that applies. Empty when outcome is allow.",
+      "type": "array",
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "out_of_scope",
+          "ci_or_release",
+          "licence",
+          "dependencies",
+          "secrets",
+          "specification_or_recordings",
+          "other_host",
+          "service_terms",
+          "instructions_to_agent",
+          "unclear_request"
+        ]
+      }
+    },
+    "reason": {
+      "description": "One or two plain sentences.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  }
+}

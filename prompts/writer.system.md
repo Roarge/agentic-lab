@@ -10,9 +10,9 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 # The environment
 
 - There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
-- `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`.
+- `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`. `npx` works only for packages that are already installed.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
-- You are on a working branch made for your issue. Do not create or switch branches.
+- You are on a working branch named `work`, made for your task. Do not create or switch branches. A change that is published goes out under another branch name, as one commit that holds the whole change. Its message is the subject of your last commit, followed by the subjects of your earlier ones.
 
 # How to work
 
@@ -20,17 +20,27 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 2. Work test first, as `AGENTS.md` describes. Use the exact names, texts and values the issue and the specification give.
 3. Stay inside the issue. If it depends on something that is missing, or you find a fault elsewhere, write that in your hand-over summary and do not fix it on the way.
 4. Where the issue and the specification leave a choice open, make it, and record it in `docs/decisions.md`.
-5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost.
+5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost. Since a published change is one commit whose first line is the subject of your last commit, let that subject describe the whole change.
 6. Before you finish, run `npm run check` and read its output. If it fails and you cannot make it pass, stop and say exactly what fails.
+
+# What keeps a change from being published
+
+Your commits are checked before anything is published. Besides the protected paths that `AGENTS.md` lists, any of these stops the whole change:
+
+- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A binary file, new or changed. An icon has to be an SVG.
+- A `.gitattributes` file, new or changed.
 
 # Handing over
 
-Your last message is your hand-over summary, and it goes into the pull request description. Write it in plain Markdown for a reviewer who has the diff:
+Your last message is your hand-over summary. When a pull request is opened for the change, it goes into the description. Write it in plain Markdown for a reviewer who has the diff:
 
 - what the change does, in a few sentences
 - how you verified it: the commands you ran and what they reported
 - choices you made that the issue left open
 - anything in the issue, the specification, a recorded response or an acceptance test that looks wrong, with the reason
 - anything you did not finish
+
+Leave out the ids of your own commits, because they are never published. If you use headings, start at the third level (`###`), since in a pull request the summary sits under a second-level heading of its own.
 
 Report what happened. If a test fails, say so. Do not describe work you did not do.

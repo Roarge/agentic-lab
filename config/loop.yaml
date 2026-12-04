@@ -17,10 +17,93 @@ linear:
 runner:
   url: http://runner-api:8090
 
+# The deterministic checks. n8n reaches the service by its name on the loop
+# network.
+control:
+  url: http://control-api:8091
+
+# What the loop may spend on each model provider, in US dollars. One entry for
+# every provider in config/models.yaml, and no other. The ledger in the
+# control service refuses a reservation that would take a provider past
+# stop_fraction of its budget, and marks the notice line at notice_fraction of
+# it, counted on money spent. The control image bakes this file in, so a
+# change here takes a rebuild of that image.
+budget:
+  stop_fraction: 0.95
+  notice_fraction: 0.5
+  providers:
+    anthropic:
+      usd: 240
+    fireworks:
+      usd: 42
+
+# A short task run through the harness to see that a model can use the tools.
+# It makes a workspace and one writer run and pushes nothing.
+probe:
+  caps:
+    cost_usd: 0.3
+    requests: 60
+    max_in_flight: 4
+    wall_clock_s: 420
+    max_turns: 20
+
+# A replay runs one issue on one model and leaves nothing on GitHub or in
+# Linear. It may ask for a higher cost cap than a live run has, up to this.
+replay:
+  max_cost_usd: 2.5
+
 # Until the planning and routing stage exists, every issue goes to one writer
 # and no acceptance tests are written before it starts.
 without_router:
   writer_model: claude-haiku-5-5
+
+# The stage that writes an issue's acceptance tests and its plan before any
+# writer starts (D-039). One model does it for every issue. Its commits carry
+# one name whichever model that is, and no writer has that name, so the name
+# on a test says nothing about who wrote the change that has to pass it.
+planner:
+  model: claude-opus-5-5
+  effort: high
+  author:
+    name: Elin Strand
+    email: elin.strand@contributors.invalid
+  caps:
+    cost_usd: 3.0
+    requests: 300
+    max_in_flight: 4
+    # 20 minutes. Planning is an execution of its own, so it does not share
+    # the hour with the writer, the check and CI.
+    wall_clock_s: 1200
+    max_turns: 60
+
+# The safety gate (D-041). A small model reads the issue and nothing else, in
+# one request to its provider's own API, and the control service combines its
+# answer with the rules of the policy. kinds and requesters are the Linear
+# labels that say what an issue is and who asked for it.
+gate:
+  classifier:
+    model: claude-haiku-5-5
+    api_version: "2026-10-21"
+    max_output_tokens: 4000
+    timeout_s: 60
+  kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
+  requesters: [Maintainer, User]
+
+# The stage that reads a finished change against its issue before a pull
+# request is opened (D-040). One request to the model's own API from n8n, in a
+# session that holds nothing from planning or routing. The reviewer sees the
+# issue, the change, its commits with the author's made-up name, and the
+# result of the check, and nothing that names the model that wrote the change.
+reviewer:
+  model: claude-opus-5-5
+  effort: high
+  url: https://api.anthropic.com/v1/messages
+  api_version: "2026-10-21"
+  # Thinking counts against this. A verdict that is cut short is no verdict.
+  max_output_tokens: 12000
+  # Four minutes. With 25 for the writer, 15 for the check and 10 for CI the
+  # attempt stays inside the hour that n8n allows one execution (D-029).
+  timeout_s: 240
 
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).
@@ -46,7 +129,7 @@ run:
 # What a writer's change may touch. The forbidden paths repeat the node
 # repository's own pull request guard, so that a change the guard would refuse
 # is caught before anything is pushed. The safety policy for which tasks may
-# run at all is a different file, policy/policy.yaml, and is the owner's.
+# run at all is a different file, policy/policy.yaml, merged by hand.
 change_limits:
   allowed_paths: ["**"]
   forbidden_paths:
@@ -55,12 +138,58 @@ change_limits:
     - test/fixtures/**
     - test/acceptance/**
     - scripts/check.sh
-    - AGENTS.md
+    # Files that coding agents and editors read as instructions or settings,
+    # in every folder.
+    - "**/AGENTS.md"
+    - "**/AGENTS.override.md"
+    - "**/CLAUDE.md"
+    - "**/CLAUDE.local.md"
+    - "**/GEMINI.md"
+    - "**/.cursorrules"
+    - "**/.clinerules"
+    - "**/.windsurfrules"
+    - "**/.mcp.json"
+    - "**/copilot-instructions.md"
+    - "**/.claude/**"
+    - "**/.cursor/**"
+    - "**/.codex/**"
+    - "**/.vscode/**"
+    - "**/.devcontainer/**"
     - vitest.config.mts
     - tsconfig.json
     - tsconfig.typecheck.json
     - package-lock.json
     - docs/specification.md
     - docs/requirements.md
+    # Names a tool would load in place of a protected configuration file, in
+    # every folder. eslint.config.mjs at the top stays changeable.
+    - "**/vitest.config.*"
+    - "**/vite.config.*"
+    - "**/vitest.workspace.*"
+    - "**/vitest.projects.*"
+    - "*/**/eslint.config.*"
+    - eslint.config.js
+    - eslint.config.cjs
+    - eslint.config.ts
+    - eslint.config.mts
+    - eslint.config.cts
+    - "**/.eslintrc"
+    - "**/.eslintrc.*"
+    - "**/.eslintignore"
+    # The compiler settings and the package manifest live at the top only.
+    - "*/**/tsconfig.json"
+    - "*/**/tsconfig.*.json"
+    - "*/**/package.json"
+    # The Node.js version and the package manager's settings.
+    - .npmrc
+    - .nvmrc
+    - .node-version
+    - .tool-versions
+    - .yarnrc
+    - .yarnrc.*
+    - .pnpmfile.cjs
+    - pnpm-workspace.yaml
+    - .gitmodules
+    - .husky/**
   max_files: 40
   max_changed_lines: 4000

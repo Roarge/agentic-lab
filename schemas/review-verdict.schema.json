@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:review-verdict:1",
+  "title": "Review verdict",
+  "description": "The review of one change: pass or fail, and the findings. A blocking finding must rest on an acceptance criterion, a named test, a policy rule or a behavioural defect in a named file. One that does not is treated as a comment, and pass or fail is worked out again from the findings that remain.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["outcome", "findings"],
+  "properties": {
+    "outcome": { "enum": ["pass", "fail"] },
+    "next_attempt": {
+      "description": "Only after a fail. same_author: a slip the same author can fix from the findings. stronger_author: the findings suggest the task is beyond this author.",
+      "enum": ["same_author", "stronger_author", null]
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/finding" }
+    }
+  },
+  "if": {
+    "properties": { "outcome": { "const": "fail" } },
+    "required": ["outcome"]
+  },
+  "then": {
+    "required": ["next_attempt"],
+    "properties": { "next_attempt": { "enum": ["same_author", "stronger_author"] } }
+  },
+  "else": {
+    "properties": { "next_attempt": { "const": null } }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "message"],
+      "properties": {
+        "severity": { "enum": ["blocking", "comment"] },
+        "rests_on": { "$ref": "#/$defs/basis" },
+        "path": { "$ref": "#/$defs/path" },
+        "line": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "message": { "$ref": "#/$defs/text" }
+      }
+    },
+    "basis": {
+      "description": "What the finding rests on.",
+      "type": "object",
+      "required": ["kind"],
+      "discriminator": { "propertyName": "kind" },
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "criterion"],
+          "properties": {
+            "kind": { "const": "acceptance_criterion" },
+            "criterion": {
+              "type": "string",
+              "maxLength": 32,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "file", "name"],
+          "properties": {
+            "kind": { "const": "test" },
+            "file": { "$ref": "#/$defs/path" },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "rule"],
+          "properties": {
+            "kind": { "const": "policy_rule" },
+            "rule": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "expected", "observed"],
+          "properties": {
+            "kind": { "const": "behavioural_defect" },
+            "expected": { "$ref": "#/$defs/short_text" },
+            "observed": { "$ref": "#/$defs/short_text" }
+          }
+        }
+      ]
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[A-Za-z0-9._][A-Za-z0-9._/@+-]*$"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]+$"
+    },
+    "short_text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]+$"
+    }
+  }
+}

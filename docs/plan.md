@@ -31,7 +31,7 @@ Read on 3 December 2026 from current documentation, from source, and from one li
 | Open-weights models are the cheap writers | Claude Haiku 5.5 costs USD 0.10 in and 0.50 out per million tokens, below almost every open model on Fireworks. GLM 5.3 Flash is 0.15 and 0.50, DeepSeek V4.1 Flash 0.30 and 1.20, GLM 5.3 1.40 and 4.40, Kimi K3 3.00 and 15.00 | An open model has to earn its place on pass rate, because few win on price |
 | MET Norway's terms | Last revised 5 November 2026. No key. Every request carries a User-Agent with an application name and contact details, and generic ones are answered with 403. At most 20 requests a second per application in total. Honour `Expires` and ask again with `If-Modified-Since`. At most four decimals in coordinates, and newer products answer five or more with 403. HTTPS only. Status 203 marks a deprecated or beta product and has to be surfaced. The word "Yr" may not appear in a service name. Data is under CC BY 4.0 and NLOD 2.0 with the credit "Data from MET Norway" | All of it goes into the specification and the issues |
 | n8n's rules for verified community nodes | Name starts with `n8n-nodes-`, keyword `n8n-community-node-package`, MIT, TypeScript, no runtime dependencies, no access to environment variables or the file system, English only, published from a GitHub Action with a provenance statement, Node 24, the community-nodes lint and the package scan must pass. Triggers are written in the programmatic style. The official scaffold ships no test runner | The specification carries these. Caching state has to use n8n's own static data. A test runner is part of the bootstrap |
-| No n8n node exists for this API | None found on npm for MET, metno or Yr. The names `n8n-nodes-metno` and `n8n-nodes-met-norway` are both free | The owner's repository is `n8n-nodes-metno`, and the package takes the same name |
+| No n8n node exists for this API | None found on npm for MET, metno or Yr. The names `n8n-nodes-metno` and `n8n-nodes-met-norway` are both free | The repository is `n8n-nodes-metno`, and the package takes the same name |
 
 Checked on the running instance on 3 December 2026, with the details on issue 2: the registration gives the plan Registered Community with evaluation on one workflow, Data Tables work, a waiting execution survived a restart of n8n, and n8n attaches a stored credential to a request for an internal host. The MCP server covers building workflows, reading executions and running a workflow. It has no tool that starts an evaluation run or deletes an execution. For those, n8n holds a key to its own public API as a stored credential, `n8n account`, and a workflow inside n8n makes the call. The key is not given to the builder's commands. A list call and a delete call through it succeeded on 3 December 2026. The call that starts an evaluation run has not been tried yet.
 
@@ -64,7 +64,7 @@ n8n stays the visible orchestrator. The deterministic logic sits in `control` be
 
 ## Sandbox design
 
-The design is written out in `docs/sandbox.md`, with the results of the checks made so far. The owner has left its open decisions to the builder. Its isolation tests have to pass before the first run with a real model. One run is one container from one image, whichever model writes.
+The design is written out in `docs/sandbox.md`, with the results of the checks made so far. Its open decisions have been left to the builder. Its isolation tests have to pass before the first run with a real model. One run is one container from one image, whichever model writes.
 
 **Workspace.** The runner keeps a clean clone of the node's repository that no agent touches, and the writer works on a copy of it. Dependencies are installed once for each lockfile, with registry access and with install scripts disabled, and a writer's container has no registry access. A change to the dependency manifest or the lockfile is refused when the commits are inspected and goes to a person.
 
@@ -72,7 +72,7 @@ The design is written out in `docs/sandbox.md`, with the results of the checks m
 
 **Network.** The container sits on an internal Docker network whose only other member is that run's egress proxy. The proxy forwards to one upstream, chosen for the run. There is no DNS, no other host, and no route to n8n, to the control service or to this repository. The proxy also reads every request against allow lists of fields, tools, content blocks and beta flags, so that a writer cannot have the model provider fetch an address, run code or reach another server on its behalf (D-015, D-016).
 
-**Model key.** The writer holds a placeholder. n8n sends the real key as the authentication header of its request to the runner, the runner hands it in memory to that run's proxy, and the proxy adds it to upstream requests. Nothing is written to disk, and no key exists outside n8n's credential store. This path was tested on 3 December 2026. Each credential in n8n has a setting for the hosts it may be sent to, which the owner narrows to the provider and the runner.
+**Model key.** The writer holds a placeholder. n8n sends the real key as the authentication header of its request to the runner, the runner hands it in memory to that run's proxy, and the proxy adds it to upstream requests. Nothing is written to disk, and no key exists outside n8n's credential store. This path was tested on 3 December 2026. Each credential in n8n has a setting for the hosts it may be sent to, which is narrowed by hand to the provider and the runner.
 
 **Hardening.** Non-root user, all capabilities dropped, `no-new-privileges`, read-only root file system, a temporary home directory, and limits on memory, CPU and process count. This follows Anthropic's guidance on deploying the Agent SDK securely.
 
@@ -86,7 +86,7 @@ Planner runs use the same container with a planner role. A review is a single AP
 
 Every commit, issue and pull request in this repository is made under one identity. CI fails on any commit whose author or committer differs from it or that carries a co-author line. Merges are made locally and pushed, because a merge made by GitHub records GitHub as the committer.
 
-In the node's repository the loop acts through the GitHub App, so pull requests show the app as author and the owner can approve them. Each model has one pseudonym for the whole project, a name that reads like a person's, used as author and committer on its commits and named in the pull request text. Its address is under `.invalid`, a reserved domain that cannot belong to anyone. The mapping from pseudonym to model is `config/pseudonyms.yaml` here and nowhere else until release.
+In the node's repository the loop acts through the GitHub App, so pull requests show the app as author and can be approved by hand. Each model has one pseudonym for the whole project, a name that reads like a person's, used as author and committer on its commits and named in the pull request text. Its address is under `.invalid`, a reserved domain that cannot belong to anyone. The mapping from pseudonym to model is `config/pseudonyms.yaml` here and nowhere else until release.
 
 Who knows which model wrote a change is settled in D-022. The planning and routing stage works with real model names, and the workflow turns the chosen model into its pseudonym when it starts the writer. A writer knows its own model, because the API and the harness tell it, and sees every other writer only by pseudonym. The reviewer sees the pseudonym and nothing else about the author.
 
@@ -106,10 +106,10 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | Sandboxed run | Run the writer on Anthropic or on Fireworks. Push the branch. Wait for CI. In a replay, verify locally in place of the push and CI |
 | Review | Deterministic checks: CI result, files touched against the policy, size of the change. Scan for model and vendor names before anything is shown to the reviewer. Review by a more capable model in a separate session. Its request is built from an allow list (issue, acceptance criteria, diff, commits, CI result, pseudonym), holds no route, routing table or run log row, and is scanned once more before it is sent. Validate the verdict. Pass, rework within the round cap, or fail with a named cause |
 | Evidence | Render the evidence. Open the pull request. Put the link and the outcome on the Linear issue |
-| Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for the owner's review on the pull request. Record the decision |
+| Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for a person's review on the pull request. Record the decision |
 | Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, record a finding for this repository when the loop misbehaves |
 
-**Human approval** is the owner's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
+**Human approval** is a person's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
 
 **Model output is untrusted input.** The gate verdict, the plan, the route and the review verdict are JSON validated in `control` against schemas in this repository, and anything invalid goes to a person. A blocking finding that names no acceptance criterion, test, policy rule or behavioural defect is treated as a comment, and pass or fail is recomputed from the findings that remain. A request refused by a model's safety classifier also goes to a person. There is no fallback to another model, because every result has to carry the exact model it came from.
 
@@ -119,7 +119,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 
 **Replays** differ from live runs only in what `control` and the runner do with side effects. The prompts, the workspace and the harness are the same.
 
-**Records.** No container mounts this repository, and the loop holds no credential for it. Issue copies, task records, the run log and findings about the loop itself stay in the loop's own store, which is n8n's executions and the control service's database in Docker volumes. They are read from outside, through n8n's MCP server and the control service's local address, and written into `records/` and committed in a session under the repository's identity. `scripts/file-issues.sh` opens a GitHub issue for each finding with the owner's existing login. It can be put on a timer if issues should appear unattended.
+**Records.** No container mounts this repository, and the loop holds no credential for it. Issue copies, task records, the run log and findings about the loop itself stay in the loop's own store, which is n8n's executions and the control service's database in Docker volumes. They are read from outside, through n8n's MCP server and the control service's local address, and written into `records/` and committed in a session under the repository's identity. `scripts/file-issues.sh` opens a GitHub issue for each finding with an existing login. It can be put on a timer if issues should appear unattended.
 
 ## Guardrails and where each is enforced
 
@@ -132,7 +132,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | No new dependency without approval | No registry access in the sandbox. Lockfile check in the guard job | |
 | Secrets | A secret scanner in CI. No secret enters the sandbox | GitHub secret scanning and push protection |
 | Types and lint | Strict type checking and the community-nodes lint as failing checks | |
-| A merge needs the owner or the automatic path | Only the workflow's credential can merge, after rule checks in `control`. Eligibility is a rule on the kind of task, the files touched, the size of the diff, green checks and a valid verdict. A kind of task earns the automatic path only after a run of approvals without rework | Required approving review |
+| A merge needs a person or the automatic path | Only the workflow's credential can merge, after rule checks in `control`. Eligibility is a rule on the kind of task, the files touched, the size of the diff, green checks and a valid verdict. A kind of task earns the automatic path only after a run of approvals without rework | Required approving review |
 | The policy and the workflow are out of reach | They live in this repository, and nothing in the sandbox can reach it | |
 | The reviewer does not learn the writer's model | Attribution off in the harness. The runner scans commits, diff and summary for configured model and vendor names and refuses to push on a hit. The workflow scans the branch name and the pull request text with the same function. The review request is built from an allow list and scanned before it is sent | |
 | Limits on a run | Caps on turns, cost and time. One attempt at a time per issue, with a cap on attempts. A stop command. The hash of the policy file is in every run log row | |
@@ -155,17 +155,17 @@ What is missing while the repository is private: GitHub itself will not stop a m
 
 **Results.** `npm run results` regenerates `eval/results/table.md` and one chart from the exported run log. The closing paragraph takes a position and gives the number of tasks behind each claim.
 
-Defaults move on their own inside these rules, because they follow from data. A change to the rules themselves (thresholds, margins, the formula, the seeds) is a pull request here with the numbers attached, merged by the owner.
+Defaults move on their own inside these rules, because they follow from data. A change to the rules themselves (thresholds, margins, the formula, the seeds) is a pull request here with the numbers attached, merged by hand.
 
 ## The subject
 
-The node's repository is bootstrapped with what the guardrails depend on and nothing else: licence, the toolchain from n8n's own scaffold with its example node removed, a test runner, the CI and guard workflows, a release workflow with provenance that stays inactive until the owner says otherwise, `AGENTS.md` for the writers, a change log, an engineering decision log and the specification. It contains no node code. The owner left the choice of development dependencies to the builder, and the reasons are in that repository's decision log.
+The node's repository is bootstrapped with what the guardrails depend on and nothing else: licence, the toolchain from n8n's own scaffold with its example node removed, a test runner, the CI and guard workflows, a release workflow with provenance that stays inactive until it is decided otherwise, `AGENTS.md` for the writers, a change log, an engineering decision log and the specification. It contains no node code. The choice of development dependencies was left to the builder, and the reasons are in that repository's decision log.
 
 `AGENTS.md` is the instruction file because it is the neutral convention in an open-source repository. The harness loads no instruction file by itself, so the writer's prompt tells it to read `AGENTS.md` first. It says what a contributor needs: the commands, the rule that tests come first, behaviour-driven scenarios for behaviour a user would recognise, and an entry in the change log and the decision log with each change.
 
-Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise, Oceanforecast, Textforecast, Tidalwater, Airqualityforecast and Subseasonal (D-025). Tasks that predict ground heating or icing are out of scope. MET's terms of service have required acceptance by a person since 5 November 2026. The owner uses the API in other work and is familiar with the terms (D-024). Real responses are recorded by `scripts/record-met.sh`, which enforces the spacing and stops on any refusal, for the tests, which never call the live API. The owner set no limit on the number of recording requests and one condition, that they are spaced out so that the client is not flagged or blocked. Every request made is listed beside the fixtures.
+Products in scope: Locationforecast, Nowcast, MetAlerts, Sunrise, Oceanforecast, Textforecast, Tidalwater, Airqualityforecast and Subseasonal (D-025). Tasks that predict ground heating or icing are out of scope. MET's terms of service have required acceptance by a person since 5 November 2026. The API is already used in other work and its terms are familiar (D-024). Real responses are recorded by `scripts/record-met.sh`, which enforces the spacing and stops on any refusal, for the tests, which never call the live API. There is no limit on the number of recording requests and one condition, that they are spaced out so that the client is not flagged or blocked. Every request made is listed beside the fixtures.
 
-In Linear there is a neutral label that marks an issue as ready for an agent, and labels for the kind of task and the kind of requester. The owner first kept the ready label for themselves and on 3 December 2026 handed it to the builder, who applies it to issues that pass the readiness check. A personal API key is used, so what the workflow writes in Linear appears under the owner's name. The expected count is below 60 of the 250 issues the free plan allows.
+In Linear there is a neutral label that marks an issue as ready for an agent, and labels for the kind of task and the kind of requester. The ready label was first kept to be applied by hand, and on 3 December 2026 it was handed to the builder, who applies it to issues that pass the readiness check. A personal API key is used, so what the workflow writes in Linear appears under the name of the account the key belongs to. The expected count is below 60 of the 250 issues the free plan allows.
 
 The backlog is 33 issues, ROA-5 to ROA-37, filed from the texts under `subjects/met-norway/issues/` with their dependencies as blocking relations (D-026). The specification, the requirements and the recorded responses are copied into the node's repository by `scripts/sync-subject.py`, and that repository's pull request guard refuses a change to any of them, so a writer cannot make a test pass by editing what it is tested against.
 
@@ -177,9 +177,9 @@ Prices are known. The cost of one run is not, and it is not guessed here. Step 1
 
 The routing table starts from published figures (D-023), so training does not begin from nothing. Runs are spent, cheapest writer first, only on the cells where the rule for changing a default is still open, and a cell stops when its rule is decided. The upper bound is the full grid of 18 calibration tasks by 5 writers by 3 repeats, which is 270 writer runs, 54 of them on Opus, on the same credits as the live runs in which the loop builds the node. How far below that bound the training stops is not known before it runs. If the measured cost per run shows that even the open cells do not fit, repeats are kept where the routing decision is (Haiku 5.5, Sonnet 5.5 and the open models), Opus keeps its live runs plus one replay per calibration task, and reviews of replays go through the Batch API at half price.
 
-Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice to the owner at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
+Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
 
-For the first night of runs the owner set a guide of about USD 30 on Anthropic and USD 8 on Fireworks, to be treated as a guide and not as a hard stop. The calibration grid does not start before the measured cost per run has been reported to the owner.
+For the first night of runs a guide of about USD 30 on Anthropic and USD 8 on Fireworks was set, to be treated as a guide and not as a hard stop. The calibration grid does not start before the measured cost per run has been reported.
 
 ## Models and effort for building the loop
 
@@ -196,9 +196,9 @@ The decision log records what was used for each kind of work and what changed af
 
 ## Order of work
 
-**Step 0.** Identity check. This plan, the licence, the change log, the decision log, the ideas backlog, a short `CLAUDE.md` and CI with the identity check. GitHub issues and milestones for steps 1 to 4. From then on, one branch and one pull request per issue. Changes to the policy or to the routing rules wait for the owner.
+**Step 0.** Identity check. This plan, the licence, the change log, the decision log, the ideas backlog, a short `CLAUDE.md` and CI with the identity check. GitHub issues and milestones for steps 1 to 4. From then on, one branch and one pull request per issue. Changes to the policy or to the routing rules wait for a merge by hand.
 
-**Step 1, a thin slice that works end to end.** Compose file and n8n. The owner then sets up the account, the registration, MCP access and credentials. Bootstrap of the node's repository. Rulesets written as files. Sandbox design for review. Runner, egress proxy and harness image. Harness probes on Anthropic and on Fireworks. A thin workflow from a labelled issue through a workspace, one writer run, a push and CI to evidence on a pull request. Measured unit costs.
+**Step 1, a thin slice that works end to end.** Compose file and n8n. The account, the registration, MCP access and credentials are then set up by hand. Bootstrap of the node's repository. Rulesets written as files. Sandbox design for review. Runner, egress proxy and harness image. Harness probes on Anthropic and on Fireworks. A thin workflow from a labelled issue through a workspace, one writer run, a push and CI to evidence on a pull request. Measured unit costs.
 
 **Step 2.** The policy file and the gate, with a comparison of two or three small classifiers. Plan and route. Review with rounds and causes. The run log. The specification and backlog in Linear. The evaluation entry, training mode, the routing table and the results command. The loop then builds the node from the calibration tasks, and the whole calibration set runs.
 
@@ -206,9 +206,9 @@ The decision log records what was used for each kind of work and what changed af
 
 **Step 4.** The scheduled check for new models, as a small workflow of its own. Drafting raw requests into issues.
 
-Skills under `.claude/skills` are written when the work has shown what each one needs. A skill with side effects outside this repository runs only when the owner invokes it.
+Skills under `.claude/skills` are written when the work has shown what each one needs. A skill with side effects outside this repository runs only when it is invoked by hand.
 
-## What the owner provides
+## What is provided by hand
 
 Done on 3 December 2026:
 
@@ -219,7 +219,7 @@ Done on 3 December 2026:
 
 Handed to the builder on the same day, with the decisions written to the decision log as they are made: the open points of the sandbox design, the development dependencies, the recording of real responses, and everything needed in Linear including the ready label.
 
-Still with the owner:
+Not delegated:
 
 - Narrowing each credential's allowed hosts in n8n.
 - Whether the recorder may send an email address as its contact to MET. The command was refused by the session's permission check, and the recordings so far name the public GitHub profile (D-024).
