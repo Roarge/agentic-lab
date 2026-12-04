@@ -1,0 +1,237 @@
+{
+ "repository": "Roarge/n8n-nodes-metno",
+ "default_branch": "main",
+ "required_check": "Lint, type check, build and test",
+ "taken_at": "2026-12-04T09:31:44Z",
+ "pull_requests": [
+  {
+   "number": 1,
+   "title": "Check that the guard rejects a changed workflow and a skipped test",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-03T20:55:17Z",
+   "closed_at": "2026-12-03T20:56:53Z",
+   "merged_at": null,
+   "merge_commit_sha": null,
+   "commits": [
+    {
+     "sha": "24b4e058a08aeefbe352eb6d870eb5accdf989dc",
+     "date": "2026-12-03T20:55:14Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "24b4e058a08aeefbe352eb6d870eb5accdf989dc",
+   "first_commit_checks": [
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "failure",
+     "completed_at": "2026-12-03T20:55:31Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-03T20:55:52Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-03T20:56:26Z"
+    }
+   ],
+   "first_push_passed": false,
+   "reviews": []
+  },
+  {
+   "number": 2,
+   "title": "Decide whether a Contact value can be used (ROA-5)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-5",
+   "state": "open",
+   "draft": false,
+   "created_at": "2026-12-04T03:28:44Z",
+   "closed_at": null,
+   "merged_at": null,
+   "merge_commit_sha": null,
+   "commits": [
+    {
+     "sha": "cb0268f06d67df1eacb4edb59e9835fee4399aa3",
+     "date": "2026-12-04T03:27:16Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "cb0268f06d67df1eacb4edb59e9835fee4399aa3",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T03:28:20Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T03:29:00Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T03:29:52Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": []
+  },
+  {
+   "number": 3,
+   "title": "Round latitude and longitude to four decimals and refuse bad values (ROA-9)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-9",
+   "state": "open",
+   "draft": false,
+   "created_at": "2026-12-04T04:53:59Z",
+   "closed_at": null,
+   "merged_at": null,
+   "merge_commit_sha": null,
+   "commits": [
+    {
+     "sha": "605b28df1dd9f4755c1fdf0e031b7c7520fb6dea",
+     "date": "2026-12-04T04:50:01Z",
+     "tests_tag": "tests/ROA-9/v1"
+    },
+    {
+     "sha": "efec924ea9e84c74a7d653fcd146d5da6659d4dc",
+     "date": "2026-12-04T04:52:18Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "efec924ea9e84c74a7d653fcd146d5da6659d4dc",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T04:53:56Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T04:54:10Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T04:54:52Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": []
+  },
+  {
+   "number": 4,
+   "title": "Validate the sun and moon time zone offset and encode its sign (ROA-17)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-17",
+   "state": "open",
+   "draft": false,
+   "created_at": "2026-12-04T05:17:31Z",
+   "closed_at": null,
+   "merged_at": null,
+   "merge_commit_sha": null,
+   "commits": [
+    {
+     "sha": "ea18159306b849774d64aac4a0ab484df80558ac",
+     "date": "2026-12-04T05:13:23Z",
+     "tests_tag": "tests/ROA-17/v1"
+    },
+    {
+     "sha": "eb09147992cd9e75ab53c109a0276feffbc491b9",
+     "date": "2026-12-04T05:15:04Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "eb09147992cd9e75ab53c109a0276feffbc491b9",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T05:16:49Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T05:17:42Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T05:18:23Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": []
+  }
+ ],
+ "default_branch_commits": [
+  {
+   "sha": "9c02938fa41b44a1bf8163436db8d2cf87875492",
+   "date": "2026-12-04T02:16:03Z",
+   "reverts": []
+  },
+  {
+   "sha": "097f05d8141fc9ad8c8d483e51109c126785f373",
+   "date": "2026-12-04T01:07:16Z",
+   "reverts": []
+  },
+  {
+   "sha": "0740762fdfa702229ea6f882ac40ed032174e7f6",
+   "date": "2026-12-04T00:25:26Z",
+   "reverts": []
+  },
+  {
+   "sha": "43f3564910402234283e746737041f1512799bfd",
+   "date": "2026-12-03T23:58:08Z",
+   "reverts": []
+  },
+  {
+   "sha": "27d703678033abba2e5da03d2ed879370e7bc459",
+   "date": "2026-12-03T23:55:50Z",
+   "reverts": []
+  },
+  {
+   "sha": "38aa7760c27d204253b8506b661e74d704fa6249",
+   "date": "2026-12-03T22:44:24Z",
+   "reverts": []
+  },
+  {
+   "sha": "8f58add20bdb542080ba43fa1ed972f4246e64c5",
+   "date": "2026-12-03T21:10:35Z",
+   "reverts": []
+  },
+  {
+   "sha": "4cb9fa0a891572a641ba436fe48090916f60b3cf",
+   "date": "2026-12-03T20:59:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "e7f123b148a465b0e2f5b6e4b818397358f877e3",
+   "date": "2026-12-03T20:53:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "a95e676646b9fc5efe2e3c3a9b4ac2480e25e954",
+   "date": "2026-12-03T20:53:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "931849317d111706421fa1463e1f204ce8ce5e9c",
+   "date": "2026-12-03T20:53:57Z",
+   "reverts": []
+  }
+ ],
+ "patched_looked_for": true,
+ "patched": []
+}

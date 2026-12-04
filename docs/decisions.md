@@ -1054,7 +1054,7 @@ A plan passes when the first three hold and the share in the fourth is at or abo
 
 **The page** is `docs/results.md`. `npm run results` writes it from files under `records/`: the exported Run log, a snapshot of the pull requests of each repository the loop works in, and the table of overrules. Nothing on it is typed by hand. Every figure carries the number of runs or pull requests behind it, and a measure that has nothing to count yet says so and gives no figure.
 
-**Per pull request (11).** Whether the required check passed on the first commit that was pushed, the review level chosen, what the router said, what the person decided and the times it was opened and decided. The decision is one of four: approved as it stood, approved after rework, closed, or approved on an overrule of the router. The same is given for pull requests people wrote in the same repository, which is the baseline. A pull request counts as the loop's when the GitHub App opened it.
+**Per pull request (11).** Whether every check passed on the first commit of the change that was pushed (the commit that holds the agreed tests is left out, since those are meant to fail until the change exists), the review level chosen, what the router said, what the person decided and the times it was opened and decided. The decision is one of four: approved as it stood, approved after rework, closed, or approved on an overrule of the router. The same is given for pull requests people wrote in the same repository, which is the baseline. A pull request counts as the loop's when the GitHub App opened it.
 
 **Reverted or patched within 14 days (12).** A merged change counts as reverted when a later commit on the default branch says that it reverts it. It counts as patched when a later merged change, within 14 days, alters or deletes a line the first one added. The second rule is strict on purpose and will also count a feature that builds on the earlier lines, so the page gives the two counts apart, and says how many of the patches came from an issue filed as a bug. The figures are given for the loop's changes, for people's, and for changes merged on an overrule.
 
@@ -1064,7 +1064,7 @@ A plan passes when the first three hold and the share in the fourth is at or abo
 
 **Per repository and month (15).** The share of merged changes the loop wrote, the number of issues it took, and how many different people marked an issue ready for it.
 
-**What the first page can show.** The log holds 223 rows from 3 and 4 December 2026, most of them replays, probes and gate cases, and the node's repository has three open pull requests from the loop and one closed one from a person. So the first page gives the costs by stage and by attempt and the state of each pull request, and reports the measures that need a merge as having nothing to count.
+**What the first page can show.** The log holds 248 rows from 4 December 2026, most of them replays of the gate, and the node's repository has three open pull requests from the loop and one closed one from a person. So the first page gives the costs by stage and by attempt and the state of each pull request, and reports the measures that need a merge as having nothing to count.
 
 ## D-059 Each week the loop is sent work it must refuse and changes with a planted fault
 

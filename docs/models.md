@@ -14,7 +14,9 @@ This file is the state on 4 December 2026, and it changes whenever a stage's mod
 | Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
 | Review | `claude-opus-5-5` | high | Set with the review stage (D-040). Compared with no other |
 
-No stage's model has so far been chosen by a comparison this project ran. The tests that have been run settled narrower questions: which models can work in the harness at all, and what one run of a stage costs. Two comparisons will choose between models, the gate's classifiers over 58 issue texts and the training runs behind the routing table. Neither has been run.
+One stage's model has been chosen by a comparison this project ran: the gate's classifier, from three that were put to all 58 issue texts on 4 December 2026. The other tests settled narrower questions, which models can work in the harness at all and what one run of a stage costs. The comparison behind the routing table has not been run.
+
+This setting is also the one fixed in advance for the period before routing is switched on (D-055): until ten changes have been merged, every issue is planned on `claude-opus-5-5` at high effort, written on `claude-haiku-5-5` at medium effort and reviewed on `claude-opus-5-5` at high effort. It was named before the period produced a figure. What each stage has cost so far, with the number of runs behind each figure, is on `docs/results.md`.
 
 ## The gate
 
@@ -96,6 +98,8 @@ That result shaped the proposal for training (D-042), which still waits for an a
 
 The live loop still writes with Claude Haiku 5.5. `hy4-flash` was cheaper on ROA-5, by one run of one issue, and that is too little to change a default on. ROA-17 gave a second look, this time from agreed acceptance tests. One run on `claude-haiku-5-5` cost USD 0.0116 and three on `hy4-flash` cost USD 0.0055, 0.0066 and 0.0084 (Run log rows 29 to 32). The three reviews that were made of those changes all passed (`records/unit-costs/2026-12-04-review.md`). `hy4-flash` is cheaper on both issues, and four runs against one are still not a comparison of quality.
 
+A fifth review, later the same day, is the first that failed a change. ROA-5 written again by `hy4-flash` passed `npm run check` and was failed by `claude-opus-5-5` on one blocking finding, a web address with an `@` in its path that the change read as an email address (Run log row 223, writer USD 0.0225, review USD 0.1415). It is one change by one model. It shows the review catching what the checks passed, and it is no evidence about `hy4-flash` against any other writer, because no other model's change for ROA-5 has been reviewed.
+
 ### Where the routing table will start
 
 The rules for choosing a writer are proposed in pull request 34 and wait to be merged by hand. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
@@ -147,6 +151,9 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Rewording of the documents to an impersonal voice | Opus 5.5, medium | 119,000 | D-011 |
 | Review of the budget's wiring into the workflow | Opus 5.5, effort not set | 294,000 | D-045 |
 | Second review of the budget's wiring, after the changes | Opus 5.5, effort not set | 285,000 | D-045 |
+| The record of reviewed controls, drafted from the decision log and git and then checked in the main session | Opus 5.5, effort not set | 286,000 | D-060 |
+
+`records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 

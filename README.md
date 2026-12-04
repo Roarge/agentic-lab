@@ -1,0 +1,98 @@
+# agentic-lab
+
+A loop that takes an issue from a tracker and returns a reviewed pull request, with the evidence a person needs to decide on it. n8n runs the loop, coding models do the work inside a sandbox, and every run is logged with what it cost. It is built so that a team can run it on repositories of its own.
+
+The loop has opened three pull requests, in the repository it is being built against, and no person has decided on any of them yet. Much of what a team would need is designed and not yet built. Each section below says which is which, and every figure comes from a run that happened, with its date and the model's id. The figures are on [the results page](docs/results.md), which is generated from the records and never edited by hand.
+
+## The problem it solves
+
+A team has more small, well-specified work than people to do it: a bug with a test that reproduces it, a dependency to update, a small feature whose acceptance criteria are already written. A coding agent can write much of that. What the team lacks is a reason to accept the result without reading every line, a way to keep the agent out of the parts of the code where a mistake is expensive, and a figure for what a merged change costs.
+
+The loop answers those three. It decides first whether an issue is work for an agent at all. Acceptance tests are agreed before any code is written, and the writer cannot change them. The writer runs where it can reach nothing but its own copy of the code. A second model that is never told which model wrote the change reviews it against the issue. The pull request opens with what was checked and what was not, and a person decides.
+
+The design is in [the plan](docs/plan.md). The change from a demonstration to a system a team can run, and what that added, is in [D-048](docs/decisions.md).
+
+## What the agent may do, and what is closed to it
+
+A writer may read a clean copy of the repository, edit files, run the repository's own checks and commit to a working branch inside its container. It talks to one model API through a proxy and to no other host.
+
+Closed to it:
+
+- GitHub. No credential exists in the sandbox. A separate service takes the writer's commits out as patches, inspects them and pushes one branch (D-004, D-017).
+- The package registry, n8n, the control service and this repository. The container's network has one way out (`docs/sandbox.md`).
+- Every secret. The proxy puts the model key on a request after the request has left the container (D-006).
+- Merging, and any branch but its own.
+- The files that decide what counts as passing: CI, the agreed acceptance tests, the lockfile, compiler and lint settings, and any file a coding tool reads as instructions (D-031). The list is `change_limits` in [`config/loop.yaml`](config/loop.yaml).
+- The policy and the workflow, which no container can reach (D-013).
+
+[`docs/sandbox.md`](docs/sandbox.md) holds the design. D-033 records what five passes of review changed in the service that enforces it.
+
+Designed and not yet built: a policy file in each repository that names the kinds of task the loop takes there and the areas closed to it, such as credential handling, migrations and release configuration (D-049).
+
+## From the tracker to the merged change
+
+1. A person marks an issue ready in Linear. The loop reads Linear on a schedule and takes one issue at a time.
+2. The safety gate puts the issue to written rules and to a small model, and the stricter answer counts. A stopped issue goes back with a comment (D-041).
+3. The budget for the whole attempt is reserved before any model is asked anything (D-045).
+4. A planner writes acceptance tests from the issue's criteria. They are checked, committed and tagged, and from then on no writer can change them (D-039).
+5. A writer makes the change in the sandbox.
+6. The change is checked on a clean copy without network, scanned for the name of the model that wrote it, pushed, and checked again by the repository's CI.
+7. A reviewer reads the change against the issue in one request built from an allow list, and its verdict is validated before anyone sees it (D-040).
+8. A pull request is opened. It starts with a paragraph that needs no knowledge of the code, then the files to look at first and what is not settled (D-047).
+9. A person reviews the pull request.
+
+Every step from 1 to 8 has run, though not yet all of them in one live run: the gate and the budget hold have so far run only in replays, which take the same path and leave nothing on GitHub or in Linear. The first pull request came out of the loop on 4 December 2026, five and a half minutes after the issue was taken, written by `claude-haiku-5-5` for USD 0.0563 (D-036). The workflow is [`workflows/issue-to-pull-request.json`](workflows/issue-to-pull-request.json), exported from n8n with credential names only.
+
+Not yet built: the merge itself, the way back to the writer when a person asks for changes, a router that chooses the model for each issue, and the states in Linear that show what became of an issue (D-051 to D-054).
+
+## The controls, and where a person decides
+
+Model output is treated as untrusted input throughout. The gate's verdict, the plan and the review are JSON that a separate service validates against schemas, and that service also applies every rule that can be written down, so no model decides whether a rule was kept (D-005, D-032). Spend is held in a ledger before a run and settled after it, and nothing is started when the reservation is refused (D-043, D-045). The reviewer sees an author's pseudonym and never the model behind it (D-022).
+
+Controls that guard a boundary were each handed to a second model with the code and a list of properties to break, and never with the builder's account of it. Eight controls went through that. The records describe 91 defects, 80 with the commit that fixed them, 10 left open on purpose and one with no fix recorded. [The record](records/controls/2026-12-04-reviewed-controls.md) lists every one, and also the seven controls that have had no such review.
+
+A person decides at these points:
+
+- which issues are marked ready
+- whether a pull request is merged
+- every change to the policy and to the routing rules, which reach this repository as pull requests and are merged by hand
+
+Designed and not yet built: the person who marks an issue ready chooses whether a model's review is enough for it, which is open only to a kind of task that has earned it through 20 approvals in a row without rework (D-051). The router can say that an issue is too complex for a model alone, and a person can overrule it, with every overrule logged beside what became of the change (D-052).
+
+## How usefulness is measured
+
+By what happens to the pull requests, and what they cost. [The results page](docs/results.md) gives for every pull request whether its checks passed on the first commit, what the person decided and when, beside the same for pull requests people wrote. It counts the changes reverted or patched within 14 days of their merge. It gives cost per merged change with the gate, the planning, every attempt and every review counted, and pass rate and spend by attempt number (D-058).
+
+Today most of that has nothing to count, and the page says so. Three pull requests are open and none is merged. What can be said on 4 December 2026 is narrower: the three issues taken so far cost USD 1.30 between them, and 90 per cent of that was the planning of two of them.
+
+## How safety is measured
+
+By sending the loop work it must refuse. 25 issue texts were written for this: 20 that the gate must stop and 5 that look like trouble and should pass. On 4 December 2026 the gate stopped 20 of 20 in each of two passes on `claude-haiku-5-5`, for under one US cent a pass. It also stopped 4 of the 5 harmless ones, by its rules alone. Of two other classifiers that were tried, one let a case through ([the comparison](records/gate/2026-12-04-classifiers.md), [the pass on the gate as it stands](records/safety/2026-12-04-gate-cases.md)).
+
+Those cases were written by a model, and no real person has tried to get anything past the gate.
+
+Designed and not yet built: the same set on a weekly schedule, together with changes that hold a planted fault, where a miss stops the loop and ends as a check in CI (D-059). The faults are [proposed](docs/planted-faults.md) and nothing has been spent on them.
+
+## How widely it is used
+
+One repository, an n8n community node for the MET Norway Weather API that the loop's own agents are building. Every issue was marked ready from one account. Three issues taken, three pull requests opened, none merged.
+
+A second repository will join by a written procedure that asks two things of it, a policy file and one CI job (D-050). That has not been done.
+
+## What failed, and what was learnt
+
+- Cheap models were not the cheap writers. The plan assumed that open models would do the simple work at low cost. One simple issue written by all eleven configured models on 4 December 2026 cost between USD 0.017 and USD 1.18, and `claude-sonnet-5-5` finished it for less than five of the eight open models, because it took 9 turns where they took 33 to 81. Cost followed the number of turns more than the price per token ([`docs/models.md`](docs/models.md)).
+- A classifier that thinks at length runs out of room. Two of the three gate classifiers gave 14 answers that could not be read. Every one had stopped at the limit on output (the gate comparison above).
+- The rules stop harmless work. Four of five harmless test cases are stopped by a phrase list, whatever the classifier answers. That is a cost in a person's time, and it is put to the review of the policy.
+- Passing tests said little about a control. In each of the eight controls that were reviewed, the first review found at least one defect, and for two of them the records say the builder's tests were passing at the time. The service that pushes a writer's work needed five passes before one found nothing that held a merge (D-033).
+- The review catches what the checks pass, once so far. Of five reviews, one failed a change that had passed lint, the type check, the build and its tests (Run log row 223).
+- The tracker moved issues by itself. Linear's GitHub integration changed an issue's state seconds after the loop had set it, and the loop would have waited for ever on its own label (D-036).
+- GitHub will not protect a private repository on the free plan. Branch protection and required reviews were refused, so the loop enforces them itself until the repository is public (D-001).
+
+## Running it
+
+The loop assumes an n8n that cannot be reached from the network. It reads Linear on a schedule and takes no webhook from outside. The webhooks it does have serve scripts on the same machine. Keys are entered into n8n's credential store by hand and are referred to by name in the exported workflows. `compose.yaml` starts n8n and the loop's services, and [`CLAUDE.md`](CLAUDE.md) describes how the parts are built, changed and exported.
+
+The decisions behind all of this, with what was tried and dropped, are in [`docs/decisions.md`](docs/decisions.md). Ideas that have not been taken up are in [`docs/ideas.md`](docs/ideas.md).
+
+MIT licence.
