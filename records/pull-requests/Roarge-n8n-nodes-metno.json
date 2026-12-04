@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-04T13:38:51Z",
+ "taken_at": "2026-12-04T16:56:47Z",
  "pull_requests": [
   {
    "number": 1,
@@ -195,9 +195,141 @@
      "submitted_at": "2026-12-04T13:36:46Z"
     }
    ]
+  },
+  {
+   "number": 5,
+   "title": "Build the User-Agent from the package version and the Contact (ROA-6)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-6",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-04T15:55:54Z",
+   "closed_at": "2026-12-04T15:57:38Z",
+   "merged_at": "2026-12-04T15:57:38Z",
+   "merge_commit_sha": "587bf668b9c8f6d3e1b0d6374a934f0bc85238db",
+   "commits": [
+    {
+     "sha": "c787ca0728cf8d5d6bf73621a3f332229a4f83c7",
+     "date": "2026-12-04T13:45:51Z",
+     "tests_tag": "tests/ROA-6/v1"
+    },
+    {
+     "sha": "7120f2e5d3ce36275c82c78da87b439213d6ad25",
+     "date": "2026-12-04T15:53:58Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "7120f2e5d3ce36275c82c78da87b439213d6ad25",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T15:55:36Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T15:56:07Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T15:57:05Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T15:57:35Z"
+    }
+   ]
+  },
+  {
+   "number": 6,
+   "title": "Send every request to MET Norway by GET over HTTPS, one at a time (ROA-8)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-8",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-04T16:22:18Z",
+   "closed_at": "2026-12-04T16:24:00Z",
+   "merged_at": "2026-12-04T16:24:00Z",
+   "merge_commit_sha": "e0421c85c7f75bbd34a8d2e3e7b232c0292460ca",
+   "commits": [
+    {
+     "sha": "4ed4e8683e33ccc18ab7a73088257cecc2f91e29",
+     "date": "2026-12-04T16:14:15Z",
+     "tests_tag": "tests/ROA-8/v1"
+    },
+    {
+     "sha": "7c33aa66b5b414b4589f7da05a8c63aa6a02d278",
+     "date": "2026-12-04T16:20:22Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "7c33aa66b5b414b4589f7da05a8c63aa6a02d278",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T16:21:58Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T16:22:30Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T16:23:23Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T16:23:56Z"
+    }
+   ]
   }
  ],
  "default_branch_commits": [
+  {
+   "sha": "e0421c85c7f75bbd34a8d2e3e7b232c0292460ca",
+   "date": "2026-12-04T16:23:59Z",
+   "reverts": []
+  },
+  {
+   "sha": "7c33aa66b5b414b4589f7da05a8c63aa6a02d278",
+   "date": "2026-12-04T16:20:22Z",
+   "reverts": []
+  },
+  {
+   "sha": "4ed4e8683e33ccc18ab7a73088257cecc2f91e29",
+   "date": "2026-12-04T16:14:15Z",
+   "reverts": []
+  },
+  {
+   "sha": "587bf668b9c8f6d3e1b0d6374a934f0bc85238db",
+   "date": "2026-12-04T15:57:37Z",
+   "reverts": []
+  },
+  {
+   "sha": "7120f2e5d3ce36275c82c78da87b439213d6ad25",
+   "date": "2026-12-04T15:53:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "c787ca0728cf8d5d6bf73621a3f332229a4f83c7",
+   "date": "2026-12-04T13:45:51Z",
+   "reverts": []
+  },
   {
    "sha": "15e13db7424d51d3da21cc3d5c770059bf9a7a37",
    "date": "2026-12-04T13:36:49Z",
@@ -305,5 +437,12 @@
   }
  ],
  "patched_looked_for": true,
- "patched": []
+ "patched": [
+  {
+   "first": 2,
+   "by": 5,
+   "days": 0.19,
+   "lines": 25
+  }
+ ]
 }

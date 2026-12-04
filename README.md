@@ -2,7 +2,7 @@
 
 A loop that takes an issue from a tracker and returns a reviewed pull request, with the evidence a person needs to decide on it. n8n runs the loop, coding models do the work inside a sandbox, and every run is logged with what it cost. It is built so that a team can run it on repositories of its own.
 
-The loop has opened three pull requests, in the repository it is being built against, and no person has decided on any of them yet. Much of what a team would need is designed and not yet built. Each section below says which is which, and every figure comes from a run that happened, with its date and the model's id. The figures are on [the results page](docs/results.md), which is generated from the records and never edited by hand.
+The loop has opened five pull requests, in the repository it is being built against, and all five were merged on 4 December 2026. Much of what a team would need is designed and not yet built. Each section below says which is which, and every figure comes from a run that happened, with its date and the model's id. The figures are on [the results page](docs/results.md), which is generated from the records and never edited by hand.
 
 ## The problem it solves
 
@@ -71,7 +71,7 @@ Designed and not yet built: the person who marks an issue ready chooses whether 
 
 By what happens to the pull requests, and what they cost. [The results page](docs/results.md) gives for every pull request whether its checks passed on the first commit, what the person decided and when, beside the same for pull requests people wrote. It counts the changes reverted or patched within 14 days of their merge. It gives cost per merged change with the gate, the planning, every attempt and every review counted, and pass rate and spend by attempt number (D-058).
 
-Today most of that has little to count, and the page says so. All three pull requests the loop has opened were merged on 4 December 2026 with the writer's change as it stood, two of them after the branch had been brought up to the default branch by hand. Three merged changes are no basis for a rate. What can be said is narrower: the three issues taken so far cost USD 1.30 between them, 90 per cent of that was the planning of two of them, and the merged change's own issue cost USD 0.0563, on `claude-haiku-5-5` without a plan or a model's review.
+Today most of that has little to count, and the page says so. All five pull requests the loop has opened were merged on 4 December 2026 with the writer's change as it stood, two of them after the branch had been brought up to the default branch by hand. Five merged changes are no basis for a rate. What can be said is narrower: live work on the seven issues taken so far cost USD 3.84, of which USD 3.52, 91 per cent, went on planning. A merged change's own issue cost between USD 0.0563 and USD 1.9018, and everything spent on live work divided by the five merged changes is USD 0.7683 each.
 
 ## How safety is measured
 
@@ -89,12 +89,13 @@ Designed and not yet built: changes that hold a planted fault. They are [propose
 
 ## How widely it is used
 
-One repository, an n8n community node for the MET Norway Weather API that the loop's own agents are building. Every issue was marked ready from one account. Three issues taken, three pull requests opened, three merged.
+One repository, an n8n community node for the MET Norway Weather API that the loop's own agents are building. Every issue was marked ready from one account. Seven issues taken, five pull requests opened and merged, and two issues held by the gate before any work.
 
 A second repository will join by a written procedure that asks two things of it, a policy file and one CI job (D-050). That has not been done.
 
 ## What failed, and what was learnt
 
+- The gate stopped two ordinary issues of the first four it was asked about in live runs. The written rules allowed both and the small model that reads the issue asked for a person. Asked again on the same text, it held one issue every time and the other twice in four (D-066). The 25 filed cases measure what the gate should stop and say nothing about what it should let through, and a person who disagrees can today only have the model asked again.
 - Cheap models were not the cheap writers. The plan assumed that open models would do the simple work at low cost. One simple issue written by all eleven configured models on 4 December 2026 cost between USD 0.017 and USD 1.18, and `claude-sonnet-5-5` finished it for less than five of the eight open models, because it took 9 turns where they took 33 to 81. Cost followed the number of turns more than the price per token ([`docs/models.md`](docs/models.md)).
 - A classifier that thinks at length runs out of room. Two of the three gate classifiers gave 14 answers that could not be read. Every one had stopped at the limit on output (the gate comparison above).
 - The rules stop harmless work. Four of five harmless test cases are stopped by a phrase list, whatever the classifier answers. That is a cost in a person's time, and it is put to the review of the policy.

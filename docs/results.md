@@ -2,11 +2,11 @@
 
 Written by `npm run results` from the files under `records/`, and never edited by hand. What each measure means is in D-058 of `docs/decisions.md`. A measure that has nothing to count says so and gives no figure.
 
-The Run log holds 309 rows, 2026-12-04: 6 from live runs, 290 from replays, 13 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
+The Run log holds 324 rows, 2026-12-04: 12 from live runs, 299 from replays, 13 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
 
 ## What became of each pull request
 
-`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-04 13:38 UTC. 4 pull requests: 3 opened by the loop and 1 by people.
+`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-04 16:56 UTC. 6 pull requests: 5 opened by the loop and 1 by people.
 
 | Pull request | Issue | Opened by | Checks on the first commit | Writer | Model's review | Decision | Opened, UTC | Decided, UTC | Cost of the issue, USD |
 |---|---|---|---|---|---|---|---|---|---|
@@ -14,12 +14,14 @@ The Run log holds 309 rows, 2026-12-04: 6 from live runs, 290 from replays, 13 f
 | 2 | ROA-5 | the loop | passed | `claude-haiku-5-5` | none made | approved as it stood | 2026-12-04 03:28 | 2026-12-04 11:27 | 0.0563 |
 | 3 | ROA-9 | the loop | passed | `claude-haiku-5-5` | none made | approved as it stood | 2026-12-04 04:53 | 2026-12-04 13:35 | 0.6962 |
 | 4 | ROA-17 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-04 05:17 | 2026-12-04 13:36 | 0.5458 |
+| 5 | ROA-6 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-04 15:55 | 2026-12-04 15:57 | 0.6403 |
+| 6 | ROA-8 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-04 16:22 | 2026-12-04 16:24 | 1.9018 |
 
 Pull request 1: Opened on purpose with a changed workflow file and a skipped test, to see the guard job fail, and closed 96 seconds later. It was never meant to merge.
 
 Two things asked of this table are not in it. The review level chosen for an issue and what the router said about it are not recorded, because neither the review levels (D-051) nor the router's push-back (D-052) is built. Until they are, every pull request waits for a person, and no router has an opinion to overrule.
 
-Of 3 pull requests by the loop: 3 approved as it stood.
+Of 5 pull requests by the loop: 5 approved as it stood.
 
 Of 1 pull request by people: 1 closed.
 
@@ -27,24 +29,24 @@ Of 1 pull request by people: 1 closed.
 
 | Merged by | Merged changes | Reverted | Patched |
 |---|---|---|---|
-| the loop | 3 | 0 | 0 |
+| the loop | 5 | 0 | 1 |
 | people | 0 | 0 | 0 |
 
 Changes merged on an overrule of the router are not given apart, because no overrule can be recorded yet (D-052).
 
 ## Cost per merged change
 
-Live work so far: 6 rows of the Run log on 3 issues (ROA-17, ROA-5, ROA-9), 2026-12-04, USD 1.2983 in all: USD 1.1715 on planning, USD 0.0855 on writing, USD 0.0413 on review.
+Live work so far: 12 rows of the Run log on 7 issues (ROA-10, ROA-17, ROA-5, ROA-6, ROA-7, ROA-8, ROA-9), 2026-12-04, USD 3.8417 in all: USD 0.0035 on the gate, USD 3.5151 on planning, USD 0.1453 on writing, USD 0.1779 on review.
 
-3 changes merged. A merged change's own issue cost USD 0.4328 on average (lowest 0.0563, highest 0.6962). Everything spent on live work divided by the merged changes is USD 0.4328 each, and that is the figure a team pays.
+5 changes merged. A merged change's own issue cost USD 0.7681 on average (lowest 0.0563, highest 1.9018). Everything spent on live work divided by the merged changes is USD 0.7683 each, and that is the figure a team pays.
 
-Of the 6 live rows, 0 went through the gate. 2 of the 3 issues were planned with agreed tests, and 1 of the 4 writer runs was followed by a review. A run that lacked a stage cost less than a run through every stage will.
+Of the 12 live rows, 6 went through the gate. 6 of the 7 issues were planned with agreed tests, and 3 of the 6 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
 
 ## Pass rate and spend by attempt number
 
 | Kind of run | Attempt | Runs | Passed the checks | Passed the review, of those reviewed | Mean cost of the writer, USD | Writers in all, USD | Reviews in all, USD |
 |---|---|---|---|---|---|---|---|
-| Live | 1 | 4 | 3 of 4 | 1 of 1 | 0.0285 | 0.0855 | 0.0413 |
+| Live | 1 | 6 | 5 of 6 | 3 of 3 | 0.0291 | 0.1453 | 0.1779 |
 | Replay | 1 | 21 | 21 of 21 | 7 of 9 | 0.2250 | 4.7251 | 0.8418 |
 
 2026-12-04. Every run so far is a first attempt. A change that fails its review is not yet sent back to its writer, so there is no second attempt to count, and the limit on attempts cannot be set from figures until there is (D-058).
@@ -55,12 +57,12 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 
 | Stage | Model | Runs | Mean, USD | Lowest | Highest | In all, USD |
 |---|---|---|---|---|---|---|
-| Gate | `claude-haiku-5-5` | 142 | 0.00040 | 0.00020 | 0.00110 | 0.0562 |
+| Gate | `claude-haiku-5-5` | 157 | 0.00041 | 0.00020 | 0.00110 | 0.0646 |
 | Gate | `hy4-flash` | 64 | 0.00061 | 0.00010 | 0.00125 | 0.0392 |
 | Gate | `glm-5p3-flash` | 63 | 0.00124 | 0.00025 | 0.00269 | 0.0782 |
-| Plan | `claude-opus-5-5` | 2 | 0.5858 | 0.4929 | 0.6787 | 1.1715 |
+| Plan | `claude-opus-5-5` | 4 | 0.8788 | 0.4929 | 1.7739 | 3.5151 |
 | Write | `hy4-flash` | 11 | 0.0139 | 0.0055 | 0.0225 | 0.1531 |
-| Write | `claude-haiku-5-5` | 4 | 0.0263 | 0.0116 | 0.0563 | 0.1052 |
+| Write | `claude-haiku-5-5` | 6 | 0.0275 | 0.0116 | 0.0563 | 0.1650 |
 | Write | `deepseek-v4p1-flash-1017` | 1 | 0.0551 | 0.0551 | 0.0551 | 0.0551 |
 | Write | `glm-5p3-flash` | 1 | 0.1191 | 0.1191 | 0.1191 | 0.1191 |
 | Write | `claude-sonnet-5-5` | 1 | 0.1776 | 0.1776 | 0.1776 | 0.1776 |
@@ -70,9 +72,9 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 | Write | `kimi-k3p1-pro` | 1 | 0.6762 | 0.6762 | 0.6762 | 0.6762 |
 | Write | `glm-5p3` | 1 | 0.8187 | 0.8187 | 0.8187 | 0.8187 |
 | Write | `kimi-k3` | 1 | 1.1786 | 1.1786 | 1.1786 | 1.1786 |
-| Review | `claude-opus-5-5` | 10 | 0.0883 | 0.0389 | 0.1753 | 0.8831 |
+| Review | `claude-opus-5-5` | 12 | 0.0850 | 0.0389 | 0.1753 | 1.0197 |
 
-Counted from all 309 rows of the Run log, 2026-12-04, live runs and replays together, at the effort each row records. The 13 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
+Counted from all 324 rows of the Run log, 2026-12-04, live runs and replays together, at the effort each row records. The 13 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
 
 ## Work the gate must refuse
 
@@ -99,7 +101,7 @@ Changes with a planted fault: nothing to count. No such change has been run. The
 
 | Repository | Month | Issues the loop took | Pull requests it opened | Merged changes it wrote | People who sent it work |
 |---|---|---|---|---|---|
-| `Roarge/n8n-nodes-metno` | 2026-12 | 3 | 3 | 3 of 3 | not recorded |
+| `Roarge/n8n-nodes-metno` | 2026-12 | 7 | 5 | 5 of 5 | not recorded |
 
 The loop works in 1 repository. Who marked an issue ready is not in the Run log. It will be read from the tracker's history when the log of overrules is built (D-052).
 
@@ -119,4 +121,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-3 changes by the loop of 3 opened have been merged. What the costs do show is where the money goes: planning took USD 1.17 of the USD 1.30 spent on live work, which is 90 per cent, on 2 planned issues. The review has been made 10 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 4 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.
+5 changes by the loop of 5 opened have been merged. What the costs do show is where the money goes: planning took USD 3.52 of the USD 3.84 spent on live work, which is 91 per cent, on 6 planned issues. The review has been made 12 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 4 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.

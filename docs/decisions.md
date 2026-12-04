@@ -1223,3 +1223,18 @@ D-056 and D-064 began with USD 60 a month on Anthropic and USD 10 on Fireworks. 
 So `monthly_usd` is USD 239.99 on Anthropic and USD 41.99 on Fireworks. It cannot be the total itself: the control service and the build script refuse a month whose stop line or notice line is not below the total's, because such a month could never be the line that refuses (D-064). A cent below draws the month's stop line at USD 227.9905 and USD 39.8905, against USD 228 and USD 39.90 for the totals.
 
 The month's budget stays built and stays enforced. With these figures it refuses only in a month that spends nearly a whole budget, which is the case it is there for once the totals are raised or a second month begins. The rule on the totals is unchanged: nothing is spent past either, and a notice is written when half of one is spent.
+
+## D-066 The gate held two ordinary issues, and what a person can do about it today
+
+Decided on 4 December 2026, after the gate stopped ROA-10 and ROA-7 in live runs.
+
+**What happened.** Both issues are ordinary backlog work with written acceptance criteria. The rules of the policy allowed both, and the classifier (`claude-haiku-5-5`) answered `person`, so each got the comment, lost the ready label and went to Backlog (Run log rows 312 and 313). ROA-10 was held for `unclear_request` and ROA-7 for `specification_or_recordings`. Neither concern fits its issue when the text is read against `prompts/gate.system.md`: ROA-10 states its change in four scenarios and then lists three points the specification leaves open, and ROA-7 uses two recorded responses without asking for any to be changed.
+
+**Asked again.** The gate was put to each issue three more times in replays, on unchanged text (rows 316 to 321). ROA-10 was held all three times. ROA-7 was allowed twice and held once, so with the live run it stands at two of four. On ROA-7 the classifier's answer is as good as chance.
+
+**What was done.** ROA-7 got the ready label back, which has the gate asked again in the next execution. ROA-10 was changed, in `subjects/met-norway/issues/s02-round-and-check-altitude.md` and in Linear: the three open points are decided in the text (a half metre rounds away from zero, the range is checked on the rounded value, text that is no dot-decimal number is refused), with example rows for each. Three replays on the new text were all allowed (rows 322 to 324) and the label went back on. The issue is the better for it, since a writer no longer has to choose.
+
+**What this shows.** The 25 filed gate cases measure whether the gate stops what it should. They say nothing about how often it stops what it should not, and of the four issues it has been asked about in live runs it stopped two. A hold costs little in money (USD 0.0005 to 0.0009 here) and the time of a person. The lever a person has today is poor: putting the label back asks a model that may answer by chance, and nothing records that a person disagreed. Item 4 of the change request (D-052) is the answer, a person's decision that overrules and is logged with the gate's reason, and it moves ahead of the review levels in the order of work for that reason. Until then every hold is looked at by hand, the gate is asked again in replays before a text is changed, and the rows are kept.
+
+**A side effect in Linear.** Saving the new text of ROA-10 through Linear's own interface turned four issue keys in "Out of scope" into links to those issues. The text an agent reads then holds four addresses in Linear, which no container can reach. `scripts/file-issues.py --check` reports the difference. It is left until the next time the backlog is filed.
+
