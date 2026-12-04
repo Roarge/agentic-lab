@@ -1,0 +1,156 @@
+// Reuse of an allow of the gate's classifier. A later execution that would put the very same question to the classifier,
+// under the same policy, takes its earlier allow instead of asking again: the written rules are applied again each time,
+// and only an allow is reused, for a limited time. Each case names the guarantee it holds.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { cases as counter, codeNodes, run } from './lib.mjs';
+
+const code = codeNodes('issue-to-pull-request.js');
+const { ok, end } = counter();
+
+const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const WEEKLY = readFileSync(new URL('../src/weekly-safety-checks.js', import.meta.url), 'utf8');
+const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
+const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
+const lineOf = (s) => s.replace(/\s+/g, ' ');
+const NOW = '2026-12-04T12:00:00.000Z';
+const base = { config, config_sha: 'c'.repeat(64), started_at: NOW, replay: null };
+const issueOf = (extra = {}) => ({ id: 'uuid-ROA-11', key: 'ROA-11', title: 'Read the forecast', url: 'https://linear.app/x/ROA-11', text: '### 1. It works\n\nRead it.',
+  labels: ['Feature', 'Maintainer'], updated_at: '2026-12-01T00:00:00Z', ...extra });
+const livePick = { stage: 'write', replay: false, model_id: config.without_router.writer_model, control: 'http://control-api:8091', issue: { key: 'ROA-11' } };
+const POLICY = 'a'.repeat(64);
+
+// What the gate reads, as this file spells it out. The node must hash exactly this.
+const expectedInput = (i = issueOf(), cfg = config) => {
+  const g = cfg.gate;
+  const one = (names) => { const hit = i.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };
+  const kind = one(g.kinds);
+  const requester = one(g.requesters);
+  const m = cfg.models[g.classifier.model];
+  const values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: i.title, issue_text: i.text, marker: '' };
+  return JSON.stringify({
+    issue: { key: i.key, kind, requester, title: i.title, text: i.text },
+    labels: i.labels.map(String).sort(),
+    classifier: { model: g.classifier.model, api_model: m.api_model, upstream: m.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },
+    system: cfg.prompts.gate_system,
+    task: cfg.prompts.gate_task.replace(/\{\{(\w+)\}\}/g, (x, k) => (k in values ? String(values[k]) : x)),
+  });
+};
+const sha = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+const compose = (rows = [], { b = base, p = livePick, i = issueOf(), cfg = config } = {}) => run(code('Compose the gate'), {
+  'Parse configuration': { ...b, config: cfg }, 'Pick one issue': p, 'Choose the issue': { issue: i }, 'Read the planned tests': rows.length > 0 ? rows : [{}],
+}, {})[0].json;
+
+// ---------------------------------------------------------------- 1. what is compared, and where it is kept
+
+let c = compose();
+const c2 = compose();
+ok('B1: the hash is of the issue, its labels, the classifier, its settings and its instructions, as this file spells them out', c.input_sha === sha(expectedInput()), c.input_sha);
+ok('B1: the random marker is left out, so two asks of the same issue give the same hash', c2.input_sha === c.input_sha && c2.request.messages[0].content !== c.request.messages[0].content);
+const changed = {
+  'the title': { i: issueOf({ title: 'Read the forecast twice' }) },
+  'the description': { i: issueOf({ text: '### 1. It works\n\nRead it again.' }) },
+  'a label that is neither kind nor requester': { i: issueOf({ labels: ['Feature', 'Maintainer', 'Urgent'] }) },
+  'the kind': { i: issueOf({ labels: ['Bug', 'Maintainer'] }) },
+  'the requester': { i: issueOf({ labels: ['Feature', 'User'] }) },
+  'the issue': { i: issueOf({ key: 'ROA-12' }) },
+  'the classifier': { cfg: { ...config, gate: { ...config.gate, classifier: { ...config.gate.classifier, model: Object.keys(config.models).find((k) => k !== config.gate.classifier.model) } } } },
+  'the API version': { cfg: { ...config, gate: { ...config.gate, classifier: { ...config.gate.classifier, api_version: '2026-01-01' } } } },
+  'the most it may write': { cfg: { ...config, gate: { ...config.gate, classifier: { ...config.gate.classifier, max_output_tokens: 1000 } } } },
+  'its system prompt': { cfg: { ...config, prompts: { ...config.prompts, gate_system: config.prompts.gate_system + ' ' } } },
+  'its task': { cfg: { ...config, prompts: { ...config.prompts, gate_task: config.prompts.gate_task + '\n' } } },
+};
+for (const [what, opts] of Object.entries(changed)) ok('B1: a change to ' + what + ' changes the hash', compose([], opts).input_sha !== c.input_sha);
+ok('B1: the order of the labels does not', compose([], { i: issueOf({ labels: ['Maintainer', 'Feature'] }) }).input_sha === c.input_sha);
+
+// The row of an execution that asked keeps the hash with the policy's.
+const assessAsked = (combine, extra = {}) => run(code('Assess the gate'), { 'Parse configuration': base, 'Compose the gate': c,
+  'Ask the classifier with the Anthropic key': { statusCode: 200, body: { usage: { input_tokens: 900, output_tokens: 40 } } }, ...extra }, combine)[0].json;
+const allowed = { statusCode: 200, body: { outcome: 'allow', cause: null, rules: { outcome: 'allow', rules: ['allow-feature'] }, classifier: { outcome: 'allow', model_output: 'valid', concerns: [] }, reasons: [], policy_sha256: POLICY } };
+let a = assessAsked(allowed);
+ok('B1: an execution that asked keeps the hash of what it asked with the hash of the policy', a.ok === true && a.gate.hash === c.input_sha + ':' + POLICY && a.gate.reused_from === null && a.gate.cost_usd > 0, JSON.stringify(a.gate));
+ok('B1: a decision without a readable policy hash keeps none', assessAsked({ ...allowed, body: { ...allowed.body, policy_sha256: 'x' } }).gate.hash === '');
+ok('B1: no decision keeps none', assessAsked({ statusCode: 502, body: {} }).gate.hash === '');
+const recordOf = (gate) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': { ...livePick, issue: issueOf(), branch: 'issue/ROA-11-read-the-forecast', tests_tag: 'tests/ROA-11/v1', attempt: 1, attempts_max: 3, may_return: true, left_branches: [] },
+  'Assess the budget': { ok: true, held: [] }, 'Assess the gate': gate, 'Prepare run': { ok: false, cause: 'workspace_failed', detail: 'status 502' } }, {}, { executionId: 950 })[0].json.row;
+let row = recordOf(a);
+ok('B1, B4: the row of an execution that asked holds the hash, and no row it reused', row.gate_hash === c.input_sha + ':' + POLICY && row.gate_reused_from === null && row.gate_cost_usd > 0, JSON.stringify([row.gate_hash, row.gate_reused_from]));
+
+// ---------------------------------------------------------------- which earlier answer may be reused
+
+const asked = (extra = {}) => ({ id: 41, source: 'loop', stage: 'plan', outcome: 'planned', issue_key: 'ROA-11', gate_outcome: 'allow', gate_hash: c.input_sha + ':' + POLICY,
+  gate_reused_from: null, gate_cost_usd: 0.003, started_at: '2026-12-04T09:00:00.000Z', ...extra });
+c = compose([asked()]);
+ok('B1: an allow that an execution of the loop asked for, on the same question, may be reused', c.reuse_from === 41 && c.reuse_hash === c.input_sha + ':' + POLICY, JSON.stringify([c.reuse_from, c.reuse_hash]));
+ok('B1: so may one from an earlier attempt at writing', compose([asked({ stage: 'write', outcome: 'failed' })]).reuse_from === 41);
+ok('B1: the latest of several is taken', compose([asked(), asked({ id: 52, started_at: '2026-12-04T10:00:00.000Z' }), asked({ id: 47, started_at: '2026-12-04T09:30:00.000Z' })]).reuse_from === 52);
+const nothing = (label, rows, opts) => ok(label, compose(rows, opts).reuse_from === 0, String(compose(rows, opts).reuse_from));
+nothing('B2: a hold for a person is never reused', [asked({ gate_outcome: 'person' })]);
+nothing('B2: nor a refusal', [asked({ gate_outcome: 'refuse' })]);
+nothing('B2: nor a gate that gave no answer', [asked({ gate_outcome: '' })]);
+nothing('B4: nor an answer that was itself reused', [asked({ gate_reused_from: 12 })]);
+nothing('B1: nor one asked about a different question', [asked({ gate_hash: 'b'.repeat(64) + ':' + POLICY })]);
+for (const hash of [null, '', 'x', c.input_sha, c.input_sha + ':', c.input_sha + ':' + 'A'.repeat(64), c.input_sha + ':' + POLICY + ' ']) {
+  nothing('B1: nor one whose hash is missing or cannot be read: ' + JSON.stringify(hash), [asked({ gate_hash: hash })]);
+}
+nothing('B1: nor one about another issue', [asked({ issue_key: 'ROA-12' })]);
+nothing('B6: nor one of a replay, a probe or a weekly check', [asked({ source: 'replay' }), asked({ source: 'probe' }), asked({ source: 'safety' })]);
+nothing('B6: nor one of a replay of the gate', [asked({ stage: 'gate' })]);
+nothing('B1: nor a row without a number', [asked({ id: undefined }), asked({ id: 'x' })]);
+ok('B5: one asked 71 hours ago may be reused', compose([asked({ started_at: '2026-12-01T13:00:00.000Z' })]).reuse_from === 41);
+nothing('B5: one asked more than reuse_hours ago may not', [asked({ started_at: '2026-12-01T11:59:59.000Z' })]);
+nothing('B5: nor one whose time is later than now, or cannot be read', [asked({ started_at: '2026-12-04T12:00:01.000Z' }), asked({ started_at: 'yesterday' }), asked({ started_at: null })]);
+nothing('B5: with reuse_hours at 0 nothing is reused', [asked()], { cfg: { ...config, gate: { ...config.gate, reuse_hours: 0 } } });
+nothing('B5: nor with a stored configuration that has no reuse_hours', [asked()], { cfg: { ...config, gate: { ...config.gate, reuse_hours: undefined } } });
+const replayOf = (stage) => ({ ...base, replay: { issue_key: 'ROA-11', model: config.gate.classifier.model, stage, effort: '', cost_cap_usd: 0, set: false, expect: '' } });
+nothing('B6: a replay of a writer always asks', [asked()], { b: replayOf('write'), p: { ...livePick, replay: true } });
+nothing('B6: so does a replay of the gate', [asked()], { b: replayOf('gate'), p: { ...livePick, stage: 'gate', replay: true, model_id: config.gate.classifier.model } });
+
+// ---------------------------------------------------------------- 3. the written rules are applied again
+
+const weigh = (rules, composed = c) => run(code('Weigh the earlier answer'), { 'Compose the gate': composed }, rules)[0].json;
+const rulesAllow = { statusCode: 200, body: { outcome: 'allow', rules: ['allow-feature'], reasons: [], decided_by: 'rules', policy_sha256: POLICY } };
+let w = weigh(rulesAllow);
+ok('B3: when the rules allow the issue again under the same policy, the earlier answer is taken', w.reuse === true && w.gate_hash === c.input_sha + ':' + POLICY && w.rules === 'allow-feature' && w.reuse_from === 41, JSON.stringify(w));
+ok('B3: and what goes on to the classifier is what Compose the gate made', w.url === c.url && JSON.stringify(w.request) === JSON.stringify(c.request) && w.provider === c.provider);
+ok('B3: rules that now hold the issue for a person send it to the whole gate', weigh({ statusCode: 200, body: { ...rulesAllow.body, outcome: 'person', rules: ['person-new-dependency'] } }).reuse === false);
+ok('B3: so do rules that refuse it', weigh({ statusCode: 200, body: { ...rulesAllow.body, outcome: 'refuse' } }).reuse === false);
+ok('B1: so does a policy that changed since', weigh({ statusCode: 200, body: { ...rulesAllow.body, policy_sha256: 'b'.repeat(64) } }).reuse === false);
+ok('B1: and an answer without a policy hash, or none at all', weigh({ statusCode: 200, body: { ...rulesAllow.body, policy_sha256: undefined } }).reuse === false
+  && weigh({ statusCode: 500, body: { error: 'x' } }).reuse === false && weigh({ error: 'no answer' }).reuse === false);
+ok('B3: the rules are asked of the control service alone, with the issue as the whole gate gets it, and with no credential', (() => {
+  const at = SOURCE.indexOf("name: 'Check the rules'");
+  const text = SOURCE.slice(at, at + 900);
+  return at > 0 && text.includes("url: expr('{{ $(\"Pick one issue\").first().json.control }}/gate/rules')") && text.includes("jsonBody: expr('{{ JSON.stringify($json.issue) }}')")
+    && !text.includes('authentication') && !text.includes('credentials') && text.includes("onError: 'continueRegularOutput'");
+})());
+
+// ---------------------------------------------------------------- 4. the row that reuses
+
+const reusedGate = run(code('Assess the gate'), { 'Parse configuration': base, 'Compose the gate': c, 'Weigh the earlier answer': w }, w)[0].json;
+ok('B4: a reused answer is an allow with no cost, no tokens and no word of the classifier, and names the row that asked', reusedGate.ok === true && reusedGate.retry === false
+  && reusedGate.gate.outcome === 'allow' && reusedGate.gate.cost_usd === null && reusedGate.gate.input_tokens === null && reusedGate.gate.classifier === '' && reusedGate.gate.reused_from === 41
+  && reusedGate.gate.hash === c.input_sha + ':' + POLICY && reusedGate.gate.rules === 'allow-feature' && reusedGate.gate.policy === POLICY.slice(0, 12), JSON.stringify(reusedGate));
+row = recordOf(reusedGate);
+ok('B4: its row says which row asked, and carries no gate cost', row.gate_reused_from === 41 && row.gate_cost_usd === null && row.gate_input_tokens === null && row.gate_outcome === 'allow'
+  && row.gate_hash === c.input_sha + ':' + POLICY, JSON.stringify([row.gate_reused_from, row.gate_cost_usd]));
+const notTaken = run(code('Assess the gate'), { 'Parse configuration': base, 'Compose the gate': c, 'Weigh the earlier answer': { ...w, reuse: false },
+  'Ask the classifier with the Anthropic key': { statusCode: 200, body: { usage: { input_tokens: 900, output_tokens: 40 } } } }, allowed)[0].json;
+ok('B4: an answer weighed and not taken is asked for, and its row is one that asked', notTaken.gate.reused_from === null && notTaken.gate.cost_usd > 0 && notTaken.gate.hash === c.input_sha + ':' + POLICY);
+const gateHold = { ref: 'e950-x-anthropic', provider: 'anthropic', usd: 0.05, model: 'm', issue_key: 'ROA-11', source: 'loop', parts: [{ what: 'gate', usd: 0.05 }] };
+const settled = run(code('Close the budget'), { 'Assess the budget': { ok: true, held: [gateHold] }, 'Build the record': { row } }, {})[0].json;
+ok('B4: the gate\'s hold is settled at nothing when the answer was reused', settled.usd === 0, JSON.stringify(settled));
+
+// ---------------------------------------------------------------- the wiring, the weekly checks and the runbook
+
+ok('B3: a possible reuse asks the rules, weighs the earlier answer and goes to the classifier unless it is taken',
+  lineOf(SOURCE).includes('composeTheGate.to( reusePossible .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer.onTrue(assessTheGate).onFalse(anthropicClassifier))) .onFalse(anthropicClassifier) )'));
+ok('B1: a reuse is possible only with a row to reuse, and taken only when weighed so', /leftValue: expr\('\{\{ \$json\.reuse_from > 0 \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse possible?'"), SOURCE.indexOf("name: 'Reuse possible?'") + 500))
+  && /leftValue: expr\('\{\{ \$json\.reuse === true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse the answer?'"), SOURCE.indexOf("name: 'Reuse the answer?'") + 500)));
+ok('B6: the weekly checks know nothing of reuse and ask every time', !/reuse|gate_hash/.test(WEEKLY));
+const section = RUNBOOK.slice(RUNBOOK.indexOf('## The gate reused an earlier answer'));
+ok('the runbook says what is compared, how long an answer lasts and how a reused row reads', section.length > 200 && section.includes('`gate_hash`') && section.includes('`gate_reused_from`')
+  && section.includes('`gate.reuse_hours`') && section.includes('`/gate/rules`'));
+
+end();

@@ -45,10 +45,11 @@ const BANDS = [
     },
     {
       title: 'Gate',
-      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now.',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again.',
       rows: [
         ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
-        [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries']
+        [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries'],
+        [null, 'Reuse possible?', 'Check the rules', 'Weigh the earlier answer', 'Reuse the answer?', null, null, null]
       ]
     }
   ],
@@ -1853,7 +1854,8 @@ const composeTheGate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const config = $('Parse configuration').first().json.config;
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
 const pick = $('Pick one issue').first().json;
 const issue = $('Choose the issue').first().json.issue;
 const g = config.gate;
@@ -1867,7 +1869,79 @@ const model = config.models[modelId];
 // The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.
 const marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';
 const values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };
-const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
+const fill = (text) => fillWith(text, values);
+// SHA-256 of a text's UTF-8 bytes, written out here because a Code node may not load modules.
+const sha256 = (text) => {
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    let c = text.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d < 0xe000) { c = 0x10000 + ((c - 0xd800) * 1024) + (d - 0xdc00); i++; }
+    }
+    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  const bits = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? Math.floor(bits / Math.pow(2, i * 8)) & 255 : (bits >>> (i * 8)) & 255);
+  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const r = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Array(64);
+  for (let o = 0; o < bytes.length; o += 64) {
+    for (let t = 0; t < 16; t++) w[t] = ((bytes[o + 4 * t] << 24) | (bytes[o + 4 * t + 1] << 16) | (bytes[o + 4 * t + 2] << 8) | bytes[o + 4 * t + 3]) | 0;
+    for (let t = 16; t < 64; t++) {
+      const s0 = r(w[t - 15], 7) ^ r(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+      const s1 = r(w[t - 2], 17) ^ r(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]) | 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  return H.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+};
+// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels, the
+// classifier, its settings and its instructions. An execution that asks keeps the hash of this with the hash of the policy
+// the control service applied, and a later one that would ask the very same question may take an allow it got.
+const inputSha = sha256(JSON.stringify({
+  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  labels: issue.labels.map(String).sort(),
+  classifier: { model: modelId, api_model: model.api_model, upstream: model.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },
+  system: config.prompts.gate_system,
+  task: fillWith(config.prompts.gate_task, { ...values, marker: '' }),
+}));
+// The allow that may be reused: the latest one that an execution of the loop asked the classifier for, about this issue,
+// with the same hash, within gate.reuse_hours. A hold, a refusal and an answer that was itself reused are never taken. A
+// replay and a stored configuration without reuse_hours ask every time.
+const hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours) && g.reuse_hours > 0 ? g.reuse_hours : 0;
+const now = Date.parse(base.started_at);
+const at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);
+const live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);
+// Rows that cannot be read leave nothing to reuse.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
+  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0)
+  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
+  && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
+  .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
+const reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;
 return [{ json: {
   provider: model.provider,
   url: model.upstream + '/v1/messages',
@@ -1882,8 +1956,82 @@ return [{ json: {
     messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],
   },
   issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  input_sha: inputSha,
+  // The row whose allow may be reused, once the written rules have been applied again, or 0.
+  reuse_from: reuse ? reuse.id : 0,
+  reuse_hash: reuse ? reuse.gate_hash : '',
   started_ms: Date.now(),
 } }];`
+    }
+  }
+});
+
+// An allow that may be reused is taken only when the written rules, applied again now, allow the issue under the policy
+// that allowed it then. The rules involve no model.
+const reusePossible = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Reuse possible?', position: at('Reuse possible?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.reuse_from > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const checkTheRules = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Check the rules', position: at('Check the rules'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/gate/rules'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.issue) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const weighTheEarlierAnswer = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the earlier answer', position: at('Weigh the earlier answer'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const compose = $('Compose the gate').first().json;
+const res = $input.first().json;
+const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
+// The rules allow the issue now, and the policy and the question are those of the allow that may be reused.
+const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
+const hash = policy ? compose.input_sha + ':' + policy : '';
+const reuse = allows && hash !== '' && hash === compose.reuse_hash;
+// What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
+return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? b.rules.map(String).join(',').slice(0, 500) : '' } }];`
+    }
+  }
+});
+
+const reuseTheAnswer = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Reuse the answer?', position: at('Reuse the answer?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.reuse === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -1981,6 +2129,15 @@ const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the gate').first().json;
 const asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');
 const res = $input.first().json;
+// An allow reused from an earlier row, which the written rules allowed again under the same policy. Nothing was asked of
+// a model, so the row carries no cost, no tokens and no word of the classifier, and names the row that asked.
+const weighed = first('Weigh the earlier answer');
+if (weighed !== null && weighed.reuse === true) {
+  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '', gate: {
+    outcome: 'allow', cause: '', rules: weighed.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,
+    seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: weighed.policy_sha256.slice(0, 12), hash: weighed.gate_hash, reused_from: weighed.reuse_from,
+  } } }];
+}
 // Without an answer from the control service nothing is allowed.
 const gate = {
   outcome: 'person',
@@ -1995,6 +2152,9 @@ const gate = {
   output_tokens: null,
   seconds: Math.round((Date.now() - compose.started_ms) / 1000),
   policy: '',
+  // The hash of what was asked with the policy's, kept so that a later execution can tell the same question.
+  hash: '',
+  reused_from: null,
 };
 // A request that was answered is paid for, whatever became of the answer.
 const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
@@ -2032,6 +2192,7 @@ if (decided) {
     return rule ? rule + at : '';
   }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
   gate.policy = String(v.policy_sha256 || '').slice(0, 12);
+  gate.hash = typeof v.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(v.policy_sha256) ? compose.input_sha + ':' + v.policy_sha256 : '';
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
 } else {
@@ -4291,6 +4452,9 @@ const row = {
   gate_output_tokens: n(gt.output_tokens),
   gate_seconds: n(gt.seconds),
   gate_policy: gt.policy || '',
+  // What the gate was asked, with the policy's hash, and the row whose allow was reused when nothing was asked.
+  gate_hash: typeof gt.hash === 'string' ? gt.hash : '',
+  gate_reused_from: Number.isInteger(gt.reused_from) && gt.reused_from > 0 ? gt.reused_from : null,
   review_outcome: rv.outcome,
   review_model: rv.model,
   review_effort: rv.effort,
@@ -4788,8 +4952,11 @@ const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(updatePushed.onTrue(w
 
 // The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
 const gateLane = composeTheGate.to(
-  anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate))
+  reusePossible
+    .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer.onTrue(assessTheGate).onFalse(anthropicClassifier)))
+    .onFalse(anthropicClassifier)
 );
+const classifierLane = anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate));
 const afterGate = combineTheGate.to(assessTheGate).to(
   gateAwayInALiveRun
     .onTrue(readEarlierTries.to(countTheTries).to(buildTheRecord))
@@ -4855,6 +5022,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord)).onFalse(buildTheRecord)))
     .onFalse(buildTheRecord)))
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
+  .add(classifierLane)
   .add(afterGate)
   .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
   .add(createWorkspace)
