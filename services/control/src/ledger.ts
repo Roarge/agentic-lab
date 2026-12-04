@@ -207,12 +207,14 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
     const noticeLineNano = fractionOf(budgetNano, notice.text);
     if (noticeLineNano < 1n) throw new BudgetError(`${where}.usd is too small to draw a line in nano-dollars`);
     const monthly = amount('monthly_usd');
-    // Below the total where the lines are drawn, in nano-dollars from the text as written. A month as large as the total
-    // would draw its line where the total's is, and never refuse before it.
     const monthNano = usdToNano(monthly.text, 'down');
-    if (monthNano >= budgetNano) throw new BudgetError(`${where}.monthly_usd must be below ${where}.usd`);
     const monthStopLineNano = fractionOf(monthNano, stop.text);
     const monthNoticeLineNano = fractionOf(monthNano, notice.text);
+    // The lines themselves are compared, as drawn in nano-dollars and rounded down. A month as large as the total, or
+    // below it by less than the rounding takes away, draws a line where the total's is and never refuses before it.
+    if (monthStopLineNano >= stopLineNano || monthNoticeLineNano >= noticeLineNano) {
+      throw new BudgetError(`${where}.monthly_usd must be below ${where}.usd by enough to draw its stop and notice lines below the total's`);
+    }
     if (monthNoticeLineNano < 1n) throw new BudgetError(`${where}.monthly_usd is too small to draw a line in nano-dollars`);
     providers.set(name, { usd: usd.value, budgetNano, stopLineNano, noticeLineNano, monthlyUsd: monthly.value, monthNano, monthStopLineNano, monthNoticeLineNano });
   }

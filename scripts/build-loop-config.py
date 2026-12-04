@@ -18,10 +18,10 @@ that a new model is covered the day it is added.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
-budget, a total and one for each calendar month that is below the total.
-It is not copied into the generated file: the control service reads
-it from the loop.yaml baked into its image, and the ledger is the one place
-that answers what is spent.
+budget, a total and one for each calendar month whose stop and notice lines
+are below the total's. It is not copied into the generated file: the control
+service reads it from the loop.yaml baked into its image, and the ledger is
+the one place that answers what is spent.
 """
 import hashlib
 import json
@@ -229,14 +229,17 @@ def _check_budget_text(text, providers):
 
         # In the order the service checks them, so that both name the same fault first.
         usd = amount("usd")
-        if too_small(usd, fractions["notice_fraction"]):
+        stop_line, notice_line = (line_nano(usd, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if notice_line < 1:
             fail(f"loop.yaml: {where}.usd is too small to draw a line in nano-dollars")
         monthly = amount("monthly_usd")
-        # Below the total in nano-dollars, where the service draws its lines. A
-        # month as large as the total would never refuse before the total.
-        if nano_floor(monthly) >= nano_floor(usd):
-            fail(f"loop.yaml: {where}.monthly_usd must be below {where}.usd")
-        if too_small(monthly, fractions["notice_fraction"]):
+        # The lines themselves are compared, as the service draws them. A month
+        # as large as the total, or below it by less than the rounding takes
+        # away, draws a line where the total's is and never refuses before it.
+        month_stop, month_notice = (line_nano(monthly, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if month_stop >= stop_line or month_notice >= notice_line:
+            fail(f"loop.yaml: {where}.monthly_usd must be below {where}.usd by enough to draw its stop and notice lines below the total's")
+        if month_notice < 1:
             fail(f"loop.yaml: {where}.monthly_usd is too small to draw a line in nano-dollars")
         out[name] = {"usd": usd, "monthly_usd": monthly}
     return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
@@ -247,10 +250,11 @@ def nano_floor(usd):
     return int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
 
 
-def too_small(usd, notice_fraction):
-    """Whether the notice line of a budget, in nano-dollars rounded down as
-    the service draws its lines, is below one nano-dollar."""
-    return int((nano_floor(usd) * notice_fraction).to_integral_value(rounding=ROUND_FLOOR)) < 1
+def line_nano(usd, fraction):
+    """A line of a budget in whole nano-dollars, drawn as the service draws
+    it: the budget rounded down to nano-dollars, times the fraction, rounded
+    down again."""
+    return int((nano_floor(usd) * fraction).to_integral_value(rounding=ROUND_FLOOR))
 
 
 def id_terms(model_id):

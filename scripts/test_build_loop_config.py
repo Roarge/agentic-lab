@@ -130,6 +130,22 @@ class BudgetCheck(unittest.TestCase):
                 self.refused(text(monthly=monthly), "has a YAML tag")
 
 
+    def test_refuses_a_month_whose_lines_fall_on_the_total_s(self):
+        lines = "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd by enough to draw its stop and notice lines below the total's"
+        # A month one nano-dollar below the total, whose lines, rounded down, fall on the same nano-dollar as the total's.
+        for usd, monthly, stop, notice in (
+            ("240.000000001", "240", "0.95", "0.5"),  # both lines
+            ("20.000000001", "20", "0.95", "0.5"),  # both lines
+            ("240.000000001", "240", "1", "0.5"),  # the notice line alone
+            ("240.000000003", "240.000000002", "0.5", "0.34"),  # the stop line alone
+        ):
+            with self.subTest(usd=usd, monthly=monthly, stop=stop, notice=notice):
+                self.refused(text(usd=usd, monthly=monthly, stop=stop, notice=notice), lines)
+        # One nano-dollar more on the total puts both of its lines above the month's.
+        budget = build.check_budget_text(text(usd="240.000000002", monthly="240"), PROVIDERS)
+        self.assertEqual(budget["providers"]["anthropic"], {"usd": Decimal("240.000000002"), "monthly_usd": Decimal("240")})
+
+
 class BudgetAgreesWithTheService(unittest.TestCase):
     """Spellings on which the check and the control service once disagreed.
     services/control/test/month.test.ts holds the same five."""

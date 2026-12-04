@@ -102,7 +102,7 @@ describe('the month budget in the configuration', () => {
   });
 
   it('refuses a month as large as the total, whose line would never refuse before the total\'s', () => {
-    const below = /^BudgetError: budget\.providers\.anthropic\.monthly_usd must be below budget\.providers\.anthropic\.usd$/;
+    const below = /^BudgetError: budget\.providers\.anthropic\.monthly_usd must be below budget\.providers\.anthropic\.usd by enough to draw its stop and notice lines below the total's$/;
     const budget = (usd: number, monthly: number): unknown => ({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd, monthly_usd: monthly } } } });
     for (const [usd, monthly] of [[240, 240], [42, 42], [1_000_000, 1_000_000], [0.3, 0.3]] as const) {
       assert.throws(() => budgetFromData(budget(usd, monthly)), below, `${String(usd)} ${String(monthly)}`);
@@ -117,6 +117,30 @@ describe('the month budget in the configuration', () => {
       }
       writeFileSync(f, text('240', '239.999999999'));
       assert.equal(loadBudget(f).providers.get(A)?.monthNano, 239_999_999_999n);
+    });
+  });
+
+  it('refuses a month below the total whose stop or notice line falls on the total\'s', () => {
+    const lines = /^BudgetError: budget\.providers\.anthropic\.monthly_usd must be below budget\.providers\.anthropic\.usd by enough to draw its stop and notice lines below the total's$/;
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const text = (usd: string, monthly: string, stop: string, notice: string): string =>
+        `budget:\n  stop_fraction: ${stop}\n  notice_fraction: ${notice}\n  providers:\n    anthropic:\n      usd: ${usd}\n      monthly_usd: ${monthly}\n`;
+      // A month one nano-dollar below the total, whose lines, rounded down, fall on the same nano-dollar as the total's.
+      const cases: [usd: string, monthly: string, stop: string, notice: string][] = [
+        ['240.000000001', '240', '0.95', '0.5'], // both lines, at 228000000000 and 120000000000
+        ['20.000000001', '20', '0.95', '0.5'], // both lines
+        ['240.000000001', '240', '1', '0.5'], // the notice line alone
+        ['240.000000003', '240.000000002', '0.5', '0.34'], // the stop line alone
+      ];
+      for (const [usd, monthly, stop, notice] of cases) {
+        writeFileSync(f, text(usd, monthly, stop, notice));
+        assert.throws(() => loadBudget(f), lines, `${usd} ${monthly} ${stop} ${notice}`);
+      }
+      // One nano-dollar more on the total puts both of its lines above the month's.
+      writeFileSync(f, text('240.000000002', '240', '0.95', '0.5'));
+      const p = loadBudget(f).providers.get(A);
+      assert.deepEqual([p?.stopLineNano, p?.monthStopLineNano, p?.noticeLineNano, p?.monthNoticeLineNano], [228_000_000_001n, 228_000_000_000n, 120_000_000_001n, 120_000_000_000n]);
     });
   });
 
