@@ -118,7 +118,7 @@ const plannedRow = (tag = TAG) => ({ id: 1, source: 'loop', stage: 'plan', outco
 // The row of an earlier attempt at writing, as the Run log holds it.
 let nextId = 10;
 const attemptRow = (extra = {}) => ({ id: nextId++, source: 'loop', stage: 'write', outcome: 'failed', cause: 'check_failed', detail: 'exit 1', issue_key: 'ROA-11', tests_tag: TAG,
-  run_id: 'r' + nextId, branch: 'issue/ROA-11-read-the-forecast', head_sha: sha('1'), pr_number: null, ci_conclusion: '', verify_output: 'FAIL test/a.test.ts', review_outcome: '',
+  base_sha: commitOf(TAG), run_id: 'r' + nextId, branch: 'issue/ROA-11-read-the-forecast', head_sha: sha('1'), pr_number: null, ci_conclusion: '', verify_output: 'FAIL test/a.test.ts', review_outcome: '',
   review_next_attempt: '', review_findings: '', started_at: '2026-12-04T09:00:00.000Z', ...extra });
 const pickWith = ({ rows = [], tags = tagsOf(TAG), b = base, cfg = config, issue = issueOf(), pull = null } = {}) => run(code('Pick one issue'), {
   'Parse configuration': { ...b, config: cfg }, 'Choose the issue': { issue, pull_request: pull }, 'Read the planned tests': rows.length > 0 ? rows : [{}],
@@ -159,7 +159,7 @@ ok('a replay, a planning and an update never do', pickWith({ rows: [plannedRow()
 ok('a stored configuration without the cap stops before anything is held', takes(() => pickWith({ rows: [plannedRow()], cfg: { ...config, attempts: undefined } })) !== true
   && takes(() => pickWith({ rows: [plannedRow()], cfg: { ...config, attempts: { max: 0 } } })) !== true);
 
-const ranOk = { 'Assess run': { ...assessRun, metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' }, 'Prepare run': { ok: true, workspace_id: 'w1', base_sha: sha('e'), merge: null } };
+const ranOk = { 'Assess run': { ...assessRun, metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' }, 'Prepare run': { ok: true, workspace_id: 'w1', base_sha: commitOf(TAG), merge: null } };
 const checkFailed = (cause = 'check_failed') => ({ ...ranOk, 'Assess checks': { ok: false, cause, detail: 'exit 1', verify_output: 'FAIL', verify_exit: 1, verify_ms: 6000 } });
 const reviewFailed = (extra = {}) => ({ ...ranOk, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 6000 }, 'Check push': { ok: true, sha: sha('a') },
   'Read CI': { done: true, conclusion: 'success', url: 'https://github.com/x/runs/1' },
@@ -496,5 +496,27 @@ ok('a raised cap lets the next attempt start', pickWith({ rows: usedRows, cfg: {
 const capSection = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says that no writer starts at the cap, and the two ways to have more attempts', capSection.includes("`attempts_used`") && /raise `attempts\.max`/i.test(capSection)
   && capSection.includes('push-loop-config') && /delete the tag/i.test(capSection));
+
+// ---------------------------------------------------------------- one count for each set of agreed tests
+
+// Planning again after the tag was deleted makes tests/<key>/v1 anew, at another commit. The tag's name is the same, so a
+// set of agreed tests is known by its tag and the commit the tag points at, which a writer's row keeps in base_sha.
+const OLD = sha('0');
+const oldSet = [{ ...plannedRow(), id: 2, head_sha: OLD, started_at: '2026-12-01T08:00:00.000Z' },
+  attemptRow({ base_sha: OLD, started_at: '2026-12-01T09:00:00.000Z' }),
+  reviewedRow({ base_sha: OLD, started_at: '2026-12-01T09:30:00.000Z', branch: 'issue/ROA-11-read-the-forecast', review_findings: findingOf('The old tests asked for a cache.') }),
+  attemptRow({ base_sha: OLD, started_at: '2026-12-01T10:00:00.000Z', branch: 'issue/ROA-11-read-the-forecast-3', verify_output: 'FAIL old' })];
+const anew = pickWith({ rows: oldSet.concat([plannedRow()]) });
+ok('the attempts against tests agreed earlier under the same tag do not count against the new ones', anew.attempt === 1 && anew.attempts_used === false && anew.may_return === true, String(anew.attempt));
+ok('and the first writer against the new tests is told nothing of them', !anew.run_body.prompt.includes('An earlier attempt') && !anew.run_body.prompt.includes('old'),
+  anew.run_body.prompt.slice(anew.run_body.prompt.indexOf('An earlier'), anew.run_body.prompt.indexOf('An earlier') + 200));
+ok('nor are their branches said to be left by attempts against these tests', anew.left_branches.length === 0, JSON.stringify(anew.left_branches));
+const anewSecond = pickWith({ rows: oldSet.concat([plannedRow(), attemptRow({ verify_output: 'FAIL new' })]) });
+ok('the count against the new tests goes on from their own rows', anewSecond.attempt === 2 && anewSecond.run_body.prompt.includes('FAIL new') && !anewSecond.run_body.prompt.includes('FAIL old'));
+const usedAnew = pickWith({ rows: oldSet.concat([plannedRow(), { id: 70, source: 'loop', stage: 'write', outcome: 'failed', cause: 'attempts_used', issue_key: 'ROA-11', tests_tag: TAG, base_sha: OLD, run_id: '', detail: 'x' },
+  attemptRow(), attemptRow(), attemptRow()]) });
+ok('a comment at the cap for the earlier tests does not stand for one at the cap for the new', usedAnew.attempts_used === true && usedAnew.attempts_used_said === false);
+ok('the runbook says a set of agreed tests is known by its tag and its commit', counting.includes('a `base_sha` equal to the tag\'s commit') && counting.includes('at another commit, and that is a new set'));
+ok('the row at the cap keeps the commit of the tests it was for', run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': usedAnew }, {}, { executionId: 907 })[0].json.row.base_sha === commitOf(TAG));
 
 end();

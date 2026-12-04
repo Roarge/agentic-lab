@@ -1375,10 +1375,13 @@ const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
 // The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
 const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
   && !String(r.detail || '').includes('linear: not run'));
-// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue and the
-// tag in which a run was started. This attempt is the next one. A replay and every other stage count as a first attempt.
+// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue in which a
+// run was started, against this tag at the commit it points at now. A set of agreed tests is known by both, since planning
+// again after the tag was deleted makes the same name at another commit, and a writer's row keeps the commit its workspace
+// was made from in base_sha. This attempt is the next one. A replay and every other stage count as a first attempt.
+const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_sha === testsSha;
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
-  && r.tests_tag === testsTag && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
 const attempt = earlier.length + 1;
 // The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
 // cap stops here, before anything is held.
@@ -1390,7 +1393,7 @@ const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < m
 // budget and the gate, and goes back without it. A raised cap, or new agreed tests, which start a count of their own, give more.
 const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && attempt > most;
 // The comment that says so is asked for once for the issue and the tests, unless Linear ran none of the report that asked.
-const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && r.tests_tag === testsTag
+const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && sameTests(r)
   && !String(r.detail || '').includes('linear: not run'));
 // What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
 // as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
@@ -4425,7 +4428,8 @@ const row = {
   branch: pick.branch,
   // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the
   // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.
-  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : ''),
+  // A write that ended at the cap made no workspace, and keeps the commit of the tests it was for, as the tag gave it.
+  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : (cause === 'attempts_used' ? pick.tests_sha : '')),
   head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),
   pr_number: pr ? pr.number : (update && pull ? pull.number : null),
   pr_url: pr ? pr.url : (update && pull ? pull.url : ''),
