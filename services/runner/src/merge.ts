@@ -711,7 +711,7 @@ export async function mergedTreeProblem(
     repo,
     [...differs.values()].map((d) => d.newOid),
     Number.MAX_SAFE_INTEGER,
-    limits(),
+    options.deadline !== undefined ? { deadline: options.deadline, ...(options.clock === undefined ? {} : { clock: options.clock }) } : limits(),
   );
   for (const [key, file] of settledKeys) {
     // A turn for the event loop between files, and the time limit checked.
@@ -1021,7 +1021,8 @@ class Merger {
     if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
-    const blobs = await readBlobs(o.repo, oids, fileCap, { timeoutMs: this.#left() }).catch((err: unknown) => {
+    // Both of its commands share what is left of the merge's one time limit.
+    const blobs = await readBlobs(o.repo, oids, fileCap, { deadline: this.#deadline, clock: this.#clock }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     const tooLarge = paths.filter((p) => {
