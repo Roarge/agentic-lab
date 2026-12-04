@@ -203,6 +203,7 @@ Each finding has a `rule` and a `path`, and some have `field`, `line`, `term_ind
 | `identity_term`, `unusual_letter` | A configured model or vendor name, or a letter outside the allow list, see below |
 | `path_outside_repository`, `git_metadata_path` | Such a path in the patch text or in the resulting tree. Nothing is applied |
 | `node_modules_entry` | An entry named `node_modules` in the resulting tree. Nothing is applied |
+| `path_not_utf8` | A path that is not strict UTF-8 or holds U+FFFD, named in the patch text, or added, changed or deleted by the resulting tree or the branch. git holds a path as bytes, and two such paths can decode to the same text, so the runner reads every path from its bytes and shows each byte that is not part of a UTF-8 character, and each backslash, as `\xNN`. A path of that kind that was there before and is left alone stops nothing. In the patch text or the tree, nothing is applied |
 | `mime_encoding`, `mime_multipart`, `binary_delta`, `binary_too_large` | A MIME-encoded or multipart patch, a delta binary hunk, or literal binary hunks over 32 MiB. Nothing is applied |
 | `rename_or_copy`, `apply_too_large` | A diff header that copies or renames a file, or patches that write more than `RUNNER_APPLY_MAX_MB`. Nothing is applied |
 | `patch_path_limit` | Patches that name more than 1,000 paths, a path more than 64 directories deep or one longer than 4,096 bytes, which could make more directories than the disk walk follows (2,000 empty files 60 levels deep, a patch of about 1 MB, make 120,000). Nothing is applied |

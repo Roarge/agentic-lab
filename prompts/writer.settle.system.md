@@ -46,6 +46,7 @@ Your commits are checked before anything is published. Any of these stops the wh
 - No commit at all, since every mark would remain.
 - A change to the protected paths that `AGENTS.md` lists.
 - A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A file name that is not valid UTF-8, or that holds U+FFFD, the replacement character, added, changed or deleted.
 - A binary file, new or changed.
 - A `.gitattributes` file, new or changed.
 

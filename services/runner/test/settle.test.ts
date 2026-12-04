@@ -227,6 +227,20 @@ function writerCommit(work: string, changes: Record<string, string | null>, mess
   rmSync(index, { force: true });
 }
 
+/** A writer's commit that adds or changes top-level files whose names are given as bytes. */
+function writerCommitBytes(work: string, files: readonly (readonly [Buffer | string, string])[], message: string): void {
+  const index = path.join(work, '.git', 'writer.index');
+  const env = { GIT_INDEX_FILE: index };
+  g(work, ['read-tree', 'HEAD'], undefined, env);
+  const lines = files.map(([name, data]) => Buffer.concat([Buffer.from(`100644 ${g(work, ['hash-object', '-w', '--stdin'], data)}\t`), Buffer.isBuffer(name) ? name : Buffer.from(name), Buffer.from([0])]));
+  execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: work, env: { ...PLAIN_ENV, ...env }, input: Buffer.concat(lines) });
+  const tree = g(work, ['write-tree'], undefined, env);
+  const head = g(work, ['rev-parse', 'HEAD']);
+  const commit = g(work, ['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\nparent ${head}\nauthor ${WRITER_LINE}\ncommitter ${WRITER_LINE}\n\n${message}\n`);
+  g(work, ['update-ref', 'HEAD', commit]);
+  rmSync(index, { force: true });
+}
+
 function parents(dir: string, commit: string): string[] {
   return g(dir, ['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
 }
@@ -480,6 +494,27 @@ describe('a workspace made with a merge of the default branch', () => {
 });
 
 // ------------------------------------------------------------- the run that settles
+
+describe('a writer\'s paths that are not UTF-8', () => {
+  it('refuses a change that adds such paths, on a workspace made without a merge, and pushes nothing', async () => {
+    const s = await setup();
+    const r = remoteWith({ 'README.md': 'r\n' }, { 'README.md': 'r\n' }, { 'README.md': 'r\n' });
+    const answer = await s.runner.createWorkspace({ repo: `owner/${r.name}`, ref: 'issue/x' }, token());
+    const id = answer.workspace_id;
+    // Two names a lossy decoder reads as one: the first holds the run's term, a key and a Greek letter.
+    const runId = await runWriter(s, id, (work) => {
+      writerCommitBytes(work, [[Buffer.from([0x80, 0x2e, 0x6d, 0x64]), 'Written by Kestrel\nkey AKIAABCDEFGHIJKLMNOP\nK\u03b5strel\n'], [Buffer.from([0xff, 0x2e, 0x6d, 0x64]), 'clean\n']], 'Add notes');
+    });
+    const run = s.store.runs.get(runId);
+    assert.equal(run?.applied, false);
+    assert.deepEqual(
+      run.findings.filter((f) => f.rule === 'path_not_utf8').map((f) => f.path),
+      ['\\x80.md', '\\xff.md'],
+    );
+    const ws = s.runner.workspace(id);
+    assert.equal(ws.head_sha, r.ref);
+  });
+});
 
 describe('a run on a workspace whose merge is in conflict', () => {
   it('settles it: the writer gets the marks, only the files in conflict change, and the commit has the two heads as parents', async () => {

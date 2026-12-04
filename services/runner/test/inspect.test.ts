@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { compileTerms } from '../src/identity.js';
 import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, treeFindings } from '../src/inspect.js';
 import type { Policy } from '../src/validate.js';
 import { apply, AUTHOR, type Change, makeRepo, sh } from './helpers.js';
+import { byteTree, commitOf, plumb, type Plumb } from './plumbing.js';
 
 const OPEN: Policy = { allowed_paths: ['**'], forbidden_paths: [], max_files: 100, max_changed_lines: 10_000 };
 const NO_TERMS = compileTerms([]);
@@ -281,6 +285,50 @@ describe('treeFindings', () => {
     const f = await treeFindings(repo.dir, tree);
     assert.deepEqual(f.filter((x) => x.rule === 'node_modules_entry').map((x) => x.path).sort(), ['lib/node_modules', 'node_modules', 'pkg/node_modules']);
     assert.deepEqual(await treeFindings(repo.dir, sh(repo.dir, ['rev-parse', `${repo.base}^{tree}`]).trim()), []);
+  });
+});
+
+describe('paths that are not strict UTF-8', () => {
+  const X80 = Buffer.from([0x80, 0x2e, 0x6d, 0x64]);
+  const FE = Buffer.from([0xfe, 0x2e, 0x6d, 0x64]);
+  const FF = Buffer.from([0xff, 0x2e, 0x6d, 0x64]);
+
+  function repoWith(): Plumb {
+    const d = mkdtempSync(path.join(tmpdir(), 'runner-inspect-'));
+    repos.push(() => {
+      rmSync(d, { recursive: true, force: true });
+    });
+    return plumb(path.join(d, 'repo'));
+  }
+
+  it('path_not_utf8: a change that adds, changes or deletes one, and each such file is read for itself', async () => {
+    const p = repoWith();
+    const base = commitOf(p, byteTree(p, [['README.md', 'r\n'], [FE, 'old\n']]), [], 'Base');
+    // Three names a lossy decoder reads as one. The first holds a term, a key and a Greek letter.
+    const head = commitOf(p, byteTree(p, [['README.md', 'r\n'], [X80, 'Written by zorblax\nkey AKIAABCDEFGHIJKLMNOP\nK\u03b5strel\n'], [FF, 'clean\n']]), [base], 'Add notes');
+    const f = (await inspectRange(p.dir, base, head, { policy: OPEN, maxFileBytes: 1024 * 1024, identity: compileTerms(TERMS) })).findings;
+    assert.deepEqual(
+      f.filter((x) => x.rule === 'path_not_utf8').map((x) => x.path),
+      ['\\x80.md', '\\xfe.md', '\\xff.md'],
+    );
+    assert.ok(has(f, 'identity_term', '\\x80.md'));
+    assert.ok(has(f, 'credential_pattern', '\\x80.md'));
+    assert.ok(has(f, 'unusual_letter', '\\x80.md'));
+    assert.ok(!has(f, 'identity_term', '\\xff.md'));
+  });
+
+  it('treeFindings: a tree that adds or changes one is refused, and one that was there and is left alone is not', async () => {
+    const p = repoWith();
+    const before = byteTree(p, [['README.md', 'r\n'], [FE, 'there before\n']]);
+    const added = byteTree(p, [['README.md', 'r\n'], [FE, 'there before\n'], [FF, 'added\n']]);
+    const changed = byteTree(p, [['README.md', 'r\n'], [FE, 'changed\n']]);
+    const untouched = byteTree(p, [['README.md', 'changed\n'], [FE, 'there before\n']]);
+    const findings = treeFindings;
+    assert.deepEqual(await findings(p.dir, added, before), [{ rule: 'path_not_utf8', path: '\\xff.md' }]);
+    assert.deepEqual(await findings(p.dir, changed, before), [{ rule: 'path_not_utf8', path: '\\xfe.md' }]);
+    assert.deepEqual(await findings(p.dir, untouched, before), []);
+    // Without a tree to compare with, every such path counts.
+    assert.deepEqual(await findings(p.dir, untouched), [{ rule: 'path_not_utf8', path: '\\xfe.md' }]);
   });
 });
 

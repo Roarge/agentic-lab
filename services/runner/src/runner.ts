@@ -28,7 +28,8 @@ import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
 import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
-import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttributes, SHA } from './git.js';
+import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
+import { pathText, splitZ } from './gitpath.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
 import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
 import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
@@ -787,9 +788,10 @@ export class Runner {
       await resetAttributes(repo);
       const opts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
       const diff = await git(['diff', ...opts, from, ws.head_sha, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-      const names = (await git(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
+      // Each path is read from its bytes, so two paths that are not UTF-8 are never listed as one.
+      const names = splitZ(await gitBuffer(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo }));
       const files: { status: string; path: string }[] = [];
-      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: names[i] ?? '', path: names[i + 1] ?? '' });
+      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: (names[i] ?? Buffer.alloc(0)).toString('latin1'), path: pathText(names[i + 1] ?? Buffer.alloc(0)) });
       if (forReview) {
         // Exactly what a reviewer may see: no ids, no model, no cost, no run.
         const commits = (await commitsBetween(repo, from, ws.head_sha)).map((c) => ({
