@@ -1487,8 +1487,15 @@ if (reviewedRow !== null) {
     : config.prompts.writer_earlier_review_unshown.trim());
 }
 if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
-  // Cleaned again, so that an output an earlier version kept is held to the same rule.
-  const output = typeof lastRow.verify_output === 'string' ? clean(lastRow.verify_output).replace(/\\s+$/, '') : '';
+  // Cleaned again and held to the same bound, so that an output an earlier version kept is quoted as one kept now would be:
+  // at most the last 4,000 characters, from the start of a line.
+  let output = typeof lastRow.verify_output === 'string' ? clean(lastRow.verify_output).replace(/\\s+$/, '') : '';
+  if (output.length > 4000) {
+    output = output.slice(output.length - 4000);
+    if (/^[\\udc00-\\udfff]/.test(output)) output = output.slice(1);
+    const cut = output.indexOf('\\n');
+    if (cut >= 0 && cut < output.length - 1) output = output.slice(cut + 1);
+  }
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
   notes.push(output !== ''
     ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) })
@@ -3384,6 +3391,15 @@ let verifyOutput = '';
 if (typeof kept.check_output === 'string' && kept.check_output !== '' && scan.statusCode === 200 && Array.isArray(s.findings) && Array.isArray(s.mixed_script)) {
   const flagged = new Set(s.findings.concat(s.mixed_script).filter((f) => f && f.name === 'check_output').map((f) => f.line));
   verifyOutput = kept.check_output.split('\\n').map((l, i) => (flagged.has(i + 1) ? '[line left out]' : l)).join('\\n');
+}
+// A line left out is longer than a short line, so the bound on what is kept is applied again after the lines are replaced:
+// at most the last 4,000 characters, from the start of a line.
+const most = 4000;
+if (verifyOutput.length > most) {
+  verifyOutput = verifyOutput.slice(verifyOutput.length - most);
+  if (/^[\\udc00-\\udfff]/.test(verifyOutput)) verifyOutput = verifyOutput.slice(1);
+  const line = verifyOutput.indexOf('\\n');
+  if (line >= 0 && line < verifyOutput.length - 1) verifyOutput = verifyOutput.slice(line + 1);
 }
 return [{ json: {
   ok: cause === '',

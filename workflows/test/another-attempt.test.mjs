@@ -566,4 +566,17 @@ const leaving = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUN
 ok('the runbook says which comments name the branches that stay', !leaving.includes('Every comment with which the issue leaves the queue names the branches that stay')
   && leaving.includes('The comment of an update does not name them'));
 
+// ---------------------------------------------------------------- the bound holds on what is kept and on what is quoted
+
+const flaggedMany = Array.from({ length: 2100 }, () => String.fromCharCode(0x3b1)).join('\n');
+v = verified({ output: flaggedMany });
+checks = assessChecks(v, scanOf(readOutput(v).scan_body));
+ok('the output kept in the Run log is at most 4,000 characters after flagged lines are left out', checks.verify_output.length > 0 && checks.verify_output.length <= 4000
+  && checks.verify_output.split('\n').every((l) => l === '[line left out]'), String(checks.verify_output.length));
+const longRow = Array.from({ length: 2000 }, (x, i) => 'line ' + i + ' [line left out]').join('\n');
+const quotedTask = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: longRow })] }).run_body.prompt;
+const quotedBlock = /-----BEGIN OUTPUT \S+-----\n([\s\S]*?)\n-----END OUTPUT/.exec(quotedTask);
+ok('and what is quoted to the next writer is held to the same bound, from the start of a line, whatever the row holds', quotedBlock !== null && quotedBlock[1].length <= 4000
+  && quotedBlock[1].endsWith('line 1999 [line left out]') && /^line \d+ /.test(quotedBlock[1]), quotedBlock && String(quotedBlock[1].length));
+
 end();
