@@ -376,6 +376,26 @@ class MergeSection(unittest.TestCase):
         self.refused("at most 20 paths", {**self.SECTION, "append_only": "CHANGELOG.md"})
         self.assertEqual(self.merge({**self.SECTION, "append_only": []})["append_only"], [])
 
+    def test_refuses_what_javascript_reads_differently(self):
+        """The runner reads these values in JavaScript: a pattern must match
+        the whole string, so a line break at the end is not allowed, trim and
+        \\s take U+FEFF and the other spaces of ECMAScript, and a length is
+        counted in UTF-16 units."""
+        for name in ("\ufeffTove Brekke", "Tove Brekke\ufeff", "Tove Brekke\u00a0", "\u2028Tove", "\u3000Tove", "Tove\n", "\U0001D400" * 101):
+            with self.subTest(name=name):
+                self.refused("merge.author.name is not a name a commit can carry", self.with_author(name=name))
+        for email in ("tove\ufeff@contributors.invalid", "tove\u00a0b@contributors.invalid", "tove@contributors.invalid\n", "tove@contri\u2029butors.invalid",
+                      "t@" + "\U0001D400" * 150 + ".invalid"):
+            with self.subTest(email=email):
+                self.refused("merge.author.email is not an address a commit can carry", self.with_author(email=email))
+        for path in ("\U0001D400" * 600, "CHANGELOG.md\n", "docs/\ufffd.md", "docs/\ud800.md"):
+            with self.subTest(path=path):
+                self.refused("merge.append_only[0]", {**self.SECTION, "append_only": [path]})
+        self.refused("change_limits.forbidden_paths has a pattern that", forbidden=["scripts/check.sh\n"])
+        # What is taken is the same as before.
+        self.assertEqual(self.merge(self.with_author(name="Tove Brekke"))["author"]["name"], "Tove Brekke")
+        self.assertEqual(self.merge({**self.SECTION, "append_only": ["d\u00e9cisions/\u00e6\u00f8\u00e5.md"]})["append_only"], ["d\u00e9cisions/\u00e6\u00f8\u00e5.md"])
+
     def test_refuses_a_limit_that_is_not_a_whole_number_from_0(self):
         for limit in (-1, 1001, 1.5, "3", True, None):
             with self.subTest(limit=limit):

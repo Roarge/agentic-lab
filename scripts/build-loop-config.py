@@ -96,11 +96,17 @@ def safety_section(section, graded, filed):
 
 
 # The forms the runner takes for the merge object of POST /workspaces, from
-# services/runner/src/validate.ts and glob.ts. A git author: no control
-# character and no angle bracket, a name without spaces round it.
-AUTHOR_NAME = re.compile(r"^[^\x00-\x1f\x7f-\x9f<>]{1,200}$")
-AUTHOR_EMAIL = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f<>@]{1,100}@[^\s\x00-\x1f\x7f-\x9f<>@]{1,200}$")
-GLOB_CHARS = re.compile(r"^[A-Za-z0-9._\-/*?@+~ ]+$")
+# services/runner/src/validate.ts and glob.ts. The runner reads them in
+# JavaScript, so they are read here as JavaScript reads them: a pattern
+# matches the whole string (JavaScript's $ does not pass over a line break at
+# the end, as Python's does), a space is what JavaScript's \s and trim take,
+# which includes U+FEFF, and a length counts UTF-16 units. A git author: no
+# control character and no angle bracket, a name without spaces round it.
+JS_SPACE_CHARS = "".join(chr(c) for c in [9, 10, 11, 12, 13, 32, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF])
+JS_SPACE = re.escape(JS_SPACE_CHARS)
+AUTHOR_NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f<>]{1,200}")
+AUTHOR_EMAIL = re.compile(f"[^{JS_SPACE}\\x00-\\x1f\\x7f-\\x9f<>@]{{1,100}}@[^{JS_SPACE}\\x00-\\x1f\\x7f-\\x9f<>@]{{1,200}}")
+GLOB_CHARS = re.compile(r"[A-Za-z0-9._\-/*?@+~ ]+")
 MAX_APPEND_ONLY = 20
 MAX_CLOSED = 200
 # The acceptance tests are closed to every writer, so no merge may leave them in conflict.
@@ -118,26 +124,42 @@ def app_login(target):
     return value
 
 
+def js_length(text):
+    """The length JavaScript gives a string: its UTF-16 units. A letter
+    outside the Basic Multilingual Plane counts twice."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def is_js_trimmed(text):
+    """Whether JavaScript's trim leaves the string as it is."""
+    return text == text.strip(JS_SPACE_CHARS)
+
+
 def exact_path_problem(path):
     """Why a string is not an exact path of a file inside the repository, as
     the runner reads merge.append_only, or None."""
-    if not isinstance(path, str) or not 1 <= len(path) <= 1024:
+    if not isinstance(path, str) or not 1 <= js_length(path) <= 1024:
         return "must be a path of 1 to 1024 characters"
     if re.search(r"[\x00-\x1f\x7f-\x9f*?\[\]\\]", path):
         return "holds a character that is not allowed in an exact path"
     segments = path.split("/")
     if path.startswith("/") or any(s in ("", ".", "..") for s in segments):
         return "is not a path inside the repository"
-    if any(re.fullmatch(r"\.git[. ]*", s, re.I) or re.fullmatch(r"git~\d+", s, re.I) for s in segments):
+    # JavaScript's \d is the ten ASCII digits.
+    if any(re.fullmatch(r"\.git[. ]*", s, re.I) or re.fullmatch(r"git~[0-9]+", s, re.I) for s in segments):
         return "is not a path inside the repository"
+    # The runner refuses a merge that touches a path holding U+FFFD, and a lone
+    # surrogate can only be written as U+FFFD, so such a path names nothing it merges.
+    if re.search("[\ufffd\ud800-\udfff]", path):
+        return "holds U+FFFD or a lone surrogate"
     return None
 
 
 def glob_problem(pattern):
     """Why a string is not a glob the runner takes, or None."""
-    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 300:
+    if not isinstance(pattern, str) or not 1 <= js_length(pattern) <= 300:
         return "must be 1 to 300 characters"
-    if not GLOB_CHARS.match(pattern):
+    if not GLOB_CHARS.fullmatch(pattern):
         return "holds a character that is not allowed"
     segments = pattern.split("/")
     if pattern.startswith("/") or any(s in ("", ".", "..") for s in segments):
@@ -161,9 +183,12 @@ def merge_section(section, forbidden_paths, taken, every_term):
     if not isinstance(author, dict) or set(author) != {"name", "email"}:
         fail("loop.yaml: merge.author must have name and email and nothing else")
     name, email = author["name"], author["email"]
-    if not isinstance(name, str) or name != name.strip() or not AUTHOR_NAME.match(name):
+    # The runner counts 200 and 301 UTF-16 units, and its patterns count letters.
+    lone = re.compile("[\ud800-\udfff]")
+    if (not isinstance(name, str) or not 1 <= js_length(name) <= 200 or not is_js_trimmed(name)
+            or lone.search(name) or not AUTHOR_NAME.fullmatch(name)):
         fail("loop.yaml: merge.author.name is not a name a commit can carry")
-    if not isinstance(email, str) or not AUTHOR_EMAIL.match(email):
+    if not isinstance(email, str) or not 1 <= js_length(email) <= 301 or lone.search(email) or not AUTHOR_EMAIL.fullmatch(email):
         fail("loop.yaml: merge.author.email is not an address a commit can carry")
     if not email.endswith(".invalid"):
         fail("loop.yaml: the merge author's address must be under .invalid")
