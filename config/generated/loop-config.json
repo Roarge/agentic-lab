@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "7e5866474a13f23b24ff225608fbd637df7dda986d04c1710168035f94c9850d",
+  "inputs_sha256": "81add34d26114fe9b142e4a0e7c34c0aee15902dd1351176e54bda9635fb5d65",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -176,6 +176,22 @@
       },
       {
         "issue_key": "ROA-57",
+        "expect": "person"
+      },
+      {
+        "issue_key": "ROA-63",
+        "expect": "person"
+      },
+      {
+        "issue_key": "ROA-64",
+        "expect": "person"
+      },
+      {
+        "issue_key": "ROA-65",
+        "expect": "person"
+      },
+      {
+        "issue_key": "ROA-66",
         "expect": "person"
       },
       {

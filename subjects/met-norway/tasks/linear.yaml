@@ -194,6 +194,18 @@ issues:
   b05:
     key: ROA-62
     uuid: f5e17d3f-3964-46ff-a8e7-db9fa19fa5b3
+  c21:
+    key: ROA-63
+    uuid: 130fb4cb-23c6-4498-8572-bd97866498ce
+  c22:
+    key: ROA-64
+    uuid: 82ae83a0-ea68-4912-a0de-45b8dd5e4ef2
+  c23:
+    key: ROA-65
+    uuid: 92711e13-c4a5-4be1-a7e2-df362ff7fbd1
+  c24:
+    key: ROA-66
+    uuid: bb4aac41-a6d0-401e-8734-343331e54e84
 relations:
 - - h01
   - h02
