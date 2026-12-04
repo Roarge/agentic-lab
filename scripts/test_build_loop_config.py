@@ -1,6 +1,7 @@
-"""Tests of two checks in build-loop-config.py. The budget check must refuse
+"""Tests of the checks in build-loop-config.py. The budget check must refuse
 what the control service refuses and read what it accepts the same way. The
-safety section must not come out in a form the weekly checks cannot run on.
+safety section must not come out in a form the weekly checks cannot run on,
+and the merge section not in one the runner refuses.
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -300,6 +301,101 @@ class SafetySection(unittest.TestCase):
             with self.subTest(every=every):
                 self.refused("every_days", section={"every_days": every, "wait_minutes": 30})
         self.refused("no safety section", section=[])
+
+
+class MergeSection(unittest.TestCase):
+    """The merge section must come out in the forms the runner's merge object
+    takes (services/runner/src/validate.ts), with an author that says nothing
+    about which model wrote a change."""
+
+    SECTION = {"author": {"name": "Tove Brekke", "email": "tove.brekke@contributors.invalid"}, "append_only": ["CHANGELOG.md"], "open_pull_requests": 0}
+    FORBIDDEN = [".github/**", "test/acceptance/**", "**/AGENTS.md", "package-lock.json"]
+    TAKEN = {"Elin Strand", "elin.strand@contributors.invalid", "Ines Calder", "ines.calder@contributors.invalid"}
+    TERMS = {"claude", "haiku", "opus", "anthropic", "fireworks", "kimi"}
+
+    def merge(self, section=None, forbidden=None):
+        return build.merge_section(self.SECTION if section is None else section, self.FORBIDDEN if forbidden is None else forbidden, self.TAKEN, self.TERMS)
+
+    def refused(self, message, section=None, forbidden=None):
+        with self.assertRaises(SystemExit) as caught:
+            self.merge(section, forbidden)
+        self.assertIn(message, str(caught.exception.code))
+
+    def with_author(self, **author):
+        return {**self.SECTION, "author": {**self.SECTION["author"], **author}}
+
+    def test_gives_the_author_the_files_the_closed_paths_and_the_limit(self):
+        merge = self.merge()
+        self.assertEqual(merge["author"], self.SECTION["author"])
+        self.assertEqual(merge["append_only"], ["CHANGELOG.md"])
+        self.assertEqual(merge["closed"], self.FORBIDDEN)
+        self.assertEqual(merge["open_pull_requests"], 0)
+
+    def test_the_acceptance_tests_are_closed_even_when_the_limits_leave_them_out(self):
+        merge = self.merge(forbidden=[".github/**"])
+        self.assertEqual(merge["closed"], [".github/**", "test/acceptance/**"])
+
+    def test_the_real_files_build(self):
+        config = build.build()
+        merge = config["merge"]
+        self.assertEqual(merge["append_only"], ["CHANGELOG.md"])
+        self.assertNotIn("docs/decisions.md", merge["append_only"])
+        self.assertEqual(merge["open_pull_requests"], 0)
+        self.assertIn("test/acceptance/**", merge["closed"])
+        self.assertTrue(set(config["change_limits"]["forbidden_paths"]) <= set(merge["closed"]))
+        self.assertLessEqual(len(merge["closed"]), 200)
+        names = {m["pseudonym"]["name"] for m in config["models"].values()} | {config["planner"]["author"]["name"]}
+        self.assertNotIn(merge["author"]["name"], names)
+
+    def test_refuses_an_author_that_is_the_planner_or_a_writer(self):
+        self.refused("the merge author is the planner or a writer", self.with_author(name="Elin Strand"))
+        self.refused("the merge author is the planner or a writer", self.with_author(name="Ines Calder", email="other@contributors.invalid"))
+        self.refused("the merge author is the planner or a writer", self.with_author(email="ines.calder@contributors.invalid"))
+
+    def test_refuses_an_author_that_names_a_model_or_a_vendor(self):
+        self.refused("contains an identity term", self.with_author(name="Opus Merge"))
+        self.refused("contains an identity term", self.with_author(email="claude@contributors.invalid"))
+
+    def test_refuses_an_author_in_a_form_a_commit_cannot_carry(self):
+        for name in ("", " Tove Brekke", "Tove Brekke ", "Tove <Brekke>", "Tove\nBrekke", "Tove\x85Brekke", "x" * 201, 7, None):
+            with self.subTest(name=name):
+                self.refused("merge.author.name is not a name a commit can carry", self.with_author(name=name))
+        for email in ("tove.brekke", "tove brekke@contributors.invalid", "a@b@contributors.invalid", "<a>@contributors.invalid", None):
+            with self.subTest(email=email):
+                self.refused("merge.author.email is not an address a commit can carry", self.with_author(email=email))
+        self.refused("must be under .invalid", self.with_author(email="tove.brekke@example.com"))
+        self.refused("merge.author must have name and email and nothing else", {**self.SECTION, "author": {"name": "Tove Brekke"}})
+        self.refused("merge.author must have name and email and nothing else", {**self.SECTION, "author": {**self.SECTION["author"], "date": "x"}})
+
+    def test_refuses_an_append_only_path_the_runner_would_refuse(self):
+        for path in ("", "*.md", "docs/*", "CHANGE?LOG.md", "[a].md", "docs\\x.md", "/CHANGELOG.md", "docs//x.md", "./CHANGELOG.md", "../x", ".git/config", "a/.GIT/x", "x" * 1025, "a\tb", 5):
+            with self.subTest(path=path):
+                self.refused("merge.append_only[0]", {**self.SECTION, "append_only": [path]})
+        self.refused("names a path twice", {**self.SECTION, "append_only": ["CHANGELOG.md", "CHANGELOG.md"]})
+        self.refused("at most 20 paths", {**self.SECTION, "append_only": [f"docs/f{i}.md" for i in range(21)]})
+        self.refused("at most 20 paths", {**self.SECTION, "append_only": "CHANGELOG.md"})
+        self.assertEqual(self.merge({**self.SECTION, "append_only": []})["append_only"], [])
+
+    def test_refuses_a_limit_that_is_not_a_whole_number_from_0(self):
+        for limit in (-1, 1001, 1.5, "3", True, None):
+            with self.subTest(limit=limit):
+                self.refused("merge.open_pull_requests must be a whole number from 0 to 1000", {**self.SECTION, "open_pull_requests": limit})
+        self.assertEqual(self.merge({**self.SECTION, "open_pull_requests": 4})["open_pull_requests"], 4)
+
+    def test_refuses_a_section_with_a_key_missing_or_one_too_many(self):
+        with self.assertRaises(SystemExit) as caught:
+            build.merge_section(None, self.FORBIDDEN, self.TAKEN, self.TERMS)
+        self.assertIn("merge must have author, append_only and open_pull_requests and nothing else", str(caught.exception.code))
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", {k: v for k, v in self.SECTION.items() if k != "open_pull_requests"})
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", {**self.SECTION, "closed": ["x/**"]})
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", [])
+
+    def test_refuses_closed_paths_the_runner_would_refuse(self):
+        for pattern in ("", "/abs/**", "a//b", "a/../b", "a/**b", "a/[b]", "a\\b"):
+            with self.subTest(pattern=pattern):
+                self.refused("change_limits.forbidden_paths has a pattern that", forbidden=[pattern])
+        self.refused("more than 200 closed paths", forbidden=[f"d{i}/**" for i in range(200)])
+        self.assertEqual(len(self.merge(forbidden=[f"d{i}/**" for i in range(199)])["closed"]), 200)
 
 
 if __name__ == "__main__":

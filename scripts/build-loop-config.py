@@ -14,7 +14,13 @@ what is scanned before a reviewer sees anything (D-022).
 
 A model without scan terms of its own, without a pseudonym, or with a
 pseudonym that is itself an identity term stops the build. That is the check
-that a new model is covered the day it is added.
+that a new model is covered the day it is added. The planner's name and the
+name on the runner's merge commits are held to the same rules, and neither
+may be a writer's pseudonym.
+
+The merge section gives the runner what it needs to merge a default branch
+into a branch (D-063), in the forms the runner accepts, with the paths closed
+to every writer taken from change_limits.forbidden_paths.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
@@ -85,6 +91,97 @@ def safety_section(section, graded, filed):
     if not any(case["expect"] in ("person", "refuse") for case in gate_cases):
         fail("grading.yaml: no gate case has to be stopped, so the weekly checks would measure nothing")
     return {"every_days": every, "wait_minutes": wait, "gate_cases": gate_cases}
+
+
+# The forms the runner takes for the merge object of POST /workspaces, from
+# services/runner/src/validate.ts and glob.ts. A git author: no control
+# character and no angle bracket, a name without spaces round it.
+AUTHOR_NAME = re.compile(r"^[^\x00-\x1f\x7f-\x9f<>]{1,200}$")
+AUTHOR_EMAIL = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f<>@]{1,100}@[^\s\x00-\x1f\x7f-\x9f<>@]{1,200}$")
+GLOB_CHARS = re.compile(r"^[A-Za-z0-9._\-/*?@+~ ]+$")
+MAX_APPEND_ONLY = 20
+MAX_CLOSED = 200
+# The acceptance tests are closed to every writer, so no merge may leave them in conflict.
+ACCEPTANCE_TESTS = "test/acceptance/**"
+
+
+def exact_path_problem(path):
+    """Why a string is not an exact path of a file inside the repository, as
+    the runner reads merge.append_only, or None."""
+    if not isinstance(path, str) or not 1 <= len(path) <= 1024:
+        return "must be a path of 1 to 1024 characters"
+    if re.search(r"[\x00-\x1f\x7f-\x9f*?\[\]\\]", path):
+        return "holds a character that is not allowed in an exact path"
+    segments = path.split("/")
+    if path.startswith("/") or any(s in ("", ".", "..") for s in segments):
+        return "is not a path inside the repository"
+    if any(re.fullmatch(r"\.git[. ]*", s, re.I) or re.fullmatch(r"git~\d+", s, re.I) for s in segments):
+        return "is not a path inside the repository"
+    return None
+
+
+def glob_problem(pattern):
+    """Why a string is not a glob the runner takes, or None."""
+    if not isinstance(pattern, str) or not 1 <= len(pattern) <= 300:
+        return "must be 1 to 300 characters"
+    if not GLOB_CHARS.match(pattern):
+        return "holds a character that is not allowed"
+    segments = pattern.split("/")
+    if pattern.startswith("/") or any(s in ("", ".", "..") for s in segments):
+        return "holds an empty, '.' or '..' segment"
+    if any("**" in s and s != "**" for s in segments):
+        return "uses ** inside a segment"
+    return None
+
+
+def merge_section(section, forbidden_paths, taken, every_term):
+    """The merge section of the generated file: the author of the runner's
+    merge commits, the files the append-only rule may settle, the paths that
+    may not be in conflict at all, and the limit on open pull requests. The
+    author is held to the rules of the planner's name, and is neither the
+    planner nor a writer (taken holds their names and addresses). closed is
+    not written in loop.yaml: it is change_limits.forbidden_paths, with the
+    acceptance tests added when they are missing, in the runner's forms."""
+    if not isinstance(section, dict) or set(section) != {"author", "append_only", "open_pull_requests"}:
+        fail("loop.yaml: merge must have author, append_only and open_pull_requests and nothing else")
+    author = section["author"]
+    if not isinstance(author, dict) or set(author) != {"name", "email"}:
+        fail("loop.yaml: merge.author must have name and email and nothing else")
+    name, email = author["name"], author["email"]
+    if not isinstance(name, str) or name != name.strip() or not AUTHOR_NAME.match(name):
+        fail("loop.yaml: merge.author.name is not a name a commit can carry")
+    if not isinstance(email, str) or not AUTHOR_EMAIL.match(email):
+        fail("loop.yaml: merge.author.email is not an address a commit can carry")
+    if not email.endswith(".invalid"):
+        fail("loop.yaml: the merge author's address must be under .invalid")
+    if name in taken or email in taken:
+        fail("loop.yaml: the merge author is the planner or a writer")
+    if set(re.split(r"[^a-z0-9]+", (name + " " + email).lower())) & every_term:
+        fail("loop.yaml: the merge author's name contains an identity term")
+    append_only = section["append_only"]
+    if not isinstance(append_only, list) or len(append_only) > MAX_APPEND_ONLY:
+        fail(f"loop.yaml: merge.append_only must be a list of at most {MAX_APPEND_ONLY} paths")
+    for i, path in enumerate(append_only):
+        problem = exact_path_problem(path)
+        if problem:
+            fail(f"loop.yaml: merge.append_only[{i}] {problem}")
+    if len(set(append_only)) != len(append_only):
+        fail("loop.yaml: merge.append_only names a path twice")
+    limit = section["open_pull_requests"]
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 1000:
+        fail("loop.yaml: merge.open_pull_requests must be a whole number from 0 to 1000, and 0 means no limit")
+    if not isinstance(forbidden_paths, list):
+        fail("loop.yaml: change_limits.forbidden_paths must be a list")
+    closed = []
+    for pattern in [*forbidden_paths, ACCEPTANCE_TESTS]:
+        problem = glob_problem(pattern)
+        if problem:
+            fail(f"loop.yaml: change_limits.forbidden_paths has a pattern that {problem}")
+        if pattern not in closed:
+            closed.append(pattern)
+    if len(closed) > MAX_CLOSED:
+        fail(f"loop.yaml: change_limits.forbidden_paths and the acceptance tests make more than {MAX_CLOSED} closed paths for a merge")
+    return {"author": {"name": name, "email": email}, "append_only": list(append_only), "closed": closed, "open_pull_requests": limit}
 
 
 def prices(block, where):
@@ -378,6 +475,8 @@ def build():
         fail("loop.yaml: the planner's name is the pseudonym of a writer")
     if set(re.split(r"[^a-z0-9]+", (author["name"] + " " + author["email"]).lower())) & every_term:
         fail("loop.yaml: the planner's name contains an identity term")
+    taken = set(seen_names) | {e["pseudonym"]["email"] for e in out_models.values()} | {author["name"], author["email"]}
+    merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
@@ -416,7 +515,7 @@ def build():
             fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
@@ -459,6 +558,7 @@ def build():
         "run": loop["run"],
         "without_router": loop["without_router"],
         "planner": planner,
+        "merge": merge,
         "gate": gate,
         "reviewer": reviewer,
         "safety": safety,

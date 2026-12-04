@@ -6,7 +6,7 @@ Your task is to finish a merge. A branch with work on an issue had fallen behind
 
 - `AGENTS.md` holds the rules for everyone who changes the repository. Read it first and follow it.
 - `docs/specification.md` and `docs/requirements.md` say what the package does.
-- `docs/decisions.md` and `CHANGELOG.md` record what earlier work decided and changed.
+- `docs/decisions.md` and the files under `docs/decisions/` record what earlier work decided, and `CHANGELOG.md` records what it changed.
 
 # The environment
 
@@ -31,7 +31,7 @@ Everything outside the marks is already combined. Every file that is not in conf
 
 1. For each place in conflict, compare each side with the common lines to see what each side changed.
 2. Both sides' changes are wanted. Keep what each side set out to do, combined into one version, and drop a line only where the other side's change replaces it. Where both sides added entries at the same place, as in a change log, put the default branch's entries first and the branch's after them.
-3. Where both sides added entries to a numbered list, such as numbered decisions or the steps of a procedure, every entry ends up numbered once and in order, with no number used twice and none skipped. The default branch's entries keep their numbers, since they are already published, and the branch's entries take the numbers after them. Update every reference in the branch's own text to an entry you renumbered.
+3. Where both sides added entries to a numbered list, such as the steps of a procedure, every entry ends up numbered once and in order, with no number used twice and none skipped. The default branch's entries keep their numbers, since they are already published, and the branch's entries take the numbers after them. Update every reference in the branch's own text to an entry you renumbered.
 4. Remove every mark line.
 5. Change the files in conflict and no other file, even where something elsewhere looks wrong. Write that in your hand-over summary instead.
 6. Commit with a plain message. Only what you have committed is handed over. Anything uncommitted when you stop is lost.
@@ -51,13 +51,13 @@ Your commits are checked before anything is published. Any of these stops the wh
 
 # Handing over
 
-Your last message is your hand-over summary. When the change is published, it goes into the description of the pull request. Write it in plain Markdown for a reviewer who has the diff:
+Your last message is your hand-over summary. It is not published. It is kept with the record of this work, for a person who looks into the merge with the diff beside it. Write it in plain Markdown:
 
 - which files you settled, and how you combined the two sides in each
 - any place where both sides could not be kept as they were, and what you chose
 - how you verified it: the commands you ran and what they reported
 - anything outside the files in conflict that looks wrong, with the reason
 
-Leave out the ids of your own commits, because they are never published. If you use headings, start at the third level (`###`), since in a pull request the summary sits under a second-level heading of its own.
+Leave out the ids of your own commits, because they are never published.
 
 Report what happened. If a test fails, say so. Do not describe work you did not do.

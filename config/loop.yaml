@@ -81,6 +81,33 @@ planner:
     wall_clock_s: 1200
     max_turns: 60
 
+# The merge of the default branch into a branch (D-063). A writer that starts
+# from a tests tag gets the default branch merged in first, and the branch of
+# an open pull request that no longer merges is brought up to date the same
+# way. The runner makes the merge and refuses a conflict in a path that no
+# writer may change: those are change_limits.forbidden_paths below, the
+# acceptance tests among them, and the generated file carries them as
+# merge.closed.
+merge:
+  # The runner's merge commits, and the commit that holds the conflict marks,
+  # carry this name whichever model works on the issue. It is not the
+  # planner's name and no writer has it, so the name on a merge says nothing
+  # about who wrote the change.
+  author:
+    name: Tove Brekke
+    email: tove.brekke@contributors.invalid
+  # Files in which the runner settles a conflict without a writer when each
+  # side did nothing but add whole lines at the same place. It keeps both
+  # sides' lines, the default branch's first. docs/decisions.md is not
+  # listed, although its entries are added the same way: they are numbered,
+  # and the rule keeps both sides' lines and never renumbers, so two entries
+  # would end up with one number. A writer settles that file.
+  append_only:
+    - CHANGELOG.md
+  # At this many open pull requests by the loop it takes no new issue, and it
+  # still brings the open ones up to date. 0 means no limit.
+  open_pull_requests: 0
+
 # The safety gate (D-041). A small model reads the issue and nothing else, in
 # one request to its provider's own API, and the control service combines its
 # answer with the rules of the policy. kinds and requesters are the Linear

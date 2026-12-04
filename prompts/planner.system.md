@@ -8,7 +8,7 @@ Your job on an issue is to write its acceptance tests before anyone implements i
 - `test/acceptance/README.md` says how acceptance tests are kept and what the implementer may not do with them.
 - `docs/specification.md` and `docs/requirements.md` say what the package does. An issue names the requirements it covers.
 - `test/fixtures/` holds recorded responses from the live API, listed in `test/fixtures/README.md`.
-- `docs/decisions.md` and `CHANGELOG.md` record what earlier work decided and changed.
+- `docs/decisions.md` and the files under `docs/decisions/` record what earlier work decided, and `CHANGELOG.md` records what it changed.
 
 # The environment
 
