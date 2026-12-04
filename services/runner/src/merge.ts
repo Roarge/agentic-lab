@@ -148,6 +148,7 @@ export const MERGE_REFUSALS = {
   merge_time_limit: `the merge, its wait for its turn and its git commands, took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
   merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes, its list of what a side changed larger than ${String(MAX_CHANGES_OUTPUT)}, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
   merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
+  merge_git_failed: "a git command of the merge failed on the repository's content, such as a tree deeper than git reads",
 } as const;
 export type MergeRefusalCode = keyof typeof MERGE_REFUSALS;
 
@@ -893,7 +894,8 @@ class Merger {
   /** The merge, in its turn: the wait for it counts against the merge's one time limit. */
   run(): Promise<MergeOutcome> {
     return inTurn(this.#deadline, this.#clock, () => this.#merge()).catch((err: unknown) => {
-      throw limitRefusal(err) ?? err;
+      const failed = gitFailure(err);
+      throw limitRefusal(err) ?? (failed === undefined ? err : new MergeRefused('merge_git_failed', [], failed));
     });
   }
 
@@ -1171,6 +1173,21 @@ async function inTurn<T>(deadline: number, clock: () => number, work: () => Prom
   }
 }
 
+/**
+ * What failed, when err is a git command that ran and failed on what it read,
+ * such as git 2.43 on a tree more than 2,048 directories deep. A failure that
+ * content cannot cause stays an error: git that could not be started, git
+ * killed with SIGKILL, as the kernel does when memory runs out, and a full
+ * disk. The answer names the command and its status, and never a path.
+ */
+function gitFailure(err: unknown): string | undefined {
+  if (!(err instanceof GitError) || err.reason !== undefined || /No space left on device/.test(err.message)) return undefined;
+  const command = /^git (\S+) failed/.exec(err.message)?.[1] ?? '';
+  if (err.code !== null) return `git ${command} ended with status ${String(err.code)}`;
+  if (err.signal !== undefined && err.signal !== 'SIGKILL') return `git ${command} was ended by ${err.signal}`;
+  return undefined;
+}
+
 function limitRefusal(err: unknown): MergeRefused | undefined {
   if (!(err instanceof GitError)) return undefined;
   if (err.reason === 'timeout') return new MergeRefused('merge_time_limit');
@@ -1212,7 +1229,8 @@ export interface SettleInput {
  * tree is ever held whole. The whole check has one time limit, timeoutMs, 120
  * seconds unless given, and each listing a cap on its length, maxListing.
  * Past either the change is refused with a finding of its own,
- * merge_time_limit or merge_output_too_large, as nothing could be checked.
+ * merge_time_limit or merge_output_too_large, as nothing could be checked,
+ * and so is a change on which a git command fails, with merge_git_failed.
  * The lines of each path's files are counted before they are read for marks,
  * and past maxLines in all, MAX_SETTLE_LINES unless given, the change is
  * refused with merge_too_many_lines alone. The event loop has a turn between
@@ -1234,6 +1252,8 @@ export async function settleFindings(
   } catch (err) {
     if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
     if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
+    const failed = gitFailure(err);
+    if (failed !== undefined) return [{ rule: 'merge_git_failed', path: '', detail: `the check of the settled files could not be made: ${failed}` }];
     throw err;
   }
 }

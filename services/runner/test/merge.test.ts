@@ -4,10 +4,12 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { deflateSync } from 'node:zlib';
 
 import { loadConfig } from '../src/config.js';
 import { ATTRIBUTE_RESET } from '../src/git.js';
@@ -315,6 +317,27 @@ interface Built {
 }
 
 /** A clone with a merge base, the ref's head and the default branch's head, checked out at the ref's head. */
+/** A tree with one file under depth directories, written as loose objects without a git process for each level. */
+function deepTree(p: Plumb, depth: number): string {
+  const objects = path.resolve(p.dir, p.git(['rev-parse', '--git-path', 'objects']));
+  const write = (type: string, body: Buffer): Buffer => {
+    const raw = Buffer.concat([Buffer.from(`${type} ${String(body.length)}\0`), body]);
+    const id = createHash('sha1').update(raw).digest();
+    const hex = id.toString('hex');
+    mkdirSync(path.join(objects, hex.slice(0, 2)), { recursive: true });
+    writeFileSync(path.join(objects, hex.slice(0, 2), hex.slice(2)), deflateSync(raw));
+    return id;
+  };
+  let id = write('tree', Buffer.concat([Buffer.from('100644 f\0'), write('blob', Buffer.from('deep\n'))]));
+  for (let i = 0; i < depth; i++) id = write('tree', Buffer.concat([Buffer.from('40000 a\0'), id]));
+  return id.toString('hex');
+}
+
+/** The tree of a commit with a directory d added that holds a tree depth directories deep. */
+function withDeep(p: Plumb, commit: string, depth: number): string {
+  return p.git(['mktree'], `${p.git(['ls-tree', `${commit}^{tree}`])}\n040000 tree ${deepTree(p, depth)}\td\n`);
+}
+
 function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
   const p = plumb(path.join(temp(), 'clone'));
   const base = p.commit(baseFiles, [], 'Base');
@@ -774,6 +797,22 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
   });
 
+  it('refuses a merge that git fails on, such as one with a tree deeper than git reads, with a code of its own', async () => {
+    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+    const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
+    const err = await mergeDefault(input({ ...b, def })).then(
+      (o) => o,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof MergeRefused, JSON.stringify(err));
+    assert.equal(err.code, 'merge_git_failed');
+    assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ended with status 128`);
+    assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+    // A tree within git's depth merges.
+    const shallow = commitOf(b.p, withDeep(b.p, b.def, 100), [b.base], 'Not so deep');
+    assert.equal((await mergeDefault(input({ ...b, def: shallow }))).outcome, 'conflict');
+  });
+
   it('counts the paths each side changed before it reads them, and refuses a side that changed more than the cap', async () => {
     const added: Files = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`new/${String(i)}.txt`, `${String(i)}\n`]));
     const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'a\n', ...added }, { 'a.txt': 'b\n' });
@@ -1104,6 +1143,18 @@ describe('paths that are not strict UTF-8', () => {
     const findings = await settleFindings(b.p.dir, from, `ab${'c'.repeat(38)}`, settle, 1 << 20, { timeoutMs: 300 });
     assert.deepEqual(findings.map((f) => f.rule), ['merge_time_limit']);
     assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('gives a finding of its own when git fails on a settling change, such as one that adds a tree deeper than git reads', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const findings = await settleFindings(b.p.dir, from, withDeep(b.p, out.conflict_commit, 2100), settle, 1 << 20);
+    assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
+    assert.match(findings[0]?.detail ?? '', /git diff-tree ended with status 128$/);
   });
 
   it('runs one merge or check at a time, and a request that waits for its turn spends its own time limit', { timeout: 60_000 }, async () => {
