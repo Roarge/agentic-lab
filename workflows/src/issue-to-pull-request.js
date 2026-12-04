@@ -1727,11 +1727,12 @@ if (compose.wanted) {
       // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
       const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
       const rm = config.models[compose.reviewer.model];
-      const asked = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
-      const p = rm.long_prompt && asked > rm.long_prompt.threshold_tokens ? rm.long_prompt : rm.prices;
+      const prompt = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      // A prompt over the model's threshold is priced at its long-prompt rates as a whole.
+      const p = rm.long_prompt && prompt > rm.long_prompt.threshold_tokens ? rm.long_prompt : rm.prices;
       const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
       review.cost_usd = Math.round(usd * 1e9) / 1e9;
-      review.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      review.input_tokens = prompt;
       review.output_tokens = n(u.output_tokens);
     }
     const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
