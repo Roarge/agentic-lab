@@ -347,6 +347,9 @@ for (const [label, written] of [['nothing', {}], ['an id that is not a number', 
   ok('an update row the Run log did not take (' + label + ') stops the execution: nothing is said and the issue is left as it is', theRow(written) !== true);
 }
 ok('the same check after the report of the other stages', theRow({}, 'write') !== true && theRow({ id: 5 }, 'write') === true);
+ok('the check of the row runs whatever the insert returns: Write run log passes on an empty answer, and an error still stops the execution',
+  /alwaysOutputData: true/.test(insertOf('Write run log')) && !/onError/.test(insertOf('Write run log').split('parameters')[0]) && /operation: 'insert'/.test(insertOf('Write run log')));
+ok('an insert that returned no item gives the check one empty item, which is a failure of the check', theRow({}) !== true && theRow({}, 'write') !== true && theRow({}, 'plan') !== true);
 const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true

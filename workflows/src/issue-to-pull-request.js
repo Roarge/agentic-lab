@@ -4077,11 +4077,14 @@ return [{ json: row }];`
   }
 });
 
+// An insert that returns no item would end the branch here, and the check after it would not run. With an item always
+// passed on, the check sees the empty answer and stops the execution. An error of the insert stops it as well.
 const writeRunLog = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
     name: 'Write run log', position: at('Write run log'),
+    alwaysOutputData: true,
     parameters: {
       resource: 'row',
       operation: 'insert',
