@@ -461,6 +461,25 @@ describe('the removal of a tree a run filled', () => {
     await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 0 }), /took longer than 0 ms/);
     assert.equal(existsSync(path.join(root, 'work')), true);
   });
+
+  it('waits for rm to end before it judges the removal, and a tree that is gone by then was removed', async () => {
+    const root = tempDir();
+    const tools = tempDir();
+    // rm that removes the tree and then lingers past the time limit: the tree is gone when it is killed.
+    const lingering = path.join(tools, 'lingering-rm');
+    writeFileSync(lingering, '#!/bin/sh\n/bin/rm -rf -- "$3"\nexec sleep 30\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    await removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: lingering });
+    assert.equal(existsSync(path.join(root, 'work')), false);
+    // rm that waits and then removes: killed at the limit, the tree is still there, and the error says why.
+    const late = path.join(tools, 'late-rm');
+    writeFileSync(late, '#!/bin/sh\nsleep 1\n/bin/rm -rf -- "$3"\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: late }), /took longer than 300 ms/);
+    // Nothing removes it after the error: rm was ended before the error was given.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(existsSync(path.join(root, 'work')), true);
+  });
 });
 
 describe('the writer runs the checks as verification does', () => {

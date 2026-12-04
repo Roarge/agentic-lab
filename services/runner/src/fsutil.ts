@@ -128,7 +128,10 @@ export const REMOVE_TIMEOUT_MS = 300_000;
  * fails, as it does on directories a container made unwritable, chmod -R
  * u+rwx opens the tree, which it does only for a real directory, and rm runs
  * again in what is left of the time. chmod follows no symlink it meets while
- * it walks. A path that is not there is no failure.
+ * it walks. A path that is not there is no failure. Each tool is waited for
+ * until it has ended, killed or not, and the removal is judged by whether the
+ * path is still there after that: a tree rm removed just as its time ran out
+ * was removed, and an error means the path is there.
  */
 export async function removeTreeUnder(target: string, root: string, options: { timeoutMs?: number; rm?: string } = {}): Promise<void> {
   const full = path.resolve(target);
@@ -143,19 +146,30 @@ export async function removeTreeUnder(target: string, root: string, options: { t
     return ms;
   };
   const rm = options.rm ?? 'rm';
-  if ((await runTool(rm, ['-rf', '--', full], left(), late)) === 'done') return;
-  const st = await fs.lstat(full).catch(() => null);
-  if (st?.isDirectory() === true) await runTool('chmod', ['-R', 'u+rwx', '--', full], left(), late);
-  if ((await runTool(rm, ['-rf', '--', full], left(), late)) !== 'done') throw new Error('rm could not remove the tree');
+  const there = async (): Promise<boolean> => (await fs.lstat(full).catch(() => null)) !== null;
+  try {
+    if ((await runTool(rm, ['-rf', '--', full], left(), late)) === 'done') return;
+    const st = await fs.lstat(full).catch(() => null);
+    if (st?.isDirectory() === true) await runTool('chmod', ['-R', 'u+rwx', '--', full], left(), late);
+    if ((await runTool(rm, ['-rf', '--', full], left(), late)) !== 'done') throw new Error('rm could not remove the tree');
+  } catch (err) {
+    if (!(await there())) return;
+    throw err;
+  }
 }
 
-/** Runs a tool with no shell and no output read, and says whether it ended with 0. Killed, and an error, at the time limit. */
+/**
+ * Runs a tool with no shell and no output read, and says whether it ended
+ * with 0. Killed at the time limit, and then an error, but only once it has
+ * ended, so that nothing it does comes after the answer.
+ */
 function runTool(command: string, args: readonly string[], timeoutMs: number, late: () => Error): Promise<'done' | 'failed'> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: 'ignore', env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LC_ALL: 'C' } });
+    let killed = false;
     const timer = setTimeout(() => {
+      killed = true;
       child.kill('SIGKILL');
-      reject(late());
     }, timeoutMs);
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -163,7 +177,8 @@ function runTool(command: string, args: readonly string[], timeoutMs: number, la
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve(code === 0 ? 'done' : 'failed');
+      if (killed) reject(late());
+      else resolve(code === 0 ? 'done' : 'failed');
     });
   });
 }

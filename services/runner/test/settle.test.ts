@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -547,6 +547,9 @@ describe('the end of a run', () => {
     const limit = config.removeTimeoutMs;
     const id = await runWriter({ ...s, runner }, wsId, (work) => {
       writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy');
+      // Something in the run's output directory that is not kept, which the end of the run removes.
+      const runs = path.join(s.data, 'ws', wsId, 'runs');
+      for (const r of readdirSync(runs)) mkdirSync(path.join(runs, r, 'out', 'extra'), { recursive: true });
       // From here on no removal has time, so the end of the run cannot clean up.
       config.removeTimeoutMs = 0;
     });
@@ -557,6 +560,10 @@ describe('the end of a run', () => {
     assert.ok(run.files_remain?.includes(work), JSON.stringify(run.files_remain));
     assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'export')));
     assert.equal(existsSync(path.join(s.data, work)), true);
+    // Only a path that is still there is reported, and the run's output directory, which is kept, by its entries alone.
+    for (const rel of run.files_remain ?? []) assert.equal(existsSync(path.join(s.data, rel)), true, rel);
+    assert.equal(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'out')), false);
+    assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'out', 'extra')), JSON.stringify(run.files_remain));
     const logged = logs.find((l) => l.event === 'run_files_remain');
     assert.deepEqual(logged?.fields['paths'], run.files_remain);
     // The next run removes the work copy before it makes its own, and its own end removes it.
