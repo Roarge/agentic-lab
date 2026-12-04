@@ -64,6 +64,15 @@ export const DEFAULT_MERGE_READ_BYTES = 16 * 1024 * 1024;
  * MB and 391 MB. See the README.
  */
 export const MERGE_MAX_FILE_BYTES = 512 * 1024;
+
+/**
+ * The most the check of a settling run reads of one settled file, whatever
+ * RUNNER_MAX_FILE_BYTES is: two versions of the largest the merge reads, in
+ * full. A larger settled file is found too large, so the check's memory and
+ * its longest stretch without a turn for the event loop are the same at any
+ * file limit.
+ */
+export const SETTLE_MAX_FILE_BYTES = 2 * MERGE_MAX_FILE_BYTES;
 /**
  * The most lines the runner reads in one merge, over the three versions of
  * every file git left in conflict, counted by lineCount, which counts every
@@ -1318,10 +1327,11 @@ async function settleCheck(repo: string, fromTree: string, toTree: string, settl
       const v = side.get(key);
       return v !== undefined && v.type === 'blob' ? [v.oid] : [];
     });
-    const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline, bounded: true });
+    const blobs = await readBlobs(repo, [e.oid, ...versionIds], Math.min(readLimit, SETTLE_MAX_FILE_BYTES), { deadline, bounded: true });
     const data = blobs.get(e.oid)?.data ?? null;
     if (data === null) {
-      findings.add({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
+      const detail = readLimit <= SETTLE_MAX_FILE_BYTES ? 'larger than RUNNER_MAX_FILE_BYTES' : `larger than ${String(SETTLE_MAX_FILE_BYTES)} bytes, the most the check reads of a settled file`;
+      findings.add({ rule: 'file_too_large', path: p, detail: `${detail}, so it cannot be read for marks` });
       continue;
     }
     const versions = versionIds.flatMap((oid) => blobs.get(oid)?.data ?? []);

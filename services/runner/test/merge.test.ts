@@ -29,6 +29,7 @@ import {
   MAX_MARKER_SIZE,
   MERGE_MAX_FILE_BYTES,
   MERGE_REFUSALS,
+  SETTLE_MAX_FILE_BYTES,
   mergeAttributes,
   mergeDefault,
   type MergeInput,
@@ -1355,6 +1356,23 @@ describe('paths that are not strict UTF-8', () => {
     const findings = await withFailingDiffTree(GIT_FAILURES[0].how, () => settleFindings(b.p.dir, from, to, settle, 1 << 20, { log: deep.log }));
     assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
     assert.deepEqual(deep.events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
+  });
+
+  it('reads at most 1 MiB of a settled file, whatever the file limit is set to, and finds a larger one too large', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const settled = (size: number): string => b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'x\n'.repeat(size / 2))}\tf.txt\n`);
+    // Two versions of the largest size the merge reads, in full, fit.
+    assert.equal(SETTLE_MAX_FILE_BYTES, 2 * MERGE_MAX_FILE_BYTES);
+    assert.deepEqual(await settleFindings(b.p.dir, from, settled(SETTLE_MAX_FILE_BYTES), settle, 16 << 20), []);
+    const findings = await settleFindings(b.p.dir, from, settled(SETTLE_MAX_FILE_BYTES + 2), settle, 16 << 20);
+    assert.deepEqual(findings, [{ rule: 'file_too_large', path: 'f.txt', detail: `larger than ${String(SETTLE_MAX_FILE_BYTES)} bytes, the most the check reads of a settled file, so it cannot be read for marks` }]);
+    // A lower file limit still holds.
+    assert.equal((await settleFindings(b.p.dir, from, settled(4096), settle, 1024))[0]?.detail, 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks');
   });
 
   it('checks a settling change that adds a tree 2,100 directories deep where this git reads it, and gives merge_git_failed where it does not', async () => {
