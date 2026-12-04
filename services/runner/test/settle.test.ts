@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -535,6 +535,36 @@ describe('a workspace made with a merge of the default branch', () => {
 });
 
 // ------------------------------------------------------------- the run that settles
+
+describe('the end of a run', () => {
+  it('removes the work copy in a child process, and logs and records the files it could not remove', async () => {
+    const s = await setup();
+    const logs: { event: string; fields: Record<string, unknown> }[] = [];
+    const runner = new Runner(s.config, s.docker, s.store, (event, fields = {}) => logs.push({ event, fields }), testTable(), new Ledger());
+    const r = remoteWith(BASE, REF, BASE);
+    const { workspace_id: wsId } = await runner.createWorkspace({ repo: `owner/${r.name}`, ref: 'issue/x' }, token());
+    const config: { removeTimeoutMs: number } = s.config;
+    const limit = config.removeTimeoutMs;
+    const id = await runWriter({ ...s, runner }, wsId, (work) => {
+      writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy');
+      // From here on no removal has time, so the end of the run cannot clean up.
+      config.removeTimeoutMs = 0;
+    });
+    config.removeTimeoutMs = limit;
+    const run = s.runner.run(id);
+    assert.equal(run.applied, true);
+    const work = path.posix.join('ws', wsId, 'work');
+    assert.ok(run.files_remain?.includes(work), JSON.stringify(run.files_remain));
+    assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'export')));
+    assert.equal(existsSync(path.join(s.data, work)), true);
+    const logged = logs.find((l) => l.event === 'run_files_remain');
+    assert.deepEqual(logged?.fields['paths'], run.files_remain);
+    // The next run removes the work copy before it makes its own, and its own end removes it.
+    const next = await runWriter({ ...s, runner }, wsId, (w) => writerCommit(w, { 'src/b.ts': 'b, tidied again\n' }, 'Tidy'));
+    assert.equal(s.runner.run(next).files_remain, undefined);
+    assert.equal(existsSync(path.join(s.data, work)), false);
+  });
+});
 
 describe('a writer\'s paths that are not UTF-8', () => {
   it('refuses a change that adds such paths, on a workspace made without a merge, and pushes nothing', async () => {

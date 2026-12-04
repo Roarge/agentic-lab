@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { after, describe, it } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { watchDisk } from '../src/disk.js';
 import type { Docker } from '../src/docker.js';
-import { measureTrees, type TreeLimits } from '../src/fsutil.js';
+import { measureTrees, removeTreeUnder, type TreeLimits } from '../src/fsutil.js';
 import { exportRefusal, Runner } from '../src/runner.js';
 import { agentSpec, dataVolume, depsSpec, exportSpec, NODE_MODULES_CACHE_DIRS, verifySpec } from '../src/sandbox.js';
 import { Secret } from '../src/secret.js';
@@ -392,6 +392,74 @@ describe('disk watch', () => {
     watch.stop();
     assert.equal(calls, 1);
     assert.equal(watch.exceeded, true);
+  });
+});
+
+describe('the removal of a tree a run filled', () => {
+  it('removes a tree of 20,000 files with long paths without walking it in the runner\'s memory', async () => {
+    const root = tempDir();
+    const deep = path.join(root, 'w', ...Array.from({ length: 14 }, () => 'd'.repeat(200)));
+    for (let i = 0; i < 20_000; i++) {
+      const d = path.join(deep, `g${String(Math.floor(i / 1000))}`);
+      if (i % 1000 === 0) mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, `f${String(i)}`), '');
+    }
+    const before = process.memoryUsage().rss;
+    let peak = before;
+    const timer = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 5);
+    try {
+      await removeTreeUnder(path.join(root, 'w'), root);
+    } finally {
+      clearInterval(timer);
+    }
+    peak = Math.max(peak, process.memoryUsage().rss);
+    assert.equal(existsSync(path.join(root, 'w')), false);
+    // Node's own recursive removal grew the resident size by about 180 MiB on this tree.
+    assert.ok(peak - before < 64 * 1024 * 1024, `the resident size grew by ${String(Math.round((peak - before) / 1048576))} MiB`);
+  });
+
+  it('removes only a path inside its root, follows no symlink, and opens directories a container made unwritable', async () => {
+    const root = tempDir();
+    const outside = tempDir();
+    writeFileSync(path.join(outside, 'keep.txt'), 'keep\n');
+    chmodSync(outside, 0o500);
+    try {
+      for (const bad of [root, path.dirname(root), path.join(root, '..', 'x'), outside, '/']) {
+        await assert.rejects(removeTreeUnder(bad, root), /is not inside/, bad);
+      }
+      const t = path.join(root, 'work');
+      mkdirSync(path.join(t, 'locked', 'inner'), { recursive: true });
+      writeFileSync(path.join(t, 'locked', 'inner', 'f.txt'), 'x\n');
+      symlinkSync(outside, path.join(t, 'locked', 'link'));
+      chmodSync(path.join(t, 'locked', 'inner'), 0o500);
+      chmodSync(path.join(t, 'locked'), 0o500);
+      await removeTreeUnder(t, root);
+      assert.equal(existsSync(t), false);
+      assert.equal(statSync(outside).mode & 0o777, 0o500);
+      assert.equal(readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'keep\n');
+      // A symlink given as the path itself is removed, and what it points at stays as it was.
+      symlinkSync(outside, path.join(root, 'out'));
+      await removeTreeUnder(path.join(root, 'out'), root);
+      assert.equal(existsSync(path.join(root, 'out')), false);
+      assert.equal(statSync(outside).mode & 0o777, 0o500);
+      // A path that is not there is no failure.
+      await removeTreeUnder(path.join(root, 'gone'), root);
+    } finally {
+      chmodSync(outside, 0o700);
+    }
+  });
+
+  it('stops the removal at its time limit and says so', async () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, 'work'));
+    // A stand-in for rm that never ends.
+    const slow = path.join(tempDir(), 'slow-rm');
+    writeFileSync(path.join(slow), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const started = Date.now();
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: slow }), /took longer than 300 ms/);
+    assert.ok(Date.now() - started < 10_000);
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 0 }), /took longer than 0 ms/);
+    assert.equal(existsSync(path.join(root, 'work')), true);
   });
 });
 

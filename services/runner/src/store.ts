@@ -130,6 +130,12 @@ export interface RunRecord {
   transcript_truncated?: boolean;
   /** The bytes of the transcript kept, before the marker line. Null when there was no transcript. */
   transcript_kept_bytes?: number | null;
+  /**
+   * Set when the end of the run could not remove all it should: the paths,
+   * relative to the data volume, that remain. The work copy is removed again
+   * when the next run on the workspace starts and at a restart.
+   */
+  files_remain?: string[];
 }
 
 export class Store {

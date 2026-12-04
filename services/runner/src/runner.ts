@@ -27,7 +27,7 @@ import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
-import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
+import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, writeAtomic } from './fsutil.js';
 import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { pathText, splitZ } from './gitpath.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
@@ -462,7 +462,7 @@ export class Runner {
     // A workspace whose making was cut short before its record was saved leaves its directory, clean clone and all.
     for (const name of await fs.readdir(this.#abs('ws'))) {
       if (WORKSPACE_ID.test(name) && !this.#store.workspaces.has(name)) {
-        await removeTree(this.#abs(this.#rel(name)));
+        await this.#remove(this.#abs(this.#rel(name)));
         this.#log('workspace_files_removed', { workspace_id: name, reason: 'no_record' });
       }
     }
@@ -471,8 +471,8 @@ export class Runner {
         ws.active_run = null;
         await this.#store.saveWorkspace(ws);
       }
-      await removeTree(this.#abs(this.#rel(ws.id, 'verify')));
-      await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'verify')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'work')));
       await this.#repairBase(ws, crashed.get(ws.id) ?? []).catch(() => {
         this.#log('recover_failed', { workspace_id: ws.id });
       });
@@ -595,7 +595,7 @@ export class Runner {
       });
       return { workspace_id: id, base_sha: sha, deps: ws.deps, ...(ws.merge === undefined ? {} : { merge: mergeAnswer(ws, ws.merge) }) };
     } catch (err) {
-      await removeTree(dir);
+      await this.#remove(dir);
       this.#log('workspace_failed', {
         duration_ms: Date.now() - started,
         error: err instanceof RunnerError ? err.message : 'internal',
@@ -743,7 +743,7 @@ export class Runner {
   async #buildDeps(key: string, manifest: string, lock: string): Promise<void> {
     const rel = path.posix.join('deps', key);
     const dir = this.#abs(rel);
-    await removeTree(dir);
+    await this.#remove(dir);
     await fs.mkdir(dir, { recursive: true, mode: 0o755 });
     // Only the manifest and the lockfile. No .npmrc, so no registry or
     // credential setting from the repository reaches npm.
@@ -791,7 +791,7 @@ export class Runner {
     const dir = this.#abs(this.#rel(ws.id));
     const work = path.join(dir, 'work');
     const start = startOf(ws);
-    await removeTree(work);
+    await this.#remove(work);
     await cloneReachable(path.join(dir, 'base'), work);
     if (start !== ws.head_sha) {
       await git(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', `+${CONFLICT_REF}:${CONFLICT_REF}`], { cwd: work });
@@ -815,7 +815,7 @@ export class Runner {
     await this.#withLock(id, async () => {
       const ws = this.workspace(id);
       if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
-      await removeTree(this.#abs(this.#rel(id)));
+      await this.#remove(this.#abs(this.#rel(id)));
       await this.#store.deleteWorkspace(id);
     });
     this.#log('workspace_deleted', { workspace_id: id });
@@ -940,7 +940,7 @@ export class Runner {
       };
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
-      await removeTree(copy);
+      await this.#remove(copy);
     }
   }
 
@@ -1256,19 +1256,47 @@ export class Runner {
    * fresh one.
    */
   async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
-    await this.#cleanRunFiles(run);
-    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+    await this.#cleanRunFiles(run, [this.#rel(ws.id, 'work')]);
   }
 
-  /** Removes the export and the task, keeps what keepRunOutput keeps, and records any cut of the transcript in the run. */
-  async #cleanRunFiles(run: RunRecord): Promise<void> {
-    const runDir = this.#abs(this.#rel(run.workspace_id, 'runs', run.id));
-    await removeTree(path.join(runDir, 'export'));
-    await removeTree(path.join(runDir, 'task'));
-    const cut = await keepRunOutput(path.join(runDir, 'out'), this.#config.keptTranscriptBytes);
-    run.transcript_truncated = cut.truncated;
-    run.transcript_kept_bytes = cut.kept_bytes;
+  /**
+   * Removes the export and the task, keeps what keepRunOutput keeps, records
+   * any cut of the transcript in the run, and removes the other paths given.
+   * Each removal is tried whatever became of the others. What could not be
+   * removed is logged and recorded in the run as files_remain.
+   */
+  async #cleanRunFiles(run: RunRecord, more: readonly string[] = []): Promise<void> {
+    const runRel = this.#rel(run.workspace_id, 'runs', run.id);
+    const runDir = this.#abs(runRel);
+    const remain: string[] = [];
+    const reasons = new Set<string>();
+    const attempt = async (rel: string, removal: () => Promise<void>): Promise<void> => {
+      try {
+        await removal();
+      } catch (err) {
+        remain.push(rel);
+        reasons.add(err instanceof Error && /took longer/.test(err.message) ? 'time_limit' : 'failed');
+      }
+    };
+    await attempt(path.posix.join(runRel, 'export'), () => this.#remove(path.join(runDir, 'export')));
+    await attempt(path.posix.join(runRel, 'task'), () => this.#remove(path.join(runDir, 'task')));
+    const outDir = path.join(runDir, 'out');
+    await attempt(path.posix.join(runRel, 'out'), async () => {
+      const cut = await keepRunOutput(outDir, this.#config.keptTranscriptBytes, (entry) => removeTreeUnder(entry, outDir, { timeoutMs: this.#config.removeTimeoutMs }));
+      run.transcript_truncated = cut.truncated;
+      run.transcript_kept_bytes = cut.kept_bytes;
+    });
+    for (const rel of more) await attempt(rel, () => this.#remove(this.#abs(rel)));
+    if (remain.length > 0) {
+      run.files_remain = remain;
+      this.#log('run_files_remain', { run_id: run.id, workspace_id: run.workspace_id, paths: remain, reason: [...reasons].join(',') });
+    }
     await this.#store.saveRun(run);
+  }
+
+  /** Removes a tree on the data volume that a run or a repository could have filled, in a child process and under a time limit. */
+  #remove(target: string): Promise<void> {
+    return removeTreeUnder(target, this.#config.dataDir, { timeoutMs: this.#config.removeTimeoutMs });
   }
 
   async #allocateProxyAddress(): Promise<string> {
