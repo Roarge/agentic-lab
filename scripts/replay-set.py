@@ -9,6 +9,7 @@
     scripts/replay-set.py cancel <run>     stop a run
     scripts/replay-set.py rows [batch]     the rows of the set as JSON lines
     scripts/replay-set.py add <file>       add the rows in a file of JSON lines
+    scripts/replay-set.py log [from id]    the rows of the Run log as JSON lines
 
 The set is the n8n data table `Replay set`. A row asks for one issue on one
 model at one stage, and the workflow `Issue to pull request` runs once for
@@ -81,6 +82,15 @@ def main():
             print(status, json.dumps(body))
             if status != 200:
                 sys.exit(1)
+        return
+    if action == "log":
+        status, body = ask({"action": "rows", "table": "log"})
+        if status != 200 or not isinstance(body, dict):
+            sys.exit(f"no rows: {status}")
+        first = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+        for row in sorted(body.get("rows", []), key=lambda r: r["id"]):
+            if row["id"] >= first:
+                print(json.dumps(row, sort_keys=True))
         return
     if action == "rows":
         status, body = ask({"action": "rows"})

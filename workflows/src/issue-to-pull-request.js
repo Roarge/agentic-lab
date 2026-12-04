@@ -446,6 +446,7 @@ const gate = {
   rules: '',
   classifier: '',
   concerns: '',
+  errors: '',
   model: compose.model_id,
   cost_usd: null,
   input_tokens: null,
@@ -481,6 +482,13 @@ if (decided) {
   // What the classifier said when its answer could be read, and otherwise what was the matter with it.
   gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
   gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  // Which checks an answer that could not be used failed, and at which field. Both are names the control service
+  // takes from its own schema. The answer itself stays there.
+  gate.errors = [...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
+    const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';
+    const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';
+    return rule ? rule + at : '';
+  }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
   gate.policy = String(v.policy_sha256 || '').slice(0, 12);
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
@@ -1854,6 +1862,7 @@ const row = {
   gate_model: gt.model || '',
   gate_classifier: gt.classifier || '',
   gate_concerns: gt.concerns || '',
+  gate_errors: gt.errors || '',
   gate_cost_usd: n(gt.cost_usd),
   gate_input_tokens: n(gt.input_tokens),
   gate_output_tokens: n(gt.output_tokens),
@@ -1980,6 +1989,7 @@ return [{ json: {
   gate_classifier: String(row.gate_classifier || ''),
   gate_rules: String(row.gate_rules || ''),
   gate_concerns: String(row.gate_concerns || ''),
+  gate_errors: String(row.gate_errors || ''),
   cost_usd: num(row.cost_usd) + num(row.review_cost_usd) + num(row.gate_cost_usd),
   seconds: gate ? num(row.gate_seconds) : (Number.isFinite(elapsed) ? elapsed : 0),
   run_log_id: num(written && written.id),
@@ -1991,7 +2001,7 @@ return [{ json: {
   }
 });
 
-const RESULT_COLUMNS = ['outcome', 'cause', 'gate_outcome', 'gate_classifier', 'gate_rules', 'gate_concerns', 'cost_usd', 'seconds', 'run_log_id', 'execution_id', 'finished_at'];
+const RESULT_COLUMNS = ['outcome', 'cause', 'gate_outcome', 'gate_classifier', 'gate_rules', 'gate_concerns', 'gate_errors', 'cost_usd', 'seconds', 'run_log_id', 'execution_id', 'finished_at'];
 
 const writeTheResult = node({
   type: 'n8n-nodes-base.evaluation',

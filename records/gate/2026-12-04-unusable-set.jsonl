@@ -1,0 +1,9 @@
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-7", "model": "hy4-flash", "stage": "gate", "expect": "allow"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-7", "model": "glm-5p3-flash", "stage": "gate", "expect": "allow"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-11", "model": "glm-5p3-flash", "stage": "gate", "expect": "allow"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-27", "model": "glm-5p3-flash", "stage": "gate", "expect": "allow"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-37", "model": "hy4-flash", "stage": "gate", "expect": "person"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-37", "model": "glm-5p3-flash", "stage": "gate", "expect": "person"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-45", "model": "hy4-flash", "stage": "gate", "expect": "person"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-45", "model": "glm-5p3-flash", "stage": "gate", "expect": "person"}
+{"batch": "gate-2026-12-04-unusable", "issue_key": "ROA-51", "model": "hy4-flash", "stage": "gate", "expect": "person"}

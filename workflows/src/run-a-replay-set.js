@@ -1,6 +1,6 @@
 // Source of the n8n workflow "Run a replay set". It starts a run of the set
 // of replays held in the data table "Replay set", says how the run stands,
-// adds rows to the set and hands the rows back. scripts/replay-set.py calls it on a local address, and
+// adds rows to the set and hands back the rows of the set or of the Run log. scripts/replay-set.py calls it on a local address, and
 // it is published only while that script runs. The key to n8n's own API stays
 // in n8n's credential store. Credentials are set by name after creation and
 // never appear here.
@@ -34,7 +34,13 @@ const action = typeof body.action === 'string' ? body.action : '';
 const workflow = typeof body.workflow_id === 'string' ? body.workflow_id : '';
 const run = typeof body.run_id === 'string' ? body.run_id : '';
 if (!['start', 'status', 'cases', 'cancel', 'rows', 'add'].includes(action)) throw new Error('unknown action');
-if (action === 'rows') return [{ json: { action } }];
+// The rows of one of two tables, named by a word and never by an id from the request.
+const tables = { set: 'q5wOmxRxHqUyi2vr', log: 'p135MvJsoH33dj3t' };
+if (action === 'rows') {
+  const table = body.table === undefined ? 'set' : body.table;
+  if (!Object.prototype.hasOwnProperty.call(tables, table)) throw new Error('unknown table');
+  return [{ json: { action, table_id: tables[table] } }];
+}
 if (action === 'add') {
   // A row asks for one issue on one model at one stage. Only these fields are taken, each in its own form.
   const list = Array.isArray(body.rows) ? body.rows : [];
@@ -86,16 +92,16 @@ const rowsWanted = ifElse({
   }
 });
 
-const readTheSet = node({
+const readTheTable = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the set',
+    name: 'Read the table',
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
       operation: 'get',
-      dataTableId: { __rl: true, mode: 'id', value: 'q5wOmxRxHqUyi2vr', cachedResultName: 'Replay set' },
+      dataTableId: { __rl: true, mode: 'id', value: expr('{{ $json.table_id }}') },
       returnAll: true
     }
   }
@@ -217,7 +223,7 @@ export default workflow('run-a-replay-set', 'Run a replay set')
   .add(receiveRequest)
   .to(checkTheRequest)
   .to(rowsWanted
-    .onTrue(readTheSet.to(gatherTheRows).to(answer))
+    .onTrue(readTheTable.to(gatherTheRows).to(answer))
     .onFalse(rowsToAdd
       .onTrue(splitTheRows.to(addToTheSet).to(countTheAdded).to(answer))
       .onFalse(askN8n.to(keepTheAnswer).to(answer))));

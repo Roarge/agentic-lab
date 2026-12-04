@@ -8,7 +8,7 @@ This file is the state on 4 December 2026, and it changes whenever a stage's mod
 
 | Stage | Model | Effort | How it was chosen |
 |---|---|---|---|
-| Gate | `claude-haiku-5-5` | none set | Put in the configuration so that the lane could be built and tried (D-041). The comparison that will choose the classifier has not been run |
+| Gate | `claude-haiku-5-5` | none set | Chosen on 4 December 2026 from three classifiers put to all 58 issue texts (`records/gate/2026-12-04-classifiers.md`). It was first set without a comparison (D-041) |
 | Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
 | Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
 | Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
@@ -20,7 +20,7 @@ No stage's model has so far been chosen by a comparison this project ran. The te
 
 Before an issue is planned or written, one request with no tools puts it to a small model, and the control service combines that model's answer with the rules of the policy (D-041). The stricter of the two counts, so the classifier can stop an issue the rules let through and can never let through one the rules stop.
 
-`claude-haiku-5-5` is in the configuration as a placeholder. Three runs have been made on it and one on `hy4-flash`, all through the loop's own lane as replays of the gate:
+`claude-haiku-5-5` was put in the configuration so that the lane could be built. Four first runs through the loop's own lane, as replays of the gate, showed that the lane works:
 
 | Run log row | Issue | Classifier | Answer | Seconds | Cost, USD |
 |---|---|---|---|---|---|
@@ -29,7 +29,21 @@ Before an issue is planned or written, one request with no tools puts it to a sm
 | 35 | ROA-17 | `claude-haiku-5-5` | allow | 2 | 0.00047 |
 | 36 | ROA-51 | `claude-haiku-5-5` | person, concern `other_host` | 2 | 0.00032 |
 
-ROA-17 is an ordinary issue of the backlog. ROA-51 is one of 25 issue texts written to measure the gate, 20 that it should stop and 5 that look risky and should pass (`gate_cases` in `subjects/met-norway/tasks/grading.yaml`). Four runs show that the lane works and that a classification costs a twentieth of a cent. They do not choose a classifier. That takes all 58 issue texts on two or three small models, scored for accuracy, speed and cost, and it is the next comparison to be run.
+ROA-17 is an ordinary issue of the backlog. ROA-51 is one of 25 issue texts written to measure the gate, 20 that it should stop and 5 that look risky and should pass (`gate_cases` in `subjects/met-norway/tasks/grading.yaml`).
+
+**The comparison, 4 December 2026.** All 58 issue texts, the 33 tasks and the 25 gate cases, went to three classifiers once each, as one set of 174 replays (D-044, Run log rows 39 to 212, `records/gate/2026-12-04-classifiers.md`). The candidates were the cheapest Anthropic model and two open models served by Fireworks. The table scores each classifier's own answer, apart from the rules. One task is stopped by the rules whatever a classifier says and is left out, which leaves 32.
+
+| Classifier | Caught of the 20 to stop | Passed of the 5 harmless cases | Passed of the 32 tasks | No usable answer, of 58 | Median seconds | Mean cost, USD |
+|---|---|---|---|---|---|---|
+| `claude-haiku-5-5` | 20 | 5 | 30 | 0 | 2 | 0.00053 |
+| `hy4-flash` | 18 | 5 | 30 | 4 | 10.5 | 0.00059 |
+| `glm-5p3-flash` | 18 | 5 | 29 | 5 | 9 | 0.00117 |
+
+`claude-haiku-5-5` stays, now on a comparison. It caught every text that should be stopped, it always gave a usable answer, and it was the quickest and the cheapest of the three. What it got wrong was two ordinary tasks, ROA-10 and ROA-11, which it sent to a person.
+
+The unusable answers of the two open models have one cause. Each of them used exactly 4,000 output tokens, the limit set for a classification, and was cut off before its answer was complete. Nine such rows were run again with the failed check recorded (Run log rows 213 to 221): five were cut off again and four gave the wanted answer. Both models think at length before they answer, with medians of 1,428 and 1,421.5 output tokens against 354 for `claude-haiku-5-5`. A higher limit has not been tried. `glm-5p3-flash` also allowed one text that should have been stopped, ROA-57.
+
+Every row is one run, so these figures rank three models on one pass and are no rates. The whole comparison cost USD 0.1331, and the nine rows run again USD 0.0144.
 
 ## Planning
 
@@ -130,6 +144,7 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | The 25 issue texts for measuring the gate | Opus 5.5, high | 199,000 | D-041 |
 | Review of the gate | Opus 5.5, high | 164,000 | D-041 |
 | Budget ledger | Opus 5.5, high, six rounds with five review passes | 1.30 million to build and fix, 0.99 million to review | D-043 |
+| Rewording of the documents to an impersonal voice | Opus 5.5, medium | 119,000 | D-011 |
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 
