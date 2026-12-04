@@ -221,7 +221,7 @@ describe('N6 and N7: more readings', () => {
 describe('N8: shorter time for a request', () => {
   it('allows 10 seconds for headers and for the whole request', () => {
     const dir = tempDir();
-    const server = createControlServer({ policy, schemas, stop: new StopSwitch(dir), ledger: new Ledger(dir, budget), log: silentLogger });
+    const server = createControlServer({ policy, schemas, stop: new StopSwitch(dir), ledger: new Ledger(dir, budget, { createIfMissing: true }), log: silentLogger });
     assert.deepEqual([server.headersTimeout, server.requestTimeout], [10_000, 10_000]);
   });
 });

@@ -72,7 +72,9 @@ export interface Running {
 
 export async function startControl(dataDir = tempDir(), limits: ServerLimits = {}, ledgerOptions: LedgerOptions & { budget?: Budget } = {}): Promise<Running> {
   const stop = new StopSwitch(dataDir);
-  const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, ledgerOptions);
+  // A fresh test directory has no journal, so the test server may create one
+  // unless the test says otherwise.
+  const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
   const server = createControlServer({ policy, schemas, stop, ledger, log: silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;

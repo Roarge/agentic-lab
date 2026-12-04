@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import net, { type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -41,6 +41,21 @@ async function freePort(): Promise<number> {
   return port;
 }
 
+/** Starts the service and waits until it listens. */
+async function startMain(env: Record<string, string>): Promise<{ child: ReturnType<typeof spawn>; out: string; port: number }> {
+  const port = await freePort();
+  const child = spawn(process.execPath, [MAIN], { env: { PATH: process.env['PATH'] ?? '', ...env, CONTROL_PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = '';
+  await new Promise<void>((resolve, reject) => {
+    child.stdout?.on('data', (d: Buffer) => {
+      out += d.toString();
+      if (out.includes('"event":"listening"')) resolve();
+    });
+    child.on('exit', () => reject(new Error(`exited: ${out}`)));
+  });
+  return { child, out, port };
+}
+
 function policyDir(text: string): string {
   const dir = tempDir();
   writeFileSync(path.join(dir, 'policy.yaml'), text);
@@ -51,7 +66,7 @@ describe('starting the service', () => {
   it('refuses to start on a policy that does not match its schema', async () => {
     const dir = policyDir(readFileSync(FIXTURE_POLICY_PATH, 'utf8').replace('outcome: refuse', 'outcome: perhaps'));
     try {
-      const r = await runMain({ CONTROL_POLICY_PATH: path.join(dir, 'policy.yaml'), CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+      const r = await runMain({ CONTROL_POLICY_PATH: path.join(dir, 'policy.yaml'), CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
       assert.equal(r.code, 1);
       assert.match(r.output, /"event":"startup_failed"/);
       assert.match(r.output, /does not match its schema/);
@@ -63,7 +78,7 @@ describe('starting the service', () => {
   it('refuses to start without a policy path, on an unspecified bind address or without a writable data directory', async () => {
     const dir = tempDir();
     try {
-      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
       assert.match((await runMain({ ...base, CONTROL_POLICY_PATH: '' })).output, /CONTROL_POLICY_PATH must be set/);
       assert.match((await runMain({ ...base, CONTROL_BIND: '0.0.0.0' })).output, /unspecified address/);
       assert.match((await runMain({ ...base, CONTROL_DATA_DIR: path.join(dir, 'missing') })).output, /CONTROL_DATA_DIR is not a writable directory/);
@@ -77,7 +92,7 @@ describe('starting the service', () => {
     const dir = tempDir();
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
-      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     try {
@@ -105,7 +120,7 @@ describe('starting the service', () => {
   it('refuses to start without a budget, or on a budget that is not a finite positive number with fractions in range', async () => {
     const dir = tempDir();
     try {
-      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
       assert.match((await runMain({ ...base, CONTROL_BUDGET_PATH: '' })).output, /CONTROL_BUDGET_PATH must be set/);
       const missing = await runMain({ ...base, CONTROL_BUDGET_PATH: path.join(dir, 'missing.yaml') });
       assert.equal(missing.code, 1);
@@ -131,13 +146,77 @@ describe('starting the service', () => {
     }
   });
 
+  it('refuses to start on a CONTROL_LEDGER_NEW that is not yes or no', async () => {
+    const dir = tempDir();
+    try {
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      for (const value of ['YES', 'true', '1', 'yes ']) {
+        const r = await runMain({ ...base, CONTROL_LEDGER_NEW: value });
+        assert.equal(r.code, 1, value);
+        assert.match(r.output, /CONTROL_LEDGER_NEW must be yes or no/, value);
+      }
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  for (const value of [undefined, 'no']) {
+    it(`starts without a journal and CONTROL_LEDGER_NEW ${value ?? 'unset'}, says so, creates nothing and allows no reservation`, async () => {
+      const dir = tempDir();
+      const env: Record<string, string> = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      if (value !== undefined) env['CONTROL_LEDGER_NEW'] = value;
+      const started = await startMain(env);
+      try {
+        assert.match(started.out, /"event":"ledger_unusable","problem":"missing"/);
+        assert.match(started.out, /"event":"listening".*"ledger":"missing"/);
+        const r = await fetch(`http://127.0.0.1:${String(started.port)}/ledger/reserve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref: 'r', provider: 'anthropic', usd: 1 }) });
+        assert.equal(r.status, 503);
+        assert.equal(existsSync(path.join(dir, LEDGER_FILE)), false);
+      } finally {
+        started.child.kill('SIGTERM');
+        cleanup(dir);
+      }
+    });
+  }
+
+  it('uses an existing journal when CONTROL_LEDGER_NEW is yes, and says the variable should go', async () => {
+    const dir = tempDir();
+    const whole = '{"op":"settle","ref":"s1","provider":"anthropic","at":"2026-12-04T10:00:00.000Z","nano":"5"}\n';
+    writeFileSync(path.join(dir, LEDGER_FILE), whole);
+    const started = await startMain({ CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+    try {
+      assert.match(started.out, /"event":"ledger_new_ignored"/);
+      assert.doesNotMatch(started.out, /"event":"ledger_created"/);
+      const r = await fetch(`http://127.0.0.1:${String(started.port)}/ledger`);
+      const body = (await r.json()) as { providers: Record<string, { spent_usd: number }> };
+      assert.equal(body.providers['anthropic']?.spent_usd, 0.000000005);
+      assert.equal(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), whole);
+    } finally {
+      started.child.kill('SIGTERM');
+      cleanup(dir);
+    }
+  });
+
+  it('creates the journal when CONTROL_LEDGER_NEW is yes and there is none', async () => {
+    const dir = tempDir();
+    const started = await startMain({ CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+    try {
+      assert.match(started.out, /"event":"ledger_created"/);
+      assert.match(started.out, /"event":"listening".*"ledger":"ok"/);
+      assert.equal(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), '');
+    } finally {
+      started.child.kill('SIGTERM');
+      cleanup(dir);
+    }
+  });
+
   it('drops a torn last line of the journal at start and logs it', async () => {
     const dir = tempDir();
     const whole = '{"op":"settle","ref":"s1","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n';
     writeFileSync(path.join(dir, LEDGER_FILE), `${whole}{"op":"sett`);
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
-      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     try {
@@ -163,7 +242,7 @@ describe('starting the service', () => {
     writeFileSync(path.join(dir, LEDGER_FILE), 'garbage\n');
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
-      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     try {

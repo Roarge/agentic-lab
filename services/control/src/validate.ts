@@ -2,8 +2,8 @@
 // error names an accepted field at fault without repeating its value, because
 // values hold issue text and model output. An unknown field is not named.
 
-import { isRecord, MAX_MODEL_OUTPUT } from './json.js';
-import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
+import { isRecord, JsonNumber, MAX_MODEL_OUTPUT } from './json.js';
+import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_AMOUNT_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
 import { isIssueKey, pathProblem } from './paths.js';
 import type { ChangedFile, FileStatus, Issue } from './policy.js';
 
@@ -259,12 +259,22 @@ function ref(obj: Record<string, unknown>): string {
   return str(obj, 'ref', 'body', 1, 64, { test: isRef });
 }
 
-function usd(obj: Record<string, unknown>, zero: boolean): number {
+/**
+ * The amount as it was written. A double keeps about 17 significant digits,
+ * so 39.90000000000000001 would read as 39.9 and pass a line it is above. The
+ * ledger reads the text instead, and rounds it up to the next nano-dollar.
+ */
+function usd(obj: Record<string, unknown>, zero: boolean): string {
   const value = obj['usd'];
+  const range = zero ? `body.usd must be a number from 0 to ${String(MAX_REQUEST_USD)}` : `body.usd must be a number above 0 and at most ${String(MAX_REQUEST_USD)}`;
+  if (!(value instanceof JsonNumber)) throw new ValidationError(range);
+  // A runtime whose JSON.parse does not give the text is refused, not trusted.
+  if (value.source === undefined) throw new ValidationError('body.usd could not be read exactly');
+  if (value.source.length > MAX_AMOUNT_TEXT) throw new ValidationError(`body.usd must be written with at most ${String(MAX_AMOUNT_TEXT)} characters`);
   // JSON.parse reads 1e400 as Infinity, so a finite check is needed.
-  const ok = typeof value === 'number' && Number.isFinite(value) && (zero ? value >= 0 : value > 0) && value <= MAX_REQUEST_USD;
-  if (!ok) throw new ValidationError(zero ? `body.usd must be a number from 0 to ${String(MAX_REQUEST_USD)}` : `body.usd must be a number above 0 and at most ${String(MAX_REQUEST_USD)}`);
-  return value;
+  const n = value.value;
+  if (!Number.isFinite(n) || (zero ? n < 0 : n <= 0) || n > MAX_REQUEST_USD) throw new ValidationError(range);
+  return value.source;
 }
 
 function ledgerRequest(input: unknown, isProvider: (name: string) => boolean, zero: boolean): LedgerRequest {

@@ -43,6 +43,8 @@ describe('control in compose.yaml', () => {
   it('reads the budget from the loop configuration baked into the image', () => {
     const env = control['environment'] as Record<string, string>;
     assert.equal(env['CONTROL_BUDGET_PATH'], '/app/config/loop.yaml');
+    // A missing journal is refused unless the person starting the service says otherwise.
+    assert.equal(env['CONTROL_LEDGER_NEW'], '${CONTROL_LEDGER_NEW:-no}');
     const dockerfile = readFileSync(path.join(ROOT, 'services', 'control', 'Dockerfile'), 'utf8');
     const runtime = dockerfile.slice(dockerfile.indexOf('AS runtime'));
     assert.match(runtime, /^COPY config\/loop\.yaml \/app\/config\/$/m);

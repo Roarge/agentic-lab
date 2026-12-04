@@ -116,7 +116,7 @@ function readBody(req: http.IncomingMessage, holding: Holding): Promise<Buffer> 
   });
 }
 
-async function readJson(req: http.IncomingMessage, holding: Holding): Promise<unknown> {
+async function readJson(req: http.IncomingMessage, holding: Holding, numberSource = false): Promise<unknown> {
   const type = req.headers['content-type'] ?? '';
   const base = type.split(';')[0]?.trim().toLowerCase();
   if (base !== 'application/json') {
@@ -130,7 +130,7 @@ async function readJson(req: http.IncomingMessage, holding: Holding): Promise<un
     if (err instanceof HttpError) throw err;
     throw new HttpError(400, 'the body is not valid UTF-8');
   }
-  const parsed = parseJsonText(text, REQUEST_LIMITS);
+  const parsed = parseJsonText(text, REQUEST_LIMITS, { numberSource });
   if (!parsed.ok) {
     const messages = {
       not_json: 'the body is not valid JSON',
@@ -171,10 +171,12 @@ const ROUTES: Record<string, readonly string[]> = {
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
-// Money already spent, or a run that never started, is a fact. Refusing it
-// while the loop is stopped would lose it, and neither lets anything spend,
-// so these two routes answer while the stop is set.
-const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger/settle', '/ledger/release']);
+// Money already spent is a fact, and refusing a settle while the loop is
+// stopped would lose it. Reading the ledger changes nothing, and a stop is
+// when the owner wants to see the spend. Neither lets anything start. A
+// release stays closed: a stop is when runs are killed in flight, and nobody
+// then knows what a run spent.
+const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle']);
 
 export function createControlServer(deps: ControlDeps): http.Server {
   const { policy, schemas, stop, ledger } = deps;
@@ -222,10 +224,16 @@ export function createControlServer(deps: ControlDeps): http.Server {
     }
 
     if (OPEN_WHILE_STOPPED.has(route)) {
-      // Parsing, the change and the answer happen in one synchronous step.
-      const value = await readJson(req, holding);
-      const answer = route === '/ledger/settle' ? ledger.settle(parseSettleRequest(value, isProvider)) : ledger.release(parseReleaseRequest(value));
-      deps.log('ledger', { op: route.slice('/ledger/'.length), status: answer.status });
+      let answer: LedgerAnswer;
+      if (route === '/ledger') {
+        await drain(req, holding);
+        answer = ledger.view();
+      } else {
+        // Parsing, the change and the answer happen in one synchronous step.
+        const value = await readJson(req, holding, true);
+        answer = ledger.settle(parseSettleRequest(value, isProvider));
+      }
+      deps.log('ledger', { op: route === '/ledger' ? 'view' : 'settle', status: answer.status });
       send(res, answer.status, answer.body);
       return route;
     }
@@ -239,8 +247,8 @@ export function createControlServer(deps: ControlDeps): http.Server {
     // A body can take a while to arrive, and a stop may be set meanwhile. The
     // stop is checked again once the body is read and once more just before a
     // decision is sent, so no decision leaves after a stop.
-    const body = async (): Promise<unknown> => {
-      const value = await readJson(req, holding);
+    const body = async (numberSource = false): Promise<unknown> => {
+      const value = await readJson(req, holding, numberSource);
       if (stop.stopped) throw new HttpError(503, STOPPED_BODY.error);
       return value;
     };
@@ -256,7 +264,7 @@ export function createControlServer(deps: ControlDeps): http.Server {
     const ledgerAnswer = (change: () => LedgerAnswer): string => {
       if (stop.stopped) throw new HttpError(503, STOPPED_BODY.error);
       const answer = change();
-      deps.log('ledger', { op: route === '/ledger' ? 'view' : route.slice('/ledger/'.length), status: answer.status });
+      deps.log('ledger', { op: route.slice('/ledger/'.length), status: answer.status });
       send(res, answer.status, answer.body);
       return route;
     };
@@ -285,12 +293,13 @@ export function createControlServer(deps: ControlDeps): http.Server {
       }
       case '/diff/check':
         return decide(evaluateDiff(policy, parseDiffRequest(await body())));
-      case '/ledger':
-        await drain(req, holding);
-        return ledgerAnswer(() => ledger.view());
       case '/ledger/reserve': {
-        const b = parseReserveRequest(await body(), isProvider);
+        const b = parseReserveRequest(await body(true), isProvider);
         return ledgerAnswer(() => ledger.reserve(b));
+      }
+      case '/ledger/release': {
+        const ref = parseReleaseRequest(await body());
+        return ledgerAnswer(() => ledger.release(ref));
       }
       case '/ledger/notice/ack': {
         const provider = parseAckRequest(await body(), isProvider);

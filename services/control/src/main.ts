@@ -5,6 +5,7 @@
 //   CONTROL_SCHEMA_DIR    the directory with the policy's schema and the four model decision schemas
 //   CONTROL_BUDGET_PATH   a YAML file with a budget section, the loop configuration in the image
 //   CONTROL_DATA_DIR      where the stop switch and the ledger journal are kept
+//   CONTROL_LEDGER_NEW    yes to let the ledger create a journal that is not there, no otherwise
 //   CONTROL_BIND          an IP address, or a name only the loop network resolves
 //   CONTROL_PORT          default 8091
 
@@ -43,6 +44,8 @@ function port(name: string, fallback: number): number {
 const policyPath = required('CONTROL_POLICY_PATH');
 const schemaDir = required('CONTROL_SCHEMA_DIR');
 const budgetPath = required('CONTROL_BUDGET_PATH');
+const ledgerNew = process.env['CONTROL_LEDGER_NEW'] ?? '';
+if (ledgerNew !== '' && ledgerNew !== 'yes' && ledgerNew !== 'no') fail('CONTROL_LEDGER_NEW must be yes or no');
 const dataDir = required('CONTROL_DATA_DIR');
 const bind = required('CONTROL_BIND');
 const listenPort = port('CONTROL_PORT', 8091);
@@ -74,11 +77,22 @@ try {
   fail('CONTROL_DATA_DIR is not a writable directory');
 }
 const stop = new StopSwitch(dataDir);
-// A journal that cannot be read does not stop the start: the service answers,
-// and the ledger refuses everything until a person has repaired the journal.
-const ledger = new Ledger(dataDir, budget);
+// A journal that cannot be read, or is not there when a new one was not
+// allowed, does not stop the start: the service answers, the stop switch and
+// the gates work, and the ledger refuses everything until a person has seen to
+// it. A missing journal is refused because a lost volume looks the same as a
+// first start.
+const ledger = new Ledger(dataDir, budget, {
+  createIfMissing: ledgerNew === 'yes',
+  onProblem: (problem, detail) => {
+    log('ledger_unusable', { problem, detail });
+  },
+});
 if (ledger.problem !== undefined) log('ledger_unusable', { problem: ledger.problem, detail: ledger.detail ?? '' });
+if (ledger.created) log('ledger_created', {});
+else if (ledgerNew === 'yes' && ledger.problem === undefined) log('ledger_new_ignored', { message: 'a journal is already there and was used. Remove CONTROL_LEDGER_NEW=yes.' });
 if (ledger.tornBytesDropped > 0) log('ledger_torn_line_dropped', { bytes: ledger.tornBytesDropped });
+if (ledger.lineBreakAdded) log('ledger_line_break_added', {});
 
 let address: string;
 try {

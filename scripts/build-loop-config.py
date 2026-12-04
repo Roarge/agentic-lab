@@ -24,9 +24,9 @@ that answers what is spent.
 """
 import hashlib
 import json
-import math
 import re
 import sys
+from decimal import ROUND_FLOOR, Decimal
 from pathlib import Path
 
 import yaml
@@ -56,35 +56,98 @@ def prices(block, where):
     return {key: block[key] for key in PRICE_KEYS}
 
 
-def finite_number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+# How the budget's numbers must be written. PyYAML reads YAML 1.1 and the
+# control service reads YAML 1.2, and they read 017, 0x10, 2_40 or 2.4e2
+# differently or not at all. A plain decimal means the same to both.
+PLAIN_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
+PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
-def check_budget(loop, providers):
-    """The same rules as loadBudget in services/control/src/ledger.ts."""
-    budget = loop.get("budget")
-    if not isinstance(budget, dict):
+def plain_yaml(text):
+    """The node tree of loop.yaml, refusing what the control service refuses
+    anywhere in the file: a YAML alias and a key repeated in one mapping.
+    PyYAML would keep the last of two keys without a word."""
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.AliasEvent):
+            fail("loop.yaml: uses a YAML alias, which the control service does not accept")
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+
+    def walk(node, where):
+        if isinstance(node, yaml.MappingNode):
+            seen = set()
+            for key_node, value in node.value:
+                key = key_node.value if isinstance(key_node, yaml.ScalarNode) else None
+                if key in seen:
+                    fail(f"loop.yaml: {where or 'the top level'} repeats the key {key}")
+                seen.add(key)
+                walk(value, f"{where}.{key}" if where else str(key))
+        elif isinstance(node, yaml.SequenceNode):
+            for i, value in enumerate(node.value):
+                walk(value, f"{where}[{i}]")
+
+    walk(root, "")
+    return root
+
+
+def child(node, key):
+    for key_node, value in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+            return value
+    return None
+
+
+def keys_of(node):
+    return [k.value for k, _ in node.value]
+
+
+def plain_number(node, where):
+    if not isinstance(node, yaml.ScalarNode) or node.style is not None or len(node.value) > 40 or not PLAIN_DECIMAL.match(node.value):
+        fail(f"loop.yaml: {where} must be written as a plain decimal number, such as 240 or 0.95")
+    return Decimal(node.value)
+
+
+def check_budget_text(text, providers):
+    """The budget section of loop.yaml, with the rules loadBudget applies in
+    services/control/src/ledger.ts, read from the text as written. Every
+    provider in models.yaml must have a budget, and no other may."""
+    root = plain_yaml(text)
+    budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
+    if not isinstance(budget, yaml.MappingNode):
         fail("loop.yaml: budget is missing or not a mapping")
-    extra = set(budget) - {"stop_fraction", "notice_fraction", "providers"}
+    extra = set(keys_of(budget)) - {"stop_fraction", "notice_fraction", "providers"}
     if extra:
         fail(f"loop.yaml: budget.{sorted(extra)[0]} is not accepted")
+    fractions = {}
     for key in ("stop_fraction", "notice_fraction"):
-        value = budget.get(key)
-        if not finite_number(value) or not 0 < value <= 1:
+        value = plain_number(child(budget, key), f"budget.{key}")
+        if not 0 < value <= 1:
             fail(f"loop.yaml: budget.{key} must be a number above 0 and at most 1")
-    if budget["notice_fraction"] > budget["stop_fraction"]:
+        fractions[key] = value
+    if fractions["notice_fraction"] > fractions["stop_fraction"]:
         fail("loop.yaml: budget.notice_fraction must not be above budget.stop_fraction")
-    entries = budget.get("providers")
-    if not isinstance(entries, dict) or not entries:
+    entries = child(budget, "providers")
+    if not isinstance(entries, yaml.MappingNode) or not entries.value:
         fail("loop.yaml: budget.providers must name the providers")
-    if set(entries) != set(providers):
+    names = keys_of(entries)
+    for name in names:
+        if not isinstance(name, str) or not PROVIDER_NAME.match(name):
+            fail("loop.yaml: budget.providers has a name that is not accepted")
+    if set(names) != set(providers):
         fail("loop.yaml: budget.providers must name exactly the providers in models.yaml")
-    for name, entry in entries.items():
-        if not isinstance(entry, dict) or set(entry) != {"usd"}:
+    out = {}
+    for name in names:
+        entry = child(entries, name)
+        if not isinstance(entry, yaml.MappingNode) or keys_of(entry) != ["usd"]:
             fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
-        usd = entry["usd"]
-        if not finite_number(usd) or not 0 < usd <= 1_000_000:
+        usd = plain_number(child(entry, "usd"), f"budget.providers.{name}.usd")
+        if not 0 < usd <= 1_000_000:
             fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
+        # Nano-dollars, rounded down, as the service draws its lines.
+        budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+        if int((budget_nano * fractions["notice_fraction"]).to_integral_value(rounding=ROUND_FLOOR)) < 1:
+            fail(f"loop.yaml: budget.providers.{name}.usd is too small to draw a line in nano-dollars")
+        out[name] = usd
+    return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
 
 
 def id_terms(model_id):
@@ -164,7 +227,7 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
-    check_budget(loop, providers)
+    check_budget_text(LOOP.read_text(), providers)
 
     if not loop["control"]["url"].startswith("http://control-api:"):
         fail("loop.yaml: the control service is reached by its name on the loop network only")
