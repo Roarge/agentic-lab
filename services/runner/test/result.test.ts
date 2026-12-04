@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { removeTreeUnder } from '../src/fsutil.js';
+import { removeTreeUnder, writeAtomic } from '../src/fsutil.js';
 import { keepRunOutput, readRunResult, sanitiseResult } from '../src/result.js';
 
 const dirs: string[] = [];
@@ -106,6 +106,35 @@ describe('the output a run leaves', () => {
     await keepRunOutput(again.out, 1 << 20, again.remove);
     assert.deepEqual(again.failed, []);
     assert.equal(lstatSync(path.join(again.out, 'result.json')).mode & 0o777, 0o644);
+  });
+});
+
+describe('a write through a temporary name', () => {
+  it('makes its temporary file afresh and fails on a name that is there, link or not, rather than write through it', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'atomic-'));
+    dirs.push(dir);
+    const outside = path.join(dir, 'outside.json');
+    writeFileSync(outside, '{"runner":"state"}\n');
+    const file = path.join(dir, 'result.json');
+    const now = Date.now;
+    const random = Math.random;
+    const fixed = 1_800_000_000_000;
+    Date.now = () => fixed;
+    Math.random = () => 0.5;
+    try {
+      // Links at the temporary names the write can take, as a container that knows the clock and the pid would plant them.
+      const suffix = (0.5).toString(36).slice(2);
+      symlinkSync(outside, `${file}.${String(process.pid)}.${String(fixed)}.tmp`);
+      symlinkSync(outside, `${file}.${String(process.pid)}.${String(fixed)}.${suffix}.tmp`);
+      await assert.rejects(writeAtomic(file, '{"x":1}\n'), /EEXIST/);
+    } finally {
+      Date.now = now;
+      Math.random = random;
+    }
+    assert.equal(readFileSync(outside, 'utf8'), '{"runner":"state"}\n');
+    // Two writes of one file at once each have a name of their own.
+    await Promise.all([writeAtomic(file, 'a\n'), writeAtomic(file, 'b\n')]);
+    assert.match(readFileSync(file, 'utf8'), /^[ab]\n$/);
   });
 });
 

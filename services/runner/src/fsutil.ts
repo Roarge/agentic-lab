@@ -85,10 +85,16 @@ export async function truncateLines(file: string, maxBytes: number, marker: (kep
   }
 }
 
-/** Writes a file through a temporary name and a rename, so a reader never sees half of it. */
+/**
+ * Writes a file through a temporary name and a rename, so a reader never sees
+ * half of it. The temporary file is made afresh, with O_EXCL, so a name that
+ * is already there, a symlink included, fails the write and is never written
+ * through. The name holds a random part, so two writes of one file at once
+ * each have their own.
+ */
 export async function writeAtomic(file: string, data: string | Buffer, mode = 0o600): Promise<void> {
-  const tmp = `${file}.${String(process.pid)}.${String(Date.now())}.tmp`;
-  await fs.writeFile(tmp, data, { mode });
+  const tmp = `${file}.${String(process.pid)}.${String(Date.now())}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, data, { mode, flag: 'wx' });
   await fs.rename(tmp, file);
 }
 
