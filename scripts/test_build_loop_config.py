@@ -440,5 +440,32 @@ class AppLogin(unittest.TestCase):
         self.refused(None)
 
 
+class AttemptsSection(unittest.TestCase):
+    """The cap on attempts at one issue, which the workflow reads as a whole
+    number and refuses to run without."""
+
+    def refused(self, section):
+        with self.assertRaises(SystemExit) as caught:
+            build.attempts_section(section)
+        self.assertIn("attempts", str(caught.exception.code))
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["attempts"], {"max": 3})
+
+    def test_takes_a_whole_number_from_1_to_10(self):
+        for most in (1, 3, 10):
+            with self.subTest(most=most):
+                self.assertEqual(build.attempts_section({"max": most}), {"max": most})
+
+    def test_refuses_anything_else(self):
+        for most in (0, 11, -1, 2.0, "3", True, None):
+            with self.subTest(most=most):
+                self.refused({"max": most})
+        self.refused({})
+        self.refused({"max": 3, "min": 1})
+        self.refused(None)
+        self.refused([3])
+
+
 if __name__ == "__main__":
     unittest.main()

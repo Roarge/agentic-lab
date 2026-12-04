@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "70ab26ca54b4a53489e823bac139661f295babfed1c9bfc18106ab4b8200b406",
+  "inputs_sha256": "6b4456d7a6b24d66cdb7e81a2f69c275d753aefe7147a44dfb0d47539255dd75",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -50,6 +50,9 @@
   },
   "without_router": {
     "writer_model": "claude-haiku-5-5"
+  },
+  "attempts": {
+    "max": 3
   },
   "planner": {
     "model": "claude-opus-5-5",

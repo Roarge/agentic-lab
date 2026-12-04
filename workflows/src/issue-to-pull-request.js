@@ -1379,6 +1379,12 @@ const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'l
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
   && r.tests_tag === testsTag && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
 const attempt = earlier.length + 1;
+// The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
+// cap stops here, before anything is held.
+const most = config.attempts && Number.isInteger(config.attempts.max) && config.attempts.max >= 1 ? config.attempts.max : 0;
+if (most === 0) throw new Error('the configuration has no attempts.max');
+// A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
+const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1457,6 +1463,8 @@ return [{ json: {
   tests_not_agreed: testsNotAgreed,
   tests_not_agreed_said: testsNotAgreedSaid,
   attempt,
+  attempts_max: most,
+  may_return: mayReturn,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
@@ -3619,6 +3627,9 @@ if (compose.wanted) {
     }
   }
 }
+// A review that fails the change of a write that may go round again opens no pull request. The branch stays on GitHub for
+// the next attempt, and the issue goes back to Todo with its label.
+const returned = $('Pick one issue').first().json.may_return === true && cause === 'review_blocking';
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
 const notes = {
   review_blocking: 'A review of the change against the issue found ' + count(review.blocking || 0, 'blocking finding', 'blocking findings') + '.',
@@ -3635,7 +3646,7 @@ if (review.made && review.overruled) note = 'A review of the change against the 
 else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
-return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, review } }];`
+return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, returned, review } }];`
     }
   }
 });
@@ -3647,7 +3658,7 @@ const openAPullRequest = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $("Assess the review").first().json.returned !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -3930,6 +3941,11 @@ if (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = '
 // An update ends when its branch is pushed, or when it found the branch up to date already.
 if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
+// A write of a live run that ended with a failed check, or with a review that failed its change, goes round again while
+// its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any
+// other. Nothing else that ends an attempt is something a further attempt could mend.
+const returning = ['check_failed', 'check_timed_out', 'review_blocking'];
+const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
   : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
@@ -3963,6 +3979,7 @@ const reasons = {
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
+  review_blocking: 'a review of the change against the issue did not pass',
 };
 // Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.
 const mergeWhy = {
@@ -4012,8 +4029,26 @@ const updateWhy = (c) => {
   if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';
   return reasons[c] || 'it did not finish';
 };
+const blocking = reviewed && reviewed.review && Number.isInteger(reviewed.review.blocking) ? reviewed.review.blocking : null;
+const failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocking > 0
+  ? 'a review of the change against the issue found ' + blocking + (blocking === 1 ? ' blocking finding' : ' blocking findings') : why(c));
+// How many attempts there have been, said when a writer's issue leaves the queue after more than one, or at the cap.
+const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;
+const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && (attempts > 1 || returning.includes(cause))
+  ? ' ' + attempts + (attempts === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
 let report = null;
-if (outcome === 'pull_request') {
+if (returned) {
+  // The label stays, so the next execution finds the issue again.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Todo'],
+      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
+        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt.',
+    },
+  };
+} else if (outcome === 'pull_request') {
   const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
@@ -4079,7 +4114,7 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {
@@ -4094,9 +4129,9 @@ if (outcome === 'pull_request') {
         : (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
-          : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish'))) + '.'
+          : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'
         + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
-        + ' The issue is back in the backlog and is no longer marked as ready.',
+        + countSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
   // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear

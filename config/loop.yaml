@@ -68,6 +68,15 @@ replay:
 without_router:
   writer_model: claude-haiku-5-5
 
+# A writer's attempt whose check fails on a clean copy, or whose change a
+# review fails, leaves the issue ready in Todo, and a later execution makes
+# another attempt, told how the earlier one ended. The issue goes back to the
+# backlog without the ready label once this many attempts have been made at
+# it against one version of its agreed tests. Three is a starting value, to be
+# set again once the results show the pass rate and the spend by attempt.
+attempts:
+  max: 3
+
 # The stage that writes an issue's acceptance tests and its plan before any
 # writer starts (D-039). One model does it for every issue. Its commits carry
 # one name whichever model that is, and no writer has that name, so the name

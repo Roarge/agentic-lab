@@ -124,6 +124,18 @@ def app_login(target):
     return value
 
 
+def attempts_section(section):
+    """The attempts section of the generated file: the most attempts the
+    workflow makes at an issue against one version of its agreed tests
+    before the issue goes back to the backlog without the ready label."""
+    if not isinstance(section, dict) or set(section) != {"max"}:
+        fail("loop.yaml: attempts must have max and nothing else")
+    most = section["max"]
+    if not isinstance(most, int) or isinstance(most, bool) or not 1 <= most <= 10:
+        fail("loop.yaml: attempts.max must be a whole number from 1 to 10")
+    return {"max": most}
+
+
 def js_length(text):
     """The length JavaScript gives a string: its UTF-16 units. A letter
     outside the Basic Multilingual Plane counts twice."""
@@ -516,6 +528,7 @@ def build():
     taken = set(seen_names) | {e["pseudonym"]["email"] for e in out_models.values()} | {author["name"], author["email"]}
     merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
     app_login(loop["target"])
+    attempts = attempts_section(loop.get("attempts"))
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
@@ -596,6 +609,7 @@ def build():
         "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "attempts": attempts,
         "planner": planner,
         "merge": merge,
         "gate": gate,

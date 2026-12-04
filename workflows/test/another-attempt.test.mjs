@@ -142,4 +142,83 @@ ok('and a row of another stage is attempt 1', recordOf(pickWith({ rows: [], tags
 const counting = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says what counts', counting.includes('`attempt`') && counting.includes('in which a run was started') && counting.includes('`run_id`'));
 
+// ---------------------------------------------------------------- another attempt, under a cap
+
+const states = config.linear.states;
+const tick = String.fromCharCode(96);
+const plain = (text) => typeof text === 'string' && text.length > 0 && !/[—;]/.test(text)
+  && !/\b(evaluation|calibration|canary|replay|demo|benchmark|measur\w*|the owner)\b/i.test(text);
+ok('the cap is in the configuration, 3 to begin with', config.attempts && config.attempts.max === 3, JSON.stringify(config.attempts));
+const first = pickWith({ rows: [plannedRow()] });
+const second = pickWith({ rows: [plannedRow(), attemptRow()] });
+const third = pickWith({ rows: [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking' })] });
+ok('a write of a live run may go round again while its attempts are under the cap', first.may_return === true && second.may_return === true && third.may_return === false
+  && first.attempts_max === 3 && third.attempts_max === 3, JSON.stringify([first.may_return, second.may_return, third.may_return]));
+ok('a replay, a planning and an update never do', pickWith({ rows: [plannedRow()], b: replayBase }).may_return === false && pickWith({ tags: tagsOf() }).may_return === false
+  && pickWith({ rows: [plannedRow()], pull: { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false } }).may_return === false);
+ok('a stored configuration without the cap stops before anything is held', takes(() => pickWith({ rows: [plannedRow()], cfg: { ...config, attempts: undefined } })) !== true
+  && takes(() => pickWith({ rows: [plannedRow()], cfg: { ...config, attempts: { max: 0 } } })) !== true);
+
+const ranOk = { 'Assess run': { ...assessRun, metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' }, 'Prepare run': { ok: true, workspace_id: 'w1', base_sha: sha('e'), merge: null } };
+const checkFailed = (cause = 'check_failed') => ({ ...ranOk, 'Assess checks': { ok: false, cause, detail: 'exit 1', verify_output: 'FAIL', verify_exit: 1, verify_ms: 6000 } });
+const reviewFailed = (extra = {}) => ({ ...ranOk, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 6000 }, 'Check push': { ok: true, sha: sha('a') },
+  'Read CI': { done: true, conclusion: 'success', url: 'https://github.com/x/runs/1' },
+  'Assess the review': { ok: false, cause: 'review_blocking', detail: '2 blocking', note: 'A review of the change against the issue found 2 blocking findings.', returned: true,
+    review: { made: true, outcome: 'fail', model: 'claude-opus-5-5', effort: 'high', blocking: 2, comments: 0, next_attempt: 'Read the forecast from the cache.', findings: [] } }, ...extra });
+const goesRound = (rec) => rec.report !== null && /commentCreate/.test(rec.report.query) && /issueUpdate/.test(rec.report.query) && !/issueRemoveLabel/.test(rec.report.query)
+  && rec.report.variables.state === states['Todo'] && !('label' in rec.report.variables) && rec.report.variables.id === 'uuid-ROA-11';
+const goesBack = (rec) => rec.report !== null && /issueRemoveLabel/.test(rec.report.query) && rec.report.variables.state === states['Backlog'] && rec.report.variables.label === config.linear.label_ready;
+const rec = (p, steps) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': p, 'Assess the budget': { ok: true, held: [] }, 'Assess the gate': { ok: true, gate: { outcome: 'allow' } }, ...steps }, {}, { executionId: 902 })[0].json;
+let roundRec = rec(first, checkFailed());
+ok('a failed check under the cap: the issue keeps its label and goes back to Todo, where the next execution takes it', roundRec.outcome === 'failed' && roundRec.cause === 'check_failed' && goesRound(roundRec), roundRec.report && roundRec.report.query);
+ok('and the comment says the attempt did not pass, which attempt it was, and that another follows',
+  roundRec.report.variables.body === 'An attempt at this issue did not pass: ' + tick + 'npm run check' + tick + ' failed on a clean copy. It was attempt 1 of at most 3 against these tests. The issue keeps its ready label and is back in Todo, so the loop makes another attempt.'
+  && plain(roundRec.report.variables.body), roundRec.report.variables.body);
+ok('and holds nothing the check printed', !roundRec.report.variables.body.includes('FAIL'));
+ok('a check that did not finish in time goes round as well', goesRound(rec(second, checkFailed('check_timed_out'))));
+roundRec = rec(first, reviewFailed());
+ok('a review that fails the change under the cap: no pull request, and the issue goes round', roundRec.cause === 'review_blocking' && goesRound(roundRec), JSON.stringify([roundRec.cause, roundRec.report && roundRec.report.query]));
+ok('its comment names what the review found, in numbers, and which attempt it was',
+  roundRec.report.variables.body.startsWith('An attempt at this issue did not pass: a review of the change against the issue found 2 blocking findings. It was attempt 1 of at most 3 against these tests.')
+  && !roundRec.report.variables.body.includes('cache') && plain(roundRec.report.variables.body), roundRec.report.variables.body);
+const assessReview = (p, cause) => {
+  const outcome = cause === '' ? 'pass' : 'fail';
+  const verdict = { statusCode: 200, body: { valid: true, outcome, model_outcome: outcome, downgraded: [], effective: { outcome, next_attempt: '', findings: cause === '' ? [] : [{ severity: 'blocking', message: 'm', rests_on: { kind: 'acceptance_criterion', criterion: '1' } }] } } };
+  return run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': p, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
+    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Validate the verdict': verdict, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
+};
+ok('the review says when its failure sends the issue round, and the lane then opens no pull request', assessReview(first, 'review_blocking').returned === true && assessReview(third, 'review_blocking').returned === false
+  && assessReview(first, '').returned === false && assessReview(pickWith({ rows: [plannedRow()], b: replayBase }), 'review_blocking').returned === false
+  && /leftValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Assess the review"\)\.first\(\)\.json\.returned !== true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Open a pull request?'"), SOURCE.indexOf("name: 'Open a pull request?'") + 700)));
+// At the cap the issue goes back as before, and the comment says how many attempts were made and how the last ended.
+let capRec = rec(third, checkFailed());
+ok('a failed check at the cap: back in the backlog without the label', capRec.cause === 'check_failed' && goesBack(capRec));
+ok('with the count and the last cause in the comment', capRec.report.variables.body === 'An attempt at this issue ended without a pull request: ' + tick + 'npm run check' + tick + ' failed on a clean copy. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The issue is back in the backlog and is no longer marked as ready.'
+  && plain(capRec.report.variables.body), capRec.report.variables.body);
+const prAnswer = { statusCode: 201, body: { number: 41 } };
+capRec = rec(third, reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
+ok('a review that fails the change at the cap: a draft, back in the backlog, with the count', capRec.cause === 'review_blocking' && goesBack(capRec) && capRec.row.pr_number === 41
+  && capRec.report.variables.body === 'Pull request, opened as a draft: https://github.com/' + config.target.repository + '/pull/41\n\nA review of the change against the issue found 2 blocking findings. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The issue is back in the backlog and is no longer marked as ready.', capRec.report.variables.body);
+// Causes a further attempt cannot help stay as they were.
+for (const [label, steps] of [
+  ['the gate holding the issue', { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks first.', gate: { outcome: 'person' } } }],
+  ['a refusal by the budget', { 'Assess the budget': { ok: false, cause: 'budget_stop', held: [] } }],
+  ['a merge the runner refused', { 'Prepare run': { ok: false, cause: 'merge_closed_path', detail: 'paths', merge: null, merge_paths: ['test/acceptance/ROA-11/a.test.ts'] } }],
+  ['a merge in conflict', { 'Prepare run': { ok: false, cause: 'merge_conflict', detail: '1 file', merge: { outcome: 'conflict', conflicts: ['src/a.ts'], appended: [], default_sha: sha('b') } } }],
+  ['a name in the change', { ...ranOk, 'Assess checks': { ok: false, cause: 'identity_leak', detail: '{}', verify_output: '' } }],
+  ['a letter from outside the alphabets', { ...ranOk, 'Assess checks': { ok: false, cause: 'letters_not_allowed', detail: '{}', verify_output: '' } }],
+  ['a change the runner refused', { ...ranOk, 'Assess run': { ...ranOk['Assess run'], ok: false, cause: 'change_not_allowed' } }],
+  ['a run that changed nothing', { ...ranOk, 'Assess run': { ...ranOk['Assess run'], ok: false, cause: 'no_change' } }],
+  ['a run that failed', { ...ranOk, 'Assess run': { ...ranOk['Assess run'], ok: false, cause: 'run_failed' } }],
+  ['a push the runner refused', { ...ranOk, 'Assess checks': { ok: true, cause: '' }, 'Check push': { ok: false, cause: 'merge_not_fast_forward', detail: 'status 409' } }],
+  ['a review that could not be made', reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], cause: 'review_error', returned: false, review: { made: false, findings: [] } }, 'Open pull request': prAnswer })],
+]) {
+  const other = rec(first, steps);
+  ok(label + ' does not send the issue round', other.report === null || !goesRound(other), JSON.stringify([other.cause, other.report && other.report.variables.state]));
+}
+const goingRound = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
+ok('the runbook says which causes send an issue round, and why the others do not', goingRound.includes('`attempts.max`') && ['check_failed', 'check_timed_out', 'review_blocking', 'identity_leak', 'change_not_allowed', 'no_change', 'run_failed', 'gate_', 'budget_', 'merge_']
+  .every((c) => goingRound.includes('`' + c)));
+
 end();
