@@ -110,9 +110,10 @@ def text_for(issue, keys):
 
 def norm(s):
     """Linear stores a description as a document and writes it out again as
-    Markdown: it escapes some punctuation, uses * for list items and may drop
-    a blank line. Outside code fences those differences are undone here, and
-    inside a fence every character is compared."""
+    Markdown: it escapes some punctuation, uses * for list items, may drop
+    a blank line, writes the rule under a table's head its own way and turns a
+    bare host name into a link to it. Outside code fences those differences are
+    undone here, and inside a fence every character is compared."""
     out, fence = [], False
     for line in s.strip().splitlines():
         line = line.rstrip()
@@ -125,6 +126,9 @@ def norm(s):
                 continue
             line = re.sub(r"\\([\[\]_*<>#~|`.!()+\-{}])", r"\1", line)
             line = re.sub(r"^(\s*)[*+] ", r"\1- ", line)
+            line = re.sub(r"\[([^\]\s]+)\]\(<?https?://\1/?>?\)", r"\1", line)
+            if re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", line):
+                line = "|" + "---|" * (line.count("|") - 1)
         out.append(line)
     return "\n".join(out)
 

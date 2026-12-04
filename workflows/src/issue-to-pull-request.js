@@ -186,7 +186,8 @@ const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
 const stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
-if (stage === 'plan' && criteria.length === 0) throw new Error('the issue has no numbered acceptance criteria: ' + issue.key);
+// An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
+const noCriteria = stage === 'plan' && criteria.length === 0;
 
 const modelId = stage === 'plan' ? config.planner.model : (replay ? replay.model : config.without_router.writer_model);
 const model = config.models[modelId];
@@ -239,6 +240,7 @@ return [{ json: {
   stage,
   // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
   ask_gate: replay === null || stage === 'gate',
+  no_criteria: noCriteria,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   model_id: modelId,
@@ -339,8 +341,8 @@ const anthropicClassifier = ifElse({
   }
 });
 
-// One request to the model's own API, with the key of its provider. A request that fails or times out goes on,
-// and the control service then reads an empty answer as one that sends the issue to a person.
+// One request to the model's own API, with the key of its provider. A request that fails or times out goes on.
+// `Assess the gate` tells an answer that could not be read from no answer at all.
 const askClassifierAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -398,7 +400,7 @@ const combineTheGate = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ issue: $("Compose the gate").first().json.issue, classifier_output: ($json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b.type === "text").map((b) => b.text).join("") : ""), classifier_refused: Boolean($json.body && $json.body.stop_reason === "refusal") }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ issue: $("Compose the gate").first().json.issue, classifier_output: ($json.statusCode === 200 && $json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("") : ""), classifier_refused: Boolean($json.statusCode === 200 && $json.body && $json.body.stop_reason === "refusal") }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
     }
   }
@@ -435,18 +437,24 @@ const gate = {
 // A request that was answered is paid for, whatever became of the answer.
 const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
 const u = b.usage && typeof b.usage === 'object' ? b.usage : null;
-if (u) {
-  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-  const p = config.models[compose.model_id].prices;
+// A count that is missing is none. One that is not a plain number is not priced at all.
+const counts = u ? [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens] : [];
+if (u && counts.every((x) => x === undefined || x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0))) {
+  const n = (x) => (typeof x === 'number' ? x : 0);
+  const m = config.models[compose.model_id];
+  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
+  // A prompt over the model's threshold is priced at its long-prompt rates as a whole. The request asks for no caching, so a cache write is not expected, and one that is reported is charged at the dearer rate.
+  const p = m.long_prompt && input > m.long_prompt.threshold_tokens ? m.long_prompt : m.prices;
   const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
   gate.cost_usd = Math.round(usd * 1e9) / 1e9;
-  gate.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
+  gate.input_tokens = input;
   gate.output_tokens = n(u.output_tokens);
 }
 let reasons = [];
 let detail = '';
 const v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
-if (v && ['allow', 'refuse', 'person'].includes(v.outcome)) {
+const decided = v !== null && ['allow', 'refuse', 'person'].includes(v.outcome);
+if (decided) {
   const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};
   gate.outcome = v.outcome;
   gate.cause = typeof v.cause === 'string' ? v.cause : '';
@@ -461,12 +469,24 @@ if (v && ['allow', 'refuse', 'person'].includes(v.outcome)) {
   detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');
 }
 if (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();
-const ok = gate.outcome === 'allow';
-const cause = ok ? '' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome);
+// No answer at all is no judgement of the issue: the provider or the control service is away, was asked too often or refused the key.
+// A request refused for what it holds (400, 413, 422) is an answer about the issue, and that issue goes to a person.
+const away = (r) => !r || typeof r.statusCode !== 'number' || (r.statusCode !== 200 && ![400, 413, 422].includes(r.statusCode));
+// When the rules alone stop the issue, the classifier's answer could not have changed that.
+const rulesStop = decided && v.rules && typeof v.rules === 'object' && ['refuse', 'person'].includes(v.rules.outcome);
+const retry = away(res) || (away(asked) && !rulesStop);
+if (retry) {
+  gate.outcome = '';
+  gate.cause = 'unavailable';
+  if (away(asked)) gate.classifier = 'no_answer';
+  reasons = [];
+}
+const ok = !retry && gate.outcome === 'allow';
+const cause = ok ? '' : (retry ? 'gate_unavailable' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome));
 if (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');
 let note = reasons.join(' ');
 if (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';
-return [{ json: { ok, cause, detail, note, gate } }];`
+return [{ json: { ok, retry, cause, detail, note, gate } }];`
     }
   }
 });
@@ -478,7 +498,7 @@ const goOn = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.ok === true && $("Pick one issue").first().json.stage !== "gate" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $json.ok === true && $("Pick one issue").first().json.stage !== "gate" && $("Pick one issue").first().json.no_criteria !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -521,7 +541,7 @@ const reportToLinear = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -1572,11 +1592,13 @@ const lines = [
   reviewed.note || 'No review was made.',
 ];
 // GitHub refuses a body of more than 65,536 characters, and the review with the most to say is the one a person most needs to see.
-// So the findings get the room first, up to a limit, and the summary what is left.
-const size = (list) => list.reduce((n, l) => n + l.length + 1, 0);
+// So the findings get the room first, up to a limit, and the summary what is left. Whether GitHub counts characters or bytes
+// is not established here, so the limits are counted in UTF-8 bytes, which holds either way.
+const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
+const size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);
 const shown = [];
 for (const l of findingLines) {
-  if (size(lines) + size(shown) + l.length > 40000) break;
+  if (size(lines) + size(shown) + bytes(l) > 40000) break;
   shown.push(l);
 }
 if (shown.length > 0) lines.push('', ...shown);
@@ -1587,7 +1609,7 @@ if (assess.summary) {
   const all = quoted(assess.summary).split('\\n');
   const kept = [];
   for (const l of all) {
-    if (size(lines) + size(kept) + l.length > 58000) break;
+    if (size(lines) + size(kept) + bytes(l) > 58000) break;
     kept.push(l);
   }
   lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.' + (kept.length < all.length ? ' Only its beginning is shown.' : ''), '', ...kept);
@@ -1664,17 +1686,21 @@ if (!cause && prRes && !pr) {
   // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
   detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
 }
+// The gate allowed it, and there is still nothing to agree tests from.
+if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
 const replay = pick.replay === true;
 const planned = pick.stage === 'plan';
 // A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.
 const gateOnly = pick.stage === 'gate';
-const gateStopped = gated !== null && !gated.ok;
+// Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.
+const gateAway = gated !== null && gated.retry === true;
+const gateStopped = gated !== null && !gated.ok && !gateAway;
 if (gateOnly && !gated) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
-const outcome = gated && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
+const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -1698,6 +1724,7 @@ const reasons = {
   scan_error: 'the texts for the pull request could not be checked',
   push_refused: 'the branch could not be pushed',
   pull_request_refused: 'the pull request could not be opened',
+  no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   stopped_early: 'the attempt stopped early',
 };
 let report = null;
@@ -1714,6 +1741,8 @@ if (outcome === 'pull_request') {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
+} else if (gateAway) {
+  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
 } else if (!replay && gateStopped) {
   // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
   report = {
@@ -1722,7 +1751,7 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'This issue was not started. ' + gated.note + ' It is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay && pr) {

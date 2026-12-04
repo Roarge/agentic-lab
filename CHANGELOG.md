@@ -30,6 +30,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - A request to open a pull request that gets no answer ends the attempt with a record and no longer stops the execution (D-040).
 - A pull request body stays under GitHub's size limit: findings first, then as much of the author's summary as fits (D-040).
 - `Mark in progress` reads the picked issue by the name of its node, so that a stage placed before it cannot change what it sends (D-041).
+- A gate that gets no answer leaves the issue as it is for the next execution, and an issue without numbered criteria ends with a record and a comment where it used to stop the execution (D-041).
+- `scripts/file-issues.py` compares past two more of Linear's rewrites, of a table's rule and of a bare host name.
 - The `Replay request` trigger answers to n8n's own machine alone, and a replay's effort and team are checked (D-038).
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - The loop removes the ready label when an attempt ends as a pull request, as it already did when one failed. Linear's GitHub integration moves the issue back to In Progress when the pull request opens, and with the label still on it the loop would have started nothing else (D-036).
