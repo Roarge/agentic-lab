@@ -508,7 +508,7 @@ for (const p of res.body) {
   if (!p || typeof p !== 'object' || p.state !== 'open' || !p.head || !p.base || !p.user) continue;
   if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;
   // Opened by the loop's own GitHub App, from a branch the loop names after an issue of its team.
-  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || typeof p.number !== 'number') continue;
+  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || !Number.isSafeInteger(p.number) || p.number < 1) continue;
   const hit = pattern.exec(p.head.ref);
   if (!hit) continue;
   const key = config.linear.team_key + '-' + Number(hit[1]);
@@ -518,7 +518,8 @@ for (const p of res.body) {
   all.push({
     key,
     number: p.number,
-    url: String(p.html_url || ''),
+    // Built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.
+    url: 'https://github.com/' + config.target.repository + '/pull/' + p.number,
     head_ref: p.head.ref,
     head_sha: String(p.head.sha || ''),
     draft: p.draft === true,
@@ -2711,7 +2712,9 @@ const check = runs.find((r) => r.name === pick.required_check);
 const polls = $runIndex + 1;
 let done = false;
 let conclusion = '';
-if (check && check.status === 'completed') { done = true; conclusion = String(check.conclusion || 'unknown'); }
+// The conclusions GitHub gives a check run. Anything else is not taken as it is, since the text goes into Linear.
+const CONCLUSIONS = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure'];
+if (check && check.status === 'completed') { done = true; conclusion = CONCLUSIONS.includes(check.conclusion) ? check.conclusion : 'unknown'; }
 else if (polls >= 20) { done = true; conclusion = check ? 'not_finished' : 'not_started'; }
 return [{ json: { done, conclusion, url: check && check.html_url ? check.html_url : '', polls } }];`
     }
@@ -3318,7 +3321,11 @@ const push = first('Check push');
 const reviewed = first('Assess the review');
 const ci = last('Read CI');
 const prRes = first('Open pull request');
-const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;
+// The address is built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.
+const prNumber = prRes && prRes.statusCode === 201 && prRes.body && Number.isSafeInteger(prRes.body.number) && prRes.body.number > 0 ? prRes.body.number : null;
+const pr = prNumber !== null ? { number: prNumber, url: 'https://github.com/' + config.target.repository + '/pull/' + prNumber } : null;
+// No answer, or an answer that says it was opened without saying which: a pull request may exist all the same.
+const prUnclear = prRes !== null && pr === null && (prRes.statusCode === undefined || prRes.statusCode === 201);
 // An update: the branch of an open pull request brought up to date with the default branch.
 const update = pick.stage === 'update';
 const pull = pick.pull_request || null;
@@ -3342,7 +3349,8 @@ if (!cause && update && reviewed) {
 if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
   // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
-  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
+  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'
+    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300));
 }
 // The gate allowed it, and there is still nothing to agree tests from.
 if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
@@ -3511,8 +3519,8 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined
-        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'
+      body: (cause === 'pull_request_refused' && prUnclear
+        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
         : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish')) + '.'
         + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
         + ' The issue is back in the backlog and is no longer marked as ready.',
