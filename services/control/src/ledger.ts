@@ -328,6 +328,7 @@ export const LEDGER_TEXT = {
   nearlyFull: 'the ledger journal is nearly full, so it accepts only the settle or release of a reservation already held, and acknowledgements',
   tooManyOpen: 'too many reservations are open, so no new reservation is accepted until one is settled or released',
   lowerCorrection: 'a correction must be higher than the amount already settled, because a settled amount is never lowered',
+  clockBehind: 'the clock is more than an hour behind the latest time in the ledger journal, so no reservation is made until the clock has caught up',
   outcomeUnknown: 'a write to the ledger journal failed and could not be taken back, so whether it was recorded is not known, and the ledger accepts no change until the service restarts',
 } as const;
 
@@ -351,6 +352,8 @@ export const MAX_JOURNAL_BYTES = 8 * 1024 * 1024;
 export const RESERVE_HEADROOM_BYTES = 512 * 1024;
 /** No line the ledger writes is longer than this. A test writes the longest one. */
 export const MAX_LINE_BYTES = 512;
+/** How far the clock may be behind the latest time in the journal before reservations are refused. */
+export const CLOCK_BEHIND_MS = 60 * 60 * 1000;
 
 export interface FileState {
   dev: number;
@@ -686,6 +689,12 @@ export class Ledger {
   private seen: FileState | undefined;
   private size = 0;
   private entries = 0;
+  /**
+   * The latest time of any line in the journal, read at start and moved on by
+   * every write. A line counts in the month of the later of its own time and
+   * this, so the month never goes back when the clock does.
+   */
+  private latest: string | undefined;
   private open = 0;
   private started = false;
 
@@ -862,7 +871,10 @@ export class Ledger {
     const entry = readEntry(text, this.budget.providers);
     if (typeof entry === 'string') return entry;
     if (first !== (entry.op === 'created')) return first ? 'the journal does not begin with the line that says it was created' : 'a second line saying the journal was created';
-    if (entry.op === 'created') return undefined;
+    if (entry.op === 'created') {
+      this.noteTime(entry.at);
+      return undefined;
+    }
     const problem = this.apply(entry).problem;
     if (problem === undefined) this.entries += 1;
     return problem;
@@ -906,10 +918,12 @@ export class Ledger {
   }
 
   private writeFirstLine(fd: number): void {
-    const line = Buffer.from(`${serialise({ op: 'created', at: this.at() })}\n`, 'utf8');
+    const at = this.at();
+    const line = Buffer.from(`${serialise({ op: 'created', at })}\n`, 'utf8');
     this.fs.write(fd, line);
     this.fs.fsync(fd);
     this.size = line.length;
+    this.noteTime(at);
   }
 
   /**
@@ -942,6 +956,8 @@ export class Ledger {
 
   /** Applies an entry to the state in memory. A problem means the entry could not have been written by this ledger. */
   private apply(entry: Exclude<Entry, { op: 'created' }>): { problem?: string; releasedNano?: bigint; crossedNow?: boolean; afterRelease?: boolean; correctedFromNano?: bigint } {
+    // The same at start as when the line was written: the later of its time and every time before it.
+    const month = monthOf(this.noteTime(entry.at));
     if (entry.op === 'ack') {
       const t = this.totals.get(entry.provider);
       const b = this.budget.providers.get(entry.provider);
@@ -990,7 +1006,7 @@ export class Ledger {
       if (entry.nano <= existing.nano) return { problem: 'a correction that does not raise the settled amount' };
       const added = entry.nano - existing.nano;
       t.spent += added;
-      addToMonth(t, entry.at, added);
+      addToMonth(t, month, added);
       t.corrections += 1;
       t.correctedNano += added;
       if (existing.afterRelease) t.lateNano += added;
@@ -1016,7 +1032,7 @@ export class Ledger {
       }
     }
     t.spent += entry.nano;
-    addToMonth(t, entry.at, entry.nano);
+    addToMonth(t, month, entry.nano);
     const crossedNow = cross();
     this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined, run: existing?.run ?? false });
     return { releasedNano, crossedNow, afterRelease };
@@ -1129,6 +1145,23 @@ export class Ledger {
     return this.now().toISOString();
   }
 
+  /** Moves the latest time in the journal on to a line's time when that is later. */
+  private noteTime(at: string): string {
+    // Every time has passed TIME, so times compare as text.
+    if (this.latest === undefined || at > this.latest) this.latest = at;
+    return this.latest;
+  }
+
+  /** The month a line written at this time counts in: that of the later of the time and the latest time in the journal. */
+  private monthAt(at: string): string {
+    return monthOf(this.latest !== undefined && this.latest > at ? this.latest : at);
+  }
+
+  /** True while the clock reads more than CLOCK_BEHIND_MS before the latest time in the journal. */
+  private clockBehind(at: string): boolean {
+    return this.latest !== undefined && Date.parse(this.latest) - Date.parse(at) > CLOCK_BEHIND_MS;
+  }
+
   /**
    * A provider's state, with the month given beside the totals. `free_usd`
    * is the most a new reservation may hold under both lines, so a caller
@@ -1202,7 +1235,7 @@ export class Ledger {
     const nano = usdToNano(r.usd, 'up');
     // One reading of the clock decides the month that is checked and the time the line is written with.
     const at = this.at();
-    const month = monthOf(at);
+    const month = this.monthAt(at);
     const existing = this.refs.get(r.ref);
     if (existing !== undefined) {
       if (existing.state !== 'reserved') return { status: 409, body: { error: LEDGER_TEXT.closed } };
@@ -1210,6 +1243,9 @@ export class Ledger {
       if (existing.provider !== r.provider || existing.nano !== nano || existing.run !== (r.kind === 'run')) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
       return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
     }
+    // A clock this far behind the journal is wrong, or the journal was written by one that ran ahead. Which month it is
+    // is not known, so nothing new is held until the clock has caught up. No command lifts this.
+    if (this.clockBehind(at)) return { status: 503, body: { error: LEDGER_TEXT.clockBehind, code: 'clock_behind' } };
     const refusal = (line: 'total' | 'month'): LedgerAnswer => ({
       status: 409,
       body: { error: line === 'total' ? LEDGER_TEXT.refused : LEDGER_TEXT.refusedMonth, allowed: false, line, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider, month) },
@@ -1256,7 +1292,7 @@ export class Ledger {
         corrected_from_usd: state.earlier === undefined ? null : nanoToUsd(state.earlier.at(-1) ?? 0n),
         // A repeat says the line was crossed only while that is still news.
         notice_crossed_now: duplicate ? state.crossed && t.acknowledgedAt === undefined : crossedNow,
-        ledger: this.summary(r.provider, monthOf(at)),
+        ledger: this.summary(r.provider, this.monthAt(at)),
       },
     });
     let entry: Entry;
@@ -1294,13 +1330,13 @@ export class Ledger {
     if (existing.state === 'settled') return { status: 409, body: { error: LEDGER_TEXT.alreadySettled } };
     const at = this.at();
     if (existing.state === 'released') {
-      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider, monthOf(at)) } };
+      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider, this.monthAt(at)) } };
     }
     const entry: Entry = { op: 'release', ref, at };
     const failed = this.persist(entry, 'closing');
     if (failed !== undefined) return failed;
     const applied = this.apply(entry);
-    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider, monthOf(at)) } };
+    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider, this.monthAt(at)) } };
   }
 
   /** Records that the crossing of the notice line has been passed on. */
@@ -1312,12 +1348,12 @@ export class Ledger {
     if (b === undefined || t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     if (t.crossedAt === undefined) return { status: 409, body: { error: LEDGER_TEXT.notCrossed } };
     const at = this.at();
-    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider, monthOf(at)) } };
+    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider, this.monthAt(at)) } };
     const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at };
     const failed = this.persist(entry, 'ack');
     if (failed !== undefined) return failed;
     this.apply(entry);
-    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider, monthOf(at)) } };
+    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider, this.monthAt(at)) } };
   }
 
   /**
@@ -1350,7 +1386,8 @@ export class Ledger {
       const refused = this.check();
       if (refused !== undefined) return refused;
     }
-    const month = monthOf(this.at());
+    const at = this.at();
+    const month = this.monthAt(at);
     const providers: Record<string, unknown> = {};
     for (const name of this.budget.providers.keys()) providers[name] = this.summary(name, month);
     const reservations: Record<string, unknown>[] = [];
@@ -1375,16 +1412,17 @@ export class Ledger {
           max_open_reservations: this.maxOpen,
           torn_bytes_dropped: this.tornBytesDropped,
           line_break_added: this.lineBreakAdded,
+          latest_at: this.latest ?? null,
+          clock_behind: this.clockBehind(at),
         },
       },
     };
   }
 }
 
-/** Counts spend in the month of the line that records it. */
-function addToMonth(t: Totals, at: string, nano: bigint): void {
+/** Counts spend in a month: that of the line that records it, or a later one already in the journal. */
+function addToMonth(t: Totals, month: string, nano: bigint): void {
   if (nano === 0n) return;
-  const month = monthOf(at);
   t.months.set(month, (t.months.get(month) ?? 0n) + nano);
 }
 

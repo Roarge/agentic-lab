@@ -57,6 +57,13 @@ def main():
             return
         if body.get("stale"):
             print("stale: the last write's outcome is not known, and these are the figures from before it")
+        # A control service from before the latest time was kept answers without it.
+        journal = body.get("journal", {})
+        if journal.get("clock_behind"):
+            print(
+                f"reservations are refused: the clock is more than an hour behind the latest time in the journal, "
+                f"{journal.get('latest_at')}. This lifts by itself once the clock has caught up"
+            )
         for name, p in sorted(body["providers"].items()):
             notice = "not crossed"
             if p["notice_crossed"]:

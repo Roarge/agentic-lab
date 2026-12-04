@@ -1714,6 +1714,9 @@ describe('the ledger routes', () => {
           max_open_reservations: 1024,
           torn_bytes_dropped: 0,
           line_break_added: false,
+          // The time of the line that began the journal, and the clock is not behind it.
+          latest_at: '2026-12-04T10:00:00.000Z',
+          clock_behind: false,
         },
       });
       assert.match(journal(c.dataDir), FIRST_LINE);

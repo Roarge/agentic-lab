@@ -253,9 +253,9 @@ describe('the month a spend counts in', () => {
       assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], monthRow(l, F)['reserved_usd'], monthRow(l, F)['free_usd']], ['2026-12', 4, 0, 5.5]);
       assert.equal(l.reserve({ ref: 'over', provider: F, usd: 5.500000001 }).body['line'], 'month');
       assert.equal(l.reserve({ ref: 'fits', provider: F, usd: 5.5 }).status, 200);
-      // November keeps what was settled in it, and the settle after midnight is not counted there.
-      const back = open(dir, clockAt('2026-11-30T23:59:59.999Z').now);
-      assert.deepEqual([monthRow(back, F)['month'], monthRow(back, F)['spent_usd']], ['2026-11', 5]);
+      // After a restart December still holds the settle after midnight and nothing settled in November.
+      const again = open(dir, clock.now);
+      assert.deepEqual([monthRow(again, F)['month'], monthRow(again, F)['spent_usd']], ['2026-12', 4]);
     });
   });
 
@@ -340,6 +340,109 @@ describe('the month a spend counts in', () => {
       assert.deepEqual([monthRow(again, F)['spent_usd'], monthRow(again, F)['free_usd']], [4.053273544, 5.446726456]);
       assert.equal(monthRow(open(dir, clockAt('2027-01-01T00:00:00.000Z').now), F)['spent_usd'], 0);
     });
+  });
+});
+
+// ------------------------------------------------------------ a wrong clock
+
+describe('a clock that is wrong for a while', () => {
+  it('counts a line in the latest month of the journal when the clock reads an earlier one, so the month never goes back', () => {
+    within((dir) => {
+      const clock = clockAt('2026-12-20T12:00:00.000Z');
+      const l = open(dir, clock.now);
+      assert.equal(l.reserve({ ref: 'r1', provider: A, usd: 50 }).status, 200);
+      assert.equal(l.settle({ ref: 'r1', provider: A, usd: 50 }).status, 200);
+      // The clock reads November for a while. What is settled meanwhile counts in December.
+      clock.set('2026-11-30T12:00:00.000Z');
+      assert.equal(l.settle({ ref: 'by-hand', provider: A, usd: 5, source: 'by_hand' }).status, 200);
+      assert.deepEqual([monthRow(l, A)['month'], monthRow(l, A)['spent_usd'], monthRow(l, A)['free_usd']], ['2026-12', 55, 2]);
+      // The line keeps the time the clock gave.
+      assert.match(journal(dir), /"ref":"by-hand","provider":"anthropic","at":"2026-11-30T12:00:00.000Z"/);
+      // The same after a restart with the clock still wrong.
+      const again = open(dir, clock.now);
+      assert.deepEqual([monthRow(again, A)['month'], monthRow(again, A)['spent_usd']], ['2026-12', 55]);
+      // With the clock right again, December has USD 2 left below its line.
+      clock.set('2026-12-20T13:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'r3', provider: A, usd: 7 }).body['line'], 'month');
+      assert.equal(l.reserve({ ref: 'r4', provider: A, usd: 2 }).status, 200);
+    });
+  });
+
+  it('refuses a reservation with 503 and its own text while the clock is more than an hour behind the journal, and settles, releases and reads go on', () => {
+    within((dir) => {
+      const clock = clockAt('2026-12-20T12:00:00.000Z');
+      const l = open(dir, clock.now);
+      assert.equal(l.reserve({ ref: 'held', provider: F, usd: 1 }).status, 200);
+      assert.equal(l.reserve({ ref: 'other', provider: F, usd: 1 }).status, 200);
+      clock.set('2026-12-20T10:59:59.999Z');
+      assert.deepEqual(l.reserve({ ref: 'new', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.clockBehind, code: 'clock_behind' } });
+      // A repeat of a reservation already held is still answered as one, and holds nothing more.
+      const repeat = l.reserve({ ref: 'held', provider: F, usd: 1 });
+      assert.deepEqual([repeat.status, repeat.body['duplicate']], [200, true]);
+      assert.equal(l.settle({ ref: 'held', provider: F, usd: 0.5 }).status, 200);
+      assert.equal(l.release('other').status, 200);
+      assert.equal(l.reservation('held').status, 200);
+      const j = l.view().body['journal'] as Row;
+      assert.deepEqual([j['latest_at'], j['clock_behind']], ['2026-12-20T12:00:00.000Z', true]);
+      // The latest time is read from the journal, so a restart does not lift it.
+      assert.equal(open(dir, clock.now).reserve({ ref: 'new', provider: F, usd: 1 }).status, 503);
+      // It lifts by itself once the clock is no more than an hour behind.
+      clock.set('2026-12-20T11:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'new', provider: F, usd: 1 }).status, 200);
+      assert.equal((l.view().body['journal'] as Row)['clock_behind'], false);
+    });
+  });
+
+  it('refuses reservations after a clock that ran ahead until the clock has caught up, and counts meanwhile in the later month', () => {
+    within((dir) => {
+      const clock = clockAt('2026-12-20T12:00:00.000Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'december', provider: A, usd: 50 });
+      clock.set('2027-01-02T12:00:00.000Z');
+      l.settle({ ref: 'ahead', provider: A, usd: 50 });
+      // Back to the real date: two weeks behind the journal.
+      clock.set('2026-12-20T13:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'r', provider: A, usd: 1 }).status, 503);
+      l.settle({ ref: 'late', provider: A, usd: 1 });
+      assert.deepEqual([monthRow(l, A)['month'], monthRow(l, A)['spent_usd']], ['2027-01', 51]);
+      clock.set('2027-01-02T11:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'r', provider: A, usd: 6 }).status, 200);
+      assert.equal(l.reserve({ ref: 'r2', provider: A, usd: 0.000000001 }).body['line'], 'month');
+    });
+  });
+
+  it('counts each line of a journal at start in the later of its own month and the latest month before it, as when it was written', () => {
+    within((dir) => {
+      writeFileSync(
+        path.join(dir, LEDGER_FILE),
+        [
+          '{"op":"created","at":"2026-12-01T09:00:00.000Z"}',
+          '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-20T12:00:00.000Z","nano":"5000000000"}',
+          '{"op":"settle","ref":"b","provider":"fireworks","at":"2026-11-30T12:00:00.000Z","nano":"4000000000"}',
+          '',
+        ].join('\n'),
+      );
+      const l = new Ledger(dir, real, { now: clockAt('2026-12-20T12:30:00.000Z').now });
+      assert.equal(l.problem, undefined, l.detail);
+      assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], monthRow(l, F)['free_usd']], ['2026-12', 9, 0.5]);
+    });
+  });
+
+  it('answers the refusal over HTTP with 503, its text and the code clock_behind, and says nothing of a line', async () => {
+    const clock = clockAt('2026-12-20T12:00:00.000Z');
+    const c = await startControl(tempDir(), {}, { budget: real, now: clock.now });
+    try {
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'first', provider: F, usd: 1 })).status, 200);
+      clock.set('2026-12-19T12:00:00.000Z');
+      const r = await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'second', provider: F, usd: 1 });
+      assert.deepEqual([r.status, r.body], [503, { error: LEDGER_TEXT.clockBehind, code: 'clock_behind' }]);
+      assert.equal((await call(`${c.url}/ledger/settle`, 'POST', { ref: 'first', provider: F, usd: 1 })).status, 200);
+      assert.equal((await call(`${c.url}/ledger`, 'GET')).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reservations/first`, 'GET')).status, 200);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
   });
 });
 
