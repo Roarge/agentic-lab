@@ -794,3 +794,19 @@ Until now the budget was kept by hand, from the Run log and the providers' conso
 
 **Still to do.** The workflow does not call the ledger yet. Reserve and settle go in around each stage that spends, the ledger is seeded with the spend so far by settles without a reservation, and the control image is rebuilt from a tree that holds the policy.
 
+
+## D-044 Many replays run as a set, through n8n's evaluation feature
+
+*2026-12-04. Built and used for the first comparison of classifiers.*
+
+One replay is started by hand. A comparison needs hundreds, each recorded the same way, and a run that stops half way has to be picked up where it stopped. n8n's evaluation feature does this without a second mechanism: a workflow with an Evaluation Trigger is run once for every row of a data table, one row after another, and a node at the end writes values back to the row.
+
+The data table `Replay set` holds one request to a row: a batch name, the issue, the model, the stage, optionally an effort and a cost cap, and what is expected. The loop's workflow has a third way in, the trigger `Replay set`, which takes rows whose outcome is empty. `Parse configuration` reads the request from whichever trigger ran, and from there the execution is a replay like any other (D-038), down the loop's own path with the same prompts and the same row in the Run log. At the end three nodes write the outcome, the cost, the seconds and the id of the Run log row back to the row of the set, and give n8n three numbers for its own view of the run. The filter on an empty outcome is what makes a set resumable.
+
+**What had to be found out.** The MCP server cannot start an evaluation run, and refuses to execute a workflow from an Evaluation Trigger. n8n's own API can, at `POST /workflows/{id}/test-runs`, and the key stored as `n8n account` turned out to have the scope for it. A run is accepted for a workflow that is not published, which matters here because publishing the loop would also start its schedule. Rows run strictly one after another. The first run, of two rows on 4 December 2026, took 12 seconds and wrote both rows back.
+
+**The helper.** `Run a replay set` is a small workflow that answers on a local address while it is published. It adds rows that pass a check of every field, starts a run, says how a run stands, lists its cases, cancels it and hands back the rows of the set. `scripts/replay-set.py` is the command for it. The key to n8n's API stays in n8n's credential store, and the helper builds every URL itself from an action name, a workflow id and a run id that it checks first.
+
+**Where the expectations live.** What a row is expected to give comes from `subjects/met-norway/tasks/grading.yaml`, which never leaves this repository. It goes into the data table, which is in n8n, and n8n is out of reach of the loop's agents. Nothing about a set reaches Linear, the node's repository or a prompt.
+
+**Not tried yet.** A replay of a writer in a set. Such an execution waits for the writer and polls, and whether an evaluation run copes with Wait nodes is not known until one has been run.

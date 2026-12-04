@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Start a run of the set of replays, follow it and read its rows.
+
+  REPLAY_SET_HOOK_URL=http://127.0.0.1:5678/webhook/<path> \\
+    scripts/replay-set.py start            start a run and print its id
+    scripts/replay-set.py status <run>     how the run stands
+    scripts/replay-set.py wait <run>       ask until the run has ended
+    scripts/replay-set.py cases <run>      the cases of a run as n8n holds them
+    scripts/replay-set.py cancel <run>     stop a run
+    scripts/replay-set.py rows [batch]     the rows of the set as JSON lines
+    scripts/replay-set.py add <file>       add the rows in a file of JSON lines
+
+The set is the n8n data table `Replay set`. A row asks for one issue on one
+model at one stage, and the workflow `Issue to pull request` runs once for
+every row that has no outcome yet. The n8n workflow `Run a replay set`
+answers on the URL while it is published. It holds the key to n8n's own API.
+This script never sees it.
+"""
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+LOOP = "66EjNNFVLlRfEk1F"
+ENDED = {"completed", "error", "cancelled"}
+
+
+def ask(body):
+    url = os.environ.get("REPLAY_SET_HOOK_URL", "")
+    if not url.startswith("http://127.0.0.1:"):
+        sys.exit("REPLAY_SET_HOOK_URL must point at n8n on 127.0.0.1")
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        answer = json.loads(response.read())
+    if not isinstance(answer, dict) or "status" not in answer:
+        sys.exit("the answer is not in the expected form")
+    return answer["status"], answer.get("body")
+
+
+def run_id(argv):
+    if len(argv) != 3 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", argv[2]):
+        sys.exit(__doc__)
+    return argv[2]
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    action = sys.argv[1]
+    if action == "start":
+        status, body = ask({"action": "start", "workflow_id": LOOP})
+        print(status, json.dumps(body))
+        sys.exit(0 if status == 201 else 1)
+    if action in ("status", "cases", "cancel"):
+        status, body = ask({"action": action, "workflow_id": LOOP, "run_id": run_id(sys.argv)})
+        print(status, json.dumps(body))
+        sys.exit(0 if status in (200, 202) else 1)
+    if action == "wait":
+        run = run_id(sys.argv)
+        while True:
+            status, body = ask({"action": "status", "workflow_id": LOOP, "run_id": run})
+            state = body.get("status") if isinstance(body, dict) else None
+            if status != 200 or state in ENDED:
+                print(status, json.dumps(body))
+                sys.exit(0 if state == "completed" else 1)
+            time.sleep(10)
+    if action == "add":
+        if len(sys.argv) != 3:
+            sys.exit(__doc__)
+        with open(sys.argv[2]) as handle:
+            rows = [json.loads(line) for line in handle if line.strip()]
+        for start in range(0, len(rows), 100):
+            status, body = ask({"action": "add", "rows": rows[start:start + 100]})
+            print(status, json.dumps(body))
+            if status != 200:
+                sys.exit(1)
+        return
+    if action == "rows":
+        status, body = ask({"action": "rows"})
+        if status != 200 or not isinstance(body, dict):
+            sys.exit(f"no rows: {status}")
+        batch = sys.argv[2] if len(sys.argv) > 2 else None
+        for row in sorted(body.get("rows", []), key=lambda r: r["id"]):
+            if batch is None or row.get("batch") == batch:
+                print(json.dumps(row, sort_keys=True))
+        return
+    sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

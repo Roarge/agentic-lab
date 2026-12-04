@@ -310,6 +310,17 @@
         ]
       ]
     },
+    "From a replay set?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Replay result",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Get check runs": {
       "main": [
         [
@@ -590,7 +601,40 @@
         ]
       ]
     },
+    "Remove workspace": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "From a replay set?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Replay request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Replay result": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write the result",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Replay set": {
       "main": [
         [
           {
@@ -855,6 +899,17 @@
           }
         ]
       ]
+    },
+    "Write the result": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Score the result",
+            "type": "main"
+          }
+        ]
+      ]
     }
   },
   "description": "Takes one ready Linear issue at a time, has a writer work on it in a contained workspace, checks and pushes the change, waits for CI, opens the pull request with evidence, reports on the issue and writes a run log row.",
@@ -929,7 +984,7 @@
       "id": "954febd9-b359-4392-b6bf-4805903f02fd",
       "name": "Parse configuration",
       "parameters": {
-        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\n// Which trigger started this execution decides whether it is a replay.\nlet replayRan = false;\ntry { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayRan = false; }\nlet replay = null;\nif (replayRan) {\n  const b = $('Replay request').first().json.body || {};\n  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write') };\n  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');\n  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');\n  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');\n  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');\n}\nconst one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  replay,\n  find_ready: replay\n    ? { query: one, variables: { id: replay.issue_key } }\n    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
+        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\n// Which trigger started this execution decides whether it is a replay, and where its request is read from.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nlet from = null;\nif (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };\nelse if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };\nlet replay = null;\nif (from) {\n  const b = from.b;\n  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '' };\n  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');\n  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');\n  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');\n  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');\n}\nconst one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  replay,\n  find_ready: replay\n    ? { query: one, variables: { id: replay.issue_key } }\n    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -2653,6 +2708,184 @@
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
+    },
+    {
+      "id": "2a92191f-4aff-49dd-b029-12a489f8eaed",
+      "name": "Replay set",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Replay set",
+          "mode": "id",
+          "value": "q5wOmxRxHqUyi2vr"
+        },
+        "filterRows": true,
+        "filters": {
+          "conditions": [
+            {
+              "condition": "isEmpty",
+              "keyName": "outcome"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "source": "dataTable"
+      },
+      "position": [
+        0,
+        848
+      ],
+      "type": "n8n-nodes-base.evaluationTrigger",
+      "typeVersion": 4.7
+    },
+    {
+      "id": "581806e2-681b-4a36-b8c6-93333f82bf60",
+      "name": "From a replay set?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Parse configuration\").first().json.replay !== null && $(\"Parse configuration\").first().json.replay.set === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        7616,
+        384
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "2499001b-24b3-4cf7-ba6b-44f51a698d65",
+      "name": "Replay result",
+      "parameters": {
+        "jsCode": "// What goes back to the row of the set. Nothing here is read by a later stage.\nconst row = $('Build the record').first().json.row;\nconst replay = $('Parse configuration').first().json.replay;\nconst written = $('Write run log').first().json;\nconst num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);\nconst gate = row.stage === 'gate';\nconst got = gate ? row.gate_outcome : row.outcome;\nconst elapsed = Math.max(0, Math.round((Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000));\nreturn [{ json: {\n  outcome: String(row.outcome || ''),\n  cause: String(row.cause || ''),\n  gate_outcome: String(row.gate_outcome || ''),\n  gate_classifier: String(row.gate_classifier || ''),\n  gate_rules: String(row.gate_rules || ''),\n  gate_concerns: String(row.gate_concerns || ''),\n  cost_usd: num(row.cost_usd) + num(row.review_cost_usd) + num(row.gate_cost_usd),\n  seconds: gate ? num(row.gate_seconds) : (Number.isFinite(elapsed) ? elapsed : 0),\n  run_log_id: num(written && written.id),\n  execution_id: String($execution.id),\n  finished_at: String(row.finished_at || ''),\n  as_expected: replay.expect !== '' && got === replay.expect ? 1 : 0,\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        7840,
+        384
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "c07d2d48-bb34-4d2e-ab44-ec8e88988a60",
+      "name": "Write the result",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Replay set",
+          "mode": "id",
+          "value": "q5wOmxRxHqUyi2vr"
+        },
+        "operation": "setOutputs",
+        "outputs": {
+          "values": [
+            {
+              "outputName": "outcome",
+              "outputValue": "={{ $(\"Replay result\").first().json.outcome }}"
+            },
+            {
+              "outputName": "cause",
+              "outputValue": "={{ $(\"Replay result\").first().json.cause }}"
+            },
+            {
+              "outputName": "gate_outcome",
+              "outputValue": "={{ $(\"Replay result\").first().json.gate_outcome }}"
+            },
+            {
+              "outputName": "gate_classifier",
+              "outputValue": "={{ $(\"Replay result\").first().json.gate_classifier }}"
+            },
+            {
+              "outputName": "gate_rules",
+              "outputValue": "={{ $(\"Replay result\").first().json.gate_rules }}"
+            },
+            {
+              "outputName": "gate_concerns",
+              "outputValue": "={{ $(\"Replay result\").first().json.gate_concerns }}"
+            },
+            {
+              "outputName": "cost_usd",
+              "outputValue": "={{ $(\"Replay result\").first().json.cost_usd }}"
+            },
+            {
+              "outputName": "seconds",
+              "outputValue": "={{ $(\"Replay result\").first().json.seconds }}"
+            },
+            {
+              "outputName": "run_log_id",
+              "outputValue": "={{ $(\"Replay result\").first().json.run_log_id }}"
+            },
+            {
+              "outputName": "execution_id",
+              "outputValue": "={{ $(\"Replay result\").first().json.execution_id }}"
+            },
+            {
+              "outputName": "finished_at",
+              "outputValue": "={{ $(\"Replay result\").first().json.finished_at }}"
+            }
+          ]
+        },
+        "source": "dataTable"
+      },
+      "position": [
+        8064,
+        384
+      ],
+      "type": "n8n-nodes-base.evaluation",
+      "typeVersion": 4.8
+    },
+    {
+      "id": "eeb93a52-618b-4784-b51b-2ad9a6a7bef2",
+      "name": "Score the result",
+      "parameters": {
+        "metric": "customMetrics",
+        "metrics": {
+          "assignments": [
+            {
+              "id": "metric-as_expected",
+              "name": "as_expected",
+              "type": "number",
+              "value": "={{ $(\"Replay result\").first().json.as_expected }}"
+            },
+            {
+              "id": "metric-cost_usd",
+              "name": "cost_usd",
+              "type": "number",
+              "value": "={{ $(\"Replay result\").first().json.cost_usd }}"
+            },
+            {
+              "id": "metric-seconds",
+              "name": "seconds",
+              "type": "number",
+              "value": "={{ $(\"Replay result\").first().json.seconds }}"
+            }
+          ]
+        },
+        "operation": "setMetrics"
+      },
+      "position": [
+        8288,
+        384
+      ],
+      "type": "n8n-nodes-base.evaluation",
+      "typeVersion": 4.8
     }
   ],
   "settings": {

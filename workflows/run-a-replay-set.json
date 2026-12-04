@@ -1,0 +1,390 @@
+{
+  "connections": {
+    "Add to the set": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Count the added",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask n8n": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Keep the answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Check the request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Rows wanted?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Count the added": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Gather the rows": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Keep the answer": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the set": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Gather the rows",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the request",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Rows to add?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Split the rows",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Ask n8n",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Rows wanted?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the set",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Rows to add?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Split the rows": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Add to the set",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Starts a run of the set of replays, says how it stands and hands back the rows. Published only while scripts/replay-set.py runs.",
+  "name": "Run a replay set",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "a73265cd-9b45-454c-8da6-0392485c10ce",
+      "name": "Receive request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        96
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "05417fcb-6e73-4ce4-894d-507b55ad0e79",
+      "name": "Check the request",
+      "parameters": {
+        "jsCode": "// An allow list of what may be asked of n8n's API. Nothing from the request reaches a URL unchecked.\nconst body = $input.first().json.body || {};\nconst action = typeof body.action === 'string' ? body.action : '';\nconst workflow = typeof body.workflow_id === 'string' ? body.workflow_id : '';\nconst run = typeof body.run_id === 'string' ? body.run_id : '';\nif (!['start', 'status', 'cases', 'cancel', 'rows', 'add'].includes(action)) throw new Error('unknown action');\nif (action === 'rows') return [{ json: { action } }];\nif (action === 'add') {\n  // A row asks for one issue on one model at one stage. Only these fields are taken, each in its own form.\n  const list = Array.isArray(body.rows) ? body.rows : [];\n  if (list.length < 1 || list.length > 500) throw new Error('between 1 and 500 rows');\n  const text = (v, re, what) => { if (typeof v !== 'string' || !re.test(v)) throw new Error('a row needs ' + what); return v; };\n  const rows = list.map((r) => {\n    if (!r || typeof r !== 'object') throw new Error('a row is an object');\n    const row = {\n      batch: text(r.batch, /^[a-z0-9][a-z0-9-]{0,62}$/, 'a batch'),\n      issue_key: text(r.issue_key, /^[A-Z]{1,10}-[0-9]{1,6}$/, 'an issue key'),\n      model: text(r.model, /^[a-z0-9][a-z0-9.-]{0,62}$/, 'a model'),\n      stage: text(r.stage, /^(write|gate)$/, 'a stage'),\n      expect: text(r.expect, /^[a-z_]{1,32}$/, 'what is expected'),\n    };\n    if (r.effort !== undefined) row.effort = text(r.effort, /^(low|medium|high|xhigh|max)$/, 'a known effort');\n    if (r.cost_cap_usd !== undefined) {\n      if (typeof r.cost_cap_usd !== 'number' || !(r.cost_cap_usd > 0) || r.cost_cap_usd > 5) throw new Error('a cost cap between 0 and 5');\n      row.cost_cap_usd = r.cost_cap_usd;\n    }\n    return row;\n  });\n  return [{ json: { action, add: rows } }];\n}\nif (!/^[A-Za-z0-9]{8,32}$/.test(workflow)) throw new Error('the body does not name a workflow');\nif (action !== 'start' && !/^[A-Za-z0-9_-]{1,64}$/.test(run)) throw new Error('the body does not name a run');\nconst base = 'http://localhost:5678/api/v1/workflows/' + workflow + '/test-runs';\nconst call = {\n  start: { method: 'POST', url: base },\n  status: { method: 'GET', url: base + '/' + run },\n  cases: { method: 'GET', url: base + '/' + run + '/test-cases?limit=250' },\n  cancel: { method: 'POST', url: base + '/' + run + '/cancel' },\n}[action];\nreturn [{ json: { action, method: call.method, url: call.url } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        96
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "70eef45a-6779-403a-88d9-1f064373ef44",
+      "name": "Rows wanted?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.action === \"rows\" }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        448,
+        96
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "alwaysOutputData": true,
+      "id": "192831e4-ca7e-4389-b0e3-5650d50f2247",
+      "name": "Read the set",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Replay set",
+          "mode": "id",
+          "value": "q5wOmxRxHqUyi2vr"
+        },
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "6e4d07f0-2fe0-4dc3-a541-407934eab8d9",
+      "name": "Gather the rows",
+      "parameters": {
+        "jsCode": "const rows = $input.all().map((i) => i.json).filter((r) => r && typeof r.id === 'number');\nreturn [{ json: { status: 200, body: { rows } } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        896,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "043d6e9f-9d99-49a2-b971-ee4327ee17b8",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        1120,
+        96
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    },
+    {
+      "credentials": {
+        "n8nApi": {
+          "name": "n8n account"
+        }
+      },
+      "id": "6c6e23ce-cdcc-4782-b671-9ff6f5134b87",
+      "name": "Ask n8n",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "method": "={{ $json.method }}",
+        "nodeCredentialType": "n8nApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "={{ $json.url }}"
+      },
+      "position": [
+        672,
+        192
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "82b0fb37-37b4-4f09-ac27-5a6d55405bc7",
+      "name": "Keep the answer",
+      "parameters": {
+        "jsCode": "// The status and the body, and nothing of the request or its headers.\nconst res = $input.first().json || {};\nconst status = typeof res.statusCode === 'number' ? res.statusCode : 0;\nreturn [{ json: { status, body: res.body === undefined ? null : res.body } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        896,
+        192
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "2959cedf-1371-4c31-b80e-4b9653e2fb5e",
+      "name": "Rows to add?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.action === \"add\" }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        672,
+        208
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "020c310e-39be-4ebb-8a9a-3ed9c7bbb37a",
+      "name": "Split the rows",
+      "parameters": {
+        "jsCode": "return $input.first().json.add.map((row) => ({ json: row }));",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        896,
+        400
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "83f52db1-b073-4225-addd-279456f617da",
+      "name": "Add to the set",
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Replay set",
+          "mode": "id",
+          "value": "q5wOmxRxHqUyi2vr"
+        },
+        "operation": "insert",
+        "resource": "row"
+      },
+      "position": [
+        1120,
+        400
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "4c19c1a5-5fcf-4546-8e0c-f79984d70308",
+      "name": "Count the added",
+      "parameters": {
+        "jsCode": "const ids = $input.all().map((i) => i.json && i.json.id).filter((id) => typeof id === 'number');\nreturn [{ json: { status: 200, body: { added: ids.length, first_id: ids.length ? Math.min(...ids) : null, last_id: ids.length ? Math.max(...ids) : null } } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1344,
+        400
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
