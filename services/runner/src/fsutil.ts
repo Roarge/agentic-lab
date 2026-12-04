@@ -2,6 +2,7 @@
 // them is followed: a symlink, a FIFO or a device in place of a file is
 // refused, and every read has a size limit.
 
+import { spawn } from 'node:child_process';
 import { constants, type Dir, promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 
@@ -112,6 +113,59 @@ export async function removeTree(target: string): Promise<void> {
   }
   await openUp(target);
   await fs.rm(target, { recursive: true, force: true });
+}
+
+/** The longest the removal of one tree may take. */
+export const REMOVE_TIMEOUT_MS = 300_000;
+
+/**
+ * Removes a tree that an agent or a container could have filled, without
+ * walking it in the runner's memory: Node's own recursive removal held about
+ * 735 MB to remove 65,000 empty files with paths of 3,764 bytes. rm -rf runs
+ * in a child process, with no shell and the path as one argument after --,
+ * and is killed at the time limit. The path must lie inside root and must
+ * not be root itself. rm removes a symlink and never follows one. When rm
+ * fails, as it does on directories a container made unwritable, chmod -R
+ * u+rwx opens the tree, which it does only for a real directory, and rm runs
+ * again in what is left of the time. chmod follows no symlink it meets while
+ * it walks. A path that is not there is no failure.
+ */
+export async function removeTreeUnder(target: string, root: string, options: { timeoutMs?: number; rm?: string } = {}): Promise<void> {
+  const full = path.resolve(target);
+  const rel = path.relative(path.resolve(root), full);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`the path to remove is not inside ${root}`);
+  const timeoutMs = options.timeoutMs ?? REMOVE_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const late = (): Error => new Error(`the removal took longer than ${String(timeoutMs)} ms`);
+  const left = (): number => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw late();
+    return ms;
+  };
+  const rm = options.rm ?? 'rm';
+  if ((await runTool(rm, ['-rf', '--', full], left(), late)) === 'done') return;
+  const st = await fs.lstat(full).catch(() => null);
+  if (st?.isDirectory() === true) await runTool('chmod', ['-R', 'u+rwx', '--', full], left(), late);
+  if ((await runTool(rm, ['-rf', '--', full], left(), late)) !== 'done') throw new Error('rm could not remove the tree');
+}
+
+/** Runs a tool with no shell and no output read, and says whether it ended with 0. Killed, and an error, at the time limit. */
+function runTool(command: string, args: readonly string[], timeoutMs: number, late: () => Error): Promise<'done' | 'failed'> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: 'ignore', env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LC_ALL: 'C' } });
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(late());
+    }, timeoutMs);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? 'done' : 'failed');
+    });
+  });
 }
 
 async function openUp(target: string): Promise<void> {

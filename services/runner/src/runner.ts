@@ -27,9 +27,10 @@ import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
-import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
-import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttributes, SHA } from './git.js';
-import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
+import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, writeAtomic } from './fsutil.js';
+import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
+import { pathText, splitZ } from './gitpath.js';
+import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
 import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
 import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
 import type { Logger } from './log.js';
@@ -197,6 +198,9 @@ function newId(prefix: 'w' | 'r' | 'v'): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
 
+/** The form of a workspace id that newId gives. */
+const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -269,6 +273,8 @@ export interface AppliedRecord {
   undo: () => Promise<void>;
   /** stop-all's signal, checked under the lock before the head moves. */
   signal: AbortSignal;
+  /** termsDigest of the run's identity terms, recorded when the run settles a merge. */
+  termsDigest: string;
 }
 
 /**
@@ -312,9 +318,24 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
     ws.merge.commit = outcome.head;
     ws.merge.conflict_sha = null;
     ws.merge.settled_by = run.id;
-    ws.merge.carried = capFindings(outcome.whole_findings);
+    ws.merge.terms_digest = a.termsDigest;
+    // The export's findings as well, such as a merge commit it left out, since a later run's export cannot see them again.
+    ws.merge.carried = capFindings([...a.findings, ...outcome.whole_findings]);
   }
   await a.saveWorkspace(ws);
+}
+
+export const IDENTITY_TERMS_CHANGED = 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those';
+
+/**
+ * Refuses a run on a workspace whose merge a run settled with other identity
+ * terms. The settled files were scanned with the settling run's terms, and
+ * later inspections look at the branch from the settling commit, so every
+ * later run, and the push after it, keeps those terms.
+ */
+function termsInForce(ws: WorkspaceRecord, req: RunRequest): void {
+  const settledWith = ws.merge?.terms_digest ?? null;
+  if (settledWith !== null && termsDigest(req.identity_terms) !== settledWith) throw new RunnerError(409, IDENTITY_TERMS_CHANGED, 'identity_terms_changed');
 }
 
 /** The commit a run's work copy is made at: the commit with the marks while a merge is in conflict, otherwise the workspace head. */
@@ -438,13 +459,20 @@ export class Runner {
       await this.#cleanRunFiles(run).catch(() => undefined);
       crashed.set(run.workspace_id, [...(crashed.get(run.workspace_id) ?? []), run.id]);
     }
+    // A workspace whose making was cut short before its record was saved leaves its directory, clean clone and all.
+    for (const name of await fs.readdir(this.#abs('ws'))) {
+      if (WORKSPACE_ID.test(name) && !this.#store.workspaces.has(name)) {
+        await this.#remove(this.#abs(this.#rel(name)));
+        this.#log('workspace_files_removed', { workspace_id: name, reason: 'no_record' });
+      }
+    }
     for (const ws of this.#store.workspaces.values()) {
       if (ws.active_run !== null) {
         ws.active_run = null;
         await this.#store.saveWorkspace(ws);
       }
-      await removeTree(this.#abs(this.#rel(ws.id, 'verify')));
-      await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'verify')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'work')));
       await this.#repairBase(ws, crashed.get(ws.id) ?? []).catch(() => {
         this.#log('recover_failed', { workspace_id: ws.id });
       });
@@ -456,10 +484,30 @@ export class Runner {
     await fs.access(repo);
     await resetAttributes(repo);
     await abortAm(repo);
+    // A merge cut short leaves the index file it wrote the merged tree with,
+    // and a git command killed in its middle leaves its lock files, which make
+    // every later command fail. Nothing runs git in the clean clone now.
+    const gitDir = path.join(repo, '.git');
+    for (const name of await fs.readdir(gitDir)) {
+      if (/^runner-merge-\d+\.index$/.test(name) || name.endsWith('.lock')) await fs.rm(path.join(gitDir, name), { force: true });
+    }
+    for (const name of await fs.readdir(path.join(gitDir, 'refs'), { recursive: true })) {
+      if (name.endsWith('.lock')) await fs.rm(path.join(gitDir, 'refs', name), { force: true });
+    }
     await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: repo });
+    // Under refs/runner only what the record accounts for stays, where it says: the commit
+    // with the marks while the merge waits for a run to settle it, and the runner's merge commit.
+    const kept = new Map<string, string>();
+    if (ws.merge?.status === 'conflict' && ws.merge.conflict_sha !== null) kept.set(CONFLICT_REF, ws.merge.conflict_sha);
+    if (ws.merge?.status === 'merged' && ws.merge.commit !== null) kept.set(MERGED_REF, ws.merge.commit);
+    const runnerRefs = (await git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/runner/'], { cwd: repo })).split('\n').filter((l) => l !== '');
+    for (const line of runnerRefs) {
+      const [ref = '', sha = ''] = line.split(' ');
+      const want = kept.get(ref);
+      if (want === undefined) await git(['update-ref', '-d', ref], { cwd: repo });
+      else if (want !== sha) await git(['update-ref', ref, want], { cwd: repo });
+    }
     const scratch = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/scratch/'], { cwd: repo })).split('\n').filter((l) => l !== '');
-    // The commit with the marks is kept only while the merge waits for a run to settle it.
-    if (ws.merge?.status !== 'conflict') scratch.push(CONFLICT_REF);
     const branches = [...scratch, ...crashedRuns.map((id) => `refs/heads/run/${id}`)];
     for (const ref of branches) {
       const sha = await git(['rev-parse', '--verify', '-q', ref], { cwd: repo }).catch(() => '');
@@ -547,7 +595,7 @@ export class Runner {
       });
       return { workspace_id: id, base_sha: sha, deps: ws.deps, ...(ws.merge === undefined ? {} : { merge: mergeAnswer(ws, ws.merge) }) };
     } catch (err) {
-      await removeTree(dir);
+      await this.#remove(dir);
       this.#log('workspace_failed', {
         duration_ms: Date.now() - started,
         error: err instanceof RunnerError ? err.message : 'internal',
@@ -590,6 +638,7 @@ export class Runner {
         appendOnly: m.append_only,
         closed: m.closed,
         maxFileBytes: this.#config.maxFileBytes,
+        maxReadBytes: this.#config.mergeReadBytes,
         now: new Date(),
       });
     } catch (err) {
@@ -608,6 +657,7 @@ export class Runner {
       marker_size: DEFAULT_MARKER_SIZE,
       conflict_sha: null,
       settled_by: null,
+      terms_digest: null,
       carried: [],
     };
     if (outcome.outcome === 'merged') {
@@ -650,15 +700,13 @@ export class Runner {
 
   /**
    * Builds the dependency cache for the lockfile of the commit the first run
-   * starts from, once per lockfile: the workspace base, or the runner's merge
-   * commit. While a merge is in conflict it is the commit with the marks,
-   * unless the manifest or the lockfile is in conflict, and then the ref's
-   * head, whose lockfile npm can read.
+   * starts from, once per lockfile: the workspace base, the runner's merge
+   * commit, or while a merge is in conflict the commit with the marks, whose
+   * manifest and lockfile are never in conflict.
    */
   async #prepareDeps(ws: WorkspaceRecord): Promise<WorkspaceRecord['deps']> {
     const base = this.#abs(this.#rel(ws.id, 'base'));
-    const marked = ws.merge?.status === 'conflict' && ws.merge.conflicts.some((p) => p === 'package.json' || p === 'package-lock.json');
-    const from = marked ? ws.head_sha : startOf(ws);
+    const from = startOf(ws);
     let lock: string;
     let manifest: string;
     try {
@@ -695,7 +743,7 @@ export class Runner {
   async #buildDeps(key: string, manifest: string, lock: string): Promise<void> {
     const rel = path.posix.join('deps', key);
     const dir = this.#abs(rel);
-    await removeTree(dir);
+    await this.#remove(dir);
     await fs.mkdir(dir, { recursive: true, mode: 0o755 });
     // Only the manifest and the lockfile. No .npmrc, so no registry or
     // credential setting from the repository reaches npm.
@@ -743,7 +791,7 @@ export class Runner {
     const dir = this.#abs(this.#rel(ws.id));
     const work = path.join(dir, 'work');
     const start = startOf(ws);
-    await removeTree(work);
+    await this.#remove(work);
     await cloneReachable(path.join(dir, 'base'), work);
     if (start !== ws.head_sha) {
       await git(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', `+${CONFLICT_REF}:${CONFLICT_REF}`], { cwd: work });
@@ -767,7 +815,7 @@ export class Runner {
     await this.#withLock(id, async () => {
       const ws = this.workspace(id);
       if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
-      await removeTree(this.#abs(this.#rel(id)));
+      await this.#remove(this.#abs(this.#rel(id)));
       await this.#store.deleteWorkspace(id);
     });
     this.#log('workspace_deleted', { workspace_id: id });
@@ -787,9 +835,10 @@ export class Runner {
       await resetAttributes(repo);
       const opts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
       const diff = await git(['diff', ...opts, from, ws.head_sha, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-      const names = (await git(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
+      // Each path is read from its bytes, so two paths that are not UTF-8 are never listed as one.
+      const names = splitZ(await gitBuffer(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo }));
       const files: { status: string; path: string }[] = [];
-      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: names[i] ?? '', path: names[i + 1] ?? '' });
+      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: (names[i] ?? Buffer.alloc(0)).toString('latin1'), path: pathText(names[i + 1] ?? Buffer.alloc(0)) });
       if (forReview) {
         // Exactly what a reviewer may see: no ids, no model, no cost, no run.
         const commits = (await commitsBetween(repo, from, ws.head_sha)).map((c) => ({
@@ -891,7 +940,7 @@ export class Runner {
       };
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
-      await removeTree(copy);
+      await this.#remove(copy);
     }
   }
 
@@ -1041,6 +1090,8 @@ export class Runner {
     // proxy counts at no less than the table's prices. Checked before the ledger is asked, so the ref stays free.
     const model = this.#models.modelFor(req);
     if (model === undefined) throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
+    // Checked before the ledger is asked as well, so the ref stays free.
+    termsInForce(this.workspace(wsId), req);
     const priced: RunRequest = { ...req, ...armPrices(req, model) };
     const ref = req.reservation_ref;
     // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
@@ -1101,6 +1152,7 @@ export class Runner {
   async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret, under: { ref: string; provider: string; cap: number }): Promise<string> {
     const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
+    termsInForce(ws, req);
     const id = newId('r');
     const run: RunRecord = {
       id,
@@ -1204,19 +1256,47 @@ export class Runner {
    * fresh one.
    */
   async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
-    await this.#cleanRunFiles(run);
-    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+    await this.#cleanRunFiles(run, [this.#rel(ws.id, 'work')]);
   }
 
-  /** Removes the export and the task, keeps what keepRunOutput keeps, and records any cut of the transcript in the run. */
-  async #cleanRunFiles(run: RunRecord): Promise<void> {
-    const runDir = this.#abs(this.#rel(run.workspace_id, 'runs', run.id));
-    await removeTree(path.join(runDir, 'export'));
-    await removeTree(path.join(runDir, 'task'));
-    const cut = await keepRunOutput(path.join(runDir, 'out'), this.#config.keptTranscriptBytes);
-    run.transcript_truncated = cut.truncated;
-    run.transcript_kept_bytes = cut.kept_bytes;
+  /**
+   * Removes the export and the task, keeps what keepRunOutput keeps, records
+   * any cut of the transcript in the run, and removes the other paths given.
+   * Each removal is tried whatever became of the others. What could not be
+   * removed is logged and recorded in the run as files_remain.
+   */
+  async #cleanRunFiles(run: RunRecord, more: readonly string[] = []): Promise<void> {
+    const runRel = this.#rel(run.workspace_id, 'runs', run.id);
+    const runDir = this.#abs(runRel);
+    const remain: string[] = [];
+    const reasons = new Set<string>();
+    const attempt = async (rel: string, removal: () => Promise<void>): Promise<void> => {
+      try {
+        await removal();
+      } catch (err) {
+        remain.push(rel);
+        reasons.add(err instanceof Error && /took longer/.test(err.message) ? 'time_limit' : 'failed');
+      }
+    };
+    await attempt(path.posix.join(runRel, 'export'), () => this.#remove(path.join(runDir, 'export')));
+    await attempt(path.posix.join(runRel, 'task'), () => this.#remove(path.join(runDir, 'task')));
+    const outDir = path.join(runDir, 'out');
+    await attempt(path.posix.join(runRel, 'out'), async () => {
+      const cut = await keepRunOutput(outDir, this.#config.keptTranscriptBytes, (entry) => removeTreeUnder(entry, outDir, { timeoutMs: this.#config.removeTimeoutMs }));
+      run.transcript_truncated = cut.truncated;
+      run.transcript_kept_bytes = cut.kept_bytes;
+    });
+    for (const rel of more) await attempt(rel, () => this.#remove(this.#abs(rel)));
+    if (remain.length > 0) {
+      run.files_remain = remain;
+      this.#log('run_files_remain', { run_id: run.id, workspace_id: run.workspace_id, paths: remain, reason: [...reasons].join(',') });
+    }
     await this.#store.saveRun(run);
+  }
+
+  /** Removes a tree on the data volume that a run or a repository could have filled, in a child process and under a time limit. */
+  #remove(target: string): Promise<void> {
+    return removeTreeUnder(target, this.#config.dataDir, { timeoutMs: this.#config.removeTimeoutMs });
   }
 
   async #allocateProxyAddress(): Promise<string> {
@@ -1597,6 +1677,7 @@ export class Runner {
           await dropUnreachable(repo);
         },
         signal,
+        termsDigest: termsDigest(req.identity_terms),
       });
       if (settling) {
         // Settled: the commit with the marks goes, with everything only it reached.

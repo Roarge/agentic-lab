@@ -1,6 +1,9 @@
 // Configuration from the environment. Nothing here is secret: credentials
 // arrive in the headers of the requests that need them.
 
+import { REMOVE_TIMEOUT_MS } from './fsutil.js';
+import { DEFAULT_MERGE_READ_BYTES } from './merge.js';
+
 export interface Config {
   /** An IP address, or a name only the loop network resolves. Checked in bind.ts. */
   bind: string;
@@ -58,6 +61,10 @@ export interface Config {
   /** How much of a finished run's transcript is kept. */
   keptTranscriptBytes: number;
   maxFileBytes: number;
+  /** The most the versions git may read to merge the default branch may add up to. */
+  mergeReadBytes: number;
+  /** The longest the removal of one tree a run filled may take. A constant, kept here so that tests can shorten it. */
+  removeTimeoutMs: number;
   agentMemoryBytes: number;
   agentPidsLimit: number;
   exportTimeoutMs: number;
@@ -181,6 +188,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     },
     keptTranscriptBytes: integer(env, 'RUNNER_KEPT_TRANSCRIPT_MB', 16, 1, 128) * 1024 * 1024,
     maxFileBytes: integer(env, 'RUNNER_MAX_FILE_BYTES', 1024 * 1024, 1024, 1024 * 1024 * 1024),
+    mergeReadBytes: integer(env, 'RUNNER_MERGE_READ_MB', DEFAULT_MERGE_READ_BYTES / (1024 * 1024), 1, 1024 * 1024) * 1024 * 1024,
+    removeTimeoutMs: REMOVE_TIMEOUT_MS,
     agentMemoryBytes: integer(env, 'RUNNER_AGENT_MEMORY_MB', 2048, 256, 65536) * 1024 * 1024,
     agentPidsLimit: integer(env, 'RUNNER_AGENT_PIDS_LIMIT', 512, 64, 65536),
     exportTimeoutMs: integer(env, 'RUNNER_EXPORT_TIMEOUT_S', 300, 10, 3600) * 1000,

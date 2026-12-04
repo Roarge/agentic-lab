@@ -8,14 +8,14 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import { type Config, loadConfig } from '../src/config.js';
 import type { Docker } from '../src/docker.js';
-import { markLines } from '../src/merge.js';
+import { CONFLICT_REF, markLines, MERGED_REF } from '../src/merge.js';
 import type { ReservationAnswer, Reservations } from '../src/reservation.js';
 import { MERGE_UNSETTLED, Runner, RunnerError } from '../src/runner.js';
 import { EXPORT_SCRIPT } from '../src/sandbox.js';
@@ -23,7 +23,7 @@ import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
 import { parseRunRequest, type WorkspaceRequest } from '../src/validate.js';
-import { type Files, PLAIN_ENV, type Plumb, remoteRepo, serveRepos, setBranches } from './plumbing.js';
+import { byteTree, commitOf, type Files, PLAIN_ENV, type Plumb, remoteRepo, serveRepos, setBranches } from './plumbing.js';
 import { testTable } from './table.js';
 
 const roots: string[] = [];
@@ -227,6 +227,20 @@ function writerCommit(work: string, changes: Record<string, string | null>, mess
   rmSync(index, { force: true });
 }
 
+/** A writer's commit that adds or changes top-level files whose names are given as bytes. */
+function writerCommitBytes(work: string, files: readonly (readonly [Buffer | string, string])[], message: string): void {
+  const index = path.join(work, '.git', 'writer.index');
+  const env = { GIT_INDEX_FILE: index };
+  g(work, ['read-tree', 'HEAD'], undefined, env);
+  const lines = files.map(([name, data]) => Buffer.concat([Buffer.from(`100644 ${g(work, ['hash-object', '-w', '--stdin'], data)}\t`), Buffer.isBuffer(name) ? name : Buffer.from(name), Buffer.from([0])]));
+  execFileSync('git', ['update-index', '-z', '--index-info'], { cwd: work, env: { ...PLAIN_ENV, ...env }, input: Buffer.concat(lines) });
+  const tree = g(work, ['write-tree'], undefined, env);
+  const head = g(work, ['rev-parse', 'HEAD']);
+  const commit = g(work, ['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\nparent ${head}\nauthor ${WRITER_LINE}\ncommitter ${WRITER_LINE}\n\n${message}\n`);
+  g(work, ['update-ref', 'HEAD', commit]);
+  rmSync(index, { force: true });
+}
+
 function parents(dir: string, commit: string): string[] {
   return g(dir, ['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
 }
@@ -272,17 +286,17 @@ const BASE: Files = {
   'src/a.ts': 'export const a = 1;\nexport const b = 2;\n',
   'src/b.ts': 'b\n',
   'README.md': 'Package\n=======\n\nUsage: old.\n',
-  'CHANGELOG.md': '# Changes\n\n## 1.0\n',
+  'CHANGELOG.md': '# Changes\n\n## Unreleased\n- older\n',
   'docs/guide.md': 'guide\n',
 };
-const REF: Files = { ...BASE, 'src/a.ts': 'export const a = 10;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref.\n', 'CHANGELOG.md': '# Changes\n\n## Ref\n\n## 1.0\n' };
+const REF: Files = { ...BASE, 'src/a.ts': 'export const a = 10;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref.\n', 'CHANGELOG.md': '# Changes\n\n## Unreleased\n- from the ref\n- older\n' };
 // The default branch changes a path outside the writer's allowed paths, and its text and message hold an identity term.
 const DEF: Files = {
   ...BASE,
   'src/a.ts': 'export const a = 100;\nexport const b = 2;\n',
   'src/b.ts': 'b from main\n',
   'README.md': 'Package\n=======\n\nUsage: from main.\n',
-  'CHANGELOG.md': '# Changes\n\n## Main\n\n## 1.0\n',
+  'CHANGELOG.md': '# Changes\n\n## Unreleased\n- from main\n- older\n',
   'docs/guide.md': 'guide, by Kestrel\n',
 };
 const SETTLED = { 'src/a.ts': 'export const a = 110;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref, and from main.\n' };
@@ -393,7 +407,7 @@ describe('a workspace made with a merge of the default branch', () => {
     assert.equal(g(work, ['for-each-ref', 'refs/runner/']), '');
     assert.deepEqual(markLines(readFileSync(path.join(work, 'src/a.ts')), 8), [1, 3, 5, 7]);
     assert.equal(readFileSync(path.join(work, 'src/b.ts'), 'utf8'), 'b from main\n');
-    assert.equal(readFileSync(path.join(work, 'CHANGELOG.md'), 'utf8'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    assert.equal(readFileSync(path.join(work, 'CHANGELOG.md'), 'utf8'), '# Changes\n\n## Unreleased\n- from main\n- from the ref\n- older\n');
     await refusedWith(s.runner.verify(ws.id, { command: ['true'], timeout_s: 60 }), 409, 'merge_unsettled');
     const pushErr = await refusedWith(s.runner.push(ws.id, { branch: 'issue/x', expect_sha: r.ref, force: false }, token()), 409, 'merge_unsettled');
     assert.equal(pushErr.message, MERGE_UNSETTLED);
@@ -446,6 +460,30 @@ describe('a workspace made with a merge of the default branch', () => {
     }
   });
 
+  it('refuses a merge that touches a path that is not UTF-8, with the path escaped, and leaves nothing behind', async () => {
+    const s = await setup();
+    remotes += 1;
+    const name = `repo${String(remotes)}`;
+    const remote = remoteRepo(remoteRoot, name);
+    const FF = Buffer.from([0xff, 0x2e, 0x6d, 0x64]);
+    const base = commitOf(remote, byteTree(remote, [[FF, 'a\n'], ['README.md', 'r\n']]), [], 'Base');
+    const ref = commitOf(remote, byteTree(remote, [[FF, 'a\nfrom the ref\n'], ['README.md', 'r\nref\n']]), [base], 'On the ref');
+    const def = commitOf(remote, byteTree(remote, [[FF, 'a\nfrom main\n'], ['README.md', 'r\n']]), [base], 'On main');
+    setBranches(remote, { main: def, 'issue/x': ref });
+    const err = await refusedWith(s.runner.createWorkspace({ repo: `owner/${name}`, ref: 'issue/x', merge: { author: MERGER, append_only: [], closed: [] } }, token()), 409, 'merge_path_not_utf8');
+    assert.deepEqual(err.paths, ['\\xff.md']);
+    assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
+  });
+
+  it('refuses a merge with package.json in conflict, since its marks would stand as the version a writer\'s change is compared with', async () => {
+    const s = await setup();
+    const pkg = (desc: string): string => `{\n  "name": "x",\n  "description": "${desc}",\n  "dependencies": {\n    "a": "1.0.0"\n  }\n}\n`;
+    const r = remoteWith({ 'package.json': pkg('base') }, { 'package.json': pkg('ref') }, { 'package.json': pkg('main') });
+    const err = await refusedWith(s.runner.createWorkspace(request(r, { append_only: [] }), token()), 409, 'merge_dependency_file');
+    assert.deepEqual(err.paths, ['package.json']);
+    assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
+  });
+
   it('keeps the commit with the marks over a restart while the merge waits, and drops it once it is settled', async () => {
     const s = await setup();
     const answer = await s.runner.createWorkspace(request(conflictRemote()), token());
@@ -462,9 +500,92 @@ describe('a workspace made with a merge of the default branch', () => {
     assert.equal(g(base, ['for-each-ref', 'refs/runner/']), '');
     assert.equal(exists(base, marked), false);
   });
+
+  it('leaves after a restart only the refs under refs/runner that the record accounts for, no index of the merge\'s own and an index that matches the head', async () => {
+    const s = await setup();
+    const inConflict = s.runner.workspace((await s.runner.createWorkspace(request(conflictRemote()), token())).workspace_id);
+    const merged = s.runner.workspace((await s.runner.createWorkspace(request(remoteWith({ 'a.txt': 'a\n', 'b.txt': 'b\n' }, { 'a.txt': 'a ref\n', 'b.txt': 'b\n' }, { 'a.txt': 'a\n', 'b.txt': 'b main\n' })), token())).workspace_id);
+    assert.deepEqual([inConflict.merge?.status, merged.merge?.status], ['conflict', 'merged']);
+    const marked = inConflict.merge?.conflict_sha ?? '';
+    for (const ws of [inConflict, merged]) {
+      const base = baseDir(s, ws.id);
+      // As a crash in the middle of a merge or an apply would leave them.
+      g(base, ['update-ref', 'refs/runner/stray', ws.head_sha]);
+      g(base, ['update-ref', ws === merged ? CONFLICT_REF : MERGED_REF, ws.head_sha]);
+      writeFileSync(path.join(base, '.git', 'runner-merge-999.index'), 'junk');
+      g(base, ['checkout', '-q', '-f', '--detach', ws === merged ? ws.base_sha : marked]);
+      g(base, ['update-index', '--add', '--cacheinfo', `100644,${g(base, ['hash-object', '-w', '--stdin'], 'staged\n')},staged.txt`]);
+      // Locks that a git command killed in its middle leaves.
+      writeFileSync(path.join(base, '.git', 'index.lock'), '');
+      writeFileSync(path.join(base, '.git', 'HEAD.lock'), '');
+      writeFileSync(path.join(base, '.git', 'refs', 'heads', 'main.lock'), '');
+    }
+    await s.runner.recover();
+    const refs = (ws: WorkspaceRecord): string => g(baseDir(s, ws.id), ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/runner/']);
+    assert.equal(refs(inConflict), `${CONFLICT_REF} ${marked}`);
+    assert.equal(refs(merged), `${MERGED_REF} ${merged.merge?.commit ?? ''}`);
+    for (const ws of [inConflict, merged]) {
+      const base = baseDir(s, ws.id);
+      assert.deepEqual(readdirSync(path.join(base, '.git')).filter((f) => f.endsWith('.index') || f.endsWith('.lock')), []);
+      assert.deepEqual(readdirSync(path.join(base, '.git', 'refs', 'heads')).filter((f) => f.endsWith('.lock')), []);
+      assert.equal(spawnSync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--'], { cwd: base, env: PLAIN_ENV }).status, 0, ws.id);
+      assert.equal(g(base, ['rev-parse', 'HEAD']), ws.head_sha);
+    }
+  });
 });
 
 // ------------------------------------------------------------- the run that settles
+
+describe('the end of a run', () => {
+  it('removes the work copy in a child process, and logs and records the files it could not remove', async () => {
+    const s = await setup();
+    const logs: { event: string; fields: Record<string, unknown> }[] = [];
+    const runner = new Runner(s.config, s.docker, s.store, (event, fields = {}) => logs.push({ event, fields }), testTable(), new Ledger());
+    const r = remoteWith(BASE, REF, BASE);
+    const { workspace_id: wsId } = await runner.createWorkspace({ repo: `owner/${r.name}`, ref: 'issue/x' }, token());
+    const config: { removeTimeoutMs: number } = s.config;
+    const limit = config.removeTimeoutMs;
+    const id = await runWriter({ ...s, runner }, wsId, (work) => {
+      writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy');
+      // From here on no removal has time, so the end of the run cannot clean up.
+      config.removeTimeoutMs = 0;
+    });
+    config.removeTimeoutMs = limit;
+    const run = s.runner.run(id);
+    assert.equal(run.applied, true);
+    const work = path.posix.join('ws', wsId, 'work');
+    assert.ok(run.files_remain?.includes(work), JSON.stringify(run.files_remain));
+    assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'export')));
+    assert.equal(existsSync(path.join(s.data, work)), true);
+    const logged = logs.find((l) => l.event === 'run_files_remain');
+    assert.deepEqual(logged?.fields['paths'], run.files_remain);
+    // The next run removes the work copy before it makes its own, and its own end removes it.
+    const next = await runWriter({ ...s, runner }, wsId, (w) => writerCommit(w, { 'src/b.ts': 'b, tidied again\n' }, 'Tidy'));
+    assert.equal(s.runner.run(next).files_remain, undefined);
+    assert.equal(existsSync(path.join(s.data, work)), false);
+  });
+});
+
+describe('a writer\'s paths that are not UTF-8', () => {
+  it('refuses a change that adds such paths, on a workspace made without a merge, and pushes nothing', async () => {
+    const s = await setup();
+    const r = remoteWith({ 'README.md': 'r\n' }, { 'README.md': 'r\n' }, { 'README.md': 'r\n' });
+    const answer = await s.runner.createWorkspace({ repo: `owner/${r.name}`, ref: 'issue/x' }, token());
+    const id = answer.workspace_id;
+    // Two names a lossy decoder reads as one: the first holds the run's term, a key and a Greek letter.
+    const runId = await runWriter(s, id, (work) => {
+      writerCommitBytes(work, [[Buffer.from([0x80, 0x2e, 0x6d, 0x64]), 'Written by Kestrel\nkey AKIAABCDEFGHIJKLMNOP\nK\u03b5strel\n'], [Buffer.from([0xff, 0x2e, 0x6d, 0x64]), 'clean\n']], 'Add notes');
+    });
+    const run = s.store.runs.get(runId);
+    assert.equal(run?.applied, false);
+    assert.deepEqual(
+      run.findings.filter((f) => f.rule === 'path_not_utf8').map((f) => f.path),
+      ['\\x80.md', '\\xff.md'],
+    );
+    const ws = s.runner.workspace(id);
+    assert.equal(ws.head_sha, r.ref);
+  });
+});
 
 describe('a run on a workspace whose merge is in conflict', () => {
   it('settles it: the writer gets the marks, only the files in conflict change, and the commit has the two heads as parents', async () => {
@@ -504,7 +625,7 @@ describe('a run on a workspace whose merge is in conflict', () => {
     const after = treeEntries(base, head);
     for (const [p, e] of markedEntries) if (p !== 'src/a.ts' && p !== 'README.md') assert.equal(after.get(p), e, p);
     assert.equal(after.size, markedEntries.size);
-    assert.equal(show(base, head, 'CHANGELOG.md'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    assert.equal(show(base, head, 'CHANGELOG.md'), '# Changes\n\n## Unreleased\n- from main\n- from the ref\n- older\n');
     // Only the writer's change is the run's: one commit, the two files, and no finding for what the default branch brought.
     assert.deepEqual(run.commits.map((c) => c.sha), [head]);
     assert.deepEqual(run.files.map((f) => f.path).sort(), ['README.md', 'src/a.ts']);
@@ -579,6 +700,41 @@ describe('a run on a workspace whose merge is in conflict', () => {
     assert.equal(s.runner.workspace(wsId).merge?.status, 'settled');
   });
 
+  it('refuses a line that reads as a mark of seven or more, wherever it hides, and allows one that a version of the file held', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    assert.equal(s.runner.workspace(wsId).merge?.marker_size, 8);
+    const readme = [
+      'Package\n',
+      // The underline of seven is in every version of the file, so it stays.
+      '=======\n',
+      '\n',
+      'Usage: from the ref, and from main.\n',
+      // After a byte order mark, after a zero-width space, after a carriage return on its own, and seven long.
+      '\uFEFF<<<<<<<< ref\n',
+      '\u200B========\n',
+      'note\r>>>>>>>> main\n',
+      '<<<<<<< seven\n',
+      '======= seven, ending in a carriage return and a line feed\r\n',
+    ].join('');
+    const hidden = await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'README.md': readme }));
+    assert.deepEqual(
+      s.runner
+        .run(hidden)
+        .findings.filter((f) => f.rule === 'merge_mark_left')
+        .map((f) => [f.path, f.line]),
+      [
+        ['README.md', 5],
+        ['README.md', 6],
+        ['README.md', 8],
+        ['README.md', 9],
+        ['README.md', 10],
+      ],
+    );
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'conflict');
+  });
+
   it('refuses a file in conflict that the writer deleted, and a run that changed nothing', async () => {
     const s = await setup();
     const r = conflictRemote();
@@ -617,6 +773,82 @@ describe('a run on a workspace whose merge is in conflict', () => {
       s.runner.workspace(wsId).last_inspection?.findings.map((f) => [f.rule, f.path]),
       [['identity_term', 'src/a.ts']],
     );
+  });
+
+  it('refuses a later run whose identity terms differ from those the settling run was given, so the settled lines are always scanned with the terms in force at the push', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    // The settling run's terms do not cover the name it writes.
+    await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'src/a.ts': 'export const a = 110; // Heron wrote this\nexport const b = 2;\n' }), { identity_terms: ['Kestrel'] });
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'settled');
+    const runs = s.store.runs.size;
+    const err = await refusedWith(s.runner.startRun(wsId, runRequest(s, { identity_terms: ['Heron'] }), new Secret('k'.repeat(24))), 409, 'identity_terms_changed');
+    assert.equal(err.message, 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those')
+    // A term added, or one taken away, differs as well.
+    for (const terms of [['Kestrel', 'Heron'], []]) await refusedWith(s.runner.startRun(wsId, runRequest(s, { identity_terms: terms }), new Secret('k'.repeat(24))), 409, 'identity_terms_changed');
+    assert.equal(s.store.runs.size, runs);
+    // The same terms, in another case or with a repeat, match the same text and are the same terms.
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'), { identity_terms: ['kestrel', 'KESTREL'] });
+    // The digest stays inside the runner, as the terms do.
+    const server = createServer(s.runner, s.config.allowedUpstreamHosts, () => undefined);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      assert.ok(address !== null && typeof address === 'object');
+      const res = await fetch(`http://127.0.0.1:${String(address.port)}/workspaces/${wsId}`, { headers: { authorization: `Bearer ${'t'.repeat(24)}` } });
+      const body = (await res.json()) as Record<string, unknown>;
+      assert.equal(res.status, 200);
+      assert.equal('identity_terms' in body, false);
+      assert.equal(typeof body['merge'], 'object');
+      assert.equal('terms_digest' in (body['merge'] as object), false);
+      assert.match(s.runner.workspace(wsId).merge?.terms_digest ?? '', /^[0-9a-f]{64}$/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('records no terms for a merge that needed no writer, and runs with any terms after it', async () => {
+    const s = await setup();
+    const r = remoteWith(BASE, { ...BASE, 'src/b.ts': 'b from the ref\n' }, { ...BASE, 'src/a.ts': 'export const a = 1;\nexport const b = 3;\n' }, 'Change b');
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'merged');
+    assert.equal(s.runner.workspace(wsId).merge?.terms_digest, null);
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'), { identity_terms: ['Heron'] });
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied again\n' }, 'Tidy'), { identity_terms: ['Kestrel'] });
+  });
+
+  it('carries the export\'s findings of a settling run as well, so a merge of the writer\'s own keeps the branch from being pushed', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const id = await runWriter(s, wsId, (work) => {
+      const start = g(work, ['rev-parse', 'HEAD']);
+      writerCommit(work, SETTLED);
+      // A merge commit of the writer's own on top, which the export leaves out and reports.
+      const settled = g(work, ['rev-parse', 'HEAD']);
+      const tree = g(work, ['rev-parse', `${settled}^{tree}`]);
+      const merge = g(work, ['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\nparent ${settled}\nparent ${start}\nauthor ${WRITER_LINE}\ncommitter ${WRITER_LINE}\n\nA merge of its own\n`);
+      g(work, ['update-ref', 'HEAD', merge]);
+    });
+    assert.equal(s.runner.run(id).applied, true);
+    assert.deepEqual(
+      s.runner.run(id).findings.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    const ws = s.runner.workspace(wsId);
+    assert.equal(ws.merge?.status, 'settled');
+    assert.deepEqual(
+      ws.merge?.carried.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'));
+    const after = s.runner.workspace(wsId);
+    assert.deepEqual(
+      after.last_inspection?.findings.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    await refusedWith(s.runner.push(wsId, { branch: 'issue/after', expect_sha: after.head_sha, force: false }, token()), 409, undefined);
   });
 });
 

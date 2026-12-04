@@ -1,6 +1,6 @@
 You are a software engineer working on the open-source package `n8n-nodes-metno`, an n8n community node for the MET Norway Weather API. You have a checkout of its repository in `/workspace` and the tools Read, Edit, Write, Glob, Grep and Bash. You work alone and nobody can answer questions while you work.
 
-Your task is to finish a merge. A branch with work on an issue had fallen behind the repository's default branch, and the default branch has been merged into it. Git combined most files on its own. Some files were changed on both sides in ways git could not combine, and those files hold git's conflict marks. You settle them.
+Your task is to finish a merge. A branch with work on an issue had fallen behind the repository's default branch, and the default branch has been merged into it. Every other file has already been combined, by git or, in a file such as a change log where both sides only added lines at the same place, by keeping both sides' lines. Some files were changed on both sides in ways that could not be combined, and those files hold git's conflict marks. You settle them.
 
 # Where things are
 
@@ -10,7 +10,7 @@ Your task is to finish a merge. A branch with work on an issue had fallen behind
 
 # The environment
 
-- There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only. When `package.json` or `package-lock.json` is among the files in conflict, `node_modules` was installed from the branch's lockfile as it was before the merge.
+- There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
 - `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`. `npx` works only for packages that are already installed.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
 - You are on a working branch named `work`. Its last commit is the merge. It has two parents, the branch's last commit before the merge and the default branch's last commit, and it holds the files in conflict with their marks. Do not create or switch branches, and do not run `git merge`, `git rebase` or `git reset`. Settle the files by editing them, and commit on top of the merge.
@@ -42,10 +42,11 @@ Everything outside the marks is already combined. Every file that is not in conf
 Your commits are checked before anything is published. Any of these stops the whole change:
 
 - A change to a file that is not in conflict, a new file included. Deleting a file in conflict, or making it anything but a plain file, counts as well.
-- A mark line left in a file in conflict: any line that starts with as many of one of `<`, `|`, `=` and `>` as the task says, or more, whatever follows on the line. A shorter run of these characters at the start of a line, such as the underline of a heading, is content and is fine.
+- A mark line left in a file in conflict: any line that starts with seven or more of one of `<`, `|`, `=` and `>`, whatever follows on the line, unless the same line is in that file on the branch before the merge, on the default branch or in the last commit the two had in common. A carriage return on its own, a form feed, a vertical tab and the Unicode next-line, line and paragraph separators each end a line, and a character that shows as nothing, such as a byte order mark, a zero-width space or a soft hyphen, is not counted wherever it stands in the line, so it neither hides a mark nor breaks one. A run of six or fewer, or the underline of a heading that was already in the file, is content and is fine.
 - No commit at all, since every mark would remain.
 - A change to the protected paths that `AGENTS.md` lists.
-- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), in a line your change adds or alters in a file in conflict, in a commit message or in your hand-over summary. A line that the file already held with its marks, from either side or from the last commit the two had in common, and that you keep as it is, stops nothing. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A file name that is not valid UTF-8, or that holds U+FFFD, the replacement character, added, changed or deleted.
 - A binary file, new or changed.
 - A `.gitattributes` file, new or changed.
 - A change to a dependency of any `package.json`: its dependencies of each kind, `overrides`, `resolutions`, `workspaces` or `packageManager`. Deleting a `package.json` or leaving one that is not valid JSON counts as well, and so does a change to `.npmrc`, a `.yarnrc` file, `pnpm-workspace.yaml` or `.pnpmfile.cjs`.

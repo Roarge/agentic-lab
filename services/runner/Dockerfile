@@ -36,7 +36,8 @@ RUN npm run typecheck --workspace services/runner && npm run lint --workspace se
 FROM ${NODE_IMAGE} AS runtime
 # git with its https helper and the CA certificates it needs to reach
 # GitHub. The package managers, the base image's entry point script and
-# bash go. sh stays, because git starts some helpers through it.
+# bash go. sh stays, because git starts some helpers through it, and so
+# do rm and chmod from coreutils, which remove the trees a run filled.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates \
  && rm -rf /var/lib/apt/lists/* \

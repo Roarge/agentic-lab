@@ -15,8 +15,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { compileGlobs } from './glob.js';
-import { ATTRIBUTE_RESET, git, gitBuffer, GitError, gitStatus } from './git.js';
-import { type Finding, readBlobs } from './inspect.js';
+import { ATTRIBUTE_RESET, git, gitBuffer, GitError, type GitOptions, gitStatus, timeLeft } from './git.js';
+import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
+import { type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
+import { pathLimitProblem, pathProblem } from './patch.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
 export const DEFAULT_MARKER_SIZE = 7;
@@ -24,10 +26,46 @@ export const DEFAULT_MARKER_SIZE = 7;
 export const MAX_MARKER_SIZE = 200;
 /** The most paths that may be in conflict. */
 export const MAX_CONFLICTS = 100;
+/**
+ * The most paths that both sides may have changed, each in its own way. git
+ * reads every version of such a path to merge it, so they are counted before
+ * git merges anything.
+ */
+export const MAX_SHARED_PATHS = 1000;
+/**
+ * git's rename limit for the merge, and the most paths a side that both adds
+ * and deletes may add and delete together while the other side changed the
+ * tree. Every path such a side adds or deletes is a candidate in git's search
+ * for renames, which reads it. Within this cap the candidates of a side never
+ * pass git's limit, which stands for that number squared, so git never gives
+ * up the search.
+ */
+export const RENAME_LIMIT = 7000;
+/**
+ * The most that the versions git may read to merge may add up to, as the
+ * sizes git records them, unless the caller sets another figure
+ * (RUNNER_MERGE_READ_MB). git's memory while it merges grows with what it
+ * reads, so the budget bounds it. See the README for the peak measured at it.
+ */
+export const DEFAULT_MERGE_READ_BYTES = 64 * 1024 * 1024;
+/**
+ * The largest file git may read to merge, whatever RUNNER_MAX_FILE_BYTES is:
+ * git's memory grows with the lines of the largest file it merges. With git
+ * 2.43, one file of 1 MiB in lines of one byte, changed on both sides or
+ * moved and changed on one side and changed on the other, took git to 194 MB,
+ * 21 of them, up to the read budget, to 212 MB, and one of 1.5 MiB to 292 MB.
+ */
+export const MERGE_MAX_FILE_BYTES = 1024 * 1024;
 /** The time each git command of the merge may take. */
 export const MERGE_TIMEOUT_MS = 120_000;
-/** The most git merge-tree may write about one merge. */
+/** The most git merge-tree may write about one merge, and git diff-tree about what one side changed since the merge base. */
 export const MAX_MERGE_OUTPUT = 16 * 1024 * 1024;
+/**
+ * The most one listing of named paths, or the comparison of git's merge tree
+ * with the runner's, may write. Each lists the paths in conflict or what the
+ * runner changed, a hundred paths at most, so they are short by construction.
+ */
+export const MAX_LISTING_OUTPUT = 1024 * 1024;
 /**
  * Where the commit that holds the conflict marks is kept while the workspace
  * waits for a run to settle it. Outside refs/heads and refs/tags, so a copy
@@ -52,8 +90,8 @@ export const MERGE_SETTINGS = [
   'merge.renames=true',
   'diff.renames=true',
   'merge.directoryRenames=conflict',
-  'merge.renameLimit=7000',
-  'diff.renameLimit=7000',
+  `merge.renameLimit=${String(RENAME_LIMIT)}`,
+  `diff.renameLimit=${String(RENAME_LIMIT)}`,
   'merge.renormalize=false',
   'core.attributesFile=/dev/null',
   'core.autocrlf=false',
@@ -63,16 +101,23 @@ export const MERGE_SETTINGS = [
 export const MERGE_REFUSALS = {
   merge_no_default_branch: 'the repository names no default branch, or the clone does not hold it',
   merge_no_base: 'the ref and the default branch have no commit in common',
+  merge_path_not_utf8: 'a path that the merge touches is not strict UTF-8, or holds U+FFFD',
   merge_several_bases: 'the ref and the default branch have more than one merge base',
   merge_submodule: 'a side changed a submodule, and the runner does not merge submodules',
   merge_binary: 'a file in conflict is binary',
   merge_not_content: 'a conflict is not about the content of one file: a file deleted on one side and changed on the other, a rename, a file against a directory, a change of type or of mode, or a symlink',
   merge_closed_path: 'a path that the request closes to every writer is in conflict',
+  merge_dependency_file: 'package.json, a lockfile or a package manager setting is in conflict, and a writer could not settle it without a dependency change',
+  merge_path_refused: 'a path in conflict is one the inspection refuses whatever the file holds, so no settlement of it could be published',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
-  merge_file_too_large: 'a version of a file in conflict is larger than RUNNER_MAX_FILE_BYTES',
+  merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
+  merge_rename_limit: `a side that both added and deleted paths added and deleted more than ${String(RENAME_LIMIT)} of them, which git would all compare to find renames, while the other side changed the tree`,
+  merge_file_too_large: `a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES or than the ${String(MERGE_MAX_FILE_BYTES)} bytes a merge reads of one file`,
+  merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
-  merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
-  merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
+  merge_time_limit: `the git commands of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
+  merge_output_too_large: `git's account of the merge or of what a side changed is larger than ${String(MAX_MERGE_OUTPUT)} bytes, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
+  merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
 } as const;
 export type MergeRefusalCode = keyof typeof MERGE_REFUSALS;
 
@@ -82,14 +127,22 @@ export class MergeRefused extends Error {
     readonly code: MergeRefusalCode,
     /** The paths concerned, at most MAX_CONFLICTS of them. */
     readonly paths: string[] = [],
+    /** What failed, for merge_check_failed. Never a path. */
+    detail?: string,
   ) {
-    super(MERGE_REFUSALS[code]);
+    super(detail === undefined ? MERGE_REFUSALS[code] : `${MERGE_REFUSALS[code]}: ${detail}`);
   }
+}
+
+/** A failure of the runner's own check of a merge, which no content of the repository should cause, as a refusal with its own code. */
+export function checkFailed(failure: { problem: string; path?: string }): MergeRefused {
+  return new MergeRefused('merge_check_failed', failure.path === undefined ? [] : [failure.path], failure.problem);
 }
 
 // ------------------------------------------------------------- lines and marks
 
 const MARK_BYTES = [0x3c, 0x7c, 0x3d, 0x3e]; // < | = >
+const EMPTY = Buffer.alloc(0);
 
 /** The lines of a file, each with its line feed. The last one has none when the file does not end in one. */
 export function splitLines(data: Buffer): Buffer[] {
@@ -104,6 +157,21 @@ export function splitLines(data: Buffer): Buffer[] {
   return lines;
 }
 
+const BLANK = /^\s*$/u;
+
+/** True for a line that holds something other than whitespace, as JavaScript's \s reads it, white space of Unicode included. */
+function holdsText(line: Buffer): boolean {
+  return !BLANK.test(LENIENT.decode(line));
+}
+
+/** A line without its line feed and a carriage return before it. */
+function lineBody(line: Buffer): Buffer {
+  let end = line.length;
+  if (line[end - 1] === 0x0a) end--;
+  if (line[end - 1] === 0x0d) end--;
+  return line.subarray(0, end);
+}
+
 /** How many times the first byte of a line repeats at its start, when it is one of < | = >. Otherwise 0. */
 function leadingMarkRun(line: Buffer): number {
   const first = line[0];
@@ -116,13 +184,18 @@ function leadingMarkRun(line: Buffer): number {
 /**
  * The length of the marks for a merge whose files in conflict have these
  * versions: one more than the longest run of <, |, = or > that starts a line
- * in any of them, and at least git's 7. A line of any version then never
- * starts with as many as a mark has, so a mark can always be told from the
- * content of either side.
+ * in any of them, and at least git's 7. Lines are read both as git reads them
+ * and as an editor shows them, as the check of a settled file reads them. A
+ * line of any version then never starts with as many as a mark has, under
+ * either reading, so a mark can always be told from the content of either
+ * side, and no line a version holds can stand for one.
  */
 export function markerSizeFor(versions: readonly Buffer[]): number {
   let longest = 0;
-  for (const data of versions) for (const line of splitLines(data)) longest = Math.max(longest, leadingMarkRun(line));
+  for (const data of versions) {
+    for (const line of splitLines(data)) longest = Math.max(longest, leadingMarkRun(line));
+    for (const line of shownLines(data)) longest = Math.max(longest, shownMarkRun(shownBody(line)));
+  }
   return Math.max(DEFAULT_MARKER_SIZE, longest + 1);
 }
 
@@ -143,6 +216,91 @@ export function markLines(data: Buffer, size: number): number[] {
 }
 
 /**
+ * The shortest run of one of <, |, = and > at the start of a line that reads
+ * as a conflict mark in a file a merge settled. git's marks are never shorter.
+ */
+export const SETTLED_MARK_RUN = 7;
+
+/**
+ * A file's lines as an editor may show them: a line ends after a line feed,
+ * after a carriage return that no line feed follows, after a form feed or a
+ * vertical tab, and after U+0085, U+2028 or U+2029 written in UTF-8. Each
+ * line keeps its ending.
+ */
+export function shownLines(data: Buffer): Buffer[] {
+  const lines: Buffer[] = [];
+  let start = 0;
+  for (let i = 0; i < data.length; i++) {
+    const end = breakAt(data, i);
+    if (end === 0) continue;
+    lines.push(data.subarray(start, i + end));
+    start = i + end;
+    i += end - 1;
+  }
+  if (start < data.length) lines.push(data.subarray(start));
+  return lines;
+}
+
+/** The length of the line break that starts at i, as shownLines reads them, or 0. A carriage return before a line feed is not one: the line feed is. */
+function breakAt(data: Buffer, i: number): number {
+  const c = data[i];
+  if (c === 0x0a || c === 0x0b || c === 0x0c) return 1;
+  if (c === 0x0d) return data[i + 1] === 0x0a ? 0 : 1;
+  if (c === 0xc2 && data[i + 1] === 0x85) return 2;
+  if (c === 0xe2 && data[i + 1] === 0x80 && (data[i + 2] === 0xa8 || data[i + 2] === 0xa9)) return 3;
+  return 0;
+}
+
+/** A line of shownLines without its ending, a carriage return before a line feed included. */
+function shownBody(line: Buffer): Buffer {
+  let end = line.length;
+  if (end >= 3 && line[end - 3] === 0xe2 && line[end - 2] === 0x80 && (line[end - 1] === 0xa8 || line[end - 1] === 0xa9)) return line.subarray(0, end - 3);
+  if (end >= 2 && line[end - 2] === 0xc2 && line[end - 1] === 0x85) return line.subarray(0, end - 2);
+  const last = line[end - 1];
+  if (last === 0x0b || last === 0x0c || last === 0x0d) return line.subarray(0, end - 1);
+  if (last === 0x0a) end--;
+  if (line[end - 1] === 0x0d) end--;
+  return line.subarray(0, end);
+}
+
+const LENIENT = new TextDecoder('utf-8', { ignoreBOM: true });
+const HIDDEN = /\p{Default_Ignorable_Code_Point}/gu;
+
+/**
+ * The run of one of <, |, = and > that a line starts with as it is shown:
+ * every default-ignorable character is removed first, wherever it stands in
+ * the line, since an editor shows it as nothing. A byte order mark is one.
+ */
+function shownMarkRun(text: Buffer): number {
+  // Every default-ignorable character is outside ASCII.
+  if (!text.some((b) => b >= 0x80)) return leadingMarkRun(text);
+  const shown = LENIENT.decode(text).replace(HIDDEN, '');
+  const c = shown[0];
+  if (c === undefined || !'<|=>'.includes(c)) return 0;
+  let n = 1;
+  while (shown[n] === c) n++;
+  return n;
+}
+
+/**
+ * The one-based numbers of the lines of a settled file that read as conflict
+ * marks: lines that start with markerSize or more of one of <, |, = and >, as
+ * shownMarkRun reads them, whatever the versions hold, and lines that start
+ * with SETTLED_MARK_RUN or more and are not a line of any of the versions
+ * given. Lines are those of shownLines, compared without their endings.
+ */
+export function settledMarkLines(data: Buffer, versions: readonly Buffer[], markerSize: number): number[] {
+  const known = new Set(versions.flatMap((v) => shownLines(v).map((l) => byteKey(shownBody(l)))));
+  const found: number[] = [];
+  shownLines(data).forEach((line, i) => {
+    const text = shownBody(line);
+    const run = shownMarkRun(text);
+    if (run >= markerSize || (run >= SETTLED_MARK_RUN && !known.has(byteKey(text)))) found.push(i + 1);
+  });
+  return found;
+}
+
+/**
  * The append-only rule, on the merge base's version of a file and the two
  * sides'. It holds when each side, relative to the base, did nothing but
  * insert one run of whole lines, and both runs can stand at the same place
@@ -154,7 +312,12 @@ export function markLines(data: Buffer, size: number): number[] {
  * repeat, the places form a range, and any place in both sides' ranges gives
  * the same result. The result is refused too when it would join two lines,
  * which happens only when the default branch's run ends the file without a
- * line feed and the ref's run follows it.
+ * line feed and the ref's run follows it, and when the two runs share a line
+ * that holds more than whitespace, compared without its line feed and a
+ * carriage return before it, since both sides may then have added the same
+ * thing. Blank lines and lines of whitespace are kept from both sides. Moving a
+ * run within its range only turns it round, so the lines it holds are the
+ * same at every place.
  */
 export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buffer | null {
   const b = splitLines(base);
@@ -174,7 +337,11 @@ export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buff
   if (ro === null || rt === null) return null;
   const k = Math.max(ro[0], rt[0]);
   if (k > Math.min(ro[1], rt[1])) return null;
-  const lines = [...b.slice(0, k), ...t.slice(k, k + t.length - b.length), ...o.slice(k, k + o.length - b.length), ...b.slice(k)];
+  const fromDefault = t.slice(k, k + t.length - b.length);
+  const fromRef = o.slice(k, k + o.length - b.length);
+  const seen = new Set(fromDefault.filter(holdsText).map((l) => byteKey(lineBody(l))));
+  if (fromRef.some((l) => holdsText(l) && seen.has(byteKey(lineBody(l))))) return null;
+  const lines = [...b.slice(0, k), ...fromDefault, ...fromRef, ...b.slice(k)];
   if (lines.slice(0, -1).some((l) => l[l.length - 1] !== 0x0a)) return null;
   return Buffer.concat(lines);
 }
@@ -197,34 +364,41 @@ export interface MergeTreeResult {
   messages: { type: string; paths: string[] }[] | null;
 }
 
-/** Reads the -z output of git merge-tree --write-tree. Exported for tests. */
+/**
+ * Reads the -z output of git merge-tree --write-tree. Paths are read from
+ * their bytes with pathText, so two paths never share a key. Exported for
+ * tests.
+ */
 export function parseMergeTree(code: number, out: Buffer): MergeTreeResult {
-  const fields = out.toString('utf8').split('\0');
-  const tree = fields[0] ?? '';
+  const fields = splitZ(out);
+  const tree = (fields[0] ?? EMPTY).toString('latin1');
   if (!/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(tree)) throw new Error('git merge-tree gave no tree');
   const stages = new Map<string, StageEntry[]>();
   let i = 1;
   if (code === 1) {
-    for (; i < fields.length && fields[i] !== ''; i++) {
-      const m = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([123])\t(.+)$/s.exec(fields[i] ?? '');
+    for (; i < fields.length && (fields[i]?.length ?? 0) !== 0; i++) {
+      const field = fields[i] ?? EMPTY;
+      const tab = field.indexOf(0x09);
+      const m = tab < 1 || tab === field.length - 1 ? null : /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([123])$/.exec(field.subarray(0, tab).toString('latin1'));
       if (m === null) throw new Error('git merge-tree gave a line of conflicted file info that could not be read');
-      const [, mode = '', oid = '', stage = '', p = ''] = m;
+      const [, mode = '', oid = '', stage = ''] = m;
+      const p = pathText(field.subarray(tab + 1));
       stages.set(p, [...(stages.get(p) ?? []), { mode, oid, stage: Number(stage) as 1 | 2 | 3 }]);
     }
     i += 1;
   }
   let messages: MergeTreeResult['messages'] = [];
   // Each message: the number of paths, the paths, the type and the text, each ended by NUL.
-  while (i < fields.length - 1) {
-    const count = Number(fields[i]);
+  while (i < fields.length) {
+    const count = Number((fields[i] ?? EMPTY).toString('latin1'));
     if (!Number.isSafeInteger(count) || count < 0 || i + count + 2 >= fields.length) {
       messages = null;
       break;
     }
-    messages.push({ type: fields[i + count + 1] ?? '', paths: fields.slice(i + 1, i + 1 + count) });
+    messages.push({ type: (fields[i + count + 1] ?? EMPTY).toString('utf8'), paths: fields.slice(i + 1, i + 1 + count).map(pathText) });
     i += count + 3;
   }
-  if (messages !== null && fields[fields.length - 1] !== '') messages = null;
+  if (messages !== null && out.length > 0 && out[out.length - 1] !== 0) messages = null;
   return { code, tree, stages, messages };
 }
 
@@ -251,11 +425,19 @@ export interface MergeInput {
   appendOnly: readonly string[];
   closed: readonly string[];
   maxFileBytes: number;
+  /** The most the versions git may read to merge may add up to. DEFAULT_MERGE_READ_BYTES when not given. */
+  maxReadBytes?: number;
   /** The runner's clock, for the commit dates. */
   now: Date;
-  /** For tests: the time each git command may take, and the most git merge-tree may write. */
+  /**
+   * For tests: the time all the merge's git commands together may take, the
+   * clock that time is read from, the most git merge-tree and each side's diff
+   * may write, and the most a listing of named paths may write.
+   */
   timeoutMs?: number;
+  clock?: () => number;
   maxOutput?: number;
+  maxListing?: number;
 }
 
 export type MergeOutcome =
@@ -280,7 +462,6 @@ export type MergeOutcome =
     };
 
 const REGULAR = new Set(['100644', '100755']);
-const EMPTY = Buffer.alloc(0);
 
 function withoutControls(text: string): string {
   return text.replace(/\p{Cc}/gu, ' ').slice(0, 300);
@@ -298,15 +479,150 @@ export function mergeAttributes(markerSize: number): string {
   return ATTRIBUTE_RESET.replace('!conflict-marker-size', `conflict-marker-size=${String(markerSize)}`);
 }
 
+/** The mode diff-tree gives the side of a change where the path is absent: the old side of an addition, the new side of a deletion. */
+const ABSENT_MODE = '000000';
+
+interface Change {
+  bytes: Buffer;
+  path: string;
+  oldMode: string;
+  newMode: string;
+  oldOid: string;
+  newOid: string;
+}
+
+interface TreeEntry {
+  bytes: Buffer;
+  mode: string;
+  type: string;
+  oid: string;
+}
+
+/** How many paths, and how many bytes of them, one listing names. Linux takes up to 128 KiB in one argument and 2 MiB in all. */
+const LISTING_BATCH_PATHS = 100;
+const LISTING_BATCH_BYTES = 64 * 1024;
+
+/**
+ * The entries of a tree or commit at the given paths and nowhere else, keyed
+ * by the bytes of each path, as git ls-tree lists them without recursing: a
+ * directory at one of the paths is listed as the tree it is. The paths go to
+ * git literally (run must set GIT_LITERAL_PATHSPECS), a batch at a time, one
+ * batch after the other, so no listing ever holds the whole tree.
+ */
+async function listEntries(treeish: string, paths: readonly string[], run: (args: string[]) => Promise<Buffer>): Promise<Map<string, TreeEntry>> {
+  const wanted = new Set(paths.map((p) => byteKey(pathBytes(p))));
+  const found = new Map<string, TreeEntry>();
+  let batch: string[] = [];
+  let bytes = 0;
+  const flush = async (): Promise<void> => {
+    if (batch.length === 0) return;
+    const out = await run(['ls-tree', '-z', '--full-tree', treeish, '--', ...batch]);
+    batch = [];
+    bytes = 0;
+    for (const entry of splitZ(out)) {
+      const tab = entry.indexOf(0x09);
+      if (tab === -1) continue;
+      const name = entry.subarray(tab + 1);
+      if (!wanted.has(byteKey(name))) continue;
+      const [mode = '', type = '', oid = ''] = entry.subarray(0, tab).toString('latin1').split(' ');
+      found.set(byteKey(name), { bytes: name, mode, type, oid });
+    }
+  };
+  for (const p of new Set(paths)) {
+    const arg = pathBytes(p).toString('utf8');
+    const size = Buffer.byteLength(arg);
+    if (batch.length >= LISTING_BATCH_PATHS || (batch.length > 0 && bytes + size > LISTING_BATCH_BYTES)) await flush();
+    batch.push(arg);
+    bytes += size;
+  }
+  await flush();
+  return found;
+}
+
+/** A file the rule settled: the content the runner wrote, and the base's, the ref's and the default branch's versions. */
+export interface SettledFile {
+  data: Buffer;
+  versions: readonly Buffer[];
+}
+
+/**
+ * The second check on a tree the runner commits for a merge, which relies on
+ * no check made before it. Read by the bytes of each path, the tree may
+ * differ from git's own merge tree at the settled paths only, which git diff-tree
+ * lists without listing either tree whole. At each settled path, git's tree
+ * and this one must both hold a regular file of the same mode, this one with
+ * the content given and with no line that reads as a mark, as
+ * settledMarkLines finds them. Returns what does not hold and the path, or
+ * undefined.
+ */
+export async function mergedTreeProblem(
+  repo: string,
+  gitTree: string,
+  tree: string,
+  settled: ReadonlyMap<string, SettledFile>,
+  markerSize: number,
+  options: { timeoutMs?: number; deadline?: number; clock?: () => number; maxListing?: number } = {},
+): Promise<{ problem: string; path: string } | undefined> {
+  // With a deadline, each command has what is left of it. Otherwise each has timeoutMs.
+  const limits = (): { timeoutMs?: number } =>
+    options.deadline !== undefined ? { timeoutMs: timeLeft(options.deadline, options.clock) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
+  const out = await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', gitTree, tree, '--'], {
+    cwd: repo,
+    env: { GIT_NO_REPLACE_OBJECTS: '1' },
+    maxBuffer: options.maxListing ?? MAX_LISTING_OUTPUT,
+    ...limits(),
+  });
+  const settledKeys = new Map([...settled].map(([p, f]) => [byteKey(pathBytes(p)), f]));
+  const fields = splitZ(out);
+  const differs = new Map<string, Change>();
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [oldMode = '', newMode = '', oldOid = '', newOid = ''] = (fields[i] ?? EMPTY).toString('latin1').replace(/^:/, '').split(' ');
+    const bytes = fields[i + 1] ?? EMPTY;
+    if (!settledKeys.has(byteKey(bytes))) return { problem: "a path that was not settled differs from git's merge", path: pathText(bytes) };
+    differs.set(byteKey(bytes), { bytes, path: pathText(bytes), oldMode, newMode, oldOid, newOid });
+  }
+  const blobs = await readBlobs(
+    repo,
+    [...differs.values()].map((d) => d.newOid),
+    Number.MAX_SAFE_INTEGER,
+    limits(),
+  );
+  for (const [key, file] of settledKeys) {
+    const d = differs.get(key);
+    const shown = pathText(Buffer.from(key, 'latin1'));
+    // git's tree holds marks at every path in conflict, so a settled path the same in both does not hold what the rule wrote.
+    if (d === undefined) return { problem: 'a settled path does not hold what the runner wrote', path: shown };
+    if (!REGULAR.has(d.oldMode) || !REGULAR.has(d.newMode) || d.oldMode !== d.newMode) return { problem: "a settled path is not a file in conflict in git's merge", path: shown };
+    const data = blobs.get(d.newOid)?.data ?? null;
+    if (data === null || !data.equals(file.data)) return { problem: 'a settled path does not hold what the runner wrote', path: shown };
+    if (settledMarkLines(data, file.versions, markerSize).length > 0) return { problem: 'a settled path holds a mark', path: shown };
+  }
+  return undefined;
+}
+
 class Merger {
   readonly #o: MergeInput;
-  readonly #timeout: number;
+  readonly #clock: () => number;
+  /** One time limit for the whole merge: each git command has what is left of it. */
+  readonly #deadline: number;
+  readonly #listing: number;
   readonly #settings: string[];
 
   constructor(o: MergeInput) {
     this.#o = o;
-    this.#timeout = o.timeoutMs ?? MERGE_TIMEOUT_MS;
+    this.#clock = o.clock ?? Date.now;
+    this.#deadline = this.#clock() + (o.timeoutMs ?? MERGE_TIMEOUT_MS);
+    this.#listing = o.maxListing ?? MAX_LISTING_OUTPUT;
     this.#settings = MERGE_SETTINGS.flatMap((s) => ['-c', s]);
+  }
+
+  /** The time left for the next git command, or merge_time_limit when none is. */
+  #left(): number {
+    try {
+      return timeLeft(this.#deadline, this.#clock);
+    } catch (err) {
+      throw limitRefusal(err) ?? err;
+    }
   }
 
   #env(extra: Record<string, string> = {}): Record<string, string> {
@@ -319,7 +635,7 @@ class Merger {
 
   async #gitBuffer(args: string[], input?: string | Buffer, env: Record<string, string> = {}, maxBuffer?: number): Promise<Buffer> {
     try {
-      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#timeout, ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
     } catch (err) {
       throw limitRefusal(err) ?? err;
     }
@@ -345,15 +661,16 @@ class Merger {
     }
   }
 
-  /** Paths whose entry is a submodule on either side of a change from the base to a head. */
-  async #submodules(base: string, head: string): Promise<string[]> {
-    const raw = (await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', base, head, '--'], undefined, {}, 256 * 1024 * 1024)).toString('utf8').split('\0');
-    const found: string[] = [];
-    for (let i = 0; i + 1 < raw.length; i += 2) {
-      const [oldMode = '', newMode = ''] = (raw[i] ?? '').replace(/^:/, '').split(' ');
-      if (oldMode === '160000' || newMode === '160000') found.push(raw[i + 1] ?? '');
+  /** Each path that differs between the base and a head, with its bytes, its text, and its modes and objects before and after. */
+  async #changes(base: string, head: string): Promise<Change[]> {
+    const fields = splitZ(await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', base, head, '--'], undefined, {}, this.#o.maxOutput ?? MAX_MERGE_OUTPUT));
+    const changes: Change[] = [];
+    for (let i = 0; i + 1 < fields.length; i += 2) {
+      const [oldMode = '', newMode = '', oldOid = '', newOid = ''] = (fields[i] ?? EMPTY).toString('latin1').replace(/^:/, '').split(' ');
+      const bytes = fields[i + 1] ?? EMPTY;
+      changes.push({ bytes, path: pathText(bytes), oldMode, newMode, oldOid, newOid });
     }
-    return found;
+    return changes;
   }
 
   async #mergeTree(markerSize: number): Promise<MergeTreeResult> {
@@ -364,10 +681,14 @@ class Merger {
       const res = await gitStatus(
         // git writes its messages after the conflicts whenever there are conflicts, and none for a clean merge.
         [...this.#settings, 'merge-tree', '--write-tree', '-z', this.#o.refSha, this.#o.defaultSha],
-        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#timeout, maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
+        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
         [0, 1],
       );
-      return parseMergeTree(res.code, res.stdout);
+      try {
+        return parseMergeTree(res.code, res.stdout);
+      } catch {
+        throw checkFailed({ problem: 'git merge-tree wrote an account of the merge that could not be read' });
+      }
     } catch (err) {
       throw limitRefusal(err) ?? err;
     } finally {
@@ -375,19 +696,23 @@ class Merger {
     }
   }
 
-  /** Each path's entry in a commit's tree, as mode and oid, for the paths asked about. */
-  async #entries(treeish: string, paths: ReadonlySet<string>): Promise<Map<string, { mode: string; oid: string }>> {
-    const out = await this.#gitBuffer(['ls-tree', '-r', '-z', '--full-tree', treeish], undefined, {}, 256 * 1024 * 1024);
-    const found = new Map<string, { mode: string; oid: string }>();
-    for (const entry of out.toString('utf8').split('\0')) {
-      const tab = entry.indexOf('\t');
-      if (tab === -1) continue;
-      const p = entry.slice(tab + 1);
-      if (!paths.has(p)) continue;
-      const [mode = '', , oid = ''] = entry.slice(0, tab).split(' ');
-      found.set(p, { mode, oid });
+  /** The size of each blob, as git records it, read without the blob. Ids that are not blobs, or all zeros, are left out. */
+  async #sizes(oids: readonly string[]): Promise<Map<string, number>> {
+    const unique = [...new Set(oids.filter((id) => /^[0-9a-f]+$/.test(id) && !/^0+$/.test(id)))];
+    const sizes = new Map<string, number>();
+    if (unique.length === 0) return sizes;
+    const out = await this.#git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], `${unique.join('\n')}\n`);
+    for (const line of out.split('\n')) {
+      const [id = '', type = '', size = ''] = line.split(' ');
+      if (type === 'blob') sizes.set(id, Number(size));
     }
-    return found;
+    return sizes;
+  }
+
+  /** Each path's entry in a commit's tree, as mode and oid, for the paths asked about, listed by name and never the whole tree. */
+  async #entries(treeish: string, paths: ReadonlySet<string>): Promise<Map<string, { mode: string; oid: string }>> {
+    const listed = await listEntries(treeish, [...paths], (args) => this.#gitBuffer(args, undefined, {}, this.#listing));
+    return new Map([...listed.values()].map((e) => [pathText(e.bytes), { mode: e.mode, oid: e.oid }]));
   }
 
   async #commit(tree: string, message: string): Promise<string> {
@@ -412,27 +737,18 @@ class Merger {
     const index = path.join(this.#o.repo, '.git', `runner-merge-${String(process.pid)}.index`);
     try {
       await this.#git(['read-tree', tree], undefined, { GIT_INDEX_FILE: index });
-      const lines: string[] = [];
+      const lines: Buffer[] = [];
       for (const [p, data] of blobs) {
         const oid = (await this.#git(['hash-object', '-w', '--no-filters', '--stdin'], data)).trim();
         const mode = modes.get(p)?.mode;
-        if (mode === undefined || !REGULAR.has(mode)) throw new Error('a path the rule settled is not a file in the merged tree');
-        lines.push(`${mode} ${oid}\t${p}\0`);
+        if (mode === undefined || !REGULAR.has(mode)) throw checkFailed({ problem: 'a path the rule settled is not a file in the merged tree', path: p });
+        lines.push(Buffer.from(`${mode} ${oid}\t`), pathBytes(p), Buffer.from([0]));
       }
-      await this.#git(['update-index', '-z', '--index-info'], lines.join(''), { GIT_INDEX_FILE: index });
+      await this.#git(['update-index', '-z', '--index-info'], Buffer.concat(lines), { GIT_INDEX_FILE: index });
       return (await this.#git(['write-tree'], undefined, { GIT_INDEX_FILE: index })).trim();
     } finally {
       await fs.rm(index, { force: true });
     }
-  }
-
-  /** The paths whose entries differ between two trees. */
-  async #changed(from: string, to: string): Promise<string[]> {
-    const out = await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', from, to, '--'], undefined, {}, 256 * 1024 * 1024);
-    return out
-      .toString('utf8')
-      .split('\0')
-      .filter((p) => p !== '');
   }
 
   async run(): Promise<MergeOutcome> {
@@ -442,8 +758,65 @@ class Merger {
     if (bases.length === 0) throw new MergeRefused('merge_no_base');
     if (bases.length > 1) throw new MergeRefused('merge_several_bases');
     const base = bases[0] ?? '';
-    const submodules = [...new Set([...(await this.#submodules(base, o.refSha)), ...(await this.#submodules(base, o.defaultSha))])];
+    // git's memory follows the largest file it merges, so the merge has a cap of its own on each.
+    const fileCap = Math.min(o.maxFileBytes, MERGE_MAX_FILE_BYTES);
+    // One listing at a time, so that two long ones are never held at once.
+    const toRef = await this.#changes(base, o.refSha);
+    const toDefault = await this.#changes(base, o.defaultSha);
+    const touched = [...toRef, ...toDefault];
+    // A path the merge touches is read as text only when its bytes are UTF-8,
+    // so that no two paths can be taken for one, in conflict or not.
+    const notUtf8 = [...new Set(touched.filter((c) => !isUtf8Path(c.bytes)).map((c) => c.path))].sort();
+    if (notUtf8.length > 0) throw new MergeRefused('merge_path_not_utf8', notUtf8.slice(0, MAX_CONFLICTS));
+    const submodules = [...new Set(touched.filter((c) => c.oldMode === '160000' || c.newMode === '160000').map((c) => c.path))];
     if (submodules.length > 0) throw new MergeRefused('merge_submodule', submodules.slice(0, MAX_CONFLICTS));
+
+    // Before git merges anything, the versions git may read are measured from
+    // the size git records, without reading a blob. git reads a file to merge
+    // it where both sides changed it, each in its own way, and to look for
+    // renames on a side that both adds and deletes paths: every path that
+    // side added or deleted is a candidate, and a pair it finds is merged
+    // with the other side's version of the old path. A directory rename found
+    // on that side also moves the files the other side added in the old
+    // directory, and one that lands on a file the renaming side added is
+    // merged with it. A file one side changed in place, added without
+    // deleting anything or deleted without adding anything, or that both
+    // changed alike, git takes as it is without reading it. When a side left
+    // the tree as it was, there is nothing to merge. Each version is measured
+    // against the smaller of the file limit and MERGE_MAX_FILE_BYTES, and all
+    // of them together against the budget, since git's memory grows with the
+    // largest file it merges and with all it reads.
+    if (toRef.length > 0 && toDefault.length > 0) {
+      const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
+      const fromRef = new Map(toRef.map((c) => [byteKey(c.bytes), c]));
+      const shared = toRef.flatMap((r) => {
+        const d = fromDefault.get(byteKey(r.bytes));
+        return d !== undefined && (d.newMode !== r.newMode || d.newOid !== r.newOid) ? [{ path: r.path, oids: [r.oldOid, r.newOid, d.newOid] }] : [];
+      });
+      if (shared.length > MAX_SHARED_PATHS) throw new MergeRefused('merge_too_many_shared_paths');
+      const added = (changes: readonly Change[]): Change[] => changes.filter((c) => c.oldMode === ABSENT_MODE);
+      const deleted = (changes: readonly Change[]): Change[] => changes.filter((c) => c.newMode === ABSENT_MODE);
+      // Only a side that both adds and deletes gives git's search for renames anything to compare.
+      const candidates = (side: readonly Change[]): number => (added(side).length > 0 && deleted(side).length > 0 ? added(side).length + deleted(side).length : 0);
+      if (candidates(toRef) > RENAME_LIMIT || candidates(toDefault) > RENAME_LIMIT) throw new MergeRefused('merge_rename_limit');
+      const renaming = (side: readonly Change[], other: readonly Change[], otherByPath: ReadonlyMap<string, Change>): { path: string; oids: string[] }[] => {
+        if (candidates(side) === 0) return [];
+        return [
+          ...added(side).map((c) => ({ path: c.path, oids: [c.newOid] })),
+          ...deleted(side).map((c) => ({ path: c.path, oids: [c.oldOid, otherByPath.get(byteKey(c.bytes))?.newOid ?? ''] })),
+          ...added(other).map((c) => ({ path: c.path, oids: [c.newOid] })),
+        ];
+      };
+      const measured = [...shared, ...renaming(toRef, toDefault, fromDefault), ...renaming(toDefault, toRef, fromRef)];
+      const sizes = await this.#sizes(measured.flatMap((m) => m.oids));
+      const tooLarge = measured.filter((m) => m.oids.some((oid) => (sizes.get(oid) ?? 0) > fileCap)).map((m) => m.path);
+      if (tooLarge.length > 0) throw new MergeRefused('merge_file_too_large', [...new Set(tooLarge)].sort().slice(0, MAX_CONFLICTS));
+      // Each version at each path once, though a path may be measured for more than one reason.
+      const read = new Map(measured.flatMap((m) => m.oids.map((oid) => [`${m.path}\0${oid}`, sizes.get(oid) ?? 0] as const)));
+      let total = 0;
+      for (const size of read.values()) total += size;
+      if (total > (o.maxReadBytes ?? DEFAULT_MERGE_READ_BYTES)) throw new MergeRefused('merge_too_much_to_read');
+    }
 
     const first = await this.#mergeTree(DEFAULT_MARKER_SIZE);
     if (first.code === 0) {
@@ -456,6 +829,14 @@ class Merger {
     const closed = compileGlobs(o.closed);
     const closedHit = paths.filter((p) => closed(p));
     if (closedHit.length > 0) throw new MergeRefused('merge_closed_path', closedHit);
+    // A settling change is inspected against the version with the marks, so
+    // any change to a manifest or lockfile in conflict is a dependency change,
+    // and the rule is not used on them either.
+    const dependency = paths.filter(isDependencyFile);
+    if (dependency.length > 0) throw new MergeRefused('merge_dependency_file', dependency);
+    // A path the inspection refuses by its name alone could never be settled, so it is never handed to a writer.
+    const refusedPaths = paths.filter(pathRefusedInConflict);
+    if (refusedPaths.length > 0) throw new MergeRefused('merge_path_refused', refusedPaths);
 
     // Every message of git's that names a conflict other than one of content is a refusal of its own kind.
     if (first.messages === null) throw new MergeRefused('merge_not_content', paths);
@@ -470,7 +851,9 @@ class Merger {
     // modes merge without a conflict of their own. Anything git moved aside,
     // renamed or could not place has another shape.
     const wanted = new Set(paths);
-    const [atBase, atRef, atDefault] = await Promise.all([this.#entries(base, wanted), this.#entries(o.refSha, wanted), this.#entries(o.defaultSha, wanted)]);
+    const atBase = await this.#entries(base, wanted);
+    const atRef = await this.#entries(o.refSha, wanted);
+    const atDefault = await this.#entries(o.defaultSha, wanted);
     const notContent: string[] = [];
     const versions = new Map<string, { base: StageEntry | undefined; ref: StageEntry; def: StageEntry }>();
     for (const p of paths) {
@@ -490,7 +873,9 @@ class Merger {
     if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
-    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes);
+    const blobs = await readBlobs(o.repo, oids, fileCap, { timeoutMs: this.#left() }).catch((err: unknown) => {
+      throw limitRefusal(err) ?? err;
+    });
     const tooLarge = paths.filter((p) => {
       const v = versions.get(p);
       return v === undefined || [v.base, v.ref, v.def].some((e) => e !== undefined && (blobs.get(e.oid)?.data ?? null) === null);
@@ -515,19 +900,30 @@ class Merger {
     }
     const conflicts = paths.filter((p) => !appended.has(p));
 
-    // Marks long enough that no line of any version of a file left in conflict looks like one.
-    const markerSize = markerSizeFor(conflicts.flatMap((p) => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)]));
-    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', conflicts);
+    // Marks long enough that no line of any version of any file git left in
+    // conflict looks like one, the files the rule settled included, so that
+    // no line the rule copied from a version can read as a mark either.
+    const versionsOf = (p: string): Buffer[] => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)];
+    const markerSize = markerSizeFor(paths.flatMap(versionsOf));
+    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', paths.filter((p) => markerSizeFor(versionsOf(p)) > MAX_MARKER_SIZE));
     let merged = first;
     if (markerSize !== DEFAULT_MARKER_SIZE) {
       merged = await this.#mergeTree(markerSize);
-      if (!sameStages(first.stages, merged.stages)) throw new Error('git merge-tree found other conflicts with longer marks');
+      if (!sameStages(first.stages, merged.stages)) throw checkFailed({ problem: 'git merge-tree found other conflicts with longer marks' });
     }
 
     const tree = await this.#replace(merged.tree, appended);
-    // Only the paths the rule settled may differ from git's own result.
-    const differs = await this.#changed(merged.tree, tree);
-    if (differs.some((p) => !appended.has(p))) throw new Error('the merged tree differs from git\'s at a path the rule did not settle');
+    // The second check, by the bytes of each path: only the paths the rule
+    // settled may differ from git's own result, each with the rule's content
+    // and no mark, and a merge commit leaves no path in conflict.
+    const settledFiles = new Map([...appended].map(([p, data]) => [p, { data, versions: versionsOf(p) }]));
+    const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, markerSize, { deadline: this.#deadline, clock: this.#clock, maxListing: this.#listing }).catch((err: unknown) => {
+      throw limitRefusal(err) ?? err;
+    });
+    // No content of the repository should fail the check. Should it fail, the
+    // caller gets a refusal with its own code, never a fault of the runner.
+    if (problem !== undefined) throw checkFailed(problem);
+    if (conflicts.length === 0 && [...merged.stages.keys()].some((p) => !appended.has(p))) throw checkFailed({ problem: 'a merge commit would leave a path in conflict' });
     const settled = [...appended.keys()].sort();
     if (conflicts.length === 0) {
       const commit = await this.#commit(tree, mergeMessage(o.defaultBranch, o.ref));
@@ -537,6 +933,32 @@ class Merger {
     await this.#git(['update-ref', CONFLICT_REF, conflictCommit]);
     return { outcome: 'conflict', conflict_commit: conflictCommit, git_tree: merged.tree, conflicts, appended: settled, marker_size: markerSize };
   }
+}
+
+/**
+ * package.json, a file the inspection treats as a lockfile, or a package
+ * manager setting, whose change the inspection reports as a dependency
+ * change, at any depth.
+ */
+function isDependencyFile(p: string): boolean {
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  return name === 'package.json' || LOCKFILES.has(name) || isPackageManagerConfig(name);
+}
+
+/**
+ * Whether a change to this path, as the merge shows it, is refused by the
+ * inspection whatever the file holds: a path that the inspection shows other
+ * than as its own bytes (a backslash, shown as \x5c, and any byte that is
+ * not UTF-8), a path the tree rules refuse (outside the repository, a part
+ * that git or a file system reads as .git, a part named node_modules), one
+ * the patch limits refuse (more than MAX_PATCH_PATH_DEPTH directories deep or
+ * longer than MAX_PATCH_PATH_BYTES), or a .gitattributes file. A path the
+ * run's policy forbids depends on the run, and the request's closed list
+ * stands for it at merge time.
+ */
+export function pathRefusedInConflict(p: string): boolean {
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  return p.includes('\\') || pathProblem(p) !== undefined || p.split('/').includes('node_modules') || pathLimitProblem([p]) !== undefined || name === '.gitattributes';
 }
 
 function sameStages(a: ReadonlyMap<string, StageEntry[]>, b: ReadonlyMap<string, StageEntry[]>): boolean {
@@ -582,42 +1004,74 @@ export interface SettleInput {
  * produced, against the tree with the marks it started from. A writer may
  * change the paths in conflict and no other (merge_path_not_in_conflict).
  * Each path in conflict must still be a regular file (merge_conflict_not_a_file)
- * and may hold no line that is a mark (merge_mark_left, with its line).
+ * and may hold no line that reads as a mark (merge_mark_left, with its line),
+ * as settledMarkLines finds them, against the file's versions in the merge
+ * base and on the two sides.
+ *
+ * git lists only what the writer changed and the paths in conflict, by name,
+ * one listing at a time, and the files are read one path at a time, so no
+ * tree is ever held whole. The whole check has one time limit, timeoutMs, 120
+ * seconds unless given, and each listing a cap on its length, maxListing.
+ * Past either the change is refused with a finding of its own,
+ * merge_time_limit or merge_output_too_large, as nothing could be checked.
  */
-export async function settleFindings(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number): Promise<Finding[]> {
-  const opts = { cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1' }, maxBuffer: 256 * 1024 * 1024 };
-  const conflicts = new Set(settle.conflicts);
-  const changed = (await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', fromTree, toTree, '--'], opts))
-    .toString('utf8')
-    .split('\0')
-    .filter((p) => p !== '');
-  const findings: Finding[] = changed.filter((p) => !conflicts.has(p)).map((p) => ({ rule: 'merge_path_not_in_conflict', path: p }));
-  const entries = new Map<string, { mode: string; type: string; oid: string }>();
-  for (const entry of (await gitBuffer(['ls-tree', '-r', '-z', '--full-tree', toTree], opts)).toString('utf8').split('\0')) {
-    const tab = entry.indexOf('\t');
-    if (tab === -1) continue;
-    const p = entry.slice(tab + 1);
-    if (!conflicts.has(p)) continue;
-    const [mode = '', type = '', oid = ''] = entry.slice(0, tab).split(' ');
-    entries.set(p, { mode, type, oid });
+export async function settleFindings(
+  repo: string,
+  fromTree: string,
+  toTree: string,
+  settle: SettleInput,
+  readLimit: number,
+  options: { timeoutMs?: number; maxListing?: number } = {},
+): Promise<Finding[]> {
+  const timeoutMs = options.timeoutMs ?? MERGE_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  try {
+    return await settleCheck(repo, fromTree, toTree, settle, readLimit, deadline, options.maxListing ?? MAX_LISTING_OUTPUT);
+  } catch (err) {
+    if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
+    if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
+    throw err;
   }
-  const blobs = await readBlobs(
-    repo,
-    [...entries.values()].map((e) => e.oid),
-    readLimit,
-  );
+}
+
+async function settleCheck(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number, deadline: number, maxListing: number): Promise<Finding[]> {
+  const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
+  const run = (args: string[]): Promise<Buffer> => gitBuffer(args, opts());
+  // Paths are compared by their bytes, never by a decoding of them.
+  const conflicts = new Set(settle.conflicts.map((p) => byteKey(pathBytes(p))));
+  const changed = splitZ(await run(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', fromTree, toTree, '--']));
+  const findings: Finding[] = changed.filter((b) => !conflicts.has(byteKey(b))).map((b) => ({ rule: 'merge_path_not_in_conflict', path: pathText(b) }));
+  const entries = await listEntries(toTree, settle.conflicts, run);
+  // The merge base had to be one commit for the merge to be made. Should it
+  // be anything else now, only the two sides' versions count.
+  let bases: string[];
+  try {
+    bases = (await run(['merge-base', '--all', settle.parents[0], settle.parents[1]])).toString('latin1').split('\n').filter((l) => l !== '');
+  } catch (err) {
+    if (err instanceof GitError && err.reason !== undefined) throw err;
+    bases = [];
+  }
+  const sides: Map<string, TreeEntry>[] = [];
+  for (const c of [...(bases.length === 1 ? bases : []), ...settle.parents]) sides.push(await listEntries(c, settle.conflicts, run));
   for (const p of settle.conflicts) {
-    const e = entries.get(p);
+    const key = byteKey(pathBytes(p));
+    const e = entries.get(key);
     if (e === undefined || e.type !== 'blob' || !REGULAR.has(e.mode)) {
       findings.push({ rule: 'merge_conflict_not_a_file', path: p });
       continue;
     }
+    const versionIds = sides.flatMap((side) => {
+      const v = side.get(key);
+      return v !== undefined && v.type === 'blob' ? [v.oid] : [];
+    });
+    const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline });
     const data = blobs.get(e.oid)?.data ?? null;
     if (data === null) {
       findings.push({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
       continue;
     }
-    for (const line of markLines(data, settle.markerSize)) findings.push({ rule: 'merge_mark_left', path: p, line });
+    const versions = versionIds.flatMap((oid) => blobs.get(oid)?.data ?? []);
+    for (const line of settledMarkLines(data, versions, settle.markerSize)) findings.push({ rule: 'merge_mark_left', path: p, line });
   }
   return findings;
 }

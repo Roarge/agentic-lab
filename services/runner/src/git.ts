@@ -3,7 +3,7 @@
 // global configuration, hooks off and only http(s) as a transport. A
 // credential reaches git through GIT_CONFIG_* variables of that one process.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -143,6 +143,92 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
     );
     if (options.input !== undefined) child.stdin?.end(options.input);
     else child.stdin?.end();
+  });
+}
+
+/**
+ * The time left before a deadline, given as milliseconds since the epoch, for
+ * one git command among several that share it. Throws the GitError of a git
+ * command that ran out of time once none is left.
+ */
+export function timeLeft(deadline: number, now: () => number = Date.now): number {
+  const left = deadline - now();
+  if (left <= 0) throw new GitError('the time limit passed before git was run', null, 'timeout');
+  return left;
+}
+
+/**
+ * Runs git and hands each NUL-ended field of its output to onField as it
+ * arrives, so that a long listing is never held whole in memory. A field
+ * longer than maxField, by default 1 MiB, ends git with a GitError whose
+ * reason is output, and one past timeoutMs with reason timeout. An error
+ * that onField throws ends git and is passed on.
+ */
+export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'maxBuffer'> & { maxField?: number }, onField: (field: Buffer) => void): Promise<void> {
+  const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
+  const maxField = options.maxField ?? 1024 * 1024;
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
+    let carry = Buffer.alloc(0);
+    let stderr = '';
+    let reason: 'timeout' | 'output' | undefined;
+    let thrown: { err: unknown } | undefined;
+    let done = false;
+    const finish = (err?: unknown): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (err === undefined) resolve();
+      else reject(err instanceof Error ? err : new Error('git could not be read'));
+    };
+    const stop = (why: 'timeout' | 'output' | undefined, err?: unknown): void => {
+      reason ??= why;
+      if (err !== undefined) thrown ??= { err };
+      child.kill('SIGKILL');
+    };
+    const timer = setTimeout(() => {
+      stop('timeout');
+    }, options.timeoutMs ?? 300_000);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (reason !== undefined || thrown !== undefined) return;
+      const data = carry.length === 0 ? chunk : Buffer.concat([carry, chunk]);
+      let start = 0;
+      try {
+        for (let nul = data.indexOf(0, start); nul !== -1; nul = data.indexOf(0, start)) {
+          if (nul - start > maxField) {
+            stop('output');
+            return;
+          }
+          onField(data.subarray(start, nul));
+          start = nul + 1;
+        }
+      } catch (err) {
+        stop(undefined, err);
+        return;
+      }
+      // A copy, so that the chunk it came from can be freed.
+      carry = Buffer.from(data.subarray(start));
+      if (carry.length > maxField) stop('output');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-800);
+    });
+    child.on('error', (err) => {
+      finish(err);
+    });
+    child.on('close', (code) => {
+      if (thrown !== undefined) return finish(thrown.err);
+      if (reason !== undefined) return finish(new GitError(`git ${args[0] ?? ''} failed`, code, reason));
+      if (code !== 0) return finish(new GitError(`git ${args[0] ?? ''} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code));
+      try {
+        if (carry.length > 0) onField(carry);
+      } catch (err) {
+        return finish(err);
+      }
+      finish();
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.input);
   });
 }
 

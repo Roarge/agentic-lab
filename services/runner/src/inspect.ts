@@ -6,7 +6,8 @@
 // made from the tree the agent's patches produced.
 
 import { compileGlobs } from './glob.js';
-import { git, gitBuffer } from './git.js';
+import { git, gitBuffer, gitFields, timeLeft } from './git.js';
+import { isUtf8Path, pathText, splitZ } from './gitpath.js';
 import { hasUnusualLetter, type IdentityMatcher, scanText, scanUnusualLetters } from './identity.js';
 import { pathProblem } from './patch.js';
 import type { Policy } from './validate.js';
@@ -95,12 +96,6 @@ export const CREDENTIAL_PATTERNS: readonly { name: string; re: RegExp }[] = [
 ];
 
 const ZERO_SHA = /^0+$/;
-
-function splitZ(buffer: Buffer): string[] {
-  const parts = buffer.toString('utf8').split('\0');
-  if (parts.at(-1) === '') parts.pop();
-  return parts;
-}
 
 /** A commit object as git stores it, read field by field. Nothing is split on a character a name may hold. */
 export interface ParsedCommit {
@@ -202,36 +197,62 @@ export async function commitsBetween(repo: string, start: string, head: string):
   });
 }
 
-async function rawChanges(repo: string, start: string, head: string): Promise<{ changes: FileChange[]; ids: Map<string, { before: string; after: string }> }> {
+/**
+ * The changes between two commits. Each path is read from its bytes with
+ * pathText, so two paths never share a key, and notUtf8 lists the changed
+ * paths that are not strict UTF-8 or hold U+FFFD.
+ */
+async function rawChanges(repo: string, start: string, head: string): Promise<{ changes: FileChange[]; ids: Map<string, { before: string; after: string }>; notUtf8: string[] }> {
   const raw = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', '--full-index', start, head, '--'], { cwd: repo }));
   const changes: FileChange[] = [];
   const ids = new Map<string, { before: string; after: string }>();
+  const notUtf8: string[] = [];
   for (let i = 0; i + 1 < raw.length; i += 2) {
-    const meta = raw[i] ?? '';
-    const path = raw[i + 1] ?? '';
+    const meta = (raw[i] ?? Buffer.alloc(0)).toString('latin1');
+    const bytes = raw[i + 1] ?? Buffer.alloc(0);
+    const path = pathText(bytes);
     const [oldMode = '', newMode = '', before = '', after = '', status = ''] = meta.replace(/^:/, '').split(' ');
     changes.push({ path, status, old_mode: oldMode, new_mode: newMode, added: null, deleted: null });
     ids.set(path, { before, after });
+    if (!isUtf8Path(bytes)) notUtf8.push(path);
   }
   const numstat = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--numstat', start, head, '--'], { cwd: repo }));
   const counts = new Map<string, [number | null, number | null]>();
   for (const entry of numstat) {
-    const [a = '', d = '', ...rest] = entry.split('\t');
-    counts.set(rest.join('\t'), [a === '-' ? null : Number(a), d === '-' ? null : Number(d)]);
+    // added, a tab, deleted, a tab, and the path's bytes.
+    const first = entry.indexOf(0x09);
+    const second = first === -1 ? -1 : entry.indexOf(0x09, first + 1);
+    if (second === -1) continue;
+    const a = entry.subarray(0, first).toString('latin1');
+    const d = entry.subarray(first + 1, second).toString('latin1');
+    counts.set(pathText(entry.subarray(second + 1)), [a === '-' ? null : Number(a), d === '-' ? null : Number(d)]);
   }
   for (const change of changes) {
     const c = counts.get(change.path);
     if (c !== undefined) [change.added, change.deleted] = c;
   }
-  return { changes, ids };
+  return { changes, ids, notUtf8 };
 }
 
-/** Reads blobs by id in one git process. Blobs larger than maxBytes are listed with their size and no data. */
-export async function readBlobs(repo: string, ids: string[], maxBytes: number): Promise<Map<string, { size: number; data: Buffer | null }>> {
+/**
+ * Reads blobs by id in one git process. Blobs larger than maxBytes are listed
+ * with their size and no data. With timeoutMs, each of the two git commands
+ * may take that long, and with deadline, a time in milliseconds since the
+ * epoch, both together must end before it. A command that takes longer
+ * fails with a GitError whose reason is timeout.
+ */
+export async function readBlobs(
+  repo: string,
+  ids: string[],
+  maxBytes: number,
+  options: { timeoutMs?: number; deadline?: number } = {},
+): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
-  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n` }))
+  const deadline = options.deadline;
+  const limit = (): { timeoutMs?: number } => (deadline !== undefined ? { timeoutMs: Math.min(timeLeft(deadline), options.timeoutMs ?? Infinity) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
+  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit() }))
     .split('\n')
     .filter((l) => l !== '');
   const wanted: string[] = [];
@@ -243,7 +264,7 @@ export async function readBlobs(repo: string, ids: string[], maxBytes: number): 
     if (n <= maxBytes) wanted.push(id);
   }
   if (wanted.length === 0) return result;
-  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024 });
+  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...limit() });
   let offset = 0;
   while (offset < out.length) {
     const nl = out.indexOf(0x0a, offset);
@@ -322,19 +343,53 @@ export function capFindings(findings: readonly Finding[], limit = MAX_FINDINGS_P
  * the authority on paths: the scan of the patch text before git am is only
  * an early refusal. An entry named node_modules, at any depth and of any
  * type, is refused because it would sit where the dependency cache is
- * mounted.
+ * mounted. A path that is not strict UTF-8 or holds U+FFFD is refused where
+ * the tree adds or changes it against from, or anywhere when from is not
+ * given, so a path of that kind that was there before and is left alone
+ * stops nothing. git's listings are read as they arrive, so the whole tree
+ * is never held in memory, and the findings are capped as capFindings caps
+ * them.
  */
-export async function treeFindings(repo: string, tree: string): Promise<Finding[]> {
-  const out = await gitBuffer(['ls-tree', '-r', '-t', '-z', '--full-tree', tree], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-  const findings: Finding[] = [];
-  for (const entry of splitZ(out)) {
-    const tab = entry.indexOf('\t');
-    const path = tab === -1 ? '' : entry.slice(tab + 1);
-    const problem = pathProblem(path);
-    if (problem !== undefined) findings.push({ rule: problem, path: path.replace(/[\p{Cc}]/gu, '?').slice(0, 300) });
-    if (basename(path) === 'node_modules') findings.push({ rule: 'node_modules_entry', path });
+export async function treeFindings(repo: string, tree: string, from?: string): Promise<Finding[]> {
+  const findings = new CappedFindings();
+  await gitFields(['ls-tree', '-r', '-t', '-z', '--full-tree', tree], { cwd: repo }, (entry) => {
+    const tab = entry.indexOf(0x09);
+    const bytes = tab === -1 ? Buffer.alloc(0) : entry.subarray(tab + 1);
+    const path = pathText(bytes);
+    // The shape of the path, its slashes, dots and backslashes, is judged on the bytes as they are.
+    const problem = pathProblem(bytes.toString('utf8'));
+    if (problem !== undefined) findings.add({ rule: problem, path: path.replace(/[\p{Cc}]/gu, '?').slice(0, 300) });
+    if (basename(path) === 'node_modules') findings.add({ rule: 'node_modules_entry', path: path.slice(0, 300) });
+    if (from === undefined && !isUtf8Path(bytes)) findings.add({ rule: 'path_not_utf8', path: path.slice(0, 300) });
+  });
+  if (from !== undefined) {
+    await gitFields(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', from, tree, '--'], { cwd: repo }, (bytes) => {
+      if (!isUtf8Path(bytes)) findings.add({ rule: 'path_not_utf8', path: pathText(bytes).slice(0, 300) });
+    });
   }
-  return findings;
+  return findings.list();
+}
+
+/** Findings kept as they come, MAX_FINDINGS_PER_RULE of each rule, with what capFindings would give for the whole list. */
+class CappedFindings {
+  readonly #kept: Finding[] = [];
+  readonly #counts = new Map<string, number>();
+  readonly #last = new Map<string, number>();
+
+  add(f: Finding): void {
+    const n = (this.#counts.get(f.rule) ?? 0) + 1;
+    this.#counts.set(f.rule, n);
+    if (n > MAX_FINDINGS_PER_RULE) return;
+    this.#last.set(f.rule, this.#kept.length);
+    this.#kept.push(f);
+  }
+
+  list(): Finding[] {
+    return this.#kept.map((f, i) => {
+      const more = (this.#counts.get(f.rule) ?? 0) - MAX_FINDINGS_PER_RULE;
+      return more > 0 && this.#last.get(f.rule) === i ? { ...f, more } : f;
+    });
+  }
 }
 
 function dependencyFieldsChanged(before: string | null, after: string | null): string[] | 'unreadable' {
@@ -388,8 +443,9 @@ export function messageFindings(commits: { info: CommitInfo; message: string }[]
 
 export async function inspectRange(repo: string, start: string, head: string, options: InspectOptions): Promise<Inspection> {
   const commits = await commitsBetween(repo, start, head);
-  const { changes: files, ids: idsByPath } = await rawChanges(repo, start, head);
+  const { changes: files, ids: idsByPath, notUtf8 } = await rawChanges(repo, start, head);
   const findings: Finding[] = [
+    ...notUtf8.map((path) => ({ rule: 'path_not_utf8', path })),
     ...pathFindings(files.map((f) => f.path), options.policy),
     ...identityPathFindings(
       files.filter((f) => f.status === 'A').map((f) => f.path),

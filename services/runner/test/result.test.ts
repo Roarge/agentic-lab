@@ -74,6 +74,7 @@ describe('recording an applied run', () => {
         ws,
         outcome,
         findings: [],
+        termsDigest: '0'.repeat(64),
         saveRun: () => Promise.reject(new RangeError('Maximum call stack size exceeded')),
         saveWorkspace: () => {
           workspaceSaved = true;
@@ -112,6 +113,7 @@ describe('stop-all while a run is applied', () => {
         ws,
         outcome,
         findings: [],
+        termsDigest: '0'.repeat(64),
         // The stop arrives while the run record is being saved.
         saveRun: () => {
           stop.abort();

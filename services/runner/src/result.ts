@@ -105,18 +105,19 @@ const KEPT_OUTPUT = new Set(['transcript.jsonl', 'result.json']);
  * What stays of a run's out directory once the run has ended: the
  * transcript, cut to maxTranscriptBytes at a whole line with a marker line
  * after it, and result.json, rewritten as sanitiseResult leaves it. Anything
- * else, and either of the two when it is not a regular file, is removed.
+ * else, and either of the two when it is not a regular file, is removed
+ * with remove, which the runner gives as a removal outside its memory.
  * Returns what was kept of the transcript. The marker line alone proves
  * nothing, since an agent can write one, so the caller records the cut in
  * the run record.
  */
-export async function keepRunOutput(outDir: string, maxTranscriptBytes: number): Promise<TruncateOutcome> {
+export async function keepRunOutput(outDir: string, maxTranscriptBytes: number, remove: (entry: string) => Promise<void> = removeTree): Promise<TruncateOutcome> {
   const entries = await fs.readdir(outDir).catch(() => [] as string[]);
   for (const name of entries) {
     const entry = path.join(outDir, name);
     const st = await fs.lstat(entry).catch(() => null);
     if (KEPT_OUTPUT.has(name) && st?.isFile() === true) continue;
-    await removeTree(entry);
+    await remove(entry);
   }
   const cut = await truncateLines(path.join(outDir, 'transcript.jsonl'), maxTranscriptBytes, (kept, original) =>
     JSON.stringify({ type: 'runner_truncated', kept_bytes: kept, original_bytes: original }),

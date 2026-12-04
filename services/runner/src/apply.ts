@@ -214,7 +214,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
   if (scanned.bad.length > 0) {
     return refused(
       scanned.bad.map((b) => ({ rule: b.rule, path: b.path })),
-      'a patch names a path outside the working tree',
+      'a patch names a path outside the working tree, or one that is not UTF-8',
       scanned.paths,
       input,
     );
@@ -246,7 +246,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
 
     // The tree is the authority on paths, and it is checked before the
     // workspace head moves, so a refused tree never becomes the head.
-    const problems = await treeFindings(repo, tree);
+    const problems = await treeFindings(repo, tree, startTree);
     if (problems.length > 0) {
       await restore(repo, back, scratch);
       return refused(problems, 'the resulting tree holds a path the runner refuses', [], input);

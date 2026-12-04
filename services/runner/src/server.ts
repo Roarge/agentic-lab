@@ -115,9 +115,15 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       }
       case 'GET /workspaces/:id': {
         await drain(req);
-        // The identity terms stay inside the runner.
-        const visible: Record<string, unknown> = { ...runner.workspace(wsId ?? '') };
+        // The identity terms stay inside the runner, and so does the digest of the settling run's.
+        const ws = runner.workspace(wsId ?? '');
+        const visible: Record<string, unknown> = { ...ws };
         delete visible['identity_terms'];
+        if (ws.merge !== undefined) {
+          const merge: Record<string, unknown> = { ...ws.merge };
+          delete merge['terms_digest'];
+          visible['merge'] = merge;
+        }
         send(res, 200, visible);
         return;
       }
