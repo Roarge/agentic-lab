@@ -3551,7 +3551,7 @@ const reasons = {
   run_failed: 'the work stopped before it was finished',
   identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',
   letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',
-  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',
+  change_not_allowed: 'the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies',
   no_change: 'nothing was committed',
   plan_check_error: 'the plan could not be checked',
   plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',

@@ -779,4 +779,11 @@ for (const c of ['merge_too_many_shared_paths', 'merge_rename_limit']) {
   ok('and a write refused with ' + c + ' the same', r.cause === c && !comment(r).includes(c) && !comment(r).includes('The files concerned') && plain(comment(r)), comment(r));
 }
 
+// A change the runner refused is told in words true of every rule that can refuse one.
+for (const rules of ['{"credential_pattern":1}', '{"path_not_utf8":1}', '{"symlink":1}']) {
+  r = record(write, { 'Prepare run': prepare(write, answer('merged')), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } },
+    'Assess run': { ok: false, cause: 'change_not_allowed', detail: rules, head_sha: '', metrics: {}, findings: rules, harness: '{}' } });
+  ok('a write refused for ' + rules + ' is not told a reason that was not the one', comment(r) === 'An attempt at this issue ended without a pull request: the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies. The issue is back in the backlog and is no longer marked as ready.' && plain(comment(r)), comment(r));
+}
+
 end();
