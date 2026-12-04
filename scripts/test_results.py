@@ -91,7 +91,14 @@ class UpdateRows(unittest.TestCase):
         results.failures(out, LOG + [FAILED, row(id=6, stage="update", outcome="failed", cause="hand_back_failed", pr_number=7)])
         text = "\n".join(out)
         self.assertIn("| update | `merge_closed_path` | 1 | 5 (loop, `claude-haiku-5-5`) |", text)
-        self.assertIn("| update | `hand_back_failed` | 1 |", text)
+
+    def test_a_hand_back_is_never_a_failed_run(self):
+        out = []
+        results.failures(out, LOG + [row(id=6, stage="update", outcome="failed", cause="hand_back_failed", pr_number=7, model=None)])
+        text = "\n".join(out)
+        self.assertNotIn("hand_back_failed` |", text)
+        self.assertIn("No planner's or writer's run, and no update of a pull request, has ended as failed.", out)
+        self.assertIn("Hand-backs that Linear did not take in full, which are not runs: Run log row 6.", out)
 
     def test_nothing_failed_says_so_with_updates_in_the_log(self):
         out = []

@@ -335,8 +335,9 @@ def failures(out, log):
     out += ["## What failed", ""]
     rows = []
     kinds = defaultdict(list)
+    # A hand-back asks no model and runs nothing, so it is never a run, failed or not.
     for r in log:
-        if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed":
+        if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed" and not is_hand_back(r):
             kinds[(r["stage"], r["cause"] or "no cause recorded")].append(r)
     for (stage, cause), mine in sorted(kinds.items()):
         rows.append([stage, f"`{cause}`", len(mine), ", ".join(f"{r['id']} ({r['source']}, `{r['model']}`)" for r in mine)])
@@ -350,6 +351,10 @@ def failures(out, log):
     out += table(["Stage", "Cause", "Runs", "Run log rows"], rows) if rows else ["No planner's or writer's run, and no update of a pull request, has ended as failed."
                                                                               if any(r["stage"] == "update" for r in log) else "No planner's or writer's run has ended as failed."]
     out += [""]
+    untaken = [r for r in log if is_hand_back(r) and r["outcome"] == "failed"]
+    if untaken:
+        out += ["Hand-backs that Linear did not take in full, which are not runs: Run log row"
+                + ("s " if len(untaken) > 1 else " ") + ", ".join(str(r["id"]) for r in untaken) + ".", ""]
     if unusable:
         out += ["Gate requests that came back with no answer the control service could use, each of which sends the issue to a person: "
                 + ", ".join(f"{n} of {asked[m]} on `{m}`" for m, n in sorted(unusable.items())) + ".", ""]
