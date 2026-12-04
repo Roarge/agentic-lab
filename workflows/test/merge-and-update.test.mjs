@@ -720,7 +720,8 @@ const refusal = (code, paths = ['src/a.ts']) => ({ statusCode: 409, body: { erro
 const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': pick, 'Plan the spend': holds }, res)[0].json;
 const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
   'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file',
-  'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_brand_new_reason'];
+  'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_check_failed', 'merge_too_much_to_read', 'merge_path_refused', 'merge_too_many_lines', 'merge_too_many_changed_paths',
+  'merge_brand_new_reason'];
 
 // ---- at the write
 let prep = prepare(write, answer('merged'));
@@ -761,6 +762,15 @@ for (const c of CODES) {
   prep = prepare(update, refusal(c, ['package.json']));
   ok('an update the runner would not merge (' + c + ') ends with that code and the paths', prep.ok === false && prep.cause === c && prep.detail === 'paths: ["package.json"]');
 }
+// A settling run may change at most change_limits.max_files files. A conflict in more can never be settled, so the update
+// ends before any budget for settling is held, as a merge the runner refused.
+const MAX_FILES = update.run_body.policy.max_files;
+const manyConflicts = (n) => { const a = answer('conflict', { base: HEAD }); a.body.merge.conflicts = Array.from({ length: n }, (_, i) => 'src/f' + i + '.ts'); return a; };
+prep = prepare(update, manyConflicts(MAX_FILES + 1));
+ok('a conflict in more files than a settling run may change ends the update with merge_too_many_conflicts and the count', prep.ok === false && prep.cause === 'merge_too_many_conflicts'
+  && prep.detail === (MAX_FILES + 1) + ' files in conflict, more than the ' + MAX_FILES + ' a settling run may change' && prep.start_body === null && prep.workspace_id === 'w0123456789abcdef', JSON.stringify([prep.ok, prep.cause, prep.detail]));
+prep = prepare(update, manyConflicts(MAX_FILES));
+ok('a conflict in as many files as a settling run may change goes on to be settled', prep.ok === true && prep.cause === '');
 for (const size of [6, 200, 7.5, '8', null]) {
   const bad = answer('conflict', { base: HEAD });
   bad.body.merge.marker_size = size;
@@ -791,6 +801,12 @@ let settling = assessSettling(settleHolds.map(yes));
 const sb = settling.start_body;
 ok('with both holds the settling run is built for the workspace and the writer\'s provider', settling.ok === true && settling.workspace_id === 'w0123456789abcdef' && settling.provider === update.provider);
 ok('the settling run is a body the runner takes', takes(() => runnerCheck.parseRunRequest(sb, hosts)), String(takes(() => runnerCheck.parseRunRequest(sb, hosts))));
+// The runner refuses an author whose name or address git would write otherwise. Every author the configuration can send passes.
+const authors = Object.values(config.models).map((m) => m.pseudonym).filter(Boolean).concat([config.planner.author]);
+const refusedAuthors = authors.filter((a) => takes(() => runnerCheck.parseRunRequest({ ...sb, git_author: a }, hosts)) !== true).map((a) => a.name);
+ok('with every author the configuration names, the settling run and a writer\'s run are bodies the runner takes', refusedAuthors.length === 0, refusedAuthors.join());
+ok('and the workspace body with the merge author is one it takes, for an update and a write', takes(() => runnerCheck.parseWorkspaceRequest(update.workspace_body)) === true
+  && takes(() => runnerCheck.parseWorkspaceRequest(write.workspace_body)) === true && takes(() => runnerCheck.parseWorkspaceRequest({ ...update.workspace_body, merge: { ...update.workspace_body.merge, author: { name: 'x ', email: 'x@y.invalid' } } })) !== true);
 ok('it names the settling run\'s reservation and sends no cost cap', sb.reservation_ref === settleRun.ref && !('cost_usd' in sb.caps) && sb.caps.max_turns === config.run.caps.max_turns);
 ok('it has the prompts for settling, as the writer under its own name', sb.system_prompt === config.prompts.writer_settle_system && sb.git_author.name === update.pseudonym && sb.role === 'writer' && sb.policy.forbidden_paths.includes('test/acceptance/**'));
 ok('every placeholder of the settling task is filled', !/\{\{\w+\}\}/.test(sb.prompt), sb.prompt);
@@ -965,6 +981,34 @@ for (const c of CODES) {
     r.outcome === 'failed' && r.cause === c && r.row.detail.includes('package-lock.json') && comment(r).includes('The files concerned: `package-lock.json`, `src/x.ts`.')
     && (known ? !comment(r).includes(c) : comment(r).includes('the runner refused it with the code `' + c + '`')) && plain(comment(r)) && sendsBack(r, 'In Review'), comment(r));
 }
+const tooMany = prepare(update, manyConflicts(MAX_FILES + 1));
+r = record(update, { 'Prepare run': tooMany });
+ok('an update with more conflicts than a run may settle fails as any merge refusal: the code, the count, the files and the issue back in review', r.outcome === 'failed' && r.cause === 'merge_too_many_conflicts'
+  && r.row.detail.startsWith((MAX_FILES + 1) + ' files in conflict') && r.row.run_id === '' && comment(r).includes(': too many files are in conflict.') && comment(r).includes('`src/f0.ts`') && comment(r).includes(' and ' + (MAX_FILES + 1 - 10) + ' more.')
+  && sendsBack(r, 'In Review') && plain(comment(r)), comment(r));
+ok('and nothing is held for settling: the update holds only the gate, and it closes with no run', run(code('Close the budget'), { 'Build the record': r, 'Assess the budget': { ok: true, held: updateHolds } }, {}).every((c) => c.json.none === true || c.json.usd === 0));
+// A run the runner would not start because the identity terms changed since the merge was settled ends the update as a
+// failure, and nothing is spent on the run or its review.
+const termsNote = run(code('Note the run'), {}, { statusCode: 409, body: { error: 'the identity terms differ from those the settling run was given', code: 'identity_terms_changed' } })[0].json;
+const termsRun = run(code('Assess run'), { 'Parse configuration': base, 'Pick one issue': update, 'Note the run': termsNote }, { statusCode: 404, body: { error: 'not found' } })[0].json;
+ok('a run refused with identity_terms_changed is a run not started, with the code in detail', termsNote.started === false && termsRun.cause === 'run_not_started' && termsRun.detail.includes('identity_terms_changed'), termsRun.detail);
+const termsRecord = record(update, { 'Prepare run': conflictPrep, 'Assess the settling budget': { ok: true, held: settleHolds }, 'Note the run': termsNote, 'Assess run': termsRun });
+const termsClosed = run(code('Close the budget'), { 'Build the record': termsRecord, 'Assess the settling budget': { ok: true, held: settleHolds }, 'Start writer with the Anthropic key': { statusCode: 409, body: { code: 'identity_terms_changed' } } }, {}).map((i) => i.json);
+ok('the update fails, and the holds of the settling run and its review are closed at nothing', termsRecord.outcome === 'failed' && termsRecord.cause === 'run_not_started'
+  && termsClosed.length === settleHolds.length && termsClosed.every((c) => c.usd === 0), JSON.stringify(termsClosed.map((c) => c.usd)));
+// The runner's codes, each in words of its own.
+const updateFor = (c) => comment(record(update, { 'Prepare run': prepare(update, refusal(c, ['x.ts'])) }));
+for (const [c, words] of [['merge_dependency_file', 'a package manager setting'], ['merge_rename_limit', 'both added and deleted'], ['merge_time_limit', 'as a whole'],
+  ['merge_file_too_large', '1 MiB'], ['merge_output_too_large', 'list of the paths'], ['merge_check_failed', 'its own result'], ['merge_too_much_to_read', 'add up to more'],
+  ['merge_path_refused', 'no published change may hold'], ['merge_too_many_lines', 'more lines'], ['merge_too_many_changed_paths', 'more changed paths']]) {
+  ok('the comment on ' + c + ' says why in words', updateFor(c).includes(words) && !updateFor(c).includes(c), updateFor(c));
+}
+const causes = RUNBOOK.slice(RUNBOOK.indexOf('The causes of a failed update:'), RUNBOOK.indexOf('Notice event `hand_back_stopped`'));
+const missingCodes = ['merge_too_many_conflicts', 'merge_path_not_utf8', 'merge_dependency_file', 'merge_path_refused', 'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_file_too_large',
+  'merge_too_much_to_read', 'merge_time_limit', 'merge_output_too_large', 'merge_check_failed', 'merge_too_many_lines', 'merge_too_many_changed_paths'].filter((c) => !new RegExp('`' + c + '`[^\\n]{20,}').test(causes));
+ok('the runbook gives each code a sentence of its own', missingCodes.length === 0, missingCodes.join());
+ok('and says what a run the runner would not start for changed identity terms means', /`identity_terms_changed`/.test(causes) && /`run_not_started`/.test(causes));
+ok('and that more conflicts than a settling run may change end the update before anything is held for it', /`change_limits\.max_files`/.test(causes));
 r = record({ ...update, pull_request: { ...openPull, draft: true } }, { 'Prepare run': prepare(update, answer('up_to_date', { base: HEAD })) });
 ok('a draft goes back to the backlog, where the loop leaves a draft for a person', sendsBack(r, 'Backlog'));
 r = record(update, { 'Prepare run': prepare(update, answer('merged', { base: HEAD })), 'Assess the update': { ok: true, head_sha: MERGED, settled: false } });

@@ -2178,6 +2178,7 @@ const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
 const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
 const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
 delete caps.cost_usd;
+const maxFiles = pick.run_body && pick.run_body.policy ? pick.run_body.policy.max_files : null;
 let cause = '';
 let detail = '';
 if (refusedCode) { cause = refusedCode; detail = refusedPaths.length === 0 ? 'no paths named' : ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
@@ -2189,6 +2190,12 @@ else if (asked && otherBranch) {
 else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
 // A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
 else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
+// A settling run may change no more files than its policy allows, so a conflict in more of them could never be settled. It
+// ends here, before anything is held for settling, as the runner's own refusal of too many conflicts does.
+else if (update && merge && merge.outcome === 'conflict' && Number.isInteger(maxFiles) && merge.conflicts.length > maxFiles) {
+  cause = 'merge_too_many_conflicts';
+  detail = merge.conflicts.length + ' files in conflict, more than the ' + maxFiles + ' a settling run may change';
+}
 else if (!update && !hold) { cause = 'run_not_reserved'; detail = 'no reservation was planned for the run'; }
 const ok = cause === '';
 return [{ json: {
@@ -3908,16 +3915,22 @@ const mergeWhy = {
   merge_binary: 'a file in conflict is not text',
   merge_not_content: 'a conflict is about more than the lines of one file, such as a file deleted, renamed or turned into a folder on one side',
   merge_closed_path: 'a file in conflict is one that no writer may change',
+  // More files than are settled here: the runner's own limit, or the most files a settling run may change.
   merge_too_many_conflicts: 'too many files are in conflict',
-  merge_file_too_large: 'a file in conflict is too large',
+  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 1 MiB at most',
   merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
-  merge_time_limit: 'the merge took too long',
-  merge_output_too_large: "git's account of the merge was too long",
+  merge_time_limit: 'the merge as a whole took longer than it may',
+  merge_output_too_large: "git's account of the merge, or a list of the paths it concerns, was too long",
   merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',
-  merge_dependency_file: 'the package manifest or a lockfile is in conflict, which only a person settles',
-  // These two name no paths.
+  merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',
+  merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',
+  merge_check_failed: 'the check the merge makes of its own result did not hold',
+  // These name no paths.
   merge_too_many_shared_paths: 'both sides changed more of the same paths, each in its own way, than are merged here',
-  merge_rename_limit: 'one side added and deleted more paths than the search for renamed files takes',
+  merge_rename_limit: 'a side that both added and deleted paths added and deleted more of them than the search for renamed files takes',
+  merge_too_much_to_read: 'the files the merge would have to read add up to more than it reads',
+  merge_too_many_lines: 'the merge concerns more lines than it takes',
+  merge_too_many_changed_paths: 'the merge concerns more changed paths than it takes',
 };
 const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';
 const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
