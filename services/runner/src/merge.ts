@@ -92,6 +92,7 @@ export const MERGE_REFUSALS = {
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
   merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
+  merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
 } as const;
 export type MergeRefusalCode = keyof typeof MERGE_REFUSALS;
 
@@ -101,9 +102,16 @@ export class MergeRefused extends Error {
     readonly code: MergeRefusalCode,
     /** The paths concerned, at most MAX_CONFLICTS of them. */
     readonly paths: string[] = [],
+    /** What failed, for merge_check_failed. Never a path. */
+    detail?: string,
   ) {
-    super(MERGE_REFUSALS[code]);
+    super(detail === undefined ? MERGE_REFUSALS[code] : `${MERGE_REFUSALS[code]}: ${detail}`);
   }
+}
+
+/** A failure of the runner's own check of a merge, which no content of the repository should cause, as a refusal with its own code. */
+export function checkFailed(failure: { problem: string; path?: string }): MergeRefused {
+  return new MergeRefused('merge_check_failed', failure.path === undefined ? [] : [failure.path], failure.problem);
 }
 
 // ------------------------------------------------------------- lines and marks
@@ -461,17 +469,24 @@ export interface SettledFile {
  * equal git's own merge tree, by mode and object, at every path outside
  * settled. At each settled path, git's tree and this one must both hold a
  * regular file of the same mode, this one with the content given and with no
- * line that starts as a mark of markerSize does and is not a line of a
- * version. Returns what does not hold, or undefined.
+ * line that reads as a mark, as settledMarkLines finds them. Returns what
+ * does not hold and the path, or undefined.
  */
-export async function mergedTreeProblem(repo: string, gitTree: string, tree: string, settled: ReadonlyMap<string, SettledFile>, markerSize: number, timeoutMs?: number): Promise<string | undefined> {
+export async function mergedTreeProblem(
+  repo: string,
+  gitTree: string,
+  tree: string,
+  settled: ReadonlyMap<string, SettledFile>,
+  markerSize: number,
+  timeoutMs?: number,
+): Promise<{ problem: string; path: string } | undefined> {
   const [theirs, ours] = await Promise.all([treeByBytes(repo, gitTree, timeoutMs), treeByBytes(repo, tree, timeoutMs)]);
   const settledKeys = new Map([...settled].map(([p, f]) => [byteKey(pathBytes(p)), f]));
   for (const key of new Set([...theirs.keys(), ...ours.keys()])) {
     if (settledKeys.has(key)) continue;
     const a = theirs.get(key);
     const b = ours.get(key);
-    if (a?.mode !== b?.mode || a?.oid !== b?.oid) return `a path that was not settled differs from git's merge: ${pathText(a?.bytes ?? b?.bytes ?? EMPTY)}`;
+    if (a?.mode !== b?.mode || a?.oid !== b?.oid) return { problem: "a path that was not settled differs from git's merge", path: pathText(a?.bytes ?? b?.bytes ?? EMPTY) };
   }
   const blobs = await readBlobs(
     repo,
@@ -483,10 +498,10 @@ export async function mergedTreeProblem(repo: string, gitTree: string, tree: str
     const a = theirs.get(key);
     const b = ours.get(key);
     const shown = pathText(Buffer.from(key, 'latin1'));
-    if (a === undefined || b === undefined || a.type !== 'blob' || b.type !== 'blob' || !REGULAR.has(b.mode) || a.mode !== b.mode) return `a settled path is not a file in conflict in git's merge: ${shown}`;
+    if (a === undefined || b === undefined || a.type !== 'blob' || b.type !== 'blob' || !REGULAR.has(b.mode) || a.mode !== b.mode) return { problem: "a settled path is not a file in conflict in git's merge", path: shown };
     const data = blobs.get(b.oid)?.data ?? null;
-    if (data === null || !data.equals(file.data)) return `a settled path does not hold what the runner wrote: ${shown}`;
-    if (settledMarkLines(data, file.versions, markerSize).length > 0) return `a settled path holds a mark: ${shown}`;
+    if (data === null || !data.equals(file.data)) return { problem: 'a settled path does not hold what the runner wrote', path: shown };
+    if (settledMarkLines(data, file.versions, markerSize).length > 0) return { problem: 'a settled path holds a mark', path: shown };
   }
   return undefined;
 }
@@ -561,7 +576,11 @@ class Merger {
         { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#timeout, maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
         [0, 1],
       );
-      return parseMergeTree(res.code, res.stdout);
+      try {
+        return parseMergeTree(res.code, res.stdout);
+      } catch {
+        throw checkFailed({ problem: 'git merge-tree wrote an account of the merge that could not be read' });
+      }
     } catch (err) {
       throw limitRefusal(err) ?? err;
     } finally {
@@ -623,7 +642,7 @@ class Merger {
       for (const [p, data] of blobs) {
         const oid = (await this.#git(['hash-object', '-w', '--no-filters', '--stdin'], data)).trim();
         const mode = modes.get(p)?.mode;
-        if (mode === undefined || !REGULAR.has(mode)) throw new Error('a path the rule settled is not a file in the merged tree');
+        if (mode === undefined || !REGULAR.has(mode)) throw checkFailed({ problem: 'a path the rule settled is not a file in the merged tree', path: p });
         lines.push(Buffer.from(`${mode} ${oid}\t`), pathBytes(p), Buffer.from([0]));
       }
       await this.#git(['update-index', '-z', '--index-info'], Buffer.concat(lines), { GIT_INDEX_FILE: index });
@@ -763,25 +782,30 @@ class Merger {
     }
     const conflicts = paths.filter((p) => !appended.has(p));
 
-    // Marks long enough that no line of any version of a file left in conflict looks like one.
-    const markerSize = markerSizeFor(conflicts.flatMap((p) => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)]));
-    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', conflicts);
+    // Marks long enough that no line of any version of any file git left in
+    // conflict looks like one, the files the rule settled included, so that
+    // no line the rule copied from a version can read as a mark either.
+    const versionsOf = (p: string): Buffer[] => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)];
+    const markerSize = markerSizeFor(paths.flatMap(versionsOf));
+    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', paths.filter((p) => markerSizeFor(versionsOf(p)) > MAX_MARKER_SIZE));
     let merged = first;
     if (markerSize !== DEFAULT_MARKER_SIZE) {
       merged = await this.#mergeTree(markerSize);
-      if (!sameStages(first.stages, merged.stages)) throw new Error('git merge-tree found other conflicts with longer marks');
+      if (!sameStages(first.stages, merged.stages)) throw checkFailed({ problem: 'git merge-tree found other conflicts with longer marks' });
     }
 
     const tree = await this.#replace(merged.tree, appended);
     // The second check, by the bytes of each path: only the paths the rule
     // settled may differ from git's own result, each with the rule's content
     // and no mark, and a merge commit leaves no path in conflict.
-    const settledFiles = new Map([...appended].map(([p, data]) => [p, { data, versions: [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)] }]));
+    const settledFiles = new Map([...appended].map(([p, data]) => [p, { data, versions: versionsOf(p) }]));
     const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, markerSize, this.#timeout).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
-    if (problem !== undefined) throw new Error(`the merged tree fails the runner's check: ${problem}`);
-    if (conflicts.length === 0 && [...merged.stages.keys()].some((p) => !appended.has(p))) throw new Error('a merge commit would leave a path in conflict');
+    // No content of the repository should fail the check. Should it fail, the
+    // caller gets a refusal with its own code, never a fault of the runner.
+    if (problem !== undefined) throw checkFailed(problem);
+    if (conflicts.length === 0 && [...merged.stages.keys()].some((p) => !appended.has(p))) throw checkFailed({ problem: 'a merge commit would leave a path in conflict' });
     const settled = [...appended.keys()].sort();
     if (conflicts.length === 0) {
       const commit = await this.#commit(tree, mergeMessage(o.defaultBranch, o.ref));

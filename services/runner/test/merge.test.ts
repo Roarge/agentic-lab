@@ -11,6 +11,7 @@ import { after, describe, it } from 'node:test';
 import { ATTRIBUTE_RESET } from '../src/git.js';
 import {
   appendBoth,
+  checkFailed,
   CONFLICT_REF,
   DEFAULT_MARKER_SIZE,
   markerSizeFor,
@@ -491,6 +492,44 @@ describe('the merge of the default branch', () => {
     assert.equal(marked.toString().split('\n')[1], '=======');
   });
 
+  it('chooses the marks over every file in conflict, those the rule settles included, so no line the rule copies is a mark', async () => {
+    const head = 'Changelog\n=========\n\n';
+    const log = (from: string): string => `${head}${from}- one\n`;
+    // The rule settles the change log and nothing else is in conflict.
+    const alone = build({ 'CHANGELOG.md': log('') }, { 'CHANGELOG.md': log('- from the ref\n') }, { 'CHANGELOG.md': log('- from main\n') });
+    const merged = await mergeDefault(input(alone, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(merged.outcome, 'merged');
+    if (merged.outcome !== 'merged') return;
+    assert.deepEqual(merged.appended, ['CHANGELOG.md']);
+    assert.equal(merged.marker_size, 10);
+    assert.equal(alone.p.show(merged.commit, 'CHANGELOG.md').toString(), log('- from main\n- from the ref\n'));
+    // Beside a file left in conflict whose versions hold no such line, the marks of that file are longer too.
+    const two = build(
+      { 'CHANGELOG.md': log(''), 'a.txt': 'a\n' },
+      { 'CHANGELOG.md': log('- from the ref\n'), 'a.txt': 'ref\n' },
+      { 'CHANGELOG.md': log('- from main\n'), 'a.txt': 'main\n' },
+    );
+    const out = await mergeDefault(input(two, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    assert.deepEqual([out.conflicts, out.appended, out.marker_size], [['a.txt'], ['CHANGELOG.md'], 10]);
+    assert.deepEqual(markLines(two.p.show(out.conflict_commit, 'a.txt'), out.marker_size), [1, 3, 5, 7]);
+    // A reStructuredText change log whose title lines are seven signs.
+    const rst = (from: string): string => `=======\nChanges\n=======\n\n1.0\n---\n\n${from}- one\n`;
+    const r = build({ 'CHANGES.rst': rst('') }, { 'CHANGES.rst': rst('- ref\n') }, { 'CHANGES.rst': rst('- main\n') });
+    const settled = await mergeDefault(input(r, { appendOnly: ['CHANGES.rst'] }));
+    assert.deepEqual(settled.outcome === 'merged' ? [settled.appended, settled.marker_size] : settled, [['CHANGES.rst'], 8]);
+  });
+
+  it('names a failure of its own check of the merged tree as a refusal, with the path and what failed', () => {
+    const err = checkFailed({ problem: 'a settled path holds a mark', path: 'CHANGELOG.md' });
+    assert.ok(err instanceof MergeRefused);
+    assert.equal(err.code, 'merge_check_failed');
+    assert.deepEqual(err.paths, ['CHANGELOG.md']);
+    assert.equal(err.message, `${MERGE_REFUSALS.merge_check_failed}: a settled path holds a mark`);
+    assert.deepEqual(checkFailed({ problem: 'git merge-tree found other conflicts with longer marks' }).paths, []);
+  });
+
   it('refuses a file in conflict with a line as long as the longest mark', async () => {
     const long = '<'.repeat(MAX_MARKER_SIZE);
     const b = build({ 'f.txt': `${long}\na\n` }, { 'f.txt': `${long}\nr\n` }, { 'f.txt': `${long}\nd\n` });
@@ -816,17 +855,17 @@ describe('paths that are not strict UTF-8', () => {
     const gits = byteTree(p, [[FF, marked], ['README.md', 'r\n']]);
     // The rule's result written at the bytes of a lossy decoding of the path, beside git's file with its marks.
     const lossy = byteTree(p, [[FF, marked], [REPLACEMENT, settled], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, gits, lossy, new Map([['\uFFFD.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path is not a file in conflict in git's merge/);
+    assert.deepEqual(await mergedTreeProblem(p.dir, gits, lossy, new Map([['\uFFFD.md', { data: B(settled), versions }]]), 7), { problem: "a settled path is not a file in conflict in git's merge", path: '\\xef\\xbf\\xbd.md' });
     // A path outside the settled ones that differs from git's merge.
     const other = byteTree(p, [[FF, marked], ['README.md', 'changed\n']]);
-    assert.match((await mergedTreeProblem(p.dir, gits, other, new Map(), 7)) ?? '', /^a path that was not settled differs from git's merge: README.md$/);
+    assert.deepEqual(await mergedTreeProblem(p.dir, gits, other, new Map(), 7), { problem: "a path that was not settled differs from git's merge", path: 'README.md' });
     // The settled file with what the runner did not write, or with a mark in it.
     const named = byteTree(p, [['f.md', marked], ['README.md', 'r\n']]);
     const wrong = byteTree(p, [['f.md', 'a\nmain\n'], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, named, wrong, new Map([['f.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path does not hold what the runner wrote: f.md$/);
+    assert.deepEqual(await mergedTreeProblem(p.dir, named, wrong, new Map([['f.md', { data: B(settled), versions }]]), 7), { problem: 'a settled path does not hold what the runner wrote', path: 'f.md' });
     const withMark = 'a\n<<<<<<< r\nref\n';
     const kept = byteTree(p, [['f.md', withMark], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]), 7)) ?? '', /^a settled path holds a mark: f.md$/);
+    assert.deepEqual(await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]), 7), { problem: 'a settled path holds a mark', path: 'f.md' });
     const right = byteTree(p, [['f.md', settled], ['README.md', 'r\n']]);
     assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]]), 7), undefined);
   });
