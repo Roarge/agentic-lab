@@ -694,6 +694,7 @@ export async function mergedTreeProblem(
     options.deadline !== undefined ? { timeoutMs: timeLeft(options.deadline, options.clock) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
   const out = await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', gitTree, tree, '--'], {
     cwd: repo,
+    bounded: true,
     env: { GIT_NO_REPLACE_OBJECTS: '1' },
     maxBuffer: options.maxListing ?? MAX_LISTING_OUTPUT,
     ...limits(),
@@ -711,7 +712,7 @@ export async function mergedTreeProblem(
     repo,
     [...differs.values()].map((d) => d.newOid),
     Number.MAX_SAFE_INTEGER,
-    options.deadline !== undefined ? { deadline: options.deadline, ...(options.clock === undefined ? {} : { clock: options.clock }) } : limits(),
+    { bounded: true, ...(options.deadline !== undefined ? { deadline: options.deadline, ...(options.clock === undefined ? {} : { clock: options.clock }) } : limits()) },
   );
   for (const [key, file] of settledKeys) {
     // A turn for the event loop between files, and the time limit checked.
@@ -770,7 +771,7 @@ class Merger {
 
   async #gitBuffer(args: string[], input?: string | Buffer, env: Record<string, string> = {}, maxBuffer?: number): Promise<Buffer> {
     try {
-      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), bounded: true, timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
     } catch (err) {
       throw limitRefusal(err) ?? err;
     }
@@ -821,7 +822,7 @@ class Merger {
       const res = await gitStatus(
         // git writes its messages after the conflicts whenever there are conflicts, and none for a clean merge.
         [...this.#settings, 'merge-tree', '--write-tree', '-z', this.#o.refSha, this.#o.defaultSha],
-        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
+        { cwd: this.#o.repo, env: this.#env(), bounded: true, timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
         [0, 1],
       );
       try {
@@ -1022,7 +1023,7 @@ class Merger {
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
     // Both of its commands share what is left of the merge's one time limit.
-    const blobs = await readBlobs(o.repo, oids, fileCap, { deadline: this.#deadline, clock: this.#clock }).catch((err: unknown) => {
+    const blobs = await readBlobs(o.repo, oids, fileCap, { deadline: this.#deadline, clock: this.#clock, bounded: true }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     const tooLarge = paths.filter((p) => {
@@ -1260,7 +1261,7 @@ export async function settleFindings(
 }
 
 async function settleCheck(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number, deadline: number, maxListing: number, maxLines: number): Promise<Finding[]> {
-  const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
+  const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, bounded: true, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
   const run = (args: string[]): Promise<Buffer> => gitBuffer(args, opts());
   // Paths are compared by their bytes, never by a decoding of them.
   const conflicts = new Set(settle.conflicts.map((p) => byteKey(pathBytes(p))));
@@ -1294,7 +1295,7 @@ async function settleCheck(repo: string, fromTree: string, toTree: string, settl
       const v = side.get(key);
       return v !== undefined && v.type === 'blob' ? [v.oid] : [];
     });
-    const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline });
+    const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline, bounded: true });
     const data = blobs.get(e.oid)?.data ?? null;
     if (data === null) {
       findings.add({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });

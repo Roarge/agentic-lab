@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -353,21 +353,33 @@ const GIT_FAILURES = [
   { how: 'ulimit -c 0\n  kill -SEGV $$', ending: 'was ended by SIGSEGV' },
 ] as const;
 
-/**
- * Runs work with a stand-in for git that passes every command to git but
- * diff-tree, which fails as how says, so that the failure is the same
- * whatever the version of git on the machine.
- */
-async function withFailingDiffTree<T>(how: string, work: () => Promise<T>): Promise<T> {
+/** Runs work with the shell script body as git, which may pass a command on to git with exec git "$@". */
+async function withGit<T>(body: string, work: () => Promise<T>): Promise<T> {
   const file = path.join(temp(), 'git');
-  const args = 'skip=\ncmd=\nfor a in "$@"; do\n  if [ -n "$skip" ]; then skip=; continue; fi\n  case "$a" in\n    -c) skip=1 ;;\n    -*) ;;\n    *) cmd=$a; break ;;\n  esac\ndone\n';
-  writeFileSync(file, `#!/bin/sh\n${args}if [ "$cmd" = diff-tree ]; then\n  ${how}\nfi\nexec git "$@"\n`, { mode: 0o755 });
+  writeFileSync(file, `#!/bin/sh\n${body}`, { mode: 0o755 });
   gitProgram.file = file;
   try {
     return await work();
   } finally {
     gitProgram.file = 'git';
   }
+}
+
+/**
+ * Runs work with a stand-in for git that passes every command to git but
+ * diff-tree, which fails as how says, so that the failure is the same
+ * whatever the version of git on the machine.
+ */
+function withFailingDiffTree<T>(how: string, work: () => Promise<T>): Promise<T> {
+  const args = 'skip=\ncmd=\nfor a in "$@"; do\n  if [ -n "$skip" ]; then skip=; continue; fi\n  case "$a" in\n    -c) skip=1 ;;\n    -*) ;;\n    *) cmd=$a; break ;;\n  esac\ndone\n';
+  return withGit(`${args}if [ "$cmd" = diff-tree ]; then\n  ${how}\nfi\nexec git "$@"\n`, work);
+}
+
+/** Runs work with git, and gives each git command it ran as a line: the C library's tunables, then the arguments. */
+async function recordingGit(work: () => Promise<unknown>): Promise<string[]> {
+  const log = path.join(temp(), 'git.log');
+  await withGit(`printf '%s\\n' "[$GLIBC_TUNABLES] $*" >> '${log}'\nexec git "$@"\n`, work);
+  return readFileSync(log, 'utf8').split('\n').filter((l) => l !== '');
 }
 
 function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
@@ -841,6 +853,29 @@ describe('the merge of the default branch', () => {
       assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ${ending}`);
       assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
     }
+  });
+
+  it('bounds what git holds beside what it reads in every git command of a merge and of the check of a settling run', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    let out: MergeOutcome | undefined;
+    const merging = await recordingGit(async () => {
+      out = await mergeDefault(input(b));
+    });
+    assert.equal(out?.outcome, 'conflict');
+    if (out?.outcome !== 'conflict') return;
+    const conflict = out;
+    const from = b.p.git(['rev-parse', `${conflict.conflict_commit}^{tree}`]);
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    const settle = { conflicts: conflict.conflicts, markerSize: conflict.marker_size, parents: [b.ref, b.def] as const };
+    const checking = await recordingGit(() => settleFindings(b.p.dir, from, to, settle, 1 << 20));
+    // At most 1 MiB of delta bases and 8 MiB of mapped packs, and freed buffers of 128 KiB or more given back.
+    for (const line of [...merging, ...checking]) {
+      assert.ok(line.startsWith('[glibc.malloc.mmap_threshold=131072] '), line);
+      for (const setting of ['core.deltaBaseCacheLimit=1m', 'core.packedGitLimit=8m', 'core.packedGitWindowSize=1m']) assert.ok(line.includes(`-c ${setting} `), `${setting}: ${line}`);
+    }
+    // The merge read the files in conflict, and the check the settled file, so both ran cat-file as well.
+    assert.ok(merging.some((l) => l.includes(' merge-tree ')) && merging.some((l) => l.includes(' cat-file ')));
+    assert.ok(checking.some((l) => l.includes(' diff-tree ')) && checking.some((l) => l.includes(' cat-file ')));
   });
 
   it('merges a tree 2,100 directories deep where this git reads it, and refuses it with merge_git_failed where it does not', async () => {
