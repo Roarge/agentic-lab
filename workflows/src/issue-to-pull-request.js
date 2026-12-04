@@ -59,7 +59,7 @@ const BANDS = [
       text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
-        [null, null, null, null, null, null, 'Start writer with the Fireworks key']
+        [null, 'Check the mark', 'Marked?', null, null, null, 'Start writer with the Fireworks key']
       ]
     },
     {
@@ -1582,7 +1582,8 @@ return [{ json: {
   required_check: config.target.required_check,
   run_body: runBody,
   mark_in_progress: {
-    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    // Linear's answer names the state the issue is in afterwards, which is what takes it out of the ready queue.
+    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
@@ -2398,6 +2399,47 @@ const markInProgress = node({
       specifyBody: 'json',
       jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.mark_in_progress) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// Nothing is made or started for an issue that Linear did not take out of the ready queue: with it still there, the next
+// execution would take it again while this one's writer runs, under the same number. The budget and the gate come first,
+// since the gate decides before an issue is marked (D-041). The run's hold is then closed at nothing.
+const checkTheMark = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the mark', position: at('Check the mark'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const res = $('Mark in progress').first().json || {};
+const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
+const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';
+const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
+let detail = '';
+if (!ok) {
+  const said = res.errors ? 'errors ' + JSON.stringify(res.errors).slice(0, 200)
+    : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));
+  detail = 'Linear did not confirm the issue In Progress: ' + said;
+}
+return [{ json: { ok, cause: ok ? '' : 'mark_not_taken', detail } }];`
+    }
+  }
+});
+
+const marked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Marked?', position: at('Marked?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -4155,6 +4197,7 @@ const config = base.config;
 const pick = $('Pick one issue').first().json;
 const budget = first('Assess the budget');
 const gated = first('Assess the gate');
+const marking = first('Check the mark');
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
@@ -4181,7 +4224,7 @@ const merge = prep && prep.merge ? prep.merge : null;
 
 let cause = '';
 let detail = '';
-for (const step of [budget, gated, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
+for (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
@@ -4258,6 +4301,7 @@ const reasons = {
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
   attempts_used: 'the loop has made as many attempts at it as it makes',
   workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
+  mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
@@ -4364,6 +4408,13 @@ if (returned) {
       label: config.linear.label_ready,
       body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
     },
+  };
+} else if (cause === 'mark_not_taken') {
+  // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,
+  // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.
+  report = {
+    query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['Todo'] },
   };
 } else if (gateAway || budgetAway) {
   // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
@@ -5103,7 +5154,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)
   .add(afterGate)
-  .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(createWorkspace).onFalse(buildTheRecord))).onFalse(createWorkspace))
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady

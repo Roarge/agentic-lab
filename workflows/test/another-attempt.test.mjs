@@ -640,4 +640,27 @@ const handRow = { id: 95, source: 'loop', stage: 'write', issue_key: 'ROA-11', a
   workspace_id: 'w1', started_at: '2026-12-04T09:00:00.000Z' };
 ok('a run recorded that way counts, and its branch is not taken again', pickWith({ rows: [plannedRow(), handRow] }).attempt === 2 && pickWith({ rows: [plannedRow(), handRow] }).branch !== first.branch);
 
+// ---------------------------------------------------------------- nothing starts unless Linear took the issue out of the queue
+
+const markOf = (answer) => run(code('Check the mark'), { 'Parse configuration': base, 'Pick one issue': first, 'Mark in progress': answer }, answer)[0].json;
+const markedAnswer = { data: { issueUpdate: { success: true, issue: { state: { id: states['In Progress'] } } } } };
+ok('the mark asks Linear for the state the issue is in afterwards', /issueUpdate\(id: \$id, input: \{ stateId: \$state \}\) \{ success issue \{ state \{ id \} \} \}/.test(first.mark_in_progress.query), first.mark_in_progress.query);
+ok('an answer that shows the issue In Progress lets the attempt go on', markOf(markedAnswer).ok === true && markOf(markedAnswer).cause === '');
+for (const [label, answer] of [['no answer', { error: 'timeout' }], ['an error', { errors: [{ message: 'Entity not found' }] }], ['success false', { data: { issueUpdate: { success: false, issue: null } } }],
+  ['another state', { data: { issueUpdate: { success: true, issue: { state: { id: states['Todo'] } } } } }], ['no state', { data: { issueUpdate: { success: true } } }], ['nothing', {}]]) {
+  const m = markOf(answer);
+  ok('an answer with ' + label + ' ends the attempt before the workspace', m.ok === false && m.cause === 'mark_not_taken' && typeof m.detail === 'string' && m.detail.length > 0, JSON.stringify(m));
+}
+ok('the mark is read before the workspace, and an issue Linear did not take goes to the record', lineOf(SOURCE).includes('markInProgress.to(checkTheMark).to(marked.onTrue(')
+  && lineOf(SOURCE).includes('.onFalse(buildTheRecord))).onFalse(createWorkspace))') && /\$json\.ok === true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Marked?'"), SOURCE.indexOf("name: 'Marked?'") + 600)));
+const unmarked = rec(first, { 'Check the mark': markOf({ errors: [{ message: 'x' }] }) });
+ok('its record: failed with a cause of its own, no run, and nothing counted', unmarked.outcome === 'failed' && unmarked.cause === 'mark_not_taken' && unmarked.row.run_id === '' && unmarked.returned === false
+  && unmarked.row.detail.includes('Linear did not confirm'), JSON.stringify([unmarked.cause, unmarked.row.detail]));
+ok('Linear is asked only to put the issue back in Todo, with no comment and its label as it was', unmarked.report !== null && /issueUpdate/.test(unmarked.report.query) && !/commentCreate|issueRemoveLabel|issueAddLabel/.test(unmarked.report.query)
+  && unmarked.report.variables.state === states['Todo'] && !('body' in unmarked.report.variables), unmarked.report && unmarked.report.query);
+const runHold = { ref: 'e902-run', provider: 'anthropic', usd: 1, model: 'm', issue_key: 'ROA-11', source: 'loop', parts: [{ what: 'run', usd: 1 }] };
+const unmarkedClosed = run(code('Close the budget'), { 'Assess the budget': { ok: true, held: [runHold] }, 'Build the record': unmarked }, {})[0].json;
+ok('and the run\'s hold closes at nothing', unmarkedClosed.usd === 0, JSON.stringify(unmarkedClosed));
+ok('the runbook says what mark_not_taken means and what is left', RUNBOOK.includes('`mark_not_taken`') && /`Check the mark`/.test(RUNBOOK));
+
 end();
