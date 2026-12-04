@@ -12,6 +12,23 @@ const everyFiveMinutes = trigger({
 
 const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now' } });
 
+// A replay runs one named issue on one named model down the same path and
+// leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
+// and optionally effort and cost_cap_usd.
+const replayRequest = trigger({
+  type: 'n8n-nodes-base.webhook',
+  version: 2.2,
+  config: {
+    name: 'Replay request',
+    parameters: {
+      httpMethod: 'POST',
+      path: 'set-when-imported',
+      responseMode: 'onReceived',
+      options: { ipWhitelist: '127.0.0.1,::1,172.16.0.0/12' }
+    }
+  }
+});
+
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -39,6 +56,17 @@ const parseConfiguration = node({
       language: 'javaScript',
       jsCode: `const row = $input.first().json;
 const config = JSON.parse(row.value);
+// Which trigger started this execution decides whether it is a replay.
+let replayRan = false;
+try { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayRan = false; }
+let replay = null;
+if (replayRan) {
+  const b = $('Replay request').first().json.body || {};
+  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0 };
+  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
+  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
+}
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
   + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
@@ -47,7 +75,10 @@ return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
-  find_ready: { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
+  replay,
+  find_ready: replay
+    ? { query: one, variables: { id: replay.issue_key } }
+    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
 } }];`
     }
   }
@@ -86,16 +117,27 @@ const res = $input.first().json;
 if (res.errors || !res.data) {
   throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
 }
-// One attempt at a time.
-if (res.data.busy.nodes.length > 0) return [];
-const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
-if (ready.length === 0) return [];
-const issue = ready[0];
+const replay = base.replay;
+let issue;
+if (replay) {
+  issue = res.data.issue;
+  if (!issue || issue.identifier !== replay.issue_key) throw new Error('no such issue: ' + replay.issue_key);
+} else {
+  // One attempt at a time.
+  if (res.data.busy.nodes.length > 0) return [];
+  const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
+  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
+  if (ready.length === 0) return [];
+  issue = ready[0];
+}
 
-const modelId = config.without_router.writer_model;
+const modelId = replay ? replay.model : config.without_router.writer_model;
 const model = config.models[modelId];
 const run = config.run;
+const effort = replay && replay.effort ? replay.effort : run.effort;
+// A replay may raise the cost cap for a dearer model, up to the configured ceiling.
+const caps = { ...run.caps };
+if (replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
 const branch = config.target.branch_prefix + issue.identifier + '-' + slug;
 const values = {
@@ -114,13 +156,13 @@ const runBody = {
   auth_header: model.auth_header,
   model: model.api_model,
   prices: model.prices,
-  caps: run.caps,
+  caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
   system_prompt: config.prompts.writer_system,
   prompt,
   git_author: model.pseudonym,
-  effort: run.effort,
+  effort,
   max_output_tokens: run.max_output_tokens,
   disable_experimental_betas: run.disable_experimental_betas,
   policy: config.change_limits,
@@ -134,7 +176,8 @@ return [{ json: {
   model_id: modelId,
   provider: model.provider,
   pseudonym: model.pseudonym.name,
-  effort: run.effort,
+  effort,
+  replay: replay !== null,
   runner: config.runner.url,
   repository: config.target.repository,
   default_branch: config.target.default_branch,
@@ -145,6 +188,49 @@ return [{ json: {
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
+    }
+  }
+});
+
+// Each of the next three lets a live run through and turns a replay away from a side effect.
+const liveRun = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Live run?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const publishTheChange = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Publish the change?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportToLinear = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Report to Linear?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -722,8 +808,11 @@ if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
   detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
 }
-if (!cause && !prRes) { cause = 'stopped_early'; }
-const outcome = cause ? 'failed' : 'pull_request';
+const replay = pick.replay === true;
+if (!cause && replay && !(checks && checks.ok)) { cause = 'stopped_early'; }
+if (!cause && !replay && !prRes) { cause = 'stopped_early'; }
+// A replay ends when the change has passed the checks on a clean copy. Nothing is pushed.
+const outcome = cause ? 'failed' : (replay ? 'verified' : 'pull_request');
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -745,7 +834,7 @@ const reasons = {
   pull_request_refused: 'the pull request could not be opened',
   stopped_early: 'the attempt stopped early',
 };
-let report;
+let report = null;
 if (outcome === 'pull_request') {
   const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';
   report = {
@@ -753,7 +842,7 @@ if (outcome === 'pull_request') {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
   };
-} else {
+} else if (!replay) {
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -769,7 +858,7 @@ const n = (v) => (v === undefined ? null : v);
 const row = {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
-  source: 'loop',
+  source: replay ? 'replay' : 'loop',
   issue_key: pick.issue.key,
   stage: 'write',
   attempt: 1,
@@ -874,7 +963,9 @@ const removeWorkspace = node({
   }
 });
 
-const record = buildTheRecord.to(reportOnIssue).to(runLogRow).to(writeRunLog).to(removeWorkspace);
+const record = buildTheRecord.to(
+  reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
+);
 
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
   ciFinished.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(waitForCi)
@@ -883,7 +974,9 @@ const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
 const afterRun = runUsable
   .onTrue(verifyChange.to(scanTexts).to(assessChecks).to(
     checksPassed
-      .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+      .onTrue(publishTheChange
+        .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+        .onFalse(buildTheRecord))
       .onFalse(buildTheRecord)
   ))
   .onFalse(buildTheRecord);
@@ -898,8 +991,8 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .to(parseConfiguration)
   .to(findReadyIssues)
   .to(pickOneIssue)
-  .to(markInProgress)
-  .to(createWorkspace)
+  .to(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
     .onTrue(anthropicModel
@@ -907,5 +1000,7 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
       .onFalse(startWriterFireworks.to(follow)))
     .onFalse(buildTheRecord))
   .add(runNow)
+  .to(readConfiguration)
+  .add(replayRequest)
   .to(readConfiguration)
   .add(record);

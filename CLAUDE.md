@@ -26,7 +26,7 @@ The specification, the recorded responses and the issue texts have their origina
 
 `config/models.yaml` and `config/pseudonyms.yaml` are the source of prices, pseudonyms and identity terms. After changing either, run `scripts/build-loop-config.py`. CI fails on a stale `config/generated/loop-config.json`.
 
-The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts.
+The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts. It also has to hold in a live run and in a replay alike, so a prompt says what happens to a change that is published and never that this one will be (D-038).
 
 The generated file reaches n8n through `scripts/push-loop-config.py`, which needs the n8n workflow `Store loop configuration` published while it runs. A run log row carries the hash of the configuration that produced it.
 
@@ -55,6 +55,8 @@ The MCP server cannot start an evaluation run or delete an execution. For those,
 Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table. The exception is a test run in which every HTTP Request node had a simulated answer, because nothing real is stored.
 
 `scripts/probe-writer.py <model id>` runs one short task on one model through the workflow `Probe a writer` and pushes nothing (D-034). Its rows in the Run log have the source `probe`.
+
+A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
 

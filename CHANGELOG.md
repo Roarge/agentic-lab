@@ -11,12 +11,14 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `Probe a writer`, an n8n workflow with `scripts/probe-writer.py` and `prompts/probe.task.md`, which runs one short task on one configured model through the runner and pushes nothing (D-034).
 - `records/probes/2026-12-04-harness-probe.md`: all eleven configured models ran the probe task through the runner on 4 December 2026 and committed the file, for USD 0.11 on Anthropic and USD 0.15 on Fireworks in all.
 - The first pull request made by the loop: ROA-5 on `claude-haiku-5-5`, 4 December 2026, USD 0.0563, with CI green on the pushed branch (D-036). It is open and unreviewed.
+- A replay entry in the loop's workflow, `Replay request`, which runs one named issue on one named model down the same path and leaves nothing on GitHub or in Linear (D-038).
 
 ### Changed
 
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - The loop removes the ready label when an attempt ends as a pull request, as it already did when one failed. Linear's GitHub integration moves the issue back to In Progress when the pull request opens, and with the label still on it the loop would have started nothing else (D-036).
 - The writers' prompt names the working branch, says that the work is published as one commit under another branch name, and asks for a summary without commit ids (D-036).
+- The writers' prompt says only what holds in a live run and in a replay alike (D-038).
 - All eleven models in `config/models.yaml` have the status `in_use` after passing the harness probe (D-037).
 - One writer runs at a time by default (`RUNNER_MAX_CONCURRENT_RUNS` in `compose.yaml`).
 - The runner answers 401 `the git remote refused the token` instead of 502 when the git remote refuses the token on a clone, a push or a tag, so that n8n fetches a new GitHub App installation token and sends the request again. The first real run met an installation token that had expired. A refused request leaves no workspace, record or local tag behind and does not move the head, so the same request succeeds with a new token. A 403 from the remote stays 502. (D-035)

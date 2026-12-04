@@ -162,6 +162,7 @@ def build():
         "run": loop["run"],
         "without_router": loop["without_router"],
         "probe": loop["probe"],
+        "replay": loop["replay"],
         "prompts": prompts,
         "change_limits": loop["change_limits"],
         "identity_terms": sorted(every_term),

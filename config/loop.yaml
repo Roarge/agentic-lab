@@ -27,6 +27,11 @@ probe:
     wall_clock_s: 420
     max_turns: 20
 
+# A replay runs one issue on one model and leaves nothing on GitHub or in
+# Linear. It may ask for a higher cost cap than a live run has, up to this.
+replay:
+  max_cost_usd: 2.5
+
 # Until the planning and routing stage exists, every issue goes to one writer
 # and no acceptance tests are written before it starts.
 without_router:

@@ -573,3 +573,25 @@ The status changes nothing in the loop today. Until the routing rules are merged
 
 Two models, `glm-5p3-flash` and `deepseek-v4p1-flash-1017`, put a label before each of the two values the probe asked for. That is noted in the probe record and has no bearing on the status.
 
+## D-038 A replay entry, and prompts that hold in a live run and in a replay
+
+*2026-12-04*
+
+**Why now.** Step 1 ends with measured unit costs, a writer run on each tier among them. One issue run live on eleven models would open eleven pull requests for it. The loop needed its second entry early, in the smallest form that is still the real path.
+
+**Decision.** The workflow has a third trigger, `Replay request`, a webhook that accepts local addresses only. Its body names an issue and a model, and may name an effort level and a cost cap. The execution then goes down the same nodes as a live run: the same prompt, the same workspace from the same commit, the same harness, the inspection of the commits, `npm run check` on a clean copy and the scan of the texts. Three questions turn it away from side effects. `Live run?` stands before the issue is marked as in progress, `Publish the change?` before the push, and `Report to Linear?` before the comment and the change of state. A replay's row in the Run log has the source `replay` and the outcome `verified` or `failed`.
+
+Which trigger started the execution decides whether it is a replay, and nothing in the request can turn a live run into one or back.
+
+**Shown.** The first replay, ROA-5 on `hy4-flash` at 04:41 CET, ended as `verified` after 211 seconds for USD 0.0174. The node's repository had the same two branches and the same two pull requests afterwards, and the issue in Linear was last updated before the replay began.
+
+**The prompts had to change.** The writer's prompt said that its commits are published under a branch name and that its summary goes into the pull request. In a replay neither happens, and an agent is told nothing false. The prompt now says what is true in both: what a published change looks like, that commits are checked before anything is published, and that the summary goes into the pull request when one is opened. A prompt that differed between the two would also make a replay a different experiment from the run it stands for.
+
+**The cost cap.** A live run is capped at USD 1.00. At list prices the token counts of the first run would cost more than that on four of the eleven models, so a replay may ask for a higher cap, up to `replay.max_cost_usd` in `config/loop.yaml`, which is USD 2.50.
+
+**What this is not yet.** Issue 23 stays open. There are no frozen tests to score against, a replay starts from the head of main and not from the parent commit of a merged change, there is no dataset and no evaluation trigger, and nothing computes agreement or policy violations. The rows it leaves measure cost and time, and whether the repository's own checks pass. They are not results about which model writes better code.
+
+**Canvas.** Two node groups on the canvas, `Find work` and `Record`, no longer formed one connected block each and n8n removed them. The layout is redone with issue 28.
+
+**Before the loop is published.** The webhook's path is random and kept out of the repository, like the helper workflows' paths. The loop has only been started by hand so far.
+
