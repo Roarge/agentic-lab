@@ -5,10 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+
+import { parse } from 'yaml';
 
 import {
   budgetFromData,
@@ -30,7 +32,7 @@ import {
 import { JsonNumber } from '../src/json.js';
 import { STOPPED_BODY } from '../src/server.js';
 import { parseReserveRequest, parseSettleRequest, ValidationError } from '../src/validate.js';
-import { budget, call, cleanup, monthAsTotal, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
+import { budget, call, cleanup, monthAsTotal, REAL_LOOP_CONFIG_PATH, REAL_MODELS_PATH, startControl, tempDir } from './helpers.js';
 
 const A = 'anthropic';
 const F = 'fireworks';
@@ -189,12 +191,33 @@ describe('money arithmetic', () => {
 describe('the budget configuration', () => {
   it('reads the budget section of the fixture and of config/loop.yaml', () => {
     assert.deepEqual([...budget.providers.keys()], [A, F]);
+    // The figures are asserted on the fixture. config/loop.yaml is held to what any valid budget must be.
+    assert.equal(budget.stopFraction, 0.95);
+    assert.equal(budget.noticeFraction, 0.5);
+    assert.equal(budget.providers.get(A)?.budgetNano, 240_000_000_000n);
+    assert.equal(budget.providers.get(F)?.budgetNano, 42_000_000_000n);
     const real = loadBudget(REAL_LOOP_CONFIG_PATH);
-    assert.equal(real.stopFraction, 0.95);
-    assert.equal(real.noticeFraction, 0.5);
-    assert.equal(real.providers.get(A)?.budgetNano, 240_000_000_000n);
-    assert.equal(real.providers.get(F)?.budgetNano, 42_000_000_000n);
-    assert.deepEqual([...real.providers.keys()].sort(), [A, F]);
+    assert.ok(real.noticeFraction > 0 && real.noticeFraction <= real.stopFraction && real.stopFraction <= 1);
+    assert.ok(real.providers.size >= 1);
+    for (const [name, p] of real.providers) {
+      assert.ok(p.budgetNano > 0n && p.noticeLineNano >= 1n && p.noticeLineNano <= p.stopLineNano && p.stopLineNano <= p.budgetNano, name);
+      assert.ok(p.monthNano > 0n && p.monthStopLineNano < p.stopLineNano && p.monthNoticeLineNano < p.noticeLineNano, name);
+    }
+  });
+
+  // The control image's test stage holds config/loop.yaml and not config/models.yaml, so there this case is skipped.
+  it('names in config/loop.yaml every provider of config/models.yaml and no other', { skip: existsSync(REAL_MODELS_PATH) ? false : 'config/models.yaml is not in this tree' }, () => {
+    const models: unknown = parse(readFileSync(REAL_MODELS_PATH, 'utf8'));
+    const providers = typeof models === 'object' && models !== null ? (models as Record<string, unknown>)['providers'] : undefined;
+    assert.ok(typeof providers === 'object' && providers !== null && !Array.isArray(providers), 'config/models.yaml has a providers mapping');
+    const names = Object.keys(providers).sort();
+    assert.ok(names.length >= 1);
+    const real = loadBudget(REAL_LOOP_CONFIG_PATH);
+    assert.deepEqual([...real.providers.keys()].sort(), names);
+    for (const name of names) {
+      const p = real.providers.get(name);
+      assert.ok(p !== undefined && p.budgetNano > 0n && p.monthNano > 0n, name);
+    }
   });
 
   it('refuses a budget that is missing, not a finite positive number, or has fractions out of range', () => {

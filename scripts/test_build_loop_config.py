@@ -48,8 +48,8 @@ class BudgetCheck(unittest.TestCase):
     def test_reads_the_real_configuration(self):
         budget = build.check_budget_text((HERE.parent / "config" / "loop.yaml").read_text(), PROVIDERS)
         self.assertEqual(budget["providers"], {
-            "anthropic": {"usd": Decimal("240"), "monthly_usd": Decimal("60")},
-            "fireworks": {"usd": Decimal("42"), "monthly_usd": Decimal("10")},
+            "anthropic": {"usd": Decimal("240"), "monthly_usd": Decimal("239.99")},
+            "fireworks": {"usd": Decimal("42"), "monthly_usd": Decimal("41.99")},
         })
         self.assertEqual((budget["stop_fraction"], budget["notice_fraction"]), (Decimal("0.95"), Decimal("0.5")))
 

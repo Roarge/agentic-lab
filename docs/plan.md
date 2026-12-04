@@ -187,7 +187,7 @@ The routing table starts from published figures (D-023), so training does not be
 
 Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
 
-Below the two totals each provider has a budget for the calendar month, USD 60 on Anthropic and USD 10 on Fireworks to begin with (D-056). The ledger refuses a reservation that would pass the month's stop line, the runner starts no run without a reservation, and the proxy's cap for a run is the amount that was reserved.
+Below the two totals each provider has a budget for the calendar month, set a cent below the total since 4 December 2026, so that the month stops nothing the total would allow (D-056, D-065). The ledger refuses a reservation that would pass the month's stop line, the runner starts no run without a reservation, and the proxy's cap for a run is the amount that was reserved.
 
 For the first night of runs a guide of about USD 30 on Anthropic and USD 8 on Fireworks was set, to be treated as a guide and not as a hard stop. The calibration grid does not start before the measured cost per run has been reported.
 
@@ -241,7 +241,6 @@ Not delegated:
 
 Waiting for a person since 4 December 2026:
 
-- A review of pull requests 3 and 4 in the node's repository, which stopped merging cleanly when pull request 2 was merged on 4 December 2026 (D-063). One change by the loop is merged, so cost per merged change, the changes reverted within 14 days and the replays of merged issues have one case to count.
 - Pull requests 34 (routing rules) and 36 (policy) in this repository, which are merged by hand.
 - An answer to the proposal for training runs (D-042) and to the proposal for planted faults (`docs/planted-faults.md`).
 - The name of the second repository, and the GitHub App installed on it.

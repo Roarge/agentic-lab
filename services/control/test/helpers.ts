@@ -32,10 +32,18 @@ export const FIXTURES = path.resolve(import.meta.dirname, '../../test/fixtures')
 /** A small policy that exercises every matcher and outcome. The mechanics tests use it. */
 export const FIXTURE_POLICY_PATH = path.join(FIXTURES, 'policy.yaml');
 
-/** The budget the tests run on: the figures of config/loop.yaml, in a file of its own. */
+/** The budget the tests run on, in a file of its own. Its totals and fractions are those config/loop.yaml held on 4 December 2026. */
 export const FIXTURE_BUDGET_PATH = path.join(FIXTURES, 'budget.yaml');
-/** The real loop configuration, whose budget section the image bakes in. */
+/** The budget the tests of the month's line run on, with each month well below its total. */
+export const FIXTURE_MONTH_BUDGET_PATH = path.join(FIXTURES, 'month-budget.yaml');
+/**
+ * The real loop configuration, whose budget section the image bakes in. The
+ * tests hold it only to what any valid budget must be, so that its figures
+ * can change without a test changing.
+ */
 export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
+/** The real list of models, whose providers the budget must name. The control image's test stage does not hold it. */
+export const REAL_MODELS_PATH = path.join(ROOT, 'config', 'models.yaml');
 
 export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
 /**

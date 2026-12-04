@@ -1,10 +1,12 @@
 // The month's budget: a line for each calendar month in UTC below the
 // provider's total. Spend counts in the month of the journal line that
 // records it, and every hold still open counts against the month in which a
-// new reservation is asked. The lines here are those of config/loop.yaml: a
-// stop line of USD 57 and a notice line of USD 30 on anthropic, and USD 9.50
-// and USD 5 on fireworks. Also the read of one ref that the runner asks
-// before it starts a run.
+// new reservation is asked. The lines here are those of
+// test/fixtures/month-budget.yaml: a stop line of USD 57 and a notice line of
+// USD 30 on anthropic, and USD 9.50 and USD 5 on fireworks. config/loop.yaml
+// is held only to what any valid budget must be, so that its figures can
+// change without a test here changing. Also the read of one ref that the
+// runner asks before it starts a run.
 
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -14,7 +16,7 @@ import { describe, it } from 'node:test';
 
 import { budgetFromData, BudgetError, Ledger, LEDGER_FILE, LEDGER_TEXT, loadBudget, monthOf, type Budget } from '../src/ledger.js';
 import { STOPPED_BODY } from '../src/server.js';
-import { call, cleanup, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
+import { call, cleanup, FIXTURE_MONTH_BUDGET_PATH, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
 
 const A = 'anthropic';
 const F = 'fireworks';
@@ -22,8 +24,8 @@ const MARKER = 'zq7marker';
 
 type Row = Record<string, unknown>;
 
-/** The budget of config/loop.yaml, whose month lines these tests cross. */
-const real: Budget = loadBudget(REAL_LOOP_CONFIG_PATH);
+/** The tests' own budget, whose month lines these tests cross. */
+const fixture: Budget = loadBudget(FIXTURE_MONTH_BUDGET_PATH);
 
 /** A clock a test sets by hand, so that it can stand at the edge of a month. */
 function clockAt(iso: string): { now: () => Date; set: (next: string) => void } {
@@ -45,7 +47,7 @@ function within(fn: (dir: string) => void): void {
   }
 }
 
-function open(dir: string, now: () => Date, b: Budget = real): Ledger {
+function open(dir: string, now: () => Date, b: Budget = fixture): Ledger {
   return new Ledger(dir, b, { now, createIfMissing: true });
 }
 
@@ -68,13 +70,25 @@ function journal(dir: string): string {
 // ------------------------------------------------------------ configuration
 
 describe('the month budget in the configuration', () => {
-  it('is read from config/loop.yaml, below each total, with lines drawn by the same fractions', () => {
-    const a = real.providers.get(A);
-    const f = real.providers.get(F);
+  it('is read from the budget file, below each total, with lines drawn by the same fractions', () => {
+    const a = fixture.providers.get(A);
+    const f = fixture.providers.get(F);
     assert.deepEqual([a?.monthNano, a?.monthStopLineNano, a?.monthNoticeLineNano], [60_000_000_000n, 57_000_000_000n, 30_000_000_000n]);
     assert.deepEqual([f?.monthNano, f?.monthStopLineNano, f?.monthNoticeLineNano], [10_000_000_000n, 9_500_000_000n, 5_000_000_000n]);
     // The totals stay as they were.
     assert.deepEqual([a?.budgetNano, a?.stopLineNano, f?.budgetNano, f?.stopLineNano], [240_000_000_000n, 228_000_000_000n, 42_000_000_000n, 39_900_000_000n]);
+  });
+
+  it('is read from config/loop.yaml with a month for every provider whose lines lie below the total\'s, whatever the figures', () => {
+    const real = loadBudget(REAL_LOOP_CONFIG_PATH);
+    assert.ok(real.providers.size >= 1);
+    for (const [name, p] of real.providers) {
+      assert.ok(p.monthNano > 0n && p.monthNano < p.budgetNano, name);
+      assert.ok(p.monthStopLineNano < p.stopLineNano, name);
+      assert.ok(p.monthNoticeLineNano < p.noticeLineNano, name);
+      // Both lines are drawn inside the month, the notice line at or below the stop line.
+      assert.ok(p.monthNoticeLineNano >= 1n && p.monthNoticeLineNano <= p.monthStopLineNano && p.monthStopLineNano <= p.monthNano, name);
+    }
   });
 
   it('refuses a month budget that is missing, not a finite number above 0, above the total, or too small for a line', () => {
@@ -294,7 +308,7 @@ describe("the month's line", () => {
 
   it('answers the shape the workflow reads over HTTP: 409, allowed false, ledger.free_usd, and which line', async () => {
     const clock = clockAt('2026-12-04T10:00:00.000Z');
-    const c = await startControl(tempDir(), {}, { budget: real, now: clock.now });
+    const c = await startControl(tempDir(), {}, { budget: fixture, now: clock.now });
     try {
       assert.equal((await call(`${c.url}/ledger/settle`, 'POST', { ref: 'spent', provider: F, usd: 9 })).status, 200);
       const r = await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e7-20261204T100000-fireworks', provider: F, usd: 1 });
@@ -534,7 +548,7 @@ describe('a clock that is wrong for a while', () => {
           '',
         ].join('\n'),
       );
-      const l = new Ledger(dir, real, { now: clockAt('2026-12-20T12:30:00.000Z').now });
+      const l = new Ledger(dir, fixture, { now: clockAt('2026-12-20T12:30:00.000Z').now });
       assert.equal(l.problem, undefined, l.detail);
       assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], monthRow(l, F)['free_usd']], ['2026-12', 9, 0.5]);
     });
@@ -542,7 +556,7 @@ describe('a clock that is wrong for a while', () => {
 
   it('answers the refusal over HTTP with 503, its text and the code clock_behind, and says nothing of a line', async () => {
     const clock = clockAt('2026-12-20T12:00:00.000Z');
-    const c = await startControl(tempDir(), {}, { budget: real, now: clock.now });
+    const c = await startControl(tempDir(), {}, { budget: fixture, now: clock.now });
     try {
       assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'first', provider: F, usd: 1 })).status, 200);
       clock.set('2026-12-19T12:00:00.000Z');
@@ -578,7 +592,7 @@ describe('the journal and the month', () => {
     within((dir) => {
       const file = path.join(dir, LEDGER_FILE);
       writeFileSync(file, `${OLD}\n`);
-      const l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+      const l = new Ledger(dir, fixture, { now: clockAt('2026-12-04T10:00:00.000Z').now });
       assert.equal(l.problem, undefined, l.detail);
       const f = providerOf(l, F);
       assert.deepEqual([f['spent_usd'], f['reserved_usd'], f['open_reservations'], f['corrections_usd'], f['notice_crossed'], f['notice_acknowledged']], [22, 1, 1, 0.5, true, true]);
@@ -632,7 +646,7 @@ describe('the journal and the month', () => {
 
 describe('GET /ledger/reservations/{ref}', () => {
   it('answers a held reservation with its provider and the exact amount held', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real, now: clockAt('2026-12-04T10:00:00.000Z').now });
+    const c = await startControl(tempDir(), {}, { budget: fixture, now: clockAt('2026-12-04T10:00:00.000Z').now });
     try {
       assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-20261204T100000-run', provider: F, usd: 1.000000001 })).status, 200);
       const r = await call(`${c.url}/ledger/reservations/e9-20261204T100000-run`, 'GET');
@@ -645,7 +659,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('answers a settled and a released ref with their state, and an unknown ref with 404 and the code unknown_ref', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real });
+    const c = await startControl(tempDir(), {}, { budget: fixture });
     try {
       await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'done', provider: A, usd: 2 });
       await call(`${c.url}/ledger/settle`, 'POST', { ref: 'done', provider: A, usd: 0.25 });
@@ -667,7 +681,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('answers a ref that is not in the form a body takes as no route, without repeating it', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real });
+    const c = await startControl(tempDir(), {}, { budget: fixture });
     try {
       for (const bad of ['', '-x', `.${MARKER}`, `${MARKER}%41`, `${MARKER}/x`, `${MARKER}${'x'.repeat(60)}`, `${MARKER}%2Fx`, `${MARKER} x`]) {
         const r = await call(`${c.url}/ledger/reservations/${bad}`, 'GET');
@@ -682,7 +696,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('takes GET only and no query, and is closed while the loop is stopped', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real });
+    const c = await startControl(tempDir(), {}, { budget: fixture });
     try {
       await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'held', provider: A, usd: 1 });
       assert.equal((await call(`${c.url}/ledger/reservations/held`, 'POST', {})).status, 405);
@@ -702,7 +716,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('matches the request target as it was sent, so every other spelling is 404 and reaches no other route', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real });
+    const c = await startControl(tempDir(), {}, { budget: fixture });
     const raw = (method: string, target: string, body?: string): Promise<{ status: number; body: unknown }> =>
       new Promise((resolve, reject) => {
         const req = http.request(c.url, { method, path: target, headers: body === undefined ? {} : { 'content-type': 'application/json' } }, (res) => {
@@ -780,7 +794,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('says whether a reservation was made for a run, from reserve through settle, release and a restart', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real, now: clockAt('2026-12-04T10:00:00.000Z').now });
+    const c = await startControl(tempDir(), {}, { budget: fixture, now: clockAt('2026-12-04T10:00:00.000Z').now });
     try {
       const notes = { model: 'kimi-k3', issue_key: 'ROA-5', source: 'loop' };
       assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-run', provider: F, usd: 1, ...notes, kind: 'run' })).status, 200);
@@ -801,7 +815,7 @@ describe('GET /ledger/reservations/{ref}', () => {
       assert.ok(journal(c.dataDir).includes('{"op":"reserve","ref":"e9-gate","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}\n'));
       // Only a reserve line carries it.
       assert.ok(!journal(c.dataDir).split('\n').some((l) => l.includes('"kind"') && !l.startsWith('{"op":"reserve"')));
-      const again = new Ledger(c.dataDir, real, { now: clockAt('2026-12-04T11:00:00.000Z').now });
+      const again = new Ledger(c.dataDir, fixture, { now: clockAt('2026-12-04T11:00:00.000Z').now });
       assert.equal(again.problem, undefined, again.detail);
       assert.deepEqual(['e9-run', 'e9-gate', 'e9-done', 'e9-dropped'].map((ref) => again.reservation(ref).body['kind']), ['run', null, 'run', 'run']);
     } finally {
@@ -811,7 +825,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   });
 
   it('refuses a kind other than run on a reserve, and any kind on a settle', async () => {
-    const c = await startControl(tempDir(), {}, { budget: real });
+    const c = await startControl(tempDir(), {}, { budget: fixture });
     try {
       for (const kind of ['writer', 'Run', '', null, true, 1, ['run']]) {
         const r = await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'k', provider: A, usd: 1, kind });
@@ -846,7 +860,7 @@ describe('GET /ledger/reservations/{ref}', () => {
         '{"op":"reserve","ref":"old","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}',
         '',
       ].join('\n'));
-      const l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+      const l = new Ledger(dir, fixture, { now: clockAt('2026-12-04T10:00:00.000Z').now });
       assert.equal(l.problem, undefined, l.detail);
       assert.equal(l.reservation('old').body['kind'], null);
     });
@@ -868,7 +882,7 @@ describe('GET /ledger/reservations/{ref}', () => {
       let l: Ledger | undefined;
       within((dir) => {
         writeFileSync(path.join(dir, LEDGER_FILE), `${[head, ...lines].join('\n')}\n`);
-        l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+        l = new Ledger(dir, fixture, { now: clockAt('2026-12-04T10:00:00.000Z').now });
       });
       return l;
     };
@@ -890,7 +904,7 @@ describe('GET /ledger/reservations/{ref}', () => {
       let l: Ledger | undefined;
       within((dir) => {
         writeFileSync(path.join(dir, LEDGER_FILE), text);
-        l = new Ledger(dir, real, { now: clockAt('2026-12-01T12:00:00.000Z').now });
+        l = new Ledger(dir, fixture, { now: clockAt('2026-12-01T12:00:00.000Z').now });
       });
       return l;
     };
@@ -920,7 +934,7 @@ describe('GET /ledger/reservations/{ref}', () => {
   it('is refused with 503 when the ledger cannot be trusted', async () => {
     const dir = tempDir();
     writeFileSync(path.join(dir, LEDGER_FILE), '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\nnot a line\n');
-    const c = await startControl(dir, {}, { budget: real, createIfMissing: false });
+    const c = await startControl(dir, {}, { budget: fixture, createIfMissing: false });
     try {
       const r = await call(`${c.url}/ledger/reservations/held`, 'GET');
       assert.deepEqual([r.status, r.body], [503, { error: LEDGER_TEXT.unreadable }]);

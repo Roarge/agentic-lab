@@ -37,10 +37,10 @@ budget:
   providers:
     anthropic:
       usd: 240
-      monthly_usd: 60
+      monthly_usd: 239.99
     fireworks:
       usd: 42
-      monthly_usd: 10
+      monthly_usd: 41.99
 
 # A short task run through the harness to see that a model can use the tools.
 # It makes a workspace and one writer run and pushes nothing.

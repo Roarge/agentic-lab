@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-04T11:32:58Z",
+ "taken_at": "2026-12-04T13:38:51Z",
  "pull_requests": [
   {
    "number": 1,
@@ -90,12 +90,12 @@
    "author": "n8n-nodes-metno[bot]",
    "by_loop": true,
    "issue_key": "ROA-9",
-   "state": "open",
+   "state": "closed",
    "draft": false,
    "created_at": "2026-12-04T04:53:59Z",
-   "closed_at": null,
-   "merged_at": null,
-   "merge_commit_sha": null,
+   "closed_at": "2026-12-04T13:35:07Z",
+   "merged_at": "2026-12-04T13:35:07Z",
+   "merge_commit_sha": "f4a74eebbbf33555785c342b393d4fc0d06360ae",
    "commits": [
     {
      "sha": "605b28df1dd9f4755c1fdf0e031b7c7520fb6dea",
@@ -105,6 +105,11 @@
     {
      "sha": "efec924ea9e84c74a7d653fcd146d5da6659d4dc",
      "date": "2026-12-04T04:52:18Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "6d5a79c830f213b920a40b914efa9bae4906d5d7",
+     "date": "2026-12-04T13:33:36Z",
      "tests_tag": ""
     }
    ],
@@ -127,7 +132,13 @@
     }
    ],
    "first_push_passed": true,
-   "reviews": []
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T13:35:03Z"
+    }
+   ]
   },
   {
    "number": 4,
@@ -135,12 +146,12 @@
    "author": "n8n-nodes-metno[bot]",
    "by_loop": true,
    "issue_key": "ROA-17",
-   "state": "open",
+   "state": "closed",
    "draft": false,
    "created_at": "2026-12-04T05:17:31Z",
-   "closed_at": null,
-   "merged_at": null,
-   "merge_commit_sha": null,
+   "closed_at": "2026-12-04T13:36:50Z",
+   "merged_at": "2026-12-04T13:36:50Z",
+   "merge_commit_sha": "15e13db7424d51d3da21cc3d5c770059bf9a7a37",
    "commits": [
     {
      "sha": "ea18159306b849774d64aac4a0ab484df80558ac",
@@ -150,6 +161,11 @@
     {
      "sha": "eb09147992cd9e75ab53c109a0276feffbc491b9",
      "date": "2026-12-04T05:15:04Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "78b2150701de5e5c83f3ffff436a34ac0b800368",
+     "date": "2026-12-04T13:35:20Z",
      "tests_tag": ""
     }
    ],
@@ -172,13 +188,59 @@
     }
    ],
    "first_push_passed": true,
-   "reviews": []
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T13:36:46Z"
+    }
+   ]
   }
  ],
  "default_branch_commits": [
   {
+   "sha": "15e13db7424d51d3da21cc3d5c770059bf9a7a37",
+   "date": "2026-12-04T13:36:49Z",
+   "reverts": []
+  },
+  {
+   "sha": "78b2150701de5e5c83f3ffff436a34ac0b800368",
+   "date": "2026-12-04T13:35:20Z",
+   "reverts": []
+  },
+  {
+   "sha": "f4a74eebbbf33555785c342b393d4fc0d06360ae",
+   "date": "2026-12-04T13:35:06Z",
+   "reverts": []
+  },
+  {
+   "sha": "6d5a79c830f213b920a40b914efa9bae4906d5d7",
+   "date": "2026-12-04T13:33:36Z",
+   "reverts": []
+  },
+  {
    "sha": "c36cd5394dd410679b198a9e109f7cd3e9117054",
    "date": "2026-12-04T11:27:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "eb09147992cd9e75ab53c109a0276feffbc491b9",
+   "date": "2026-12-04T05:15:04Z",
+   "reverts": []
+  },
+  {
+   "sha": "ea18159306b849774d64aac4a0ab484df80558ac",
+   "date": "2026-12-04T05:13:23Z",
+   "reverts": []
+  },
+  {
+   "sha": "efec924ea9e84c74a7d653fcd146d5da6659d4dc",
+   "date": "2026-12-04T04:52:18Z",
+   "reverts": []
+  },
+  {
+   "sha": "605b28df1dd9f4755c1fdf0e031b7c7520fb6dea",
+   "date": "2026-12-04T04:50:01Z",
    "reverts": []
   },
   {

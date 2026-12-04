@@ -1175,7 +1175,9 @@ Either way the runner then makes one commit with two parents, the old head of th
 
 **What it counts as.** An update is an attempt, with its own stage in the Run log, and its cost enters the cost of the merged change. It is not rework in the sense of D-051, because no person sent the change back.
 
-**Removing the cause.** A repository in which every change edits the same lines will keep producing these. The node's repository moves to one file for each issue: its change entry and its decisions are written to a file named after the issue's key, and the change log is put together from those at a release. Two changes then share no line. This changes `AGENTS.md` and two sentences of the prompts, and it is made after pull requests 3 and 4 have been updated by the loop, because they are the first two real cases of a conflict and are kept for that.
+**Removing the cause.** A repository in which every change edits the same lines will keep producing these. The node's repository moves to one file for each issue: its change entry and its decisions are written to a file named after the issue's key, and the change log is put together from those at a release. Two changes then share no line. This changes `AGENTS.md` and two sentences of the prompts, and it was to be made after pull requests 3 and 4 had been updated by the loop, as the first two real cases of a conflict.
+
+**What became of pull requests 3 and 4.** They were not kept for that. On 4 December 2026 both were brought up to the default branch by hand, so that the issues that depend on them could start: one merge commit each, both sides of `CHANGELOG.md` and `docs/decisions.md` kept, and the decision numbered 24 and 25 where both had said 16. Pull request 3 was merged at 13:35 UTC and pull request 4 at 13:36 UTC. The first conflict the loop resolves will be a later one.
 
 **Order.** This comes after the month's budget (D-056), whose changes to the runner are under review, and before the rest of part 4.
 
@@ -1212,3 +1214,12 @@ Two more are left from the second review. Between the runner's second read and t
 
 After them the ledger held nothing, and the spend at each provider had risen by exactly the settled sums. The refusal at the month's line was shown only with made-up answers: an execution in which every request and every table had a pinned answer ended with the cause `budget_month` and wrote the notice, and a second with that notice already present wrote none. No real month has reached its line.
 
+## D-065 The month's budget is set a cent below the total
+
+Decided on 4 December 2026, the day the month's budget went into use.
+
+D-056 and D-064 began with USD 60 a month on Anthropic and USD 10 on Fireworks. Those were figures chosen to have a line that could be seen to work, and they were never the budget. The budget is the two totals, USD 240 and USD 42, all of it may be spent on building the node, and more credit is added if the work comes close to the end of it. A month's line at a quarter of the total would have stopped the loop on Fireworks after about USD 5 more.
+
+So `monthly_usd` is USD 239.99 on Anthropic and USD 41.99 on Fireworks. It cannot be the total itself: the control service and the build script refuse a month whose stop line or notice line is not below the total's, because such a month could never be the line that refuses (D-064). A cent below draws the month's stop line at USD 227.9905 and USD 39.8905, against USD 228 and USD 39.90 for the totals.
+
+The month's budget stays built and stays enforced. With these figures it refuses only in a month that spends nearly a whole budget, which is the case it is there for once the totals are raised or a second month begins. The rule on the totals is unchanged: nothing is spent past either, and a notice is written when half of one is spent.

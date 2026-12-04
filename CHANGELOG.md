@@ -61,6 +61,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The month's budget is a cent below each provider's total, USD 239.99 at Anthropic and USD 41.99 at Fireworks, where it was USD 60 and USD 10 for a few hours. The whole of both budgets may go to building the node, and a lower line for the month would only have stopped that work (D-065).
 - The loop is now built as a system a team can run on its own repositories. The plan has a new order of work, and D-048 to D-062 record how each part of the change is to be done and which parts are designed and not yet built.
 - A pull request now opens with a paragraph that can be read without knowing the code, followed by the files to look at first and what is not settled, all from counts, paths and check results (D-047).
 - The test stage of the control image now holds `subjects/met-norway/tasks/grading.yaml`, which the tests of the policy against the backlog read. Without it the stage failed on any tree that holds the policy. The runtime stage is unchanged.
