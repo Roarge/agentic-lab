@@ -39,6 +39,13 @@ export interface RunRecord {
   model: string;
   status: RunStatus;
   error: string | null;
+  /**
+   * Set when the ledger was asked again, after the run took its slot and
+   * before its proxy was armed, and the run could not go on: the same code a
+   * start would be refused with, such as reservation_closed or
+   * ledger_unavailable. Nothing was armed and no writer started.
+   */
+  cause?: string;
   created_at: string;
   /** The ledger's ref the run was started under. A ref starts one run. Absent in records from before reservations were asked for. */
   reservation_ref?: string;

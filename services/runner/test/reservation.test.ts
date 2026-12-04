@@ -4,6 +4,7 @@
 // so a run that gets past the checks is created and then fails at once.
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -248,6 +249,239 @@ describe('a run and its reservation', () => {
     const s = await setup({ e1: HELD });
     await assert.rejects(s.runner.startRun('w00000000000000ff', request(s.config, 'e1'), key()), (err: unknown) => err instanceof RunnerError && err.status === 404);
     assert.deepEqual(s.ledger.asked, []);
+  });
+});
+
+// ------------------------------------------------------------ the second read
+
+/**
+ * A clean clone with one empty commit. The commit object is written by hand
+ * with no author and no committer, so that these tests make up no identity.
+ * git clones it and checks it out like any other.
+ */
+function cleanClone(data: string, wsId: string): string {
+  const dir = path.join(data, 'ws', wsId, 'base');
+  mkdirSync(dir, { recursive: true });
+  const env = { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: '/nonexistent', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const git = (args: string[], input?: string): string =>
+    execFileSync('git', ['-c', 'core.logAllRefUpdates=false', '-c', 'init.defaultBranch=main', ...args], { cwd: dir, env, input, encoding: 'utf8' }).trim();
+  git(['init', '-q']);
+  const tree = git(['mktree'], '');
+  const commit = git(['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\n\nAn empty commit\n`);
+  git(['update-ref', 'refs/heads/main', commit]);
+  return commit;
+}
+
+/** A ledger whose answers for a ref change from one read to the next. The last answer stays. */
+class ScriptedLedger implements Reservations {
+  readonly asked: string[] = [];
+  constructor(readonly script: Record<string, ReservationAnswer[]>) {}
+  read(ref: string): Promise<ReservationAnswer> {
+    this.asked.push(ref);
+    const answers = this.script[ref] ?? [];
+    const answer = answers.length > 1 ? answers.shift() : answers[0];
+    return Promise.resolve(answer ?? { kind: 'unknown' });
+  }
+}
+
+/**
+ * A Docker that lets a run get as far as a healthy proxy: networks and
+ * containers are made and removed, and nothing else is answered. The first
+ * network can be held, so that the run that asked for it keeps the slot.
+ */
+class FakeDocker implements Docker {
+  readonly calls: string[] = [];
+  #release: ((status: number) => void) | undefined;
+  #holdFirst: boolean;
+  constructor(holdFirst = false) {
+    this.#holdFirst = holdFirst;
+  }
+  get holding(): boolean {
+    return this.#release !== undefined;
+  }
+  /** Lets the held network be answered, with a failure, so that its run ends and frees the slot. */
+  letGo(): void {
+    this.#release?.(500);
+  }
+  request(method: string, p: string): Promise<{ status: number; body: Buffer }> {
+    this.calls.push(`${method} ${p}`);
+    const answer = (status: number, body: unknown = {}): Promise<{ status: number; body: Buffer }> => Promise.resolve({ status, body: Buffer.from(JSON.stringify(body)) });
+    if (method === 'POST' && p === '/networks/create') {
+      if (this.#holdFirst) {
+        this.#holdFirst = false;
+        return new Promise((resolve) => {
+          this.#release = (status) => {
+            resolve({ status, body: Buffer.from('{"message":"held"}') });
+          };
+        });
+      }
+      return answer(201, { Id: 'n' });
+    }
+    if (method === 'GET' && p === '/networks/lab-out') {
+      return answer(200, { Name: 'lab-out', IPAM: { Config: [{ Subnet: '127.0.0.0/24', IPRange: '127.0.0.0/25', Gateway: '127.0.0.1' }] }, Containers: {} });
+    }
+    if (method === 'GET' && p.startsWith('/networks/')) {
+      return answer(200, { Name: p.slice('/networks/'.length), IPAM: { Config: [] }, Containers: null, Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' } });
+    }
+    if (method === 'POST' && p.startsWith('/containers/create?')) return answer(201, { Id: 'c' });
+    if (method === 'POST' && p.endsWith('/start')) return answer(204);
+    if (method === 'DELETE') return answer(204);
+    return answer(500, { message: 'not in this test' });
+  }
+}
+
+/**
+ * Answers the runner's calls to the admin port of a run's proxy: healthy,
+ * and a refusal to arm, so that a run that gets as far as arming ends there.
+ * Every other request goes to the real fetch.
+ */
+function fakeProxyAdmin(): { arms: Record<string, unknown>[]; restore: () => void } {
+  const real = globalThis.fetch;
+  const arms: Record<string, unknown>[] = [];
+  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (url.port !== '8081') return real(input, init);
+    if (url.pathname === '/healthz') return Response.json({ status: 'ok', state: 'unarmed' });
+    if (url.pathname === '/arm') {
+      // The runner sends the arm call's body as a string of JSON.
+      arms.push(JSON.parse(typeof init?.body === 'string' ? init.body : 'null') as Record<string, unknown>);
+      return Response.json({ errors: ['refused in this test'] }, { status: 500 });
+    }
+    return Response.json({ error: 'not in this test' }, { status: 404 });
+  };
+  return {
+    arms,
+    restore: () => {
+      globalThis.fetch = real;
+    },
+  };
+}
+
+describe('the second read of a reservation, after the slot is taken and before the proxy is armed', () => {
+  interface Second {
+    runner: Runner;
+    store: Store;
+    config: Config;
+    ledger: ScriptedLedger;
+    docker: FakeDocker;
+  }
+
+  async function second(script: Record<string, ReservationAnswer[]>, holdFirst = false): Promise<Second> {
+    const data = tempDir();
+    const config = loadConfig({ ...ENV, RUNNER_DATA_DIR: data, RUNNER_OUT_NETWORK: 'lab-out', RUNNER_MAX_CONCURRENT_RUNS: '1' });
+    const store = new Store(data);
+    await store.load();
+    for (const id of [W1, W2]) {
+      const head = cleanClone(data, id);
+      mkdirSync(path.join(data, 'ws', id, 'runs'), { recursive: true });
+      await store.saveWorkspace({ ...workspace(id), base_sha: head, head_sha: head });
+    }
+    const ledger = new ScriptedLedger(script);
+    const docker = new FakeDocker(holdFirst);
+    return { runner: new Runner(config, docker, store, () => undefined, ledger), store, config, ledger, docker };
+  }
+
+  async function until(what: string, test: () => boolean): Promise<void> {
+    for (let i = 0; i < 500; i++) {
+      if (test()) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.fail(`waited in vain until ${what}`);
+  }
+
+  async function finished(s: Second, runId: string): Promise<void> {
+    await until('the run ended', () => s.store.runs.get(runId)?.status === 'failed' && s.store.workspaces.get(s.store.runs.get(runId)?.workspace_id ?? '')?.active_run === null);
+  }
+
+  /** What a run that failed at the second read says of itself: the cause, and nothing sent or spent. */
+  function refusedAtSecondRead(s: Second, runId: string, code: keyof typeof RESERVATION_REFUSALS): void {
+    const run = s.store.runs.get(runId);
+    assert.ok(run !== undefined);
+    assert.equal(run.status, 'failed');
+    assert.equal(run.cause, code);
+    assert.equal(run.error, RESERVATION_REFUSALS[code]);
+    assert.equal(run.cost_usd, '0');
+    assert.deepEqual((run.usage as { requests?: unknown } | null)?.requests, { forwarded: 0, in_flight: 0, upstream_failures: 0, unmetered_success_responses: 0, incomplete_streams: 0 });
+    assert.deepEqual((run.usage as { totals?: unknown } | null)?.totals, { cost_usd: '0' });
+    assert.equal(run.exit, null);
+    // No writer, and the proxy and the network that were made for the run are gone again.
+    const named = s.docker.calls.filter((c) => c.includes(runId));
+    assert.ok(!named.some((c) => c.includes('-agent')), JSON.stringify(named));
+    assert.ok(named.includes(`DELETE /containers/sandbox-run-${runId}-proxy?force=true&v=false`), JSON.stringify(named));
+    assert.ok(named.includes(`DELETE /networks/sandbox-run-${runId}-net`), JSON.stringify(named));
+  }
+
+  it('fails a queued run whose reservation was released while it waited, with nothing armed', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({ r1: [HELD], r2: [HELD] }, true);
+      const first = await s.runner.startRun(W1, request(s.config, 'r1'), key());
+      await until('the first run holds the slot', () => s.docker.holding);
+      const queued = await s.runner.startRun(W2, request(s.config, 'r2'), key());
+      assert.equal(s.store.runs.get(queued)?.status, 'queued');
+      // Whoever holds the ledger closes the reservation while the run waits for its slot.
+      s.ledger.script['r2'] = [{ kind: 'closed', provider: 'anthropic', state: 'released' }];
+      s.docker.letGo();
+      await finished(s, first);
+      await finished(s, queued);
+      assert.deepEqual(admin.arms, []);
+      assert.deepEqual(s.ledger.asked.filter((r) => r === 'r2'), ['r2', 'r2']);
+      refusedAtSecondRead(s, queued, 'reservation_closed');
+    } finally {
+      admin.restore();
+    }
+  });
+
+  it('fails the run when the ledger gives no answer at the second read, as when the loop is stopped', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({ e1: [HELD, { kind: 'unavailable', detail: 'the control service answered 503' }] });
+      const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
+      await finished(s, id);
+      assert.deepEqual(admin.arms, []);
+      refusedAtSecondRead(s, id, 'ledger_unavailable');
+    } finally {
+      admin.restore();
+    }
+  });
+
+  it('fails the run when the reservation is gone or is for another provider at the second read', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({ a: [HELD, { kind: 'unknown' }], b: [HELD, { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n }] });
+      const a = await s.runner.startRun(W1, request(s.config, 'a'), key());
+      await finished(s, a);
+      refusedAtSecondRead(s, a, 'reservation_unknown');
+      const b = await s.runner.startRun(W2, request(s.config, 'b'), key());
+      await finished(s, b);
+      refusedAtSecondRead(s, b, 'reservation_other_provider');
+      assert.deepEqual(admin.arms, []);
+    } finally {
+      admin.restore();
+    }
+  });
+
+  it('arms the proxy with the smaller of the two caps, and records that cap', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({
+        lower: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }, { kind: 'reserved', provider: 'anthropic', nano: 1_250_000_000n }],
+        higher: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }, { kind: 'reserved', provider: 'anthropic', nano: 9_000_000_000n }],
+      });
+      const lower = await s.runner.startRun(W1, request(s.config, 'lower'), key());
+      await finished(s, lower);
+      const higher = await s.runner.startRun(W2, request(s.config, 'higher'), key());
+      await finished(s, higher);
+      assert.deepEqual(admin.arms.map((a) => a['caps']), [
+        { cost_usd: 1.25, requests: 400, max_in_flight: 4 },
+        { cost_usd: 2.5, requests: 400, max_in_flight: 4 },
+      ]);
+      assert.deepEqual([s.store.runs.get(lower)?.caps.cost_usd, s.store.runs.get(higher)?.caps.cost_usd], [1.25, 2.5]);
+      // These two failed at the arm, which is not the ledger's doing.
+      assert.deepEqual([s.store.runs.get(lower)?.cause, s.store.runs.get(higher)?.cause], [undefined, undefined]);
+    } finally {
+      admin.restore();
+    }
   });
 });
 

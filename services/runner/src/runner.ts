@@ -50,7 +50,7 @@ import {
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
 import type { RunRecord, Store, WorkspaceRecord } from './store.js';
-import { httpReservations, type Reservations } from './reservation.js';
+import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import type { PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
@@ -120,6 +120,30 @@ export function capOf(nano: bigint): number {
   // Six decimals at most, and at most 13 digits in all, which a double holds exactly enough for String to give them back.
   return Number(`${(micro / 1_000_000n).toString()}.${(micro % 1_000_000n).toString().padStart(6, '0')}`);
 }
+
+/**
+ * The cost cap that an answer of the ledger allows a run at the provider,
+ * or the refusal. The same checks, in the same order, at the start and at
+ * the second read.
+ */
+function capUnder(held: ReservationAnswer, provider: string): number {
+  if (held.kind === 'unavailable') throw refusal('ledger_unavailable');
+  if (held.kind === 'unknown') throw refusal('reservation_unknown');
+  if (held.provider !== provider) throw refusal('reservation_other_provider');
+  if (held.kind === 'closed') throw refusal('reservation_closed');
+  return capOf(held.nano);
+}
+
+/**
+ * The usage of a run that the ledger stopped at the second read. The proxy
+ * was never armed, so it forwarded nothing, and no writer was started. The
+ * counts are the runner's own, in the form the proxy's /usage gives them.
+ */
+const NOTHING_SENT = {
+  state: 'unarmed',
+  totals: { cost_usd: '0' },
+  requests: { forwarded: 0, in_flight: 0, upstream_failures: 0, unmetered_success_responses: 0, incomplete_streams: 0 },
+} as const;
 
 const MAX_PATCHES = 500;
 export const MAX_PATCH_BYTES = 64 * 1024 * 1024;
@@ -832,8 +856,9 @@ export class Runner {
    * asked before anything is created: the reservation must be held, for the
    * provider of the run's upstream host, and no run may have been started
    * under it before, here or before a restart. The amount held is the cost
-   * cap the egress proxy is armed with. A request's own cost cap is refused
-   * when it is parsed.
+   * cap. A request's own cost cap is refused when it is parsed. The ledger
+   * is asked once more, once the run has its slot and just before its proxy
+   * is armed (#confirmAgain).
    */
   async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
     this.workspace(wsId);
@@ -846,14 +871,8 @@ export class Runner {
       // loadConfig refuses an allowed host without a provider, so this is a fault of the runner and not of the request.
       if (provider === undefined) throw new RunnerError(500, 'the upstream host has no provider in RUNNER_UPSTREAM_PROVIDERS');
       const held = await this.#reservations.read(ref);
-      if (held.kind === 'unavailable') {
-        this.#log('reservation_unconfirmed', { workspace_id: wsId, detail: held.detail });
-        throw refusal('ledger_unavailable');
-      }
-      if (held.kind === 'unknown') throw refusal('reservation_unknown');
-      if (held.provider !== provider) throw refusal('reservation_other_provider');
-      if (held.kind === 'closed') throw refusal('reservation_closed');
-      const cap = capOf(held.nano);
+      if (held.kind === 'unavailable') this.#log('reservation_unconfirmed', { workspace_id: wsId, detail: held.detail });
+      const cap = capUnder(held, provider);
       // The same lock as deleteWorkspace, and the checks again once it is held.
       return await this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key, { ref, provider, cap }));
     } finally {
@@ -865,6 +884,38 @@ export class Runner {
   #refUsed(ref: string): boolean {
     for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) return true;
     return false;
+  }
+
+  /**
+   * The second read of the run's reservation, once the run has its slot and
+   * just before its proxy is armed. A run can wait in the queue for as long
+   * as the run before it takes, and its reservation may be settled, released
+   * or lowered meanwhile, or the loop stopped. The same checks as at the
+   * start apply, and the run is capped at the smaller of the two amounts.
+   * When they fail, the run records the refusal's code as its cause, with
+   * nothing sent and nothing spent, and the error ends it before the key
+   * reaches the proxy and before any writer is made.
+   */
+  async #confirmAgain(run: RunRecord, wsId: string): Promise<void> {
+    try {
+      // Set by #startRun on every run it makes.
+      if (run.reservation_ref === undefined || run.provider === undefined) throw refusal('ledger_unavailable');
+      const held = await this.#reservations.read(run.reservation_ref);
+      if (held.kind === 'unavailable') this.#log('reservation_unconfirmed', { run_id: run.id, workspace_id: wsId, detail: held.detail });
+      const cap = capUnder(held, run.provider);
+      if (cap < run.caps.cost_usd) {
+        run.caps.cost_usd = cap;
+        await this.#store.saveRun(run);
+      }
+    } catch (err) {
+      if (err instanceof RunnerError && err.code !== undefined) {
+        run.cause = err.code;
+        run.usage = structuredClone(NOTHING_SENT);
+        run.cost_usd = '0';
+        this.#log('reservation_refused_at_second_read', { run_id: run.id, workspace_id: wsId, code: err.code });
+      }
+      throw err;
+    }
   }
 
   async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret, under: { ref: string; provider: string; cap: number }): Promise<string> {
@@ -1080,6 +1131,9 @@ export class Runner {
       }
       if (!healthy) throw new Error('the egress proxy did not become ready');
 
+      await this.#confirmAgain(run, ws.id);
+      if (signal.aborted) throw new Error('stopped');
+
       const model: Record<string, unknown> = { ...req.prices };
       if (req.long_prompt !== undefined) model['long_prompt'] = req.long_prompt;
       const arm: Record<string, unknown> = {
@@ -1088,7 +1142,7 @@ export class Runner {
         key: key.reveal(),
         allowed_betas: req.allowed_betas,
         models: { [req.model]: model },
-        // The cost cap is the amount the reservation held when the run was started.
+        // The cost cap is the smaller of what the reservation held at the start and at the second read.
         caps: { cost_usd: run.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
       };
       if (req.drop_system_blocks !== undefined) arm['drop_system_blocks'] = req.drop_system_blocks;
