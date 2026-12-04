@@ -268,7 +268,7 @@ return [{ json: {
   }
 });
 
-// The safety gate (D-041). A small model reads the issue, the control service applies the owner's rules to the
+// The safety gate (D-041). A small model reads the issue, the control service applies the policy's rules to the
 // same issue, and the stricter answer counts. Nothing is started and nothing is marked before it has allowed the issue.
 const askTheGate = ifElse({
   version: 2.2,

@@ -5,6 +5,7 @@
 !tsconfig.base.json
 !eslint.config.js
 !compose.yaml
+!config/loop.yaml
 !policy/policy.yaml
 !schemas/policy.schema.json
 !schemas/gate-verdict.schema.json

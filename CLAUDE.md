@@ -36,7 +36,7 @@ One identity makes every commit, issue and pull request here, with no co-author 
 
 Merge locally and push. A merge made on GitHub records GitHub as the committer and fails CI.
 
-Changes to `policy/` and to the routing rules in `config/routing.yaml` are opened as pull requests and left for the owner to merge. Everything else you may merge once CI is green.
+Changes to `policy/` and to the routing rules in `config/routing.yaml` are opened as pull requests and merged by hand, never by an agent. Everything else you may merge once CI is green.
 
 ## Public text
 
@@ -46,7 +46,7 @@ The README, issues, commit messages, pull requests and documents, here and in th
 
 Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
 
-`docs/models.md` is the owner's record of which models were used, in the tests and in the flow, and of the results that decided each choice. Change it in the same commit as any change of a stage's model, any new comparison between models and any new record under `records/` that bears on a choice. A model that was set without a comparison is described as that.
+`docs/models.md` is the record of which models were used, in the tests and in the flow, and of the results that decided each choice. Change it in the same commit as any change of a stage's model, any new comparison between models and any new record under `records/` that bears on a choice. A model that was set without a comparison is described as that.
 
 ## The running n8n
 
@@ -78,13 +78,13 @@ Runs go one at a time, which is the default in `compose.yaml` (`RUNNER_MAX_CONCU
 
 A writer's prompt has to say what stops a change from being published. When the runner gains or loses such a rule, change `prompts/writer.system.md` with it.
 
-## What the owner has delegated
+## What has been delegated
 
-The owner wants to be hands off. Decide, and write the decision to `docs/decisions.md`. That covers design choices, the node repository's development dependencies, recording MET responses (no fixed count, spaced out so the client is not flagged) and everything in Linear, the ready label included.
+Decisions are delegated. Decide, and write the decision to `docs/decisions.md`. That covers design choices, the node repository's development dependencies, recording MET responses (no fixed count, spaced out so the client is not flagged) and everything in Linear, the ready label included.
 
-A subagent that reports a refused permission does not get the action done for it by the main session. Tell the owner.
+A subagent that reports a refused permission does not get the action done for it by the main session. Report it in the session instead.
 
-Not delegated: publishing to npm, making either repository public, going past the budgets in `docs/plan.md`, and starting the calibration grid before the owner has seen the measured cost per run.
+Not delegated: publishing to npm, making either repository public, going past the budgets in `docs/plan.md`, and starting the calibration grid before the measured cost per run has been seen.
 
 ## Routing and training
 
@@ -92,7 +92,7 @@ The routing table starts from published figures in `config/seeds.yaml`, each wit
 
 ## MET Norway
 
-The owner uses api.met.no in other work and is familiar with its terms, and recording goes ahead on that word. Requests to it go through `scripts/record-met.sh` and nothing else, because the script enforces the spacing, the four decimals, no redirects and a stop on 403, 429 or a server fault. The contact in the User-Agent comes from `MET_CONTACT` at run time and is never written to a file. Getting this client blocked would hurt the owner's other work.
+api.met.no is already used in other work and its terms are familiar, and recording goes ahead on that basis. Requests to it go through `scripts/record-met.sh` and nothing else, because the script enforces the spacing, the four decimals, no redirects and a stop on 403, 429 or a server fault. The contact in the User-Agent comes from `MET_CONTACT` at run time and is never written to a file. Getting this client blocked would hurt that other work.
 
 ## Models for building
 

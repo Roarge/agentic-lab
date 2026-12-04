@@ -74,18 +74,42 @@ export function scanJson(text: string, limits: JsonLimits): JsonProblem | undefi
 
 export type ParsedJson = { ok: true; value: unknown } | { ok: false; problem: JsonProblem };
 
-export function parseJsonText(text: string, limits: JsonLimits): ParsedJson {
+/**
+ * A number from a request together with the text it was written as. A double
+ * holds about 17 significant digits, so 39.90000000000000001 reads as 39.9.
+ * Where money is compared at a line the text is what counts. `source` is
+ * undefined on a runtime that does not give JSON.parse's reviver the source
+ * text, and a caller that needs it then refuses the number.
+ */
+export class JsonNumber {
+  constructor(
+    readonly value: number,
+    readonly source: string | undefined,
+  ) {}
+}
+
+type SourceReviver = (this: unknown, key: string, value: unknown, context?: { source?: unknown }) => unknown;
+
+// Every number below the top level becomes a JsonNumber. The top level stays
+// as it is, so that a body that is a bare number is still not an object.
+const keepSource: SourceReviver = function (key, value, context) {
+  if (typeof value !== 'number' || key === '') return value;
+  return new JsonNumber(value, typeof context?.source === 'string' ? context.source : undefined);
+};
+
+export function parseJsonText(text: string, limits: JsonLimits, options: { numberSource?: boolean } = {}): ParsedJson {
   const problem = scanJson(text, limits);
   if (problem !== undefined) return { ok: false, problem };
   try {
-    return { ok: true, value: JSON.parse(text) as unknown };
+    const value: unknown = options.numberSource === true ? JSON.parse(text, keepSource) : JSON.parse(text);
+    return { ok: true, value };
   } catch {
     return { ok: false, problem: 'not_json' };
   }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof JsonNumber);
 }
 
 // ---------------------------------------------------------- model output

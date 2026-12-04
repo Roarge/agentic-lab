@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { Ledger, loadBudget, type Budget, type LedgerOptions } from '../src/ledger.js';
 import { silentLogger } from '../src/log.js';
 import { compilePolicy, loadPolicy, type Issue, type Policy } from '../src/policy.js';
 import { loadSchemas, type Schemas } from '../src/schemas.js';
@@ -31,7 +32,13 @@ export const FIXTURES = path.resolve(import.meta.dirname, '../../test/fixtures')
 /** A small policy that exercises every matcher and outcome. The mechanics tests use it. */
 export const FIXTURE_POLICY_PATH = path.join(FIXTURES, 'policy.yaml');
 
+/** The budget the tests run on: the figures of config/loop.yaml, in a file of its own. */
+export const FIXTURE_BUDGET_PATH = path.join(FIXTURES, 'budget.yaml');
+/** The real loop configuration, whose budget section the image bakes in. */
+export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
+
 export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
+export const budget: Budget = loadBudget(FIXTURE_BUDGET_PATH);
 export const schemas: Schemas = loadSchemas(SCHEMA_DIR);
 export const policySchema: unknown = JSON.parse(readFileSync(POLICY_SCHEMA_PATH, 'utf8'));
 
@@ -59,18 +66,23 @@ export interface Running {
   url: string;
   dataDir: string;
   stop: StopSwitch;
+  ledger: Ledger;
   close(): Promise<void>;
 }
 
-export async function startControl(dataDir = tempDir(), limits: ServerLimits = {}): Promise<Running> {
+export async function startControl(dataDir = tempDir(), limits: ServerLimits = {}, ledgerOptions: LedgerOptions & { budget?: Budget } = {}): Promise<Running> {
   const stop = new StopSwitch(dataDir);
-  const server = createControlServer({ policy, schemas, stop, log: silentLogger, ...limits });
+  // A fresh test directory has no journal, so the test server may create one
+  // unless the test says otherwise.
+  const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
+  const server = createControlServer({ policy, schemas, stop, ledger, log: silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${String(port)}`,
     dataDir,
     stop,
+    ledger,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

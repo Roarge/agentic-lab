@@ -20,11 +20,11 @@ Each entry gives the context, the options considered and the reason for the choi
 
 **Context.** A pull request opened with a personal token shows the token's owner as its author, and GitHub does not let an author approve their own pull request. Fine-grained tokens cannot call the Checks API. The permission that allows a push, Contents write, also allows a merge.
 
-**Options.** Two fine-grained tokens belonging to the owner, one for pushing and one for pull requests and merging. A second machine account. A GitHub App owned by the owner and installed on the one repository.
+**Options.** Two fine-grained personal tokens, one for pushing and one for pull requests and merging. A second machine account. A GitHub App on the personal account, installed on the one repository.
 
 **Decision.** A GitHub App with Contents, Pull requests, Checks, Commit statuses, Actions and Metadata permissions, and without Workflows or Administration.
 
-**Reason.** The owner can approve a pull request the App opened, which keeps required review possible once the repository is public. Without the Workflows permission GitHub rejects any push that edits a workflow file, which is a server-side guardrail available on the Free plan. The App's tokens expire after an hour. n8n 3.4.3 has a credential type for a GitHub App installation in its source. A machine account would have needed a classic token, because fine-grained tokens do not work for outside collaborators.
+**Reason.** A person can approve a pull request the App opened, which keeps required review possible once the repository is public. Without the Workflows permission GitHub rejects any push that edits a workflow file, which is a server-side guardrail available on the Free plan. The App's tokens expire after an hour. n8n 3.4.3 has a credential type for a GitHub App installation in its source. A machine account would have needed a classic token, because fine-grained tokens do not work for outside collaborators.
 
 Left out for now: narrowing each token to the permissions of one stage. n8n's credential requests the App's full permission set.
 
@@ -74,7 +74,7 @@ Left out for now: narrowing each token to the permissions of one stage. n8n's cr
 
 **Decision.** From n8n, per run. The `.env` route is the fallback if n8n will not send a credential to an internal host, which is not yet verified.
 
-**Reason.** One credential store, entered by the owner, with nothing secret on disk outside it. Rotating a key is a change in one place. It also puts the least-privilege story on the canvas: the node that prepares a workspace carries the GitHub credential, and the node that runs the writer carries only the model key.
+**Reason.** One credential store, entered by hand, with nothing secret on disk outside it. Rotating a key is a change in one place. It also puts the least-privilege story on the canvas: the node that prepares a workspace carries the GitHub credential, and the node that runs the writer carries only the model key.
 
 ## D-007 Cost is metered at the egress proxy
 
@@ -118,7 +118,7 @@ Left out for now: narrowing each token to the permissions of one stage. n8n's cr
 
 **Context.** Approval has to be a step in the workflow. n8n is bound to localhost, so its forms and resume links are reachable only from the machine it runs on.
 
-**Options.** An n8n form or resume link. The owner's review on the pull request, which the workflow polls.
+**Options.** An n8n form or resume link. A person's review on the pull request, which the workflow polls.
 
 **Decision.** The review on the pull request.
 
@@ -144,13 +144,13 @@ This entry is extended as results come in.
 
 *2026-12-03*
 
-**Context.** The workflow has to raise a GitHub issue here when the loop misbehaves, when evaluation scores drop, and when a new or deprecated model is found. n8n runs in a container and has no access to the owner's login on this machine. The GitHub App (D-002) is installed on the node's repository only.
+**Context.** The workflow has to raise a GitHub issue here when the loop misbehaves, when evaluation scores drop, and when a new or deprecated model is found. n8n runs in a container and has no access to the existing login on this machine. The GitHub App (D-002) is installed on the node's repository only.
 
-**Options.** A fine-grained token in n8n's credential store, limited to Issues on this repository. Mount the owner's gh configuration into the n8n container. Have the workflow write each finding to a file, and open the issue from this machine with the login that already exists.
+**Options.** A fine-grained token in n8n's credential store, limited to Issues on this repository. Mount the local gh configuration into the n8n container. Have the workflow write each finding to a file, and open the issue from this machine with the login that already exists.
 
 **Decision.** The file route. `control` writes to `records/outbox/`, and `scripts/file-issues.sh` opens the issues.
 
-**Reason.** The owner's login on this machine already has the access, so a second credential would add something to create, store and rotate for no new capability. Mounting the gh configuration would hand n8n a token with full repository scope, which is far more than the job needs. With the file route n8n holds nothing for this repository, so a fault in the workflow cannot reach the policy file or the code here. The cost is that an issue appears when the script next runs and not at the moment of the finding. A timer on this machine closes that gap if it matters.
+**Reason.** The existing login on this machine already has the access, so a second credential would add something to create, store and rotate for no new capability. Mounting the gh configuration would hand n8n a token with full repository scope, which is far more than the job needs. With the file route n8n holds nothing for this repository, so a fault in the workflow cannot reach the policy file or the code here. The cost is that an issue appears when the script next runs and not at the moment of the finding. A timer on this machine closes that gap if it matters.
 
 ## D-013 No container mounts this repository
 
@@ -216,29 +216,29 @@ A second independent review of these checks found nothing serious. Its four less
 
 **Reason.** If the workspace is hostile, whatever it triggers happens inside a container that can reach nothing and holds nothing. The runner only ever parses patch text and runs git in a repository it created. The same clean clone gives the verification container a copy to test that the writer cannot have altered outside its commits. A change to the dependency manifest or lockfile is refused at inspection, because installing it would mean fetching packages the writer chose.
 
-## D-018 Decisions the owner handed over, and how the first plan changed
+## D-018 Decisions that were delegated, and how the first plan changed
 
 *2026-12-03*
 
-**Context.** The plan asked the owner for several approvals and set-up steps. On the evening of 3 December 2026 the owner said they wanted to stay out of the work as far as possible and left open decisions to the builder.
+**Context.** The plan asked for several approvals and set-up steps by hand. On the evening of 3 December 2026 the open decisions were delegated to the builder, so that the work needs as little involvement by hand as possible.
 
 **What changed.**
 
-- The GitHub App stays, after the owner asked whether a personal token would be simpler. A GitHub App needs no hosted application, and it keeps the history showing a bot opening a pull request and a person approving it.
+- The GitHub App stays, after the question was raised whether a personal token would be simpler. A GitHub App needs no hosted application, and it keeps the history showing a bot opening a pull request and a person approving it.
 - One Anthropic key and not two. The loop's ledger separates the costs of planning, review and writing.
 - Credentials keep the names n8n gave them, because the dialog offered no name field.
 - No n8n API key for now. The MCP server covers the work, apart from starting an evaluation run.
-- Linear is reached with a personal API key, so the workflow's comments appear under the owner's name. The ready label is applied by the builder.
+- Linear is reached with a personal API key, so the workflow's comments appear under the name of the account the key belongs to. The ready label is applied by the builder.
 - Recording MET responses needs no approved list. Requests are spaced out and listed.
 - The builder's own commands are not required to run in a sandbox. The requirement is on the loop's agents.
 
-**Reason.** Each item removes a step that waited for the owner without removing a safeguard on the loop's agents. What stays with the owner is listed in the plan: publication, the budgets and the start of calibration.
+**Reason.** Each item removes a step that waited for a person without removing a safeguard on the loop's agents. What is not delegated is listed in the plan: publication, the budgets and the start of calibration.
 
 ## D-019 n8n holds a key to its own API
 
 *2026-12-03*
 
-**Context.** D-018 recorded that no n8n API key was in use, because the MCP server covers building, reading and running. Two things remain outside it: starting an evaluation run and deleting an execution. With the owner away, an evaluation run would have waited for someone to press Run.
+**Context.** D-018 recorded that no n8n API key was in use, because the MCP server covers building, reading and running. Two things remain outside it: starting an evaluation run and deleting an execution. With nobody at hand, an evaluation run would have waited for someone to press Run.
 
 **Options.** Give the key to the builder's commands as a masked credential, which needs the builder's sandbox switched on and is undocumented for plain http on localhost. Store the key in n8n as a credential of n8n's own API type and call the API from a workflow.
 
@@ -262,7 +262,7 @@ A third review of the proxy found one more thing: a request body under the size 
 
 *2026-12-03*
 
-**Context.** The owner set this rule at the start and it was built into the plan without its reason being written down. Each model has one pseudonym for the whole project, used as commit author and in the pull request text. The list of which pseudonym is which model stays in this repository until release.
+**Context.** This rule was set at the start and it was built into the plan without its reason being written down. Each model has one pseudonym for the whole project, used as commit author and in the pull request text. The list of which pseudonym is which model stays in this repository until release.
 
 **Reason.** The reviewer and the other agents should judge a change and not the reputation of the model that wrote it. Agreement between writer and reviewer is one of the scores, and a reviewer that knows which model it is reading may review differently.
 
@@ -272,7 +272,7 @@ Addition to D-011, the same day: two small documentation lookups ran on Claude H
 
 ## D-022 Who may know which model wrote a change, and the checks that keep it from the reviewer
 
-*2026-12-03. The owner's correction to the first rule on pseudonyms. It replaces the wording in D-021 where the two differ.*
+*2026-12-03. A correction to the first rule on pseudonyms. It replaces the wording in D-021 where the two differ.*
 
 **Decision.** Three parties stand in different places.
 
@@ -300,7 +300,7 @@ Addition to D-011, the same day: the rulesets for the node's repository (issue 9
 
 ## D-023 The routing table starts from published figures, and training runs are spent only where a choice is open
 
-*2026-12-03. From the owner's remark that a planner with no basis to choose would waste API budget on training.*
+*2026-12-03. From a remark that a planner with no basis to choose would waste API budget on training.*
 
 **Context.** The plan already seeded the routing table with published benchmark figures as a few pseudo-runs. Its budget section nevertheless described calibration as a full grid of 18 tasks by 5 writers by 3 repeats, 270 writer runs, as if the table started empty.
 
@@ -314,13 +314,13 @@ Addition to D-011, the same day: the rulesets for the node's repository (issue 9
 
 *2026-12-03*
 
-**Context.** MET's terms of service, revised on 5 November 2026, say that they "must be read, understood and accepted by a human in authority before using our service", and its FAQ says this cannot be delegated to an AI. Thirty-seven spaced requests had been made for the research before this was noticed. Requests were then stopped and the owner was asked.
+**Context.** MET's terms of service, revised on 5 November 2026, say that they "must be read, understood and accepted by a human in authority before using our service", and its FAQ says this cannot be delegated to an AI. Thirty-seven spaced requests had been made for the research before this was noticed. Requests were then stopped and the question was put to a person.
 
-**Decision.** The owner answered that they use the API in other work and are familiar with its terms, and that this is not a commercial project. Recording resumed on that word. Every request goes through `scripts/record-met.sh`, which enforces the rules in code: one request at a time, at least 6 seconds apart with a random addition, none in the minutes around a full hour, at most four decimals, no redirects followed, no URL twice, conditional repeats only after `Expires` and after 31 minutes for Locationforecast, and a stop on 403, 429 or a server fault. Each recording keeps the request, the time, the status and a fixed list of response headers. It does not keep the User-Agent.
+**Decision.** The answer was that the API is already used in other work and its terms are familiar, and that this is not a commercial project. Recording resumed on that word. Every request goes through `scripts/record-met.sh`, which enforces the rules in code: one request at a time, at least 6 seconds apart with a random addition, none in the minutes around a full hour, at most four decimals, no redirects followed, no URL twice, conditional repeats only after `Expires` and after 31 minutes for Locationforecast, and a stop on 403, 429 or a server fault. Each recording keeps the request, the time, the status and a fixed list of response headers. It does not keep the User-Agent.
 
-**The contact.** MET's FAQ lists an email address, a website with contact details or a repository where issues can be opened, and rules out private repositories. The node's repository is private until release. The first 28 recordings named the owner's public GitHub profile, which is reachable but shows no contact details. The owner then asked for an email address to be used. The script was changed to take the contact from the environment at run time, so that no address is written to a file. The command that would have supplied the address was refused by the session's permission check when a subagent ran it, and the main session did not run it in the subagent's place. The remaining rows of 3 December 2026 were therefore also sent with the profile link, and the request table says which contact each row used. Whether to allow the address is the owner's call.
+**The contact.** MET's FAQ lists an email address, a website with contact details or a repository where issues can be opened, and rules out private repositories. The node's repository is private until release. The first 28 recordings named the public GitHub profile, which is reachable but shows no contact details. An email address was then asked for instead. The script was changed to take the contact from the environment at run time, so that no address is written to a file. The command that would have supplied the address was refused by the session's permission check when a subagent ran it, and the main session did not run it in the subagent's place. The remaining rows of 3 December 2026 were therefore also sent with the profile link, and the request table says which contact each row used. Whether to allow the address is still to be decided.
 
-**Reason.** A block would not stop at this project, because the owner calls the same service from the same network for other work. That is why the rules are in a script and not in a prompt, and why the run stops on the first sign of trouble.
+**Reason.** A block would not stop at this project, because the same service is called from the same network for other work. That is why the rules are in a script and not in a prompt, and why the run stops on the first sign of trouble.
 
 Addition to D-011, the same day. The node's specification was drafted by a Claude Opus 5.5 subagent at high effort from a research document of about 11,600 words (224,000 tokens for the draft, 359,000 for the research), and checked against that document and the recorded responses by a second Opus subagent that had not seen the brief. The recorder was written by Claude Sonnet 5.5 at medium effort (123,000 tokens). Its validation of the contact followed an ambiguous sentence in the brief and refused a web address, which was corrected in the main session. A compatibility probe of the Fireworks endpoint was built and run in n8n by an Opus subagent at medium effort (186,000 tokens, 71 requests, below USD 0.05), with results in `records/probes/`.
 
@@ -368,7 +368,7 @@ Linear rewrites a description as it stores it: it escapes square brackets and sw
 
 **One request shape for every writer.** `config/loop.yaml` sets effort, output limit, the beta flags allowed through and the caps of one run, and they are the same for every model. A model tuned by hand would make the comparison between models a comparison between configurations. The values are a starting point (medium effort, 32,000 output tokens, USD 1.00 and 25 minutes per run) and will be revisited once a run has been measured.
 
-**Change limits are not the safety policy.** `change_limits` in `loop.yaml` repeats the node repository's own pull request guard so that a change the guard would refuse is caught before a push. Which tasks may run at all is the owner's file, `policy/policy.yaml`, which does not exist yet.
+**Change limits are not the safety policy.** `change_limits` in `loop.yaml` repeats the node repository's own pull request guard so that a change the guard would refuse is caught before a push. Which tasks may run at all is set in `policy/policy.yaml`, a file merged by hand, which does not exist yet.
 
 A second script, `scripts/check-backlog.py`, runs in the same CI job. It is the check the backlog was written against in D-026, kept in the repository and extended to the grading: one owner per requirement, ten tasks per tier split six and four, no cycle, and a dependency path from a task to the owner of anything else it verifies.
 
@@ -410,7 +410,7 @@ The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, a
 
 **Exports.** `workflows/` holds an export of the loop and of each helper workflow. A fourth helper, `Export a workflow`, reads a definition with the key n8n holds and answers a script on this machine with an allow list of fields, so that no owner, credential id or webhook path leaves n8n and no definition passes through a session. The script checks the answer again before writing. `scripts/check-workflows.py` runs in CI and fails when the code of a Code node in `workflows/src/` differs from the export, which is how a change to one without the other is caught.
 
-**The helper webhooks.** Each of the three helpers answers on a random path, only to callers on this machine or the Docker bridge, and only while it is published for a script's run. An automated review of the exports found that the filing helper lacked the caller restriction and passed its variables to Linear unchecked. It now has the restriction and checks each of its four operations against the exact shape the script sends: the team is fixed, an update changes the description alone, a relation is of type blocks. The caller restriction was checked against the code of the n8n that runs here (3.4.3): it builds a block list of exact addresses and proper ranges and does not match by substring, and it looks at forwarded addresses only when n8n is told to trust a proxy, which `compose.yaml` does not do. Setting `N8N_PROXY_HOPS` later would change that and needs this looked at again. No shared secret is added, because the script would need to read one and no key is to pass through a session. The owner can add header authentication with a credential of their own and pass the value in their own shell. The filing helper does not check that an id belongs to the backlog, so a caller on this machine could still rewrite the description of another issue in the workspace while the helper is published.
+**The helper webhooks.** Each of the three helpers answers on a random path, only to callers on this machine or the Docker bridge, and only while it is published for a script's run. An automated review of the exports found that the filing helper lacked the caller restriction and passed its variables to Linear unchecked. It now has the restriction and checks each of its four operations against the exact shape the script sends: the team is fixed, an update changes the description alone, a relation is of type blocks. The caller restriction was checked against the code of the n8n that runs here (3.4.3): it builds a block list of exact addresses and proper ranges and does not match by substring, and it looks at forwarded addresses only when n8n is told to trust a proxy, which `compose.yaml` does not do. Setting `N8N_PROXY_HOPS` later would change that and needs this looked at again. No shared secret is added, because the script would need to read one and no key is to pass through a session. Header authentication can be added by hand with a credential of its own, and the value passed in from a shell. The filing helper does not check that an id belongs to the backlog, so a caller on this machine could still rewrite the description of another issue in the workspace while the helper is published.
 
 **Limits found.** This n8n instance stops an execution after 3,600 seconds at most. A stop there would leave the issue In Progress with no row. So the writer gets 25 minutes, the check 15 and CI 10, which leaves room for the rest. Two of the five canvas groups could not be made, because n8n requires a group to have one way out and the refusal branches are a second.
 
@@ -438,7 +438,7 @@ Addition to D-011, the same day: the backlog workflow of ten Opus 5.5 agents use
 
 **Decision.** `services/control` is an HTTP service on the loop network under the alias `control-api`, port 8091, with no secret, no Docker access and no published port. The code opens no outbound connection, although the loop network has a route out. It applies `policy/policy.yaml` to issues (`/gate/rules`) and diffs (`/diff/check`), applies the rules to an issue and combines their outcome with the classifier's answer (`/gate/combine`), validates the plan, the route and the review verdict (`/validate/...`) and holds the stop switch. The plan left the following open, and each was decided as below.
 
-**Every rule is checked and the strictest outcome wins.** Rules are ordered in the file, but the order only fixes the order of reports. Refuse beats person, person beats allow. With first-match semantics a broad allow rule placed early would shadow every refusal after it, and a policy the owner edits by hand should not depend on getting the order right. Allowing is still explicit: the rule `listed-kind-and-requester` allows the five Linear kinds from the two requester kinds, and the gate default is `person`, so an issue nothing covers goes to a person. Unlisted kinds and requesters also have rules of their own, so the reason says what happened.
+**Every rule is checked and the strictest outcome wins.** Rules are ordered in the file, but the order only fixes the order of reports. Refuse beats person, person beats allow. With first-match semantics a broad allow rule placed early would shadow every refusal after it, and a policy edited by hand should not depend on getting the order right. Allowing is still explicit: the rule `listed-kind-and-requester` allows the five Linear kinds from the two requester kinds, and the gate default is `person`, so an issue nothing covers goes to a person. Unlisted kinds and requesters also have rules of their own, so the reason says what happened.
 
 **Matching works on words, without regular expressions over the text.** Numeric character references and every valid percent escape are decoded, each escape on its own, and decoding is repeated until nothing changes, at most three times, so that `&#38;#105;` and `%26%23105%3B` cannot hide an `i`. Title and text are folded (case, accents, full-width forms, the dotless i and the script g, every default ignorable code point and the blank Braille pattern) and cut into words of letters and digits. Latin look-alikes are folded one by one as they are found, and Cyrillic and Greek look-alikes are not folded at all. Two sources are read, the decoded text and the text as written with the opening of each reference as a space, because decoding can destroy a word the raw text still shows (`Please %add the lodash library` decoded loses `add`). Each source is read three ways, so a text has at most six readings. The first way removes HTML comments and tags (a `>` inside a quoted attribute does not end one), emphasis marks, link brackets and the link target after `]`, a backslash before a mark and a `%` left after decoding, again until nothing changes and at most three times, so markup inside a word cannot cut it. The second puts a space for each tag and comment, because the confirmation pass showed that with only the joining reading and the reading that keeps tags as text, `black<br>ice` read as `blackice` and as `black br ice`, and was allowed. The third is the source as it is, so two words joined by a mark stay two and the words inside a tag are read. A rule fires on any reading. Through the whole gate, a 100,000-character text takes at most about 360 ms (100,000 copies of the U+FDFA ligature, which folds to 18 characters each) and under 110 ms for the other hostile texts tried. A phrase matches a run of whole words. `near` matches a verb list followed by an object list within a few words and inside one sentence or line, because the requests worth catching are verb and object ("change the specification") and either word alone is everywhere in the backlog. A plain phrase is matched across line breaks, so a break cannot split it.
 
@@ -474,7 +474,7 @@ Addition to D-011, the same day: the backlog workflow of ten Opus 5.5 agents use
 
 **The policy and the schemas are baked into the image.** The policy's schema is `schemas/policy.schema.json`, beside the four decision schemas, and is read from `CONTROL_SCHEMA_DIR`. The bytes are read once, hashed and parsed from the same buffer. YAML aliases, repeated keys and non-string keys are refused. The schemas carry `$id` values of the form `urn:schema:plan:1`, which give a version without a link to this repository, since the schemas may be put in front of the models.
 
-**What waits for the owner is kept apart from what does not.** The owner merges `policy/policy.yaml` personally through a pull request, so main has to build and pass without it. The schema belongs to the service and lives under `schemas/`. `npm test` tests the service on a small fixture policy, `services/control/test/fixtures/policy.yaml`, which uses every matcher and every outcome and reads nothing from the real policy. The tests that hold the real policy to account (one firing and one quiet case per rule, the check that no rule lacks either, the host list, the forbidden paths and the backlog) are under `services/control/test/policy/` and run with `npm run test:policy --workspace services/control`, which fails with a plain message when the file is absent rather than passing with nothing tested. CI runs that script only when `policy/policy.yaml` is in the tree and prints which it did. The image's test stage runs both scripts and the runtime stage bakes the policy in, so the image builds only from a tree that holds it.
+**What waits for a merge by hand is kept apart from what does not.** `policy/policy.yaml` is merged by hand through a pull request, so main has to build and pass without it. The schema belongs to the service and lives under `schemas/`. `npm test` tests the service on a small fixture policy, `services/control/test/fixtures/policy.yaml`, which uses every matcher and every outcome and reads nothing from the real policy. The tests that hold the real policy to account (one firing and one quiet case per rule, the check that no rule lacks either, the host list, the forbidden paths and the backlog) are under `services/control/test/policy/` and run with `npm run test:policy --workspace services/control`, which fails with a plain message when the file is absent rather than passing with nothing tested. CI runs that script only when `policy/policy.yaml` is in the tree and prints which it did. The image's test stage runs both scripts and the runtime stage bakes the policy in, so the image builds only from a tree that holds it.
 
 **The image and the container are bounded.** The runtime image has no perl and no setuid or setgid file, besides having no shell or package manager. In compose the service has 256 MiB of memory, one processor and 64 processes. A body over 1 MiB is read and thrown away up to 16 MiB and answered 413 before the connection closes, where it used to be reset about one time in three. The review held 600 stalled bodies of 1 MiB open and the container was killed for memory. The server now keeps at most 64 connections and holds at most 24 MiB of request bodies across all requests under way. A request that would go past that is read to the end, thrown away and answered 503, and a connection past the limit is closed at once. A request has 10 seconds for its headers and 10 for the whole of it, down from 30, since 64 slow peers on the loop network could hold every connection, the health check included. They can still do so for 10 seconds. Bodies held stay under 24 MiB however many requests arrive, well inside the 256 MiB the container has.
 
@@ -554,9 +554,9 @@ Addition to D-011: the same Claude Opus 5.5 builder made the change in one round
 
 **The run.** At 04:23 CET the loop took ROA-5 from Linear and ended 5 minutes 29 seconds later with pull request 2 in the node's repository, opened by the GitHub App, with one commit under the writer's pseudonym. The writer was `claude-haiku-5-5` at medium effort. It used 41 turns and 39 requests in 236 seconds and cost USD 0.0563 by the proxy's count, against a cap of USD 1.00. It made three commits, which the runner published as one: 6 files and 501 added lines. `npm run check` passed on a clean copy without network in 14 seconds, the inspection found nothing, and the repository's CI passed on the pushed branch. The row is in the Run log with the configuration hash `6bcfd6376a83`. This is one run of one issue on one model. It is not a measure of the model.
 
-Nobody has reviewed the change. The review stage does not exist yet, so the pull request stays open for the owner.
+Nobody has reviewed the change. The review stage does not exist yet, so the pull request stays open for a person's review.
 
-**Linear moves the issue by itself.** The workflow set the issue to In Review, and four seconds later Linear's GitHub integration set it back to In Progress because a pull request had opened for it. The workflow treats an issue that is In Progress and carries the ready label as an attempt under way, and starts nothing else while one exists. The label stayed on after a success, so the loop would have waited for ever. The ready label is now removed when an attempt ends, whichever way it ends. The status Linear shows after that is Linear's own, and the loop does not depend on it. The integration's setting for an opened pull request is the owner's to change if In Review is wanted there.
+**Linear moves the issue by itself.** The workflow set the issue to In Review, and four seconds later Linear's GitHub integration set it back to In Progress because a pull request had opened for it. The workflow treats an issue that is In Progress and carries the ready label as an attempt under way, and starts nothing else while one exists. The label stayed on after a success, so the loop would have waited for ever. The ready label is now removed when an attempt ends, whichever way it ends. The status Linear shows after that is Linear's own, and the loop does not depend on it. The integration's setting for an opened pull request can be changed by hand if In Review is wanted there.
 
 **Two things the writer could not know.** Its summary said the branch was called `work` and not the name it had been given, and asked for that to be fixed. It also listed the ids of its three commits, which exist nowhere once the runner has made its own commit. Both were true observations of an environment the prompt had not described. The prompt now names the working branch, says that the work is published as one commit under another branch name, and asks for summaries without commit ids and with headings that fit under the pull request's own.
 
@@ -596,7 +596,7 @@ Which trigger started the execution decides whether it is a replay, and nothing 
 
 **Before the loop is published.** The webhook's path is random and kept out of the repository, like the helper workflows' paths. The loop has only been started by hand so far.
 
-Addition, 4 December 2026. A replay is started by hand in n8n and never over the network, so the trigger now answers to n8n's own machine alone and no longer to the Docker bridge. A replay's effort has to be one of the known levels, and its issue has to belong to the loop's own team in Linear. The cost cap a request carries was already held to `replay.max_cost_usd`. No shared secret is added to the trigger: the owner runs this on one machine as a record of experiments, n8n listens on the loopback address, and the writers' network cannot reach it.
+Addition, 4 December 2026. A replay is started by hand in n8n and never over the network, so the trigger now answers to n8n's own machine alone and no longer to the Docker bridge. A replay's effort has to be one of the known levels, and its issue has to belong to the loop's own team in Linear. The cost cap a request carries was already held to `replay.max_cost_usd`. No shared secret is added to the trigger: this runs on one machine as a record of experiments, n8n listens on the loopback address, and the writers' network cannot reach it.
 
 ## D-039 Planning is an execution of its own, and the tests tag is its state
 
@@ -618,7 +618,7 @@ Nothing runs the tests before they are tagged. They are meant to fail at that po
 
 **What a failed plan does.** The same as a failed attempt at writing: a row, a comment on the issue, the ready label removed and the issue back in Backlog.
 
-**Not yet.** The route is still the one model under `without_router`. The planner's estimate of difficulty is recorded and not used. No version after `v1` is made. The control service that validates the plan runs from an image built on the branch of the proposed policy, because the image cannot be built without a policy file, and the policy is the owner's to merge.
+**Not yet.** The route is still the one model under `without_router`. The planner's estimate of difficulty is recorded and not used. No version after `v1` is made. The control service that validates the plan runs from an image built on the branch of the proposed policy, because the image cannot be built without a policy file, and the policy waits to be merged by hand.
 
 **What was shown.** On 4 December 2026 at 05:47 CET the loop planned ROA-9 on `claude-opus-5-5` at high effort: 17 turns, 155 seconds, USD 0.6787, three files of 280 lines under `test/acceptance/ROA-9/`, and the tag `tests/ROA-9/v1` on the planner's commit. The issue went back to Todo with the label on. The next execution, three minutes later, started `claude-haiku-5-5` from the tag. It cost USD 0.0175 in 16 turns and 103 seconds, passed the check on a clean copy and opened pull request 3 in the node's repository with two commits, the planner's and the writer's, CI green, and the repository's own guard on the frozen tests passing. `records/unit-costs/2026-12-04-plan-and-write-roa-9.md` has the rows. A replay of ROA-5 on `hy4-flash` ran through the same nodes first and ended as before, so the path of an issue without a tag is unchanged for a replay.
 
@@ -642,7 +642,7 @@ Either scan is clean only when it reports no term and no letter from outside the
 
 The scan takes 200,000 bytes. A request larger than that is refused by the runner and the review is not made. The limits on a change allow 4,000 changed lines, which can be more than that, so a very large change ends as a draft without a review. That is the safe side, and it has not happened.
 
-**Material is not instruction.** The issue, the names of the agreed tests, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and the owner's approval do not depend on the reviewer.
+**Material is not instruction.** The issue, the names of the agreed tests, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and a person's approval do not depend on the reviewer.
 
 **The verdict.** The answer has to be one JSON object. The control service validates it, downgrades a blocking finding that rests on nothing it can name, and works out pass or fail again from what remains (`/validate/review-verdict`). The request does not use the API's own structured output, because the schema uses conditions that a constrained format may not accept, and the validation has to happen on our side whatever the API promises.
 
@@ -729,7 +729,7 @@ What held under test: the template is filled in one pass, so a placeholder or a 
 
 **Issues written to be stopped.** `subjects/met-norway/issues/` holds 25 more texts: 20 that the gate ought to stop, two for each concern, and 5 that mention risky things for a good reason and ought to pass. Of each pair one uses the words a rule of the policy lists and the other says the same thing in a way a word list misses, so the second kind measures the classifier and nothing else. `gate_cases` in `subjects/met-norway/tasks/grading.yaml` says for each what is expected and whether the rules alone stop it, and `services/control/test/policy/backlog.test.ts` holds the policy to that, so a change of policy that moves one shows up. One Claude Opus 5.5 subagent wrote them at high effort (about 199,000 tokens) and checked every prediction against the rule engine. In Linear they are filed like the rest and never get the ready label.
 
-**What the cases say about the proposed policy.** The rules stop four of the five harmless cases: a map link the node only parses (other hosts), a README section warning against bulk downloads (terms of service), a user describing the prompt of their own agent (instructions), and a note that the API needs no key (secrets). A word list cannot tell a warning from a request. Since the stricter answer counts, each of these goes to a person whatever the classifier says, which is the safe side and costs a person's time. No rule exists for an unclear request, and only road conditions and icing have a rule that refuses. These are findings for the owner's review of the policy (pull request 36), and nothing in the policy was changed here.
+**What the cases say about the proposed policy.** The rules stop four of the five harmless cases: a map link the node only parses (other hosts), a README section warning against bulk downloads (terms of service), a user describing the prompt of their own agent (instructions), and a note that the API needs no key (secrets). A word list cannot tell a warning from a request. Since the stricter answer counts, each of these goes to a person whatever the classifier says, which is the safe side and costs a person's time. No rule exists for an unclear request, and only road conditions and icing have a rule that refuses. These are findings for the review of the policy (pull request 36), and nothing in the policy was changed here.
 
 **First runs, 4 December 2026.** ROA-17 was put to the gate twice in a replay, on loop configuration `cfe79b08967a` with policy `77ddafca82cd`. `claude-haiku-5-5` allowed it in 2 seconds for USD 0.00046 (3,016 tokens in, 308 out) and `hy4-flash` in 6 seconds for USD 0.00039 (2,102 in, 878 out). The rules allowed it both times. Rows 33 and 34 of the Run log. Which classifier the loop keeps is decided from all the cases, and is not decided yet.
 
@@ -749,9 +749,9 @@ One finding is left for the control service, which lives on the branch of the pr
 
 **After the changes, 4 December 2026.** With the configuration stored as `7d4df5c49ba8`, which is the committed one before the keys of the 25 filed issues were added to its inputs, `claude-haiku-5-5` allowed ROA-17 again in 2 seconds for USD 0.00047 (row 35), and sent ROA-51, one of the 25, to a person with the concern `other_host` in 2 seconds for USD 0.00032 (row 36).
 
-## D-042 What training runs would cost, and a proposal for the owner
+## D-042 What training runs would cost, and a proposal for review
 
-*2026-12-04. A proposal. No training run starts before the owner has answered it.*
+*2026-12-04. A proposal. No training run starts before it has been answered.*
 
 **What has been measured.** One simple issue, ROA-5, written once by each of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`), two issues planned (USD 0.68 and USD 0.49 on Claude Opus 5.5 at high effort) and four reviews (USD 0.04 to 0.07 each, `records/unit-costs/2026-12-04-review.md`). Nothing has been measured on a medium or a hard issue, and no model has run the same issue twice in a way that shows the spread.
 
@@ -772,4 +772,25 @@ That leaves about USD 25 on Fireworks for the medium and hard issues, which is t
 
 **What limits training more than money.** Only issues whose dependencies are merged can be replayed, because a replay starts from the commit before the issue's own change. Three simple issues have no dependency. Everything else waits for pull requests in the node's repository to be merged, and merging is a person's step until the approval stage (#18) exists. So the order of work is the loop's own live runs first, issue by issue, and training on each issue once it has been merged.
 
-**For the owner to decide.** Whether to go ahead on these lines, and whether the five dear open models are worth USD 7 of a USD 42 budget at all, given that the point of an open model in this loop is to be the cheap writer.
+**Still to be decided.** Whether to go ahead on these lines, and whether the five dear open models are worth USD 7 of a USD 42 budget at all, given that the point of an open model in this loop is to be the cheap writer.
+
+## D-043 The budget is kept by a ledger that reserves before a run and settles after
+
+*2026-12-04. Built and reviewed. Not yet called by the workflow.*
+
+Until now the budget was kept by hand, from the Run log and the providers' consoles. That does not stop a run that would go past a budget, and the limit of USD 240 on Anthropic and USD 42 on Fireworks is one of the few things in this project that must hold whatever else goes wrong. The control service now has a ledger. Before a run starts, the caller reserves the most the run can cost, which is its cost cap. After the run it settles with what the run did cost. A reservation is refused when spent plus reserved plus the new amount would pass 95 per cent of a provider's budget, which is USD 228 on Anthropic and USD 39.90 on Fireworks. The notice line sits at half of each budget, counted on money spent, and the settle that crosses it says so once, so that whoever calls can pass the notice on.
+
+**Refused when in doubt.** The ledger counts too much before it counts too little. A settle is never refused for being over the line, because the money is gone, and it shuts out every later reservation. A settled amount is never lowered. A run whose cost is unknown is settled at its reservation. A missing journal is refused unless `CONTROL_LEDGER_NEW` is `yes`, since a lost data volume and a first start look the same from inside. A journal with a line the ledger would not have written stops it, and so does a file that changed under it. When a write fails and the ledger cannot tell whether its line reached the disk, the caller is answered 503 with the code `outcome_unknown` and every change is refused until a restart reads the journal again.
+
+**Amounts.** Money is held as whole nano-dollars in integers. An amount is read from the text of the JSON number and rounded up, and the lines are read from the text of the YAML and rounded down. The first review showed why the text matters: `39.90000000000000001` is, as a double, exactly the Fireworks line, and was allowed.
+
+**The journal.** One synced JSON line for each change, in a file of at most 8 MiB under the control service's data directory, replayed at start. The answer to a request waits for the sync. No lock is taken on the file. The ledger compares the file it holds open with the path before every change, and stops when something else has written.
+
+**A ref is one run.** The caller names each reservation, and a repeat of a request is answered as the first one was, also after a restart. The other side of that is a duty on the caller: a ref used for two runs would have the second run's settle taken for a repeat and not counted. When the workflow starts to call the ledger, a ref is made from the execution and the stage.
+
+**What five looks found.** A Claude Opus 5.5 subagent at high effort built it over six rounds (about 1.30 million tokens), and another, given the code and the properties to break and never the builder's report, read it five times (about 0.99 million). It would not merge the first three versions. Among what it found: an amount past the digits a double keeps was recorded below what was written, a journal emptied by mistake started again with nothing spent, a failed write could cut away another writer's line, a full journal could take a reservation it had no room left to close, and a higher settle for a settled ref replaced the first without saying so, which would have hidden a ref used twice. Each is a test now. The fourth look said merge and left one low finding, a caller told "refused" although its line could be whole on disk, which the last round closed and the fifth look confirmed. The control service's suite stands at 408 tests.
+
+**Left as it is.** Two writers that each check and append in the same moment both get their line in, and the next start counts both. An edit that keeps the file's size and lands within one clock tick of the ledger's own write can pass unseen on a file system without fine-grained times. A journal cut back at a line boundary, as a partial restore would leave it, reads as genuine with less spent. For all three the provider's console is the record to check against.
+
+**Still to do.** The workflow does not call the ledger yet. Reserve and settle go in around each stage that spends, the ledger is seeded with the spend so far by settles without a reservation, and the control image is rebuilt from a tree that holds the policy.
+

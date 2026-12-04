@@ -78,13 +78,13 @@ All eleven changes passed `npm run check` on a clean copy. That check runs lint,
 
 The cost of a run follows the number of turns more than the price per token. Claude Sonnet 5.5 finished in 9 turns for USD 0.18, less than five of the eight open models cost, and three of those five have lower list prices. The open models took between 33 and 81 turns, and every turn reads the whole conversation again.
 
-That result shaped the proposal for training (D-042), which waits for the owner's answer. Three open models, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, cost USD 0.19 together on ROA-5 and would be trained in full on the simple issues. The other five cost USD 3.54 together, each more than Sonnet, and would get one pass on two simple issues and no more unless one of them does visibly better than Sonnet there. On the Fireworks budget the full grid cannot be run at all.
+That result shaped the proposal for training (D-042), which still waits for an answer. Three open models, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, cost USD 0.19 together on ROA-5 and would be trained in full on the simple issues. The other five cost USD 3.54 together, each more than Sonnet, and would get one pass on two simple issues and no more unless one of them does visibly better than Sonnet there. On the Fireworks budget the full grid cannot be run at all.
 
 The live loop still writes with Claude Haiku 5.5. `hy4-flash` was cheaper on ROA-5, by one run of one issue, and that is too little to change a default on. ROA-17 gave a second look, this time from agreed acceptance tests. One run on `claude-haiku-5-5` cost USD 0.0116 and three on `hy4-flash` cost USD 0.0055, 0.0066 and 0.0084 (Run log rows 29 to 32). The three reviews that were made of those changes all passed (`records/unit-costs/2026-12-04-review.md`). `hy4-flash` is cheaper on both issues, and four runs against one are still not a comparison of quality.
 
 ### Where the routing table will start
 
-The rules for choosing a writer are proposed in pull request 34 and are the owner's to merge. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
+The rules for choosing a writer are proposed in pull request 34 and wait to be merged by hand. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
 
 | Model | Terminal-Bench 4.1 | Harness and effort of that entry |
 |---|---|---|
@@ -129,6 +129,7 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Review of the review stage | Opus 5.5, high | 273,000 for its second look | D-011 |
 | The 25 issue texts for measuring the gate | Opus 5.5, high | 199,000 | D-041 |
 | Review of the gate | Opus 5.5, high | 164,000 | D-041 |
+| Budget ledger | Opus 5.5, high, six rounds with five review passes | 1.30 million to build and fix, 0.99 million to review | D-043 |
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 

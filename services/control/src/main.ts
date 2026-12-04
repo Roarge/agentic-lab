@@ -3,7 +3,9 @@
 //
 //   CONTROL_POLICY_PATH   the policy file
 //   CONTROL_SCHEMA_DIR    the directory with the policy's schema and the four model decision schemas
-//   CONTROL_DATA_DIR      where the stop switch is kept
+//   CONTROL_BUDGET_PATH   a YAML file with a budget section, the loop configuration in the image
+//   CONTROL_DATA_DIR      where the stop switch and the ledger journal are kept
+//   CONTROL_LEDGER_NEW    yes to let the ledger create a journal that is not there, no otherwise
 //   CONTROL_BIND          an IP address, or a name only the loop network resolves
 //   CONTROL_PORT          default 8091
 
@@ -11,6 +13,7 @@ import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
 
 import { resolveBindAddress } from './bind.js';
+import { Ledger, loadBudget } from './ledger.js';
 import { createLogger, stdoutSink } from './log.js';
 import { loadPolicy } from './policy.js';
 import { loadSchemas } from './schemas.js';
@@ -40,6 +43,9 @@ function port(name: string, fallback: number): number {
 
 const policyPath = required('CONTROL_POLICY_PATH');
 const schemaDir = required('CONTROL_SCHEMA_DIR');
+const budgetPath = required('CONTROL_BUDGET_PATH');
+const ledgerNew = process.env['CONTROL_LEDGER_NEW'] ?? '';
+if (ledgerNew !== '' && ledgerNew !== 'yes' && ledgerNew !== 'no') fail('CONTROL_LEDGER_NEW must be yes or no');
 const dataDir = required('CONTROL_DATA_DIR');
 const bind = required('CONTROL_BIND');
 const listenPort = port('CONTROL_PORT', 8091);
@@ -58,12 +64,35 @@ try {
   fail(err instanceof Error ? `the schemas could not be loaded: ${err.message}` : 'the schemas could not be loaded');
 }
 
+let budget;
+try {
+  budget = loadBudget(budgetPath);
+} catch (err) {
+  fail(err instanceof Error ? `the budget could not be loaded: ${err.message}` : 'the budget could not be loaded');
+}
+
 try {
   accessSync(dataDir, constants.W_OK);
 } catch {
   fail('CONTROL_DATA_DIR is not a writable directory');
 }
 const stop = new StopSwitch(dataDir);
+// A journal that cannot be read, or is not there when a new one was not
+// allowed, does not stop the start: the service answers, the stop switch and
+// the gates work, and the ledger refuses everything until a person has seen to
+// it. A missing journal is refused because a lost volume looks the same as a
+// first start.
+const ledger = new Ledger(dataDir, budget, {
+  createIfMissing: ledgerNew === 'yes',
+  onProblem: (problem, detail) => {
+    log('ledger_unusable', { problem, detail });
+  },
+});
+if (ledger.problem !== undefined) log('ledger_unusable', { problem: ledger.problem, detail: ledger.detail ?? '' });
+if (ledger.created) log('ledger_created', {});
+else if (ledgerNew === 'yes' && ledger.problem === undefined) log('ledger_new_ignored', { message: 'a journal is already there and was used. Remove CONTROL_LEDGER_NEW=yes.' });
+if (ledger.tornBytesDropped > 0) log('ledger_torn_line_dropped', { bytes: ledger.tornBytesDropped });
+if (ledger.lineBreakAdded) log('ledger_line_break_added', {});
 
 let address: string;
 try {
@@ -72,12 +101,12 @@ try {
   fail(err instanceof Error ? err.message : 'CONTROL_BIND could not be used');
 }
 
-const server = createControlServer({ policy, schemas, stop, log });
+const server = createControlServer({ policy, schemas, stop, ledger, log });
 server.on('error', (err: NodeJS.ErrnoException) => {
   fail(`could not listen: ${err.code ?? err.name}`);
 });
 server.listen(listenPort, address, () => {
-  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, policy_version: policy.version, stopped: stop.stopped });
+  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, policy_version: policy.version, stopped: stop.stopped, ledger: ledger.health });
 });
 
 const shutdown = (signal: string): void => {

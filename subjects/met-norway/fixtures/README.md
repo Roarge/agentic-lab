@@ -7,7 +7,7 @@ The request list is `requests.tsv`. A row whose fixture already exists is skippe
 ## Rules the recorder follows
 
 - HTTPS and GET only, never HEAD or POST.
-- A User-Agent on every request, made of the tool name and version plus a contact. The contact is supplied at run time through the environment variable `MET_CONTACT` and is not stored in the script, the meta files or this folder. The first 28 requests, sent on 3 December 2026 between 21:18 and 21:22 UTC, carried a link to the owner's GitHub profile as contact. Requests sent after the change carry an address, and none had been sent at the time of writing. The table marks which is which.
+- A User-Agent on every request, made of the tool name and version plus a contact. The contact is supplied at run time through the environment variable `MET_CONTACT` and is not stored in the script, the meta files or this folder. The first 28 requests, sent on 3 December 2026 between 21:18 and 21:22 UTC, carried a GitHub profile link as contact. Requests sent after the change carry an address, and none had been sent at the time of writing. The table marks which is which.
 - `Accept-Encoding: gzip, deflate`.
 - Latitude and longitude with at most four decimals, enforced in code.
 - One request at a time, 6 to 10 seconds apart.
