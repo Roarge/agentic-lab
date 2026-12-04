@@ -700,3 +700,28 @@ Left from the second look. A Greek letter in the reviewer's prose withholds the 
 
 What held under test: the template is filled in one pass, so a placeholder or a replacement pattern inside the issue, a commit, a path or the diff stays literal text. The request has six top-level fields and no more. The scanned texts are exactly the instructions and the message that are sent. A scan that answers with an error, a refusal for size or another shape closes the gate.
 
+
+## D-042 What training runs would cost, and a proposal for the owner
+
+*2026-12-04. A proposal. No training run starts before the owner has answered it.*
+
+**What has been measured.** One simple issue, ROA-5, written once by each of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`), two issues planned (USD 0.68 and USD 0.49 on Claude Opus 5.5 at high effort) and four reviews (USD 0.04 to 0.07 each, `records/unit-costs/2026-12-04-review.md`). Nothing has been measured on a medium or a hard issue, and no model has run the same issue twice in a way that shows the spread.
+
+**Fireworks is the budget that binds.** One pass of the eight open models over one simple issue cost USD 3.74. Three of them, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, account for USD 0.19 of that. The other five cost USD 3.55 together, and each of the five cost more on this issue than Claude Sonnet 5.5 did (USD 0.18). About USD 3.9 of the USD 42 is spent, and the stop line is at USD 39.90, so about USD 36 is left to use.
+
+The upper bound in the plan, 18 training issues by every writer by 3 repeats, would be 54 passes. At the price of a simple issue that is about USD 202 on Fireworks, more than five times what is left, before a single medium or hard issue has been priced. The full grid on all eight open models cannot be run.
+
+**Anthropic is not the constraint.** The same 54 passes cost about USD 48 for the three Claude writers at the price of a simple issue. Every replay also ends in a review, about USD 0.05 each, and every issue is planned once, about USD 0.6. With about USD 2.4 of the USD 240 spent, training fits several times over even if medium and hard issues cost five times as much. USD 41 of the credit expires on 5 December 2026 and will not be used up by then on any sensible plan.
+
+**What is proposed.**
+
+- The three cheap open models are trained in full on the simple issues: 6 issues by 3 repeats is 54 runs, about USD 3.5 at the measured prices.
+- The five dear open models get one pass on two simple issues each, about USD 7, and no more unless one of them does visibly better there than Claude Sonnet 5.5, which costs less per run than any of them. D-023 already says a cell is run only while it can change a decision. A model that costs more than Sonnet and does no better cannot change one.
+- Before any medium or hard issue is trained on, one medium issue is run once on the three cheap open models, on Claude Haiku 5.5 and on Claude Sonnet 5.5, to get a price. The rest of the Fireworks money is planned from that figure.
+- The three Claude writers follow D-023 as it stands, cheapest first, three repeats where the rule is still open.
+
+That leaves about USD 25 on Fireworks for the medium and hard issues, which is the part nobody can size yet.
+
+**What limits training more than money.** Only issues whose dependencies are merged can be replayed, because a replay starts from the commit before the issue's own change. Three simple issues have no dependency. Everything else waits for pull requests in the node's repository to be merged, and merging is a person's step until the approval stage (#18) exists. So the order of work is the loop's own live runs first, issue by issue, and training on each issue once it has been merged.
+
+**For the owner to decide.** Whether to go ahead on these lines, and whether the five dear open models are worth USD 7 of a USD 42 budget at all, given that the point of an open model in this loop is to be the cheap writer.
