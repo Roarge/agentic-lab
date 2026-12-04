@@ -1287,9 +1287,9 @@ return [{ json: {
   }
 });
 
-// The rows of the planning that agreed the issue's tests. A tag is agreed tests only with such a row: one whose push got no
-// answer the loop could read may be on GitHub without it. A table that cannot be read stops the execution here, before
-// anything is held.
+// The rows of the issue: among them those of the planning that agreed its tests, and those of earlier attempts that found a
+// tag without one. A tag is agreed tests only with such a row: one whose push got no answer the loop could read may be on
+// GitHub without it. A table that cannot be read stops the execution here, before anything is held.
 const readThePlannedTests = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -1303,8 +1303,7 @@ const readThePlannedTests = node({
       dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
       matchType: 'allConditions',
       filters: { conditions: [
-        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose the issue").first().json.issue.key }}') },
-        { keyName: 'outcome', condition: 'eq', keyValue: 'planned' }
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose the issue").first().json.issue.key }}') }
       ] },
       returnAll: true
     }
@@ -1372,6 +1371,9 @@ const update = stage === 'update';
 const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
 const agreed = testsSha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag && r.head_sha === testsSha);
 const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
+// The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
+const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
+  && !String(r.detail || '').includes('linear: not run'));
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1448,6 +1450,7 @@ return [{ json: {
   ask_gate: replay === null || stage === 'gate',
   no_criteria: noCriteria,
   tests_not_agreed: testsNotAgreed,
+  tests_not_agreed_said: testsNotAgreedSaid,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
@@ -4025,6 +4028,14 @@ if (outcome === 'pull_request') {
         + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
+  // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
+  // that makes the comment and not the move is not asked for the comment at every execution.
+  if (cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) {
+    report = {
+      query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+      variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
+    };
+  }
 }
 const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
@@ -4400,7 +4411,8 @@ const first = (name) => (ran(name) ? $(name).first().json : null);
 const record = $('Build the record').first().json;
 const res = first('Report on the issue');
 const row = { ...record.row };
-if (res && res.errors) row.detail = (row.detail + ' linear: ' + JSON.stringify(res.errors).slice(0, 200)).trim();
+// Errors with no data at all are a report Linear ran none of.
+if (res && res.errors) row.detail = (row.detail + ' linear: ' + (!('data' in res) ? 'not run ' : '') + JSON.stringify(res.errors).slice(0, 200)).trim();
 // A report that got no answer leaves the issue as it was in Linear, and somebody has to put that right.
 else if (res && (res.data === undefined || res.data === null)) row.detail = (row.detail + ' linear: no answer').trim();
 // What the ledger held for this execution and what it counted at the end, the hold for settling a merge included.

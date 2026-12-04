@@ -645,9 +645,9 @@ ok('a tag that is not a commit is not agreed', annotatedPick.tests_not_agreed ==
 ok('the review reads only the row of the planning that made the commit', /keyName: 'head_sha', condition: 'eq', keyValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.tests_sha \|\| "none" \}\}'\)/
   .test(SOURCE.slice(SOURCE.indexOf("name: 'Read the plan'"), SOURCE.indexOf("name: 'Read the plan'") + 900)));
 ok('nothing to agree without a tag, and an update is not held back by it', plan.tests_not_agreed === false && pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), planned: [] }).tests_not_agreed === false);
-ok('the planned rows are read from the Run log for the issue before its tags, once',
+ok('the rows of the issue are read from the Run log before its tags, once, the planned ones and earlier refusals of a tag alike',
   /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
-  && /keyName: 'outcome', condition: 'eq', keyValue: 'planned'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
+  && !/keyName: 'outcome'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
   && lineOf(SOURCE).includes('.to(chooseTheIssue) .to(readThePlannedTests) .to(findTheTestsTag) .to(pickOneIssue)'));
 ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))')
   && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Tests agreed?'"), SOURCE.indexOf("name: 'Tests agreed?'") + 700)));
@@ -660,6 +660,38 @@ ok('the issue goes to the backlog without the label, so the next execution does 
 ok('and the comment says a person has to look at the tag', notAgreedRecord.report.variables.body === 'This issue was not started. Acceptance tests are tagged as ' + tick + 'tests/ROA-30/v1' + tick
   + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.' && plain(notAgreedRecord.report.variables.body), notAgreedRecord.report.variables.body);
 ok('the budget closes with nothing to settle', run(code('Close the budget'), { 'Build the record': notAgreedRecord }, {})[0].json.none === true);
+// The comment is asked for once for the issue and the tag. A Linear that makes the comment and neither takes the label off nor
+// moves the issue leaves it ready, and later executions ask only for those two, until Linear has done them.
+const refusedRow = (extra = {}) => ({ source: 'loop', stage: 'write', outcome: 'failed', cause: 'tests_not_agreed', issue_key: 'ROA-30', tests_tag: 'tests/ROA-30/v1', detail: 'the tag tests/ROA-30/v1 at x has no row', ...extra });
+const againPick = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [refusedRow({ detail: 'the tag x linear: [{"message":"Entity not found: WorkflowState"}]' })] });
+ok('an earlier refusal of the same tag is known when the issue is picked', againPick.tests_not_agreed === true && againPick.tests_not_agreed_said === true, JSON.stringify([againPick.tests_not_agreed, againPick.tests_not_agreed_said]));
+const againRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': againPick }, {}, { executionId: 2 })[0].json;
+ok('then the label goes and the issue moves to the backlog, and nothing is said again', againRecord.cause === 'tests_not_agreed' && againRecord.report !== null
+  && !/commentCreate/.test(againRecord.report.query) && /issueRemoveLabel/.test(againRecord.report.query) && /issueUpdate/.test(againRecord.report.query)
+  && againRecord.report.variables.state === states['Backlog'] && againRecord.report.variables.label === config.linear.label_ready && !('body' in againRecord.report.variables)
+  && (/^mutation \w+\(([^)]*)\)/.exec(againRecord.report.query) || [, ''])[1].split(',').map((x) => x.trim().split(':')[0]).sort().join() === '$id,$label,$state', againRecord.report.query);
+for (const [label, rows] of [['no earlier refusal', []], ['a refusal of another tag', [refusedRow({ tests_tag: 'tests/ROA-30/v2' })]], ['a refusal Linear ran none of', [refusedRow({ detail: 'the tag x linear: not run [{"message":"Authentication required"}]' })]],
+  ['a refusal of another issue', [refusedRow({ issue_key: 'ROA-31' })]], ['a row of a replay', [refusedRow({ source: 'replay' })]]]) {
+  const p3 = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: rows });
+  const r3 = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': p3 }, {}, { executionId: 3 })[0].json;
+  ok('the comment is asked for with ' + label, p3.tests_not_agreed_said === false && /commentCreate/.test(r3.report.query) && typeof r3.report.variables.body === 'string', JSON.stringify(p3.tests_not_agreed_said));
+}
+// The row says when Linear ran none of a report, so that the comment is asked for again.
+const rowAfter = (answer) => run(code('Run log row'), { 'Build the record': { row: { detail: 'd' } }, 'Report on the issue': answer }, {})[0].json.detail;
+ok('a report Linear ran none of is marked as not run in the row, and one it ran in part is not', rowAfter({ errors: [{ message: 'Authentication required' }] }).startsWith('d linear: not run [')
+  && rowAfter({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: null }, errors: [{ message: 'x' }] }).startsWith('d linear: [')
+  && rowAfter({ data: null, errors: [{ message: 'x' }] }).startsWith('d linear: ['), rowAfter({ errors: [{ message: 'x' }] }));
+// Tick after tick: Linear makes the comment every time and refuses the move.
+let refusals = [];
+let saidTimes = 0;
+for (let t = 0; t < 5; t++) {
+  const pt = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: refusals.length ? refusals : [] });
+  const rt = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': pt }, {}, { executionId: 10 + t })[0].json;
+  const answer = { data: Object.fromEntries([...rt.report.query.matchAll(/(commentCreate|issueRemoveLabel|issueUpdate)\(/g)].map((m) => [m[1], m[1] === 'commentCreate' ? { success: true } : null])), errors: [{ message: 'x' }] };
+  if (/commentCreate/.test(rt.report.query)) saidTimes += 1;
+  refusals = refusals.concat([run(code('Run log row'), { 'Build the record': rt, 'Report on the issue': answer }, {})[0].json]);
+}
+ok('a Linear that makes the comment and never the move gets one comment in five executions', saidTimes === 1, String(saidTimes));
 
 // ---------------------------------------------------------------- the budget of an update
 
