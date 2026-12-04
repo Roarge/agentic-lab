@@ -72,10 +72,13 @@ without_router:
 # review fails, leaves the issue ready in Todo, and a later execution makes
 # another attempt, told how the earlier one ended. The issue goes back to the
 # backlog without the ready label once this many attempts have been made at
-# it against one version of its agreed tests. Three is a starting value, to be
-# set again once the results show the pass rate and the spend by attempt.
+# it against one version of its agreed tests. A writer's attempt on the one
+# fixed model has cost about USD 0.05 against USD 0.5 to 2.2 for a plan, so five
+# attempts cost about USD 0.25, half the cheapest plan. Five is a starting
+# value, to be set again once the results page shows the pass rate and the
+# spend by attempt number.
 attempts:
-  max: 3
+  max: 5
 
 # The stage that writes an issue's acceptance tests and its plan before any
 # writer starts (D-039). One model does it for every issue. Its commits carry

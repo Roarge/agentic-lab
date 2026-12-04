@@ -151,12 +151,16 @@ const states = config.linear.states;
 const tick = String.fromCharCode(96);
 const plain = (text) => typeof text === 'string' && text.length > 0 && !/[—;]/.test(text)
   && !/\b(evaluation|calibration|canary|replay|demo|benchmark|measur\w*|the owner)\b/i.test(text);
-ok('the cap is in the configuration, 3 to begin with', config.attempts && config.attempts.max === 3, JSON.stringify(config.attempts));
+ok('the cap is in the configuration, 5 to begin with', config.attempts && config.attempts.max === 5, JSON.stringify(config.attempts));
+// The cases below follow the configured cap. Failed checks leave no branch, so they fill the count up to it.
+const MAX = config.attempts.max;
+const checkRows = (n) => Array.from({ length: n }, () => attemptRow());
 const first = pickWith({ rows: [plannedRow()] });
 const second = pickWith({ rows: [plannedRow(), attemptRow()] });
 const third = pickWith({ rows: [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking' })] });
-ok('a write of a live run may go round again while its attempts are under the cap', first.may_return === true && second.may_return === true && third.may_return === false
-  && first.attempts_max === 3 && third.attempts_max === 3, JSON.stringify([first.may_return, second.may_return, third.may_return]));
+const last = pickWith({ rows: [plannedRow(), ...checkRows(MAX - 2), attemptRow({ cause: 'review_blocking' })] });
+ok('a write of a live run may go round again while its attempts are under the cap', first.may_return === true && second.may_return === true && third.may_return === true && last.may_return === false
+  && last.attempt === MAX && first.attempts_max === MAX && last.attempts_max === MAX, JSON.stringify([first.may_return, second.may_return, third.may_return, last.may_return]));
 ok('a replay, a planning and an update never do', pickWith({ rows: [plannedRow()], b: replayBase }).may_return === false && pickWith({ tags: tagsOf() }).may_return === false
   && pickWith({ rows: [plannedRow()], pull: { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false } }).may_return === false);
 ok('a stored configuration without the cap stops before anything is held', takes(() => pickWith({ rows: [plannedRow()], cfg: { ...config, attempts: undefined } })) !== true
@@ -175,14 +179,14 @@ const rec = (p, steps) => run(code('Build the record'), { 'Parse configuration':
 let roundRec = rec(first, checkFailed());
 ok('a failed check under the cap: the issue keeps its label and goes back to Todo, where the next execution takes it', roundRec.outcome === 'failed' && roundRec.cause === 'check_failed' && goesRound(roundRec), roundRec.report && roundRec.report.query);
 ok('and the comment says the attempt did not pass, which attempt it was, and that another follows',
-  roundRec.report.variables.body === 'An attempt at this issue did not pass: ' + tick + 'npm run check' + tick + ' failed on a clean copy. It was attempt 1 of at most 3 against these tests. The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told what the check printed.'
+  roundRec.report.variables.body === 'An attempt at this issue did not pass: ' + tick + 'npm run check' + tick + ' failed on a clean copy. It was attempt 1 of at most ' + MAX + ' against these tests. The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told what the check printed.'
   && plain(roundRec.report.variables.body), roundRec.report.variables.body);
 ok('and holds nothing the check printed', !roundRec.report.variables.body.includes('FAIL'));
 ok('a check that did not finish in time goes round as well', goesRound(rec(second, checkFailed('check_timed_out'))));
 roundRec = rec(first, reviewFailed());
 ok('a review that fails the change under the cap: no pull request, and the issue goes round', roundRec.cause === 'review_blocking' && goesRound(roundRec), JSON.stringify([roundRec.cause, roundRec.report && roundRec.report.query]));
 ok('its comment names what the review found, in numbers, and which attempt it was',
-  roundRec.report.variables.body.startsWith('An attempt at this issue did not pass: a review of the change against the issue found 2 blocking findings. It was attempt 1 of at most 3 against these tests.')
+  roundRec.report.variables.body.startsWith('An attempt at this issue did not pass: a review of the change against the issue found 2 blocking findings. It was attempt 1 of at most ' + MAX + ' against these tests.')
   && !roundRec.report.variables.body.includes('cache') && plain(roundRec.report.variables.body), roundRec.report.variables.body);
 const assessReview = (p, cause) => {
   const outcome = cause === '' ? 'pass' : 'fail';
@@ -191,18 +195,18 @@ const assessReview = (p, cause) => {
     'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
     'Validate the verdict': verdict, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
 };
-ok('the review says when its failure sends the issue round, and the lane then opens no pull request', assessReview(first, 'review_blocking').returned === true && assessReview(third, 'review_blocking').returned === false
+ok('the review says when its failure sends the issue round, and the lane then opens no pull request', assessReview(first, 'review_blocking').returned === true && assessReview(last, 'review_blocking').returned === false
   && assessReview(first, '').returned === false && assessReview(pickWith({ rows: [plannedRow()], b: replayBase }), 'review_blocking').returned === false
   && /leftValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Assess the review"\)\.first\(\)\.json\.returned !== true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Open a pull request?'"), SOURCE.indexOf("name: 'Open a pull request?'") + 700)));
 // At the cap the issue goes back as before, and the comment says how many attempts were made and how the last ended.
-let capRec = rec(third, checkFailed());
+let capRec = rec(last, checkFailed());
 ok('a failed check at the cap: back in the backlog without the label', capRec.cause === 'check_failed' && goesBack(capRec));
-ok('with the count and the last cause in the comment', capRec.report.variables.body === 'An attempt at this issue ended without a pull request: ' + tick + 'npm run check' + tick + ' failed on a clean copy. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request. The issue is back in the backlog and is no longer marked as ready.'
+ok('with the count and the last cause in the comment', capRec.report.variables.body === 'An attempt at this issue ended without a pull request: ' + tick + 'npm run check' + tick + ' failed on a clean copy. ' + MAX + ' attempts have been made at this issue against these tests, and the loop makes at most ' + MAX + '. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request. The issue is back in the backlog and is no longer marked as ready.'
   && plain(capRec.report.variables.body), capRec.report.variables.body);
 const prAnswer = { statusCode: 201, body: { number: 41 } };
-capRec = rec(third, reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
+capRec = rec(last, reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
 ok('a review that fails the change at the cap: a draft, back in the backlog, with the count', capRec.cause === 'review_blocking' && goesBack(capRec) && capRec.row.pr_number === 41
-  && capRec.report.variables.body === 'Pull request, opened as a draft: https://github.com/' + config.target.repository + '/pull/41\n\nA review of the change against the issue found 2 blocking findings. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request. The issue is back in the backlog and is no longer marked as ready.', capRec.report.variables.body);
+  && capRec.report.variables.body === 'Pull request, opened as a draft: https://github.com/' + config.target.repository + '/pull/41\n\nA review of the change against the issue found 2 blocking findings. ' + MAX + ' attempts have been made at this issue against these tests, and the loop makes at most ' + MAX + '. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request. The issue is back in the backlog and is no longer marked as ready.', capRec.report.variables.body);
 // Causes a further attempt cannot help stay as they were.
 for (const [label, steps] of [
   ['the gate holding the issue', { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks first.', gate: { outcome: 'person' } } }],
@@ -353,7 +357,7 @@ ok('a review that sends the issue round says its branch stays, and that the next
   && !roundRec.report.variables.body.includes('cache') && plain(roundRec.report.variables.body), roundRec.report.variables.body);
 roundRec = rec(first, checkFailed());
 ok('a failed check that sends it round says the next attempt is told what the check printed', roundRec.report.variables.body.endsWith('so the loop makes another attempt, which starts again from the agreed tests and is told what the check printed.'), roundRec.report.variables.body);
-const capLeft = rec({ ...third, left_branches: ['issue/ROA-11-read-the-forecast', 'issue/ROA-11-read-the-forecast-2'] }, checkFailed());
+const capLeft = rec({ ...last, left_branches: ['issue/ROA-11-read-the-forecast', 'issue/ROA-11-read-the-forecast-2'] }, checkFailed());
 ok('when the issue leaves the queue, a person is told which branches earlier reviews left', goesBack(capLeft) && capLeft.report.variables.body.includes(' The branches ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ', '
   + tick + 'issue/ROA-11-read-the-forecast-2' + tick + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request. The issue is back in the backlog') && plain(capLeft.report.variables.body), capLeft.report.variables.body);
 const gateLeft = rec(cont, { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks at this issue first.', gate: { outcome: 'person' } } });
@@ -419,14 +423,14 @@ const conditionOf = (name) => {
   return (outputs) => (m ? new Function('$', 'return (' + m[1] + ');')((n) => ({ first: () => ({ json: outputs[n] }) })) : undefined);
 };
 const roundRecord = rec(first, checkFailed());
-const capRecord = rec(third, checkFailed());
+const capRecord = rec(last, checkFailed());
 ok('the record says when its attempt sends the issue round', roundRecord.returned === true && capRecord.returned === false && rec(first, reviewFailed()).returned === true);
 const rowFirst = conditionOf('Row first?');
 const reportAfter = conditionOf('Report after the row?');
 ok('the row of an attempt that sends the issue round is written before Linear is told, as an update\'s is', rowFirst({ 'Pick one issue': first, 'Build the record': roundRecord }) === true
-  && rowFirst({ 'Pick one issue': third, 'Build the record': capRecord }) === false && rowFirst({ 'Pick one issue': { ...first, stage: 'update' }, 'Build the record': capRecord }) === true);
+  && rowFirst({ 'Pick one issue': last, 'Build the record': capRecord }) === false && rowFirst({ 'Pick one issue': { ...first, stage: 'update' }, 'Build the record': capRecord }) === true);
 ok('and Linear is told after the row, in a live run, when there is a report', reportAfter({ 'Pick one issue': first, 'Build the record': roundRecord }) === true
-  && reportAfter({ 'Pick one issue': third, 'Build the record': capRecord }) === false && reportAfter({ 'Pick one issue': { ...first, replay: true }, 'Build the record': roundRecord }) === false);
+  && reportAfter({ 'Pick one issue': last, 'Build the record': capRecord }) === false && reportAfter({ 'Pick one issue': { ...first, replay: true }, 'Build the record': roundRecord }) === false);
 ok('the report after the row follows the check of the row', lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
   && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
 // A Run log that does not take the row stops the execution before anything is said, so the issue stays In Progress with its
@@ -476,26 +480,26 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 
 // Linear may move the issue at the cap and not take its label off, or a person may put the label back. The count is read
 // when an issue is taken, so the next execution ends before anything is held, whatever the label says.
-const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' })];
+const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
-ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === 4 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
+ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
 ok('and ends before the budget, the gate and a writer', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
   && /\$json\.tests_not_agreed !== true && \$json\.attempts_used !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
-ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third].every((x) => x.attempts_used === false)
+ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third, last].every((x) => x.attempts_used === false)
   && pickWith({ rows: usedRows, b: replayBase }).attempts_used === false && pickWith({ tags: tagsOf() }).attempts_used === false
   && pickWith({ rows: usedRows, pull: { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false } }).attempts_used === false);
 const usedRec = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': used }, {}, { executionId: 905 })[0].json;
 ok('its record: failed with a cause of its own, no run and nothing spent, so it is not counted as an attempt', usedRec.outcome === 'failed' && usedRec.cause === 'attempts_used'
   && usedRec.row.run_id === '' && usedRec.row.cost_usd === null && usedRec.row.gate_outcome === '' && usedRec.returned === false, JSON.stringify([usedRec.cause, usedRec.row.run_id]));
 ok('the issue goes to the backlog without the label', goesBack(usedRec));
-ok('and the comment says how many attempts were made, which branches stay and how to have more', usedRec.report.variables.body === 'This issue was not started again. 3 attempts have been made at it against the agreed tests in '
-  + tick + TAG + tick + ', and the loop makes at most 3. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
+ok('and the comment says how many attempts were made, which branches stay and how to have more', usedRec.report.variables.body === 'This issue was not started again. ' + MAX + ' attempts have been made at it against the agreed tests in '
+  + tick + TAG + tick + ', and the loop makes at most ' + MAX + '. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
   + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back. The issue is back in the backlog and is no longer marked as ready.'
   && plain(usedRec.report.variables.body), usedRec.report.variables.body);
 const usedAgain = pickWith({ rows: usedRows.concat([{ ...usedRec.row, id: 60, detail: usedRec.row.detail + ' linear: [{"message":"x"}]' }]) });
 const usedAgainRec = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': usedAgain }, {}, { executionId: 906 })[0].json;
 ok('the comment is asked for once, and later only the label and the move', usedAgain.attempts_used_said === true && usedAgainRec.cause === 'attempts_used' && !/commentCreate/.test(usedAgainRec.report.query) && goesBack(usedAgainRec));
-ok('a raised cap lets the next attempt start', pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: 5 } } }).attempts_used === false && pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: 5 } } }).attempt === 4);
+ok('a raised cap lets the next attempt start', pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: MAX + 2 } } }).attempts_used === false && pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: MAX + 2 } } }).attempt === MAX + 1);
 const capSection = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says that no writer starts at the cap, and the two ways to have more attempts', capSection.includes("`attempts_used`") && /raise `attempts\.max`/i.test(capSection)
   && capSection.includes('push-loop-config') && /delete the tag/i.test(capSection));
@@ -517,7 +521,7 @@ ok('nor are their branches said to be left by attempts against these tests', ane
 const anewSecond = pickWith({ rows: oldSet.concat([plannedRow(), attemptRow({ verify_output: 'FAIL new' })]) });
 ok('the count against the new tests goes on from their own rows', anewSecond.attempt === 2 && quotedTask(anewSecond).includes('FAIL new') && !quotedTask(anewSecond).includes('FAIL old'));
 const usedAnew = pickWith({ rows: oldSet.concat([plannedRow(), { id: 70, source: 'loop', stage: 'write', outcome: 'failed', cause: 'attempts_used', issue_key: 'ROA-11', tests_tag: TAG, base_sha: OLD, run_id: '', detail: 'x' },
-  attemptRow(), attemptRow(), attemptRow()]) });
+  ...checkRows(MAX)]) });
 ok('a comment at the cap for the earlier tests does not stand for one at the cap for the new', usedAnew.attempts_used === true && usedAnew.attempts_used_said === false);
 ok('the runbook says a set of agreed tests is known by its tag and its commit', counting.includes('a `base_sha` equal to the tag\'s commit') && counting.includes('at another commit, and that is a new set'));
 ok('the row at the cap keeps the commit of the tests it was for', run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': usedAnew }, {}, { executionId: 907 })[0].json.row.base_sha === commitOf(TAG));
@@ -558,12 +562,12 @@ const opened = rec(withLeft, passed());
 ok('a pull request opened at a later attempt names the branch an earlier one left', opened.outcome === 'pull_request' && opened.report.variables.body.includes(leftSaid) && plain(opened.report.variables.body), opened.report.variables.body);
 const draftAfterCi = rec(withLeft, passed({ 'Read CI': { done: true, conclusion: 'failure', url: 'https://github.com/x/runs/1' } }));
 ok('so does one opened as a draft after CI did not pass', draftAfterCi.report !== null && draftAfterCi.report.variables.body.includes(leftSaid), draftAfterCi.report && draftAfterCi.report.variables.body);
-const draftAtCap = rec(pickWith({ rows: [plannedRow(), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' })] }), reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
+const draftAtCap = rec(pickWith({ rows: [plannedRow(), ...checkRows(MAX - 3), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' })] }), reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
 ok('and a draft at the cap', draftAtCap.report.variables.body.includes(' The branches ' + tick + PLAIN + tick + ', ' + tick + PLAIN + '-2' + tick + ' of earlier attempts'), draftAtCap.report.variables.body);
 const noAgree = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': { ...withLeft, tests_not_agreed: true } }, {}, { executionId: 908 })[0].json;
 ok('and the comment on tests that were not agreed', noAgree.cause === 'tests_not_agreed' && noAgree.report.variables.body.includes(leftSaid), noAgree.report.variables.body);
 const cappedDraftRow = reviewedRow({ branch: PLAIN + '-3', pr_number: 41, started_at: '2026-12-04T10:00:00.000Z' });
-const afterDraft = pickWith({ rows: [plannedRow(), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' }), cappedDraftRow] });
+const afterDraft = pickWith({ rows: [plannedRow(), ...checkRows(MAX - 3), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' }), cappedDraftRow] });
 ok('a branch with a pull request is not said to be without one', afterDraft.attempts_used === true && !afterDraft.left_branches.includes(PLAIN + '-3') && afterDraft.left_branches.length === 2, JSON.stringify(afterDraft.left_branches));
 const leaving = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says which comments name the branches that stay', !leaving.includes('Every comment with which the issue leaves the queue names the branches that stay')

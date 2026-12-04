@@ -450,7 +450,7 @@ class AttemptsSection(unittest.TestCase):
         self.assertIn("attempts", str(caught.exception.code))
 
     def test_the_real_files_build(self):
-        self.assertEqual(build.build()["attempts"], {"max": 3})
+        self.assertEqual(build.build()["attempts"], {"max": 5})
 
     def test_takes_a_whole_number_from_1_to_10(self):
         for most in (1, 3, 10):
