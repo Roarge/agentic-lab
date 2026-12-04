@@ -10,6 +10,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The period on one fixed model takes issues in the order their dependencies allow, held back or not, since the node cannot be built without ROA-11 and ROA-6. A held-back issue is still never used to set the routing table, from its replays or its live rows (D-072, which changes a sentence of D-055).
 - `scripts/check-backlog.py` counts the set of thirty by its split and expects 34 tasks, and `scripts/file-issues.py` ranks a task that owns no requirement by the first one it verifies (D-071).
 
 ## 2026-12-04

@@ -1018,7 +1018,7 @@ A plan passes when the first three hold and the share in the fourth is at or abo
 
 **The setting.** The loop as it runs today: the gate on `claude-haiku-5-5`, planning on `claude-opus-5-5` at high effort, writing on `claude-haiku-5-5` at medium effort, and review on `claude-opus-5-5` at high effort. It is named here before the period has produced a figure, so that the baseline cannot be picked afterwards to flatter the router.
 
-**Its length.** Until ten changes have been merged, which is `routing.fixed_period.merged_changes` in the configuration. Issues are taken from the part of the backlog that is not held back, simple ones first and in the order their dependencies allow.
+**Its length.** Until ten changes have been merged, which is `routing.fixed_period.merged_changes` in the configuration. Issues are taken from the part of the backlog that is not held back, simple ones first and in the order their dependencies allow. *Changed by D-072 on 5 December 2026: held-back issues are taken too.*
 
 **What it gives.** Cost per merged change before routing, counted as D-058 says, to set beside the same figure afterwards. Ten is a small number and the page will say so.
 
@@ -1363,3 +1363,19 @@ A failed review's branch was pushed and stays on GitHub without a pull request, 
 **Decision.** It is filed as a bug report from a user, s11 in `subjects/met-norway/`, in the form of the other issues: scenarios on a clock the test controls with the recordings ROA-11 already uses, one with two items whose first answer comes at once, one with a slow first answer, and one with a single item that must still send one request at once. It depends on ROA-8 and ROA-11. It owns no requirement, since R-REQ-04 belongs to ROA-8's task, and verifies R-REQ-04 under `also_verifies`. Its tier is simple, the builder's estimate for a change in one file. Its split is `none`. The set of thirty, ten tasks a tier with six for calibration and four held back, was fixed before any run, and a task added to it now would change both the training of the routing table and the comparison of routers. Outside the set and not held back, s11 can still be taken in the period on one fixed model (D-055). `scripts/check-backlog.py` now counts only the tasks with a split towards the set and expects 34 tasks in all, and `scripts/file-issues.py` ranks a task that owns no requirement by the first one it verifies.
 
 **What it shows.** A requirement can be verified by one issue at the level of a helper and broken by the next issue that uses the helper, with every check green on both, and the pull request of ROA-11 was approved with it. Whether a scenario in each operation's issue that times two input items would be worth its cost is not decided here.
+
+## D-072 The period on one fixed model takes held-back issues too
+
+*2026-12-05. Changes the sentence of D-055 on which issues the period takes.*
+
+**What happened.** D-055 said that the period on one fixed model takes issues from the part of the backlog that is not held back. It was committed at 09:24 UTC on 4 December 2026 (`65e6fb1`), and the same day the loop took two held-back issues live. ROA-6 (s04, simple) was planned at 13:43 UTC (Run log row 310) and written on `claude-haiku-5-5` at 15:51 UTC (row 311), and its pull request 5 was merged at 15:57 UTC. ROA-11 (m03, medium) was planned at 18:21 UTC (row 330), was held by the gate at the write stage twice (rows 331 and 332), was written in rows from 519 on, which the export under `records/run-log/` does not hold yet, and was merged as pull request 9 at 23:14 UTC. Both were taken after D-055 was written, not before it.
+
+The rule cannot be kept. ROA-11 is the node itself with Forecast Get, and 26 of the other 33 tasks depend on it, directly or through others. The seven that do not are the ones merged before it, ROA-5 to ROA-10 and ROA-17. ROA-6 builds the User-Agent, and 29 of the 33 depend on it. Of the twelve held-back tasks, those two had to be merged before almost anything else could be started.
+
+**Decision.** The period on one fixed model takes issues in the order their dependencies allow, whether or not they are held back. The rest of D-055 stands.
+
+**What the split still means.** A held-back issue is never used to set the routing table, neither its replays nor its rows from live runs. It is used only to judge a table set on the others, in the comparison of the adaptive router with fixed rules (D-023). A live run in the period fits nothing, since the period's models are fixed before it starts and routing is not switched on (D-055). So a held-back issue taken live does not spend what holding it back protects, which is that the table has never seen it. The live rows of ROA-6 and ROA-11 from 4 December 2026 are rows of that kind. Whatever computes the table from the Run log has to leave out the rows of held-back issues, and the split that tells them apart stays in `subjects/met-norway/tasks/grading.yaml`.
+
+**What it costs.** Once a held-back issue is merged, its change and its pull request are in the node's repository. That repository is private, and making it public is not delegated. If it is made public, a model trained after that may have seen the change, and a replay of the issue on such a model would measure in part what the model remembers. The same holds for every merged issue, held back or not, and it is the reason a replay starts from the issue's base, the commit before its own change (D-042), and never from a tree that holds the answer. Starting from the base keeps the change out of the writer's tree. It cannot keep it out of what a later model was trained on.
+
+**Applied.** ROA-18 (m07) and ROA-21 (m05), both held back, were given the ready label under this rule on 5 December 2026.
