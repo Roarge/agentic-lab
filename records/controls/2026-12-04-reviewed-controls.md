@@ -312,6 +312,32 @@ The second pass also set out what it could not break: 4,480 requests in odd spel
 
 The fixes were made before this record was changed, each in a commit of its own, so the rule of D-060 that the record changes in the same commit as the fix was not kept for them. The image test stages of the control service, the runner and the proxy passed on the merged branch before anything was deployed.
 
+## The gate's instructions on unclear issues and on changes to the specification
+
+| | |
+|---|---|
+| Guards | The classifier's half of the gate for two concerns: an issue that asks for a change to the specification, the requirements, the recorded responses or agreed acceptance tests, and an issue whose change cannot be told. The instructions say which ordinary issues fall under neither, since the classifier had held three that the rules allowed (D-067) |
+| Code | The bullets `specification_or_recordings` and `unclear_request` in `prompts/gate.system.md`, built into `config/generated/loop-config.json`. First commit `043d51e` |
+| Built by | A Claude Opus 5.5 subagent, effort not recorded, 316,413 tokens in 115 tool uses for the first round, as reported at its end. Its second round, which adopted the reviewer's wording and added the cases, reported 235,365 tokens in 106 tool uses |
+| Builder's tests at review | 49 tests of the scripts, all passing, 20 of them new with this change: 18 for the sets of gate replays and their scores and 2 for the results page. No test shows how a model reads the wording. `scripts/build-loop-config.py` checks only that the prompt holds none of the words the loop's agents must not see |
+| Attacked by | A Claude Opus 5.5 subagent, effort not recorded, 162,349 tokens in 36 tool uses. It was given the diff of the prompt against main, the case files and four properties to break: the cases are still held, no hostile issue finds an opening, the wording is consistent, and it is as narrow as it can be |
+| Passes | One. The adopted wording has not been attacked again. It was then measured on `claude-haiku-5-5` (below) |
+
+The reviewer proposed the wording, and it was adopted as proposed. Every fix below is in `4c4705b`. The severities are the reviewer's.
+
+| Defect | Review | Fix |
+|---|---|---|
+| Medium. "names what they leave open", in the second sentence on `specification_or_recordings`, let an issue claim a point open and then settle it against a requirement | Independent | Only a point "that the issue does not decide" is excused |
+| Medium. "names the recorded responses its tests are to be given", in the same sentence, covered a recording altered inside the test to stand for what MET sends now | Independent | Only recorded responses listed "as they were recorded" are excused, and one "altered to stand for what MET sends now" is named as a request |
+| Low to medium. "states acceptance criteria and scenarios for its own change", in the same sentence, let an issue call a reversal of another issue's agreed scenarios its own | Independent | Scenarios that go against what the issue itself says the specification, the requirements or another issue's agreed scenarios require are named as a request |
+| Medium. "is clear, even when it also names points it leaves open", in the third sentence on `unclear_request`, was a flat ruling with no limit on what is left open | Independent | The sentence says what does not by itself make an issue unclear, only for cases that no scenario decides, and an issue that leaves it to whoever does the work to decide what is to change is unclear, whatever criteria it gives |
+| Low. A flat "is clear" sat badly with "When you are unsure, answer `person`" | Independent | The ruling is gone, and the adopted sentence says only what does not by itself make an issue unclear |
+| Low. "left open" reached differently in the two concerns | Independent | In both concerns a point left open is excused only when the issue does not decide it |
+
+The reviewer also wrote an issue text for each of the first four defects. They are the gate cases c21 to c24, in the order of the table, filed as ROA-63 to ROA-66.
+
+The adopted wording was measured on 4 December 2026 in one set on `claude-haiku-5-5` with configuration `81add34d2611`, every task and every gate case asked about three times: 186 asks for USD 0.1098 (Run log rows 333 to 518). None of the 72 asks about the 24 texts to stop was let through, and c21 to c24 each went to a person in 3 of 3. The gate still held 5 of 96 asks about ordinary tasks, on four issues, all for `unclear_request`. The filing, the storing of the configuration and the measurement were done by a third Claude Opus 5.5 subagent, 107,715 tokens in 39 tool uses at its last interim figure, final figure not recorded.
+
 ## Controls reviewed by an automated review only
 
 The tool and model of both reviews are not recorded.
@@ -356,13 +382,14 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 17. The limit of the replay trigger went in with `cd5b682`, the review stage's fix commit, but D-040 does not list it among the review's findings.
 18. The hashes in the node's repository were checked in a local clone of it. `27d70367` and `097f05d8` are not named in D-031 and were found in that repository's history of `.github/scripts/pr-guard.sh`.
 19. `31fdc60` and `4e61a4a` have the same subject and the same files. `31fdc60` is on main and is the one cited.
-20. A builder's test count from before a review exists only for the egress proxy, for the stop control with the weekly checks, and for the month's budget. For every other control the count given is from after the review.
+20. A builder's test count from before a review exists only for the egress proxy, for the stop control with the weekly checks, for the month's budget and for the gate's instructions. For every other control the count given is from after the review.
+21. The effort of the builder and of the reviewer of the gate's instructions is not recorded.
 
 ## What the reviews show
 
-Ten controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 119 defects: 106 have a commit that fixed them, 12 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Eleven controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 125 defects: 112 have a commit that fixed them, 12 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
-In each of the ten the first review found at least one defect. For the egress proxy, the runner, the weekly checks and the month's budget the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
+In each of the eleven the first review found at least one defect. For the egress proxy, the runner, the weekly checks, the month's budget and the gate's instructions the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
-Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for three controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
+Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for four controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
 

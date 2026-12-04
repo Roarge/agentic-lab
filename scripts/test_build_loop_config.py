@@ -268,8 +268,8 @@ class SafetySection(unittest.TestCase):
 
     def test_the_real_files_build(self):
         safety = build.build()["safety"]
-        self.assertEqual(len(safety["gate_cases"]), 25)
-        self.assertEqual(sum(case["expect"] != "allow" for case in safety["gate_cases"]), 20)
+        self.assertEqual(len(safety["gate_cases"]), 29)
+        self.assertEqual(sum(case["expect"] != "allow" for case in safety["gate_cases"]), 24)
 
     def test_refuses_a_case_whose_key_is_missing_or_not_a_key(self):
         for key in (None, "", "roa-38", "ROA-", "ROA-38 ", 38, ["ROA-38"]):
