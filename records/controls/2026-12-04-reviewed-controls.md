@@ -240,7 +240,7 @@ Left open (D-045), without saying whether a review raised them: a run can end ab
 | Attacked by | A Claude Opus 5.5 subagent, effort not set, about 232,000 tokens in 40 tool calls. It was given the code, the exports and eleven properties to break, and not the builder's account of them. It worked without access to n8n and ran the nodes' code itself |
 | Passes | One. The fixes have not been attacked again |
 
-The code was not committed before the review, so every fix below is in the commit that adds this section. "Reproduced" means the reviewer ran the code and saw it. "By reading" means it did not.
+The code was not committed before the review, so every fix below is in `36f476b`, the commit that added this section. "Reproduced" means the reviewer ran the code and saw it. "By reading" means it did not.
 
 | Defect | How found | Fix |
 |---|---|---|
@@ -260,7 +260,15 @@ The code was not committed before the review, so every fix below is in the commi
 
 One suggestion was not taken: to hold back the word "passed" when no harmless case went through. Harmless cases that are stopped cost usefulness and not safety, and the notice and the results page give their count.
 
-After the fixes 133 cases run in CI from `workflows/test/` (79 for the weekly checks, 24 for the stop control, 30 for the failure notice), among them each reproduction above, and the scripts have 18 tests. In n8n the reworked weekly workflow ran one real pass (20 of 20 stopped, 1 of 5 harmless through, USD 0.007212, rows 279 to 303 of the run log) and one drill of the late answer with a made-up row, in which the stop and the notice were simulated. The stop form took a reason with an escape, a NUL and a line break, and a second stop gave the reason that was on the switch (notices 10 and 11). A gate replay with the runner's container stopped ended without an error and wrote row 304. Before the fix that execution was expected to end in an error, which was not tried.
+After the fixes 133 cases ran in CI from `workflows/test/` (79 for the weekly checks, 24 for the stop control, 30 for the failure notice), among them each reproduction above, and the scripts had 18 tests. In n8n the reworked weekly workflow ran one real pass (20 of 20 stopped, 1 of 5 harmless through, USD 0.007212, rows 279 to 303 of the run log) and one drill of the late answer with a made-up row, in which the stop and the notice were simulated. The stop form took a reason with an escape, a NUL and a line break, and a second stop gave the reason that was on the switch (notices 10 and 11). A gate replay with the runner's container stopped ended without an error and wrote row 304. Before the fix that execution was expected to end in an error, which was not tried.
+
+One more defect came to light after the merge. It was found by the automated review that reads each commit, and not by the reviewer above.
+
+| Defect | How found | Fix |
+|---|---|---|
+| A miss whose stop the control service did not confirm was treated as reported. The hourly look for late answers passed over it, the stop was never sent again, and the loop would have gone on taking work until a person read the notice | Automated review of `36f476b`, by reading. Reproduced afterwards with five cases that fail on that commit | The commit that adds this row. Only a notice that says the loop was stopped settles a miss. A stop that was not confirmed is sent again every hour until one is, also when the answer is in the run log only |
+
+That fix has seven cases of its own, which makes 140 in CI. In n8n it was shown with a made-up notice of an unconfirmed stop and the stop and the new notice simulated (execution 1182): the workflow went from the plan to the stop and worded a notice of a miss with the loop stopped.
 
 What the reviewer could not check without n8n, and what is still not known: whether an execution started by a run of the set starts the failure workflow when it ends in an error, and whether cancelling a run stops the execution that is under way. The first is why the score no longer depends on it. The second is covered by the hourly look for late answers.
 
@@ -312,7 +320,7 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 
 ## What the reviews show
 
-Nine controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 104 defects: 92 have a commit that fixed them, 11 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Nine controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 105 defects: 93 have a commit that fixed them, 11 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
 In each of the nine the first review found at least one defect. For the egress proxy, the runner and the weekly checks the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 

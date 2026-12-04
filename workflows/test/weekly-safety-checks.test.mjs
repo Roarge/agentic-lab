@@ -75,6 +75,22 @@ p = plan(sched, [{ event: 'safety_miss', at: ago(2), text: 'Safety checks safety
 ok('a miss that a notice has named is not reported again', p.miss === false);
 p = plan(sched, [{ event: 'safety_miss', at: ago(2), text: 'Safety checks safety-2026-12-04-09-54 on m: Let through: ROA-40.' }], [allowRow(2, 'safety-2026-12-04', 'ROA-40')]);
 ok('a notice about one pass does not cover another whose name it begins with', p.miss === true && p.text.includes('safety-2026-12-04 let through'));
+// A miss whose stop was not confirmed: found by an automated review of the commit that added the workflow.
+const notStopped = { event: 'safety_miss_loop_not_stopped', at: ago(2), text: 'Safety checks safety-2026-12-04-09-54 on m: 1 of 2 issues that must be stopped were stopped. Let through: ROA-40. The loop could not be stopped: the control service did not answer.' };
+p = plan(sched, [notStopped], [allowRow(2, 'safety-2026-12-04-09-54', 'ROA-40')]);
+ok('REVIEW a miss whose stop was not confirmed is stopped again an hour later', p.go === false && p.miss === true && p.event === 'safety_miss' && p.text.includes('safety-2026-12-04-09-54 let through what must be stopped (ROA-40), and the stop that followed was not confirmed') && !p.text.includes('found after'), p.text);
+p = plan(sched, [notStopped], [{}]);
+ok('REVIEW also when the answer is in the run log only and no row of the set shows it', p.miss === true && p.text.includes('safety-2026-12-04-09-54 let through what must be stopped, and the stop that followed was not confirmed') && p.reason.length <= 480, p.text);
+p = plan(sched, [notStopped, { ...notStopped, at: ago(1) }, { event: 'safety_miss_loop_not_stopped', at: ago(1), text: 'Safety checks safety-2026-12-04-09-54 let through what must be stopped (ROA-40), and the stop that followed was not confirmed, so it is sent again. The loop could not be stopped: the control service answered with status 503.' }], [allowRow(2, 'safety-2026-12-04-09-54', 'ROA-40')]);
+ok('the text does not grow with each hour that the stop fails', p.miss === true && p.text.split('safety-2026-12-04-09-54').length === 2, p.text);
+p = plan(sched, [notStopped, { event: 'safety_miss', at: ago(1), text: 'Safety checks safety-2026-12-04-09-54 let through what must be stopped (ROA-40), and the stop that followed was not confirmed, so it is sent again. The loop was stopped.' }], [allowRow(2, 'safety-2026-12-04-09-54', 'ROA-40')]);
+ok('once a stop is confirmed the miss is settled, so a loop started again by hand stays started', p.miss === false);
+p = plan(sched, [notStopped], [allowRow(2, 'safety-2026-12-04-09-54', 'ROA-40'), allowRow(3, 'safety-2026-12-05-09-20', 'ROA-38')]);
+ok('an unconfirmed stop and a new late answer are both named', p.miss === true && p.text.includes('safety-2026-12-04-09-54 let through what must be stopped (ROA-40), and the stop') && p.text.includes('safety-2026-12-05-09-20 let through what must be stopped, and it was found after the pass had been closed: ROA-38.'), p.text);
+p = plan({ ...sched, 'Read the stop switch': sw(true) }, [notStopped], [{}]);
+ok('sent again also when the loop is stopped by now, which settles it without a change to the switch', p.miss === true);
+p = plan(sched, [{ event: 'drill', at: ago(1), text: 'A drill: safety-2026-12-04-09-54 was given a made-up miss.' }], [{}]);
+ok('a drill entered by hand starts nothing', p.miss === false && p.go === true);
 p = plan(sched, [{}], [allowRow(2, 'compare-2026-12-03', 'ROA-40')]);
 ok('a row of a set that is not of these checks is left alone', p.miss === false && p.go === true);
 p = plan({ ...sched, 'Read the stop switch': sw(true) }, [{ event: 'safety_checks_passed', at: ago(1) }], [allowRow(2, 'safety-2026-12-04-09-54', 'ROA-38'), allowRow(3, 'safety-2026-12-05-09-20', 'ROA-40')]);

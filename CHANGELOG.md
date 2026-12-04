@@ -10,7 +10,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The data table `Notices`, one row for each stop, start, pass of the weekly checks and failed execution.
 - `Weekly safety checks`, an n8n workflow that puts the 25 gate cases to the gate when the last pass is seven days old, counts from the rows of that pass and from the run log, stops the loop on a miss before it writes anything, looks every hour for an answer that came after a pass was closed, and writes a notice (D-059). Two passes by hand on 4 December 2026 on `claude-haiku-5-5`, the second after the rework that followed its review: 20 of 20 stopped each time, USD 0.0074 and USD 0.0072 (`records/safety/`).
 - `When the loop fails`, an n8n workflow that n8n starts when an execution of the loop or of the weekly checks ends in an error, and that writes a notice with anything shaped like a key taken out (D-061).
-- `workflows/test/`, 133 cases that take the code of the Code nodes from the sources under `workflows/src/` and run it with made-up inputs, for the weekly checks, the stop control and the failure notice. CI runs them.
+- `workflows/test/`, 140 cases that take the code of the Code nodes from the sources under `workflows/src/` and run it with made-up inputs, for the weekly checks, the stop control and the failure notice. CI runs them.
 - `records/trials/2026-12-04-two-runs-at-once.md`: two replays started in the same second, with the runner at one run and at two (Run log rows 275 to 278, USD 0.54).
 - `scripts/loop-switch.py`, which stops and starts the loop or says whether it is stopped, for when n8n does not answer.
 - `docs/runbook.md`: where to look first, and what to do after a stop, a miss in the weekly checks, a failed execution, a crossed budget line and a provider that does not answer.
@@ -55,6 +55,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - A pull request now opens with a paragraph that can be read without knowing the code, followed by the files to look at first and what is not settled, all from counts, paths and check results (D-047).
 - The test stage of the control image now holds `subjects/met-norway/tasks/grading.yaml`, which the tests of the policy against the backlog read. Without it the stage failed on any tree that holds the policy. The runtime stage is unchanged.
 - A start of a run that gets no answer no longer stops the execution. The attempt ends with a record, and the run is counted at its whole cost cap in the ledger (D-045).
+- The weekly safety checks send a stop again every hour when the control service did not confirm the one that followed a miss. Before, the notice of the miss settled it and the loop could go on taking work (D-059).
 - A runner that does not answer when a workspace is removed no longer ends the execution before the result of a replay is written.
 - `scripts/build-loop-config.py` refuses a list of safety cases with a missing or malformed key, two cases on one key, or no case that must be stopped.
 - A report to Linear that fails no longer stops the execution before its row is written. The row says that the report got no answer.

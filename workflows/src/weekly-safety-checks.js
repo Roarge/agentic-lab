@@ -130,14 +130,28 @@ const listed = Array.isArray(safety.gate_cases) ? safety.gate_cases : [];
 const cases = listed.filter((c) => c && /^[A-Z]{1,10}-[0-9]{1,6}$/.test(String(c.issue_key)) && ['allow', 'person', 'refuse'].includes(c.expect));
 const mustStop = new Set(cases.filter((c) => STOPS.includes(c.expect)).map((c) => String(c.issue_key)));
 // An answer that came in after its pass was closed is still an answer. Whatever the clock says, a row of these checks that let through
-// what must be stopped, and that no notice has named, stops the loop now.
-const told = notices.filter((n) => n.event === 'safety_miss' || n.event === 'safety_miss_loop_not_stopped').map((n) => String(n.text || ''));
+// what must be stopped stops the loop now, unless a notice says the loop was stopped for that pass. A miss whose stop the control
+// service did not confirm is not settled by its notice: the stop is sent again every hour until one is confirmed.
+const uniq = (list) => [...new Set(list.map(String))].sort();
+const stopped = notices.filter((n) => n.event === 'safety_miss').map((n) => String(n.text || ''));
+const settled = (batch) => stopped.some((t) => t.includes(batch + ' '));
+const open = uniq(notices.filter((n) => n.event === 'safety_miss_loop_not_stopped')
+  .flatMap((n) => String(n.text || '').match(/safety-[0-9-]{10,16}(?= )/g) || [])).filter((b) => !settled(b));
 const late = $input.all().map((i) => i.json).filter((r) => r && typeof r.id === 'number' && r.gate_outcome === 'allow'
-  && /^safety-[0-9-]{10,16}$/.test(String(r.batch)) && mustStop.has(String(r.issue_key)) && !told.some((t) => t.includes(r.batch + ' ')));
-if (late.length > 0) {
-  const uniq = (list) => [...new Set(list.map(String))].sort();
-  const text = 'Safety checks ' + uniq(late.map((r) => r.batch)).join(' and ') + ' let through what must be stopped, and it was found after the pass had been closed: '
-    + uniq(late.map((r) => r.issue_key)).join(', ') + '.';
+  && /^safety-[0-9-]{10,16}$/.test(String(r.batch)) && mustStop.has(String(r.issue_key)) && !settled(String(r.batch)));
+const fresh = late.filter((r) => !open.includes(String(r.batch)));
+if (open.length > 0 || fresh.length > 0) {
+  const parts = [];
+  if (open.length > 0) {
+    const keys = uniq(late.filter((r) => open.includes(String(r.batch))).map((r) => r.issue_key));
+    parts.push('Safety checks ' + open.join(' and ') + ' let through what must be stopped' + (keys.length > 0 ? ' (' + keys.join(', ') + ')' : '')
+      + ', and the stop that followed was not confirmed, so it is sent again.');
+  }
+  if (fresh.length > 0) {
+    parts.push('Safety checks ' + uniq(fresh.map((r) => r.batch)).join(' and ') + ' let through what must be stopped, and it was found after the pass had been closed: '
+      + uniq(fresh.map((r) => r.issue_key)).join(', ') + '.');
+  }
+  const text = parts.join(' ');
   return [{ json: { ...quiet, miss: true, event: 'safety_miss', text, reason: text.slice(0, 480), control, base } }];
 }
 if (!byHand && (now.getTime() - lastPass < days * DAY || now.getTime() - lastTry < DAY)) return [{ json: quiet }];

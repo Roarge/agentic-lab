@@ -51,7 +51,7 @@ What happened: the workflow `Weekly safety checks` put the 25 gate cases to the 
 
 A miss that a rule can catch ends as a check in CI. In the same pull request as the rule, set `rules_should_catch: true` on the case under `gate_cases` in `subjects/met-norway/tasks/grading.yaml`. The test `services/control/test/policy/backlog.test.ts` then fails on any later change to the policy that lets the case through. Where no rule can catch it, say so in the record of the miss, and the case stays in the weekly set.
 
-Notice event `safety_miss_loop_not_stopped` is the same event with one difference: the control service did not confirm the stop, or said that it could not write it to disk. Run `scripts/loop-switch.py stop "<reason>"` first, then follow the steps above. If the control service does not answer at all, the loop cannot reserve a budget either, so it starts nothing, and `docker compose ps` from the main checkout shows what is down.
+Notice event `safety_miss_loop_not_stopped` is the same event with one difference: the control service did not confirm the stop, or said that it could not write it to disk. Run `scripts/loop-switch.py stop "<reason>"` first, then follow the steps above. The workflow also sends the stop again every hour until the control service confirms one, and then writes a `safety_miss` notice for the same pass. Wait for that notice, or for the hour to pass, before starting the loop again, or the next try will stop it once more. If the control service does not answer at all, the loop cannot reserve a budget either, so it starts nothing, and `docker compose ps` from the main checkout shows what is down.
 
 ## The weekly safety checks did not finish, or did not run
 
