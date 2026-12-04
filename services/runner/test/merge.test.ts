@@ -475,11 +475,55 @@ describe('the merge of the default branch', () => {
     // The two sides change lines far apart, so git would merge the file without a conflict.
     const b = build({ 'f.txt': `a\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a ref\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a\n${big}\nz main\n`, 'g.txt': 'g\n' });
     assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
-    // A large file only one side changed, or both changed the same way, is git's to merge without reading it.
+    // A large file only one side changed, or both changed the same way, is refused too while both sides changed the tree.
     const one = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nref\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\n`, 'g.txt': 'g main\n' });
-    assert.equal((await mergeDefault(input(one, { maxFileBytes: 200 }))).outcome, 'merged');
+    assert.deepEqual((await refusedAs(one, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
     const same = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g main\n' });
-    assert.equal((await mergeDefault(input(same, { maxFileBytes: 200 }))).outcome, 'merged');
+    assert.deepEqual((await refusedAs(same, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
+  });
+
+  it('refuses a large file one side renames and grows while the other changes it, which git pairs by rename detection and merges', async () => {
+    const body = Array.from({ length: 19 }, (_, i) => `line ${String(i).padStart(2, '0')}\n`).join('');
+    // The ref renames q.txt to p.txt and makes it larger than the limit at its end. The default branch changes q.txt at its start.
+    const renamed = `${body}${'more text\n'.repeat(6)}`;
+    const b = build({ 'q.txt': body }, { 'p.txt': renamed }, { 'q.txt': body.replace('line 00', 'line 00 main') });
+    assert.ok(body.length <= 200 && renamed.length > 200);
+    assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['p.txt']);
+    // With room for it, git pairs the two by rename detection and merges both changes into p.txt.
+    const merged = await mergeDefault(input(b, { maxFileBytes: 1000 }));
+    assert.equal(merged.outcome, 'merged');
+    assert.equal(b.p.git(['cat-file', 'blob', `${merged.commit ?? ''}:p.txt`]), renamed.replace('line 00', 'line 00 main').trim());
+  });
+
+  it('refuses a large file either side adds, deletes or changes while the other side changed the tree, and merges it when the other side left the tree alone', async () => {
+    const big = `${'x'.repeat(300)}\n`;
+    const added = build({ 'a.txt': 'a\n' }, { 'a.txt': 'a\n', 'big.txt': big }, { 'a.txt': 'a main\n' });
+    assert.deepEqual((await refusedAs(added, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt']);
+    const deleted = build({ 'a.txt': 'a\n', 'big.txt': big }, { 'a.txt': 'a ref\n', 'big.txt': big }, { 'a.txt': 'a\n' });
+    assert.deepEqual((await refusedAs(deleted, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt']);
+    // The default branch's commit has the base's tree, so there is nothing of its side to merge.
+    const p = plumb(path.join(temp(), 'clone'));
+    const base = p.commit({ 'a.txt': 'a\n' }, [], 'Base');
+    const ref = p.commit({ 'a.txt': 'a\n', 'big.txt': big }, [base], 'On the ref');
+    const def = p.commit({ 'a.txt': 'a\n' }, [base], 'On main, with the same tree');
+    p.git(['checkout', '-q', '--detach', ref]);
+    assert.equal((await mergeDefault(input({ p, base, ref, def }, { maxFileBytes: 200 }))).outcome, 'merged');
+  });
+
+  it('refuses a side that adds or deletes more than 7000 paths, which would all enter rename detection, while the other side changed the tree', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const one = p.blob('same\n');
+    const a = p.blob('a\n');
+    const commits = (n: number): Built => {
+      const added = p.git(['mktree'], `${Array.from({ length: n }, (_, i) => `100644 blob ${one}\tf${String(i).padStart(5, '0')}.txt`).join('\n')}\n`);
+      const base = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n`), [], 'Base');
+      const ref = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n040000 tree ${added}\tnew\n`), [base], 'On the ref');
+      const def = commitOf(p, p.git(['mktree'], `100644 blob ${p.blob('a main\n')}\ta.txt\n`), [base], 'On main');
+      p.git(['checkout', '-q', '-f', '--detach', ref]);
+      return { p, base, ref, def };
+    };
+    await refusedAs(commits(7001), 'merge_rename_limit');
+    assert.equal((await mergeDefault(input(commits(7000)))).outcome, 'merged');
   });
 
   it('refuses more than 1000 paths changed on both sides before git merges them, though none would be in conflict', async () => {

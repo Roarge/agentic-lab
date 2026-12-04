@@ -27,10 +27,18 @@ export const MAX_MARKER_SIZE = 200;
 export const MAX_CONFLICTS = 100;
 /**
  * The most paths that both sides may have changed, each in its own way. git
- * reads every version of such a path to merge it, so they are counted, and
- * their sizes checked, before git merges anything.
+ * reads every version of such a path to merge it, so they are counted before
+ * git merges anything.
  */
 export const MAX_SHARED_PATHS = 1000;
+/**
+ * git's rename limit for the merge, and the most paths one side may add and
+ * delete together while the other side changed the tree. Every path a side
+ * adds or deletes is a candidate in git's search for renames, which reads it.
+ * Within this cap the candidates of a side never pass git's limit, which
+ * stands for that number squared, so git never gives up the search.
+ */
+export const RENAME_LIMIT = 7000;
 /** The time each git command of the merge may take. */
 export const MERGE_TIMEOUT_MS = 120_000;
 /** The most git merge-tree may write about one merge. */
@@ -59,8 +67,8 @@ export const MERGE_SETTINGS = [
   'merge.renames=true',
   'diff.renames=true',
   'merge.directoryRenames=conflict',
-  'merge.renameLimit=7000',
-  'diff.renameLimit=7000',
+  `merge.renameLimit=${String(RENAME_LIMIT)}`,
+  `diff.renameLimit=${String(RENAME_LIMIT)}`,
   'merge.renormalize=false',
   'core.attributesFile=/dev/null',
   'core.autocrlf=false',
@@ -79,7 +87,8 @@ export const MERGE_REFUSALS = {
   merge_dependency_file: 'package.json or a lockfile is in conflict, and a writer could not settle it without a dependency change',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
-  merge_file_too_large: 'a version of a file that both sides changed, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
+  merge_rename_limit: `one side added and deleted more than ${String(RENAME_LIMIT)} paths, which git would all compare to find renames, while the other side changed the tree`,
+  merge_file_too_large: 'a version of a file that either side added, deleted or changed, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
   merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
@@ -330,6 +339,9 @@ export function mergeAttributes(markerSize: number): string {
   return ATTRIBUTE_RESET.replace('!conflict-marker-size', `conflict-marker-size=${String(markerSize)}`);
 }
 
+/** The mode diff-tree gives the side of a change where the path is absent: the old side of an addition, the new side of a deletion. */
+const ABSENT_MODE = '000000';
+
 interface Change {
   bytes: Buffer;
   path: string;
@@ -560,20 +572,27 @@ class Merger {
     const submodules = [...new Set(touched.filter((c) => c.oldMode === '160000' || c.newMode === '160000').map((c) => c.path))];
     if (submodules.length > 0) throw new MergeRefused('merge_submodule', submodules.slice(0, MAX_CONFLICTS));
 
-    // Before git merges anything: the paths both sides changed, each in its
-    // own way, are the ones git reads every version of. Their number and the
-    // size of each version, as git records it, are checked without reading a
-    // blob. A path both sides changed alike needs no reading, and a path one
-    // side changed is taken as it is.
-    const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
-    const shared = toRef.flatMap((r) => {
-      const d = fromDefault.get(byteKey(r.bytes));
-      return d === undefined || (d.newMode === r.newMode && d.newOid === r.newOid) ? [] : [{ r, d }];
-    });
-    if (shared.length > MAX_SHARED_PATHS) throw new MergeRefused('merge_too_many_shared_paths');
-    const sizes = await this.#sizes(shared.flatMap(({ r, d }) => [r.oldOid, r.newOid, d.newOid]));
-    const sharedTooLarge = shared.filter(({ r, d }) => [r.oldOid, r.newOid, d.newOid].some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map(({ r }) => r.path);
-    if (sharedTooLarge.length > 0) throw new MergeRefused('merge_file_too_large', sharedTooLarge.sort().slice(0, MAX_CONFLICTS));
+    // Before git merges anything. When both sides changed the tree, git may
+    // read any version that a side added, deleted or changed: the paths both
+    // sides changed, each in its own way, to merge them, and every path a
+    // side added or deleted, to look for renames, after which it merges a
+    // renamed file with the other side's change. So the number of each is
+    // capped, and the size of every such version is checked as git records
+    // it, without reading a blob. When a side left the tree as it was, there
+    // is nothing to merge, and git reads nothing.
+    if (toRef.length > 0 && toDefault.length > 0) {
+      const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
+      const shared = toRef.filter((r) => {
+        const d = fromDefault.get(byteKey(r.bytes));
+        return d !== undefined && (d.newMode !== r.newMode || d.newOid !== r.newOid);
+      });
+      if (shared.length > MAX_SHARED_PATHS) throw new MergeRefused('merge_too_many_shared_paths');
+      const candidates = (changes: readonly Change[]): number => changes.filter((c) => c.oldMode === ABSENT_MODE || c.newMode === ABSENT_MODE).length;
+      if (candidates(toRef) > RENAME_LIMIT || candidates(toDefault) > RENAME_LIMIT) throw new MergeRefused('merge_rename_limit');
+      const sizes = await this.#sizes(touched.flatMap((c) => [c.oldOid, c.newOid]));
+      const tooLarge = touched.filter((c) => [c.oldOid, c.newOid].some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map((c) => c.path);
+      if (tooLarge.length > 0) throw new MergeRefused('merge_file_too_large', [...new Set(tooLarge)].sort().slice(0, MAX_CONFLICTS));
+    }
 
     const first = await this.#mergeTree(DEFAULT_MARKER_SIZE);
     if (first.code === 0) {
