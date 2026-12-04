@@ -1003,6 +1003,8 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.pla
 }
 // Without the plan the reviewer would be told that no tests were agreed, which would be false.
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
+// With no names to look for, both scans would pass anything.
+if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
 // A change whose CI did not pass is not sent to review, whatever else is the matter.
 const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
 if (!ciPassed) { cause = ''; detail = ''; }
@@ -1148,7 +1150,7 @@ const scanTheVerdict = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify({ value: ($json.body && $json.body.value) || {}, effective: ($json.body && $json.body.effective) || {} }, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1206,9 +1208,9 @@ if (compose.wanted) {
     if (u) {
       const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
       const split = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;
-      const write5m = split ? n(split.ephemeral_5m_input_tokens) : n(u.cache_creation_input_tokens);
-      // Cache writes the split does not account for are charged at the dearer rate.
-      const write1h = (split ? n(split.ephemeral_1h_input_tokens) : 0) + (split ? Math.max(0, n(u.cache_creation_input_tokens) - n(split.ephemeral_5m_input_tokens) - n(split.ephemeral_1h_input_tokens)) : 0);
+      const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;
+      // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
+      const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
       const p = config.models[compose.reviewer.model].prices;
       const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
       review.cost_usd = Math.round(usd * 1e9) / 1e9;
@@ -1237,7 +1239,7 @@ if (compose.wanted) {
       review.comments = review.findings.length - review.blocking;
       review.downgraded = Array.isArray(v.downgraded) ? v.downgraded.length : 0;
       review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';
-      // The reviewer said fail and every blocking finding rested on nothing that could be checked.
+      // The reviewer did not say pass, and the rule made a pass of it: every blocking finding rested on nothing that could be checked.
       review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
       if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
     }
@@ -1255,7 +1257,7 @@ const notes = {
   review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
 };
 let note = '';
-if (review.made && review.overruled) note = 'A review of the change against the issue ended as a fail, and none of its blocking findings rested on something that could be checked. They are shown as comments, ' + review.comments + ' in all, for a person to read.';
+if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
 else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
@@ -1297,7 +1299,7 @@ const tick = String.fromCharCode(96);
 const m = assess.metrics;
 // Text a model wrote goes in so that it can mention nobody, link nothing, load nothing and close nothing:
 // no HTML, no mention, no issue or pull request number, no address, no Markdown link or image,
-// and no key of another issue of the team, which the tracker would link after a word such as closes.
+// and no key of another issue of the team, in any case, which the tracker would link after a word such as closes.
 const team = pick.issue.key.split('-')[0];
 const inert = (t) => String(t)
   .replace(/[<>]/g, ' ')
@@ -1309,7 +1311,14 @@ const inert = (t) => String(t)
   .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
   .replace(/!\\[/g, '! [')
   .replace(/\\](?=[(\\[:])/g, '] ')
-  .replace(/\\b([A-Z][A-Z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k !== team || m0 === pick.issue.key ? m0 : k + '- ' + d));
+  .replace(/\\b([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// The author's summary keeps its lines, so it goes last and inside a quote: every line is quoted, a line that
+// would be a heading or a rule is escaped, and nothing it opens can swallow a section, because none follows it.
+// The three other characters that some readers take for a line break are written as numbers, never as themselves.
+const odd = [133, 8232, 8233].map((c) => String.fromCharCode(c));
+const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).split(/\\r\\n|[\\r\\n\\v\\f]/)
+  .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))
+  .join('\\n');
 // A finding is the reviewer's text, and goes in as one such line.
 const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
 const basis = (r) => {
@@ -1326,10 +1335,6 @@ const reviewPassed = review.made && review.outcome === 'pass' && review.overrule
 const lines = [
   'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
   '',
-  '## Summary from the author',
-  '',
-  assess.summary ? inert(assess.summary) : 'The author left no summary.',
-  '',
   '## Evidence',
   '',
   '| Check | Result |',
@@ -1344,6 +1349,10 @@ const lines = [
   reviewed.note || 'No review was made.',
 ];
 if (findingLines.length > 0) lines.push('', ...findingLines);
+// Last, so that the two sections above are always read as they were written here.
+lines.push('', '## Summary from the author', '');
+if (assess.summary) lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.', '', quoted(assess.summary));
+else lines.push('The author left no summary.');
 return [{ json: { pull_request: {
   title: pick.pr_title,
   head: pick.branch,
@@ -1361,6 +1370,7 @@ const openPullRequest = node({
   version: 4.5,
   config: {
     name: 'Open pull request',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/pulls'),
@@ -1411,7 +1421,8 @@ for (const step of [prep, assess, planCheck, tagCheck, checks, push, reviewed]) 
 }
 if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
-  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
+  // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
+  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
 }
 const replay = pick.replay === true;
 const planned = pick.stage === 'plan';

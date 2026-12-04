@@ -60,9 +60,11 @@ An issue is planned in one execution and written in a later one, and the tag `te
 
 A change that passed its checks is reviewed in one request to the model's API, in a live run and in a replay alike (D-040). The node `Compose the review` is the allow list of what a reviewer sees. Add nothing to it that comes from routing or from a row of an attempt, and keep both scans, of the request and of the verdict.
 
+Text a model wrote reaches a pull request only through `inert` in `Compose pull request`, and the author's summary stays the last section, quoted, so it cannot pass for Evidence or Review.
+
 A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
 
-The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
+The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way. Run `scripts/check-workflows.py` after every export: a `\u2028` escape sent through MCP was stored as the character itself, and only the comparison showed it. Write such characters as numbers with `String.fromCharCode`.
 
 ## The loop's services
 

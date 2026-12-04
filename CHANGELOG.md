@@ -22,6 +22,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 ### Changed
 
 - A live run opens its pull request as a draft unless CI and the review both passed, and the pull request has a Review section with the findings (D-040).
+- In a pull request the author's summary comes last, quoted line by line, after Evidence and Review, so nothing in it can pass for either or hide them (D-040).
+- A request to open a pull request that gets no answer ends the attempt with a record and no longer stops the execution (D-040).
 - The `Replay request` trigger answers to n8n's own machine alone, and a replay's effort and team are checked (D-038).
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - The loop removes the ready label when an attempt ends as a pull request, as it already did when one failed. Linear's GitHub integration moves the issue back to In Progress when the pull request opens, and with the label still on it the loop would have started nothing else (D-036).
