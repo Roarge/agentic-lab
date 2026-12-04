@@ -4267,10 +4267,12 @@ const mergeWhy = {
   merge_closed_path: 'a file in conflict is one that no writer may change',
   // More files than are settled here: the runner's own limit, or the most files a settling run may change.
   merge_too_many_conflicts: 'too many files are in conflict',
-  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 1 MiB at most',
+  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 512 KiB at most',
   merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
-  merge_time_limit: 'the merge as a whole took longer than it may',
-  merge_output_too_large: "git's account of the merge, or a list of the paths it concerns, was too long",
+  // One merge or check of a settling runs at a time on the runner, and the limit counts the wait for the one before.
+  merge_time_limit: 'the merge, with the wait for another merge on the runner to finish, took longer than it may',
+  merge_output_too_large: "git's account of the merge, a list of the paths it concerns, or the list of changed paths was too long",
+  merge_git_failed: 'git failed on the content of the repository',
   merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',
   merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',
   merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',

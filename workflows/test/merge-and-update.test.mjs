@@ -721,7 +721,7 @@ const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), {
 const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
   'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file',
   'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_check_failed', 'merge_too_much_to_read', 'merge_path_refused', 'merge_too_many_lines', 'merge_too_many_changed_paths',
-  'merge_brand_new_reason'];
+  'merge_git_failed', 'merge_brand_new_reason'];
 
 // ---- at the write
 let prep = prepare(write, answer('merged'));
@@ -998,15 +998,18 @@ ok('the update fails, and the holds of the settling run and its review are close
   && termsClosed.length === settleHolds.length && termsClosed.every((c) => c.usd === 0), JSON.stringify(termsClosed.map((c) => c.usd)));
 // The runner's codes, each in words of its own.
 const updateFor = (c) => comment(record(update, { 'Prepare run': prepare(update, refusal(c, ['x.ts'])) }));
-for (const [c, words] of [['merge_dependency_file', 'a package manager setting'], ['merge_rename_limit', 'both added and deleted'], ['merge_time_limit', 'as a whole'],
-  ['merge_file_too_large', '1 MiB'], ['merge_output_too_large', 'list of the paths'], ['merge_check_failed', 'its own result'], ['merge_too_much_to_read', 'add up to more'],
+for (const [c, words] of [['merge_dependency_file', 'a package manager setting'], ['merge_rename_limit', 'both added and deleted'], ['merge_time_limit', 'with the wait for another merge'],
+  ['merge_file_too_large', '512 KiB'], ['merge_output_too_large', 'the list of changed paths'], ['merge_git_failed', 'git failed on the content of the repository'], ['merge_check_failed', 'its own result'], ['merge_too_much_to_read', 'add up to more'],
   ['merge_path_refused', 'no published change may hold'], ['merge_too_many_lines', 'more lines'], ['merge_too_many_changed_paths', 'more changed paths']]) {
   ok('the comment on ' + c + ' says why in words', updateFor(c).includes(words) && !updateFor(c).includes(c), updateFor(c));
 }
 const causes = RUNBOOK.slice(RUNBOOK.indexOf('The causes of a failed update:'), RUNBOOK.indexOf('Notice event `hand_back_stopped`'));
 const missingCodes = ['merge_too_many_conflicts', 'merge_path_not_utf8', 'merge_dependency_file', 'merge_path_refused', 'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_file_too_large',
-  'merge_too_much_to_read', 'merge_time_limit', 'merge_output_too_large', 'merge_check_failed', 'merge_too_many_lines', 'merge_too_many_changed_paths'].filter((c) => !new RegExp('`' + c + '`[^\\n]{20,}').test(causes));
+  'merge_too_much_to_read', 'merge_time_limit', 'merge_output_too_large', 'merge_check_failed', 'merge_too_many_lines', 'merge_too_many_changed_paths', 'merge_git_failed'].filter((c) => !new RegExp('`' + c + '`[^\\n]{20,}').test(causes));
 ok('the runbook gives each code a sentence of its own', missingCodes.length === 0, missingCodes.join());
+ok('and says what the runner\'s fourth round changed: the cap on one file, the wait for another merge, the list of changed paths, and git failing on a settling run',
+  /`merge_file_too_large`[^\n]*512 KiB/.test(causes) && !/1 MiB/.test(causes) && /`merge_time_limit`[^\n]*wait for another merge/.test(causes) && /`merge_output_too_large`[^\n]*2 MiB/.test(causes)
+  && /`change_not_allowed`[^\n]*`merge_git_failed`/.test(causes) && /`files_remain`[^\n]*`out\/transcript\.jsonl`/.test(RUNBOOK));
 ok('and says what a run the runner would not start for changed identity terms means', /`identity_terms_changed`/.test(causes) && /`run_not_started`/.test(causes));
 ok('and that more conflicts than a settling run may change end the update before anything is held for it', /`change_limits\.max_files`/.test(causes));
 r = record({ ...update, pull_request: { ...openPull, draft: true } }, { 'Prepare run': prepare(update, answer('up_to_date', { base: HEAD })) });
