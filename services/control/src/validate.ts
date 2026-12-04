@@ -278,8 +278,10 @@ function usd(obj: Record<string, unknown>, zero: boolean): string {
 }
 
 function ledgerRequest(input: unknown, isProvider: (name: string) => boolean, zero: boolean): LedgerRequest {
-  const obj = fields(input, 'body', ['ref', 'provider', 'usd', 'model', 'issue_key', 'source']);
+  // Only a settle may say it corrects an amount already settled.
+  const obj = fields(input, 'body', zero ? ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'correction'] : ['ref', 'provider', 'usd', 'model', 'issue_key', 'source']);
   const request: LedgerRequest = { ref: ref(obj), provider: provider(obj, isProvider), usd: usd(obj, zero) };
+  if (obj['correction'] !== undefined) request.correction = bool(obj, 'correction', 'body');
   if (obj['model'] !== undefined) request.model = str(obj, 'model', 'body', 1, 100, { test: isModelNote });
   if (obj['issue_key'] !== undefined) request.issue_key = str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey });
   if (obj['source'] !== undefined) request.source = str(obj, 'source', 'body', 1, 32, { test: isSourceNote });

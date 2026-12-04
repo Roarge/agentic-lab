@@ -57,7 +57,7 @@ class BudgetCheck(unittest.TestCase):
     def test_refuses_a_tag_in_the_budget(self):
         # PyYAML reads !!str 240 as a string and !!float 240 as 240.0, and the
         # control service refuses both.
-        for usd in ("!!str 240", "!!float 240", "!!int 240", "!<tag:yaml.org,2002:str> 240", "!local 240"):
+        for usd in ("!!str 240", "!!float 240", "!!int 240", "!<tag:yaml.org,2002:str> 240", "!local 240", "! 240"):
             with self.subTest(usd=usd):
                 self.refused(text(usd=usd), "has a YAML tag")
         self.refused(text(stop="!!float 0.95"), "has a YAML tag")

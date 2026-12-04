@@ -273,6 +273,8 @@ export interface LedgerRequest extends LedgerNotes {
   provider: string;
   /** A number, or the amount as it was written in the request, which is read exactly. */
   usd: number | string;
+  /** On a settle: true when this amount corrects one already settled under the ref. */
+  correction?: boolean;
 }
 
 export interface LedgerAnswer {
@@ -285,7 +287,8 @@ export const LEDGER_TEXT = {
   refused: 'the reservation would take the provider past its stop line',
   reservedOtherwise: 'the ref already holds a reservation with another amount or provider',
   closed: 'the ref is closed, because it was settled or released',
-  settledOtherwise: 'the ref was already settled for another provider',
+  settledOtherwise: 'the ref was already settled with another amount or provider',
+  nothingToCorrect: 'there is no settled amount under this ref to correct',
   otherProvider: 'the ref holds a reservation for another provider',
   alreadySettled: 'the ref is already settled',
   notReserved: 'no reservation is held under this ref',
@@ -298,7 +301,8 @@ export const LEDGER_TEXT = {
   full: 'the ledger journal is full, so nothing was recorded',
   nearlyFull: 'the ledger journal is nearly full, so it accepts only the settle or release of a reservation already held, and acknowledgements',
   tooManyOpen: 'too many reservations are open, so no new reservation is accepted until one is settled or released',
-  lowerCorrection: 'the ref was already settled with a higher amount, and a settled amount is never lowered',
+  lowerCorrection: 'a correction must be higher than the amount already settled, because a settled amount is never lowered',
+  outcomeUnknown: 'a write to the ledger journal failed and could not be taken back, so whether it was recorded is not known, and the ledger accepts no change until the service restarts',
 } as const;
 
 // ------------------------------------------------------------------ journal
@@ -562,11 +566,11 @@ type RefState =
       provider: string;
       nano: bigint;
       releasedNano: bigint;
-      /** Whether the latest write for this ref, a settle or a correction, crossed the notice line. */
-      crossedNow: boolean;
+      /** Whether a write for this ref, its settle or a correction, crossed the notice line. */
+      crossed: boolean;
       afterRelease: boolean;
-      /** The amount before the latest correction, when there was one. */
-      correctedFromNano: bigint | undefined;
+      /** The amounts this ref held before its corrections, oldest first: the settle, then each correction but the latest. */
+      earlier: bigint[] | undefined;
     }
   | { state: 'released'; provider: string; nano: bigint };
 
@@ -584,7 +588,7 @@ interface Totals {
   correctedNano: bigint;
 }
 
-export type LedgerProblem = 'unreadable' | 'missing' | 'unwritable' | 'changed';
+export type LedgerProblem = 'unreadable' | 'missing' | 'unwritable' | 'changed' | 'outcome_unknown';
 
 export interface LedgerOptions {
   fs?: LedgerFs;
@@ -939,7 +943,7 @@ export class Ledger {
       t.correctedNano += added;
       if (existing.afterRelease) t.lateNano += added;
       const crossedNow = cross();
-      this.refs.set(entry.ref, { ...existing, nano: entry.nano, crossedNow, correctedFromNano: existing.nano });
+      this.refs.set(entry.ref, { ...existing, nano: entry.nano, crossed: existing.crossed || crossedNow, earlier: [...(existing.earlier ?? []), existing.nano] });
       return { releasedNano: existing.releasedNano, crossedNow, afterRelease: existing.afterRelease, correctedFromNano: existing.nano };
     }
     // settle
@@ -961,7 +965,7 @@ export class Ledger {
     }
     t.spent += entry.nano;
     const crossedNow = cross();
-    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossedNow, afterRelease, correctedFromNano: undefined });
+    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined });
     return { releasedNano, crossedNow, afterRelease };
   }
 
@@ -969,7 +973,9 @@ export class Ledger {
    * Appends one entry and syncs it. An answer when it could not be written.
    *
    * The journal is read whole at start, so it has a size it may not pass, and
-   * below that a reservation limit. Only a write that closes an open
+   * below that a reservation limit. A reservation is refused once the longest
+   * line would no longer fit below the limit. Any other write that records
+   * spend may go up to the limit. Only a write that closes an open
    * reservation may go past the limit unchecked, and an acknowledgement may as
    * long as it leaves a line's room for every open reservation. Since at most
    * maxOpen reservations are open, and the room past the limit holds that many
@@ -981,7 +987,12 @@ export class Ledger {
     const end = this.size + data.length;
     if (end > this.maxJournalBytes) return { status: 503, body: { error: LEDGER_TEXT.full } };
     const pastLimit = end > this.reserveLimit;
-    if (kind === 'reserve' || kind === 'other') {
+    if (kind === 'reserve') {
+      // A reservation stops a whole line short of the limit, so once any line
+      // that records spend has been refused for want of room, no reservation
+      // can follow it and commit money the journal could not record.
+      if (this.nearlyFull) return { status: 503, body: { error: LEDGER_TEXT.nearlyFull } };
+    } else if (kind === 'other') {
       if (pastLimit) return { status: 503, body: { error: LEDGER_TEXT.nearlyFull } };
     } else if (kind === 'ack' && pastLimit && end + this.open * MAX_LINE_BYTES > this.maxJournalBytes) {
       return { status: 503, body: { error: LEDGER_TEXT.nearlyFull } };
@@ -1023,7 +1034,9 @@ export class Ledger {
       this.fs.fsync(this.fd);
       this.remember(this.fd);
     } catch {
-      this.fail('unwritable', 'a write failed and the journal could not be cut back');
+      // The line may be on disk whole, half or not at all, and the next start
+      // reads whatever is there. Nobody can be told it was refused.
+      this.fail('outcome_unknown', 'a write failed and the journal could not be cut back, so what it holds is not known');
       return this.refusal();
     }
     return { status: 500, body: { error: LEDGER_TEXT.notWritten } };
@@ -1049,6 +1062,7 @@ export class Ledger {
   }
 
   private refusal(): LedgerAnswer {
+    if (this.problem === 'outcome_unknown') return { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } };
     const text = { unreadable: LEDGER_TEXT.unreadable, missing: LEDGER_TEXT.missing, unwritable: LEDGER_TEXT.unwritable, changed: LEDGER_TEXT.changed } as const;
     return { status: 503, body: { error: text[this.problem ?? 'unwritable'] } };
   }
@@ -1119,8 +1133,9 @@ export class Ledger {
 
   /**
    * Records what a run cost and releases its reservation. Never refused for
-   * being over the line. A repeat answers what the first settle answered. A
-   * higher amount for a settled ref corrects it, and a lower one is refused.
+   * being over the line. A repeat answers what the first settle answered. An
+   * amount sent with `correction: true` raises one already settled, and a
+   * settled amount is never lowered.
    */
   settle(r: LedgerRequest): LedgerAnswer {
     const refused = this.check();
@@ -1129,39 +1144,50 @@ export class Ledger {
     if (t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
     const existing = this.refs.get(r.ref);
-    const answer = (duplicate: boolean, state: Extract<RefState, { state: 'settled' }>): LedgerAnswer => ({
+    const answer = (state: Extract<RefState, { state: 'settled' }>, duplicate: boolean, crossedNow: boolean): LedgerAnswer => ({
       status: 200,
       body: {
         settled: true,
         duplicate,
+        // A repeat of an amount this ref held before a correction. The answer
+        // gives the amount it holds now.
+        superseded: duplicate && nano !== state.nano,
         ref: r.ref,
         provider: r.provider,
         spent_usd: nanoToUsd(state.nano),
         released_usd: nanoToUsd(state.releasedNano),
         after_release: state.afterRelease,
-        corrected: state.correctedFromNano !== undefined,
-        corrected_from_usd: state.correctedFromNano === undefined ? null : nanoToUsd(state.correctedFromNano),
+        corrected: state.earlier !== undefined,
+        corrected_from_usd: state.earlier === undefined ? null : nanoToUsd(state.earlier.at(-1) ?? 0n),
         // A repeat says the line was crossed only while that is still news.
-        notice_crossed_now: state.crossedNow && (!duplicate || t.acknowledgedAt === undefined),
+        notice_crossed_now: duplicate ? state.crossed && t.acknowledgedAt === undefined : crossedNow,
         ledger: this.summary(r.provider),
       },
     });
     let entry: Entry;
-    if (existing?.state === 'settled') {
+    if (r.correction === true) {
+      if (existing?.state !== 'settled') return { status: 409, body: { error: LEDGER_TEXT.nothingToCorrect } };
       if (existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
-      if (nano === existing.nano) return answer(true, existing);
-      if (nano < existing.nano) return { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } };
+      if (nano <= existing.nano) {
+        // A correction sent again after its answer was lost repeats one already recorded.
+        const corrections = existing.earlier === undefined ? [] : [...existing.earlier.slice(1), existing.nano];
+        if (corrections.includes(nano)) return answer(existing, true, false);
+        return { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } };
+      }
       entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+    } else if (existing?.state === 'settled') {
+      if (existing.provider === r.provider && (nano === existing.nano || existing.earlier?.includes(nano) === true)) return answer(existing, true, false);
+      return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
     } else {
       if (existing?.state === 'reserved' && existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.otherProvider } };
       entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
     }
     const failed = this.persist(entry, entry.op === 'settle' && existing?.state === 'reserved' ? 'closing' : 'other');
     if (failed !== undefined) return failed;
-    this.apply(entry);
+    const applied = this.apply(entry);
     const now = this.refs.get(r.ref);
     if (now?.state !== 'settled') throw new Error('a settle was not applied');
-    return answer(false, now);
+    return answer(now, false, applied.crossedNow === true);
   }
 
   /** Frees the reservation of a run the runner refused to start. A repeat answers what the first release answered. */
@@ -1199,8 +1225,14 @@ export class Ledger {
 
   /** The state of every provider, the open reservations and the journal. */
   view(): LedgerAnswer {
-    const refused = this.check();
-    if (refused !== undefined) return refused;
+    // After a write whose outcome is not known the state in memory may differ
+    // from the journal by that one write. It is still the best answer there
+    // is, so it is given, marked as possibly stale.
+    const stale = this.problem === 'outcome_unknown';
+    if (!stale) {
+      const refused = this.check();
+      if (refused !== undefined) return refused;
+    }
     const providers: Record<string, unknown> = {};
     for (const name of this.budget.providers.keys()) providers[name] = this.summary(name);
     const reservations: Record<string, unknown>[] = [];
@@ -1212,6 +1244,7 @@ export class Ledger {
     return {
       status: 200,
       body: {
+        stale,
         providers,
         reservations,
         journal: {

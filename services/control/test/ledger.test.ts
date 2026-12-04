@@ -97,6 +97,10 @@ function budgetOf(usd: number, stop = 1, notice = 1): Budget {
   return budgetFromData({ budget: { stop_fraction: stop, notice_fraction: notice, providers: { [A]: { usd } } } });
 }
 
+/** A run's ref and notes as long as a real run sends them. */
+const RUN = 'ROA-123:attempt-2:writer:claude-haiku-5-5';
+const LONG = { model: 'accounts/fireworks/models/qwen3-coder-480b-a35b-instruct', issue_key: 'ROA-123', source: 'live' };
+
 /** A journal of a few entries as this ledger writes them. */
 function someLines(): string {
   const d = tempDir();
@@ -266,7 +270,7 @@ describe('the budget configuration', () => {
       writeFileSync(f, text('240.0', '1.0'));
       assert.equal(loadBudget(f).providers.get(A)?.stopLineNano, 240_000_000_000n);
       // An explicit tag is refused, even one that gives the value it would have had.
-      for (const usd of ['!!int 240', '!!float 240', '!!str 240', '!<tag:yaml.org,2002:int> 240']) {
+      for (const usd of ['!!int 240', '!!float 240', '!!str 240', '!<tag:yaml.org,2002:int> 240', '! 240']) {
         writeFileSync(f, text(usd));
         assert.throws(() => loadBudget(f), BudgetError, usd);
       }
@@ -472,10 +476,13 @@ describe('a ref sent twice', () => {
       const first = l.settle({ ref: 'run-1', provider: A, usd: 0.4 });
       assert.deepEqual([first.body['duplicate'], first.body['released_usd']], [false, 1]);
       const again = l.settle({ ref: 'run-1', provider: A, usd: 0.4 });
-      assert.deepEqual([again.status, again.body['duplicate'], again.body['released_usd'], again.body['notice_crossed_now']], [200, true, 1, false]);
-      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.399999999 }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
+      assert.deepEqual([again.status, again.body['duplicate'], again.body['superseded'], again.body['released_usd'], again.body['notice_crossed_now']], [200, true, false, 1, false]);
+      // Another amount without correction: true is a conflict, higher or lower.
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.399999999 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.5 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
       assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0.4 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
-      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0.5 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0.5, correction: true }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.4, correction: true }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
       assert.equal(providerOf(l, A)['spent_usd'], 0.4);
       assert.equal(providerOf(l, F)['spent_usd'], 0);
       assert.equal(open(dir).settle({ ref: 'run-1', provider: A, usd: 0.4 }).body['released_usd'], 1);
@@ -539,7 +546,7 @@ describe('a settled amount corrected upwards', () => {
       l.reserve({ ref: 'run-1', provider: F, usd: 39 });
       const wrong = l.settle({ ref: 'run-1', provider: F, usd: 0 });
       assert.deepEqual([wrong.body['corrected'], wrong.body['corrected_from_usd'], wrong.body['released_usd']], [false, null, 39]);
-      const right = l.settle({ ref: 'run-1', provider: F, usd: 25, source: 'console' });
+      const right = l.settle({ ref: 'run-1', provider: F, usd: 25, source: 'console', correction: true });
       assert.equal(right.status, 200);
       assert.deepEqual(
         [right.body['duplicate'], right.body['corrected'], right.body['corrected_from_usd'], right.body['spent_usd'], right.body['released_usd'], right.body['notice_crossed_now']],
@@ -549,13 +556,13 @@ describe('a settled amount corrected upwards', () => {
       assert.deepEqual([row['spent_usd'], row['reserved_usd'], row['corrections'], row['corrections_usd']], [25, 0, 1, 25]);
       assert.deepEqual(JSON.parse(lines(dir).at(-1) ?? '') as Row, { op: 'correct', ref: 'run-1', provider: F, at: (JSON.parse(lines(dir).at(-1) ?? '') as Row)['at'], source: 'console', nano: '25000000000' });
       // A repeat of the correction answers what it answered. A lower amount is refused.
-      const again = l.settle({ ref: 'run-1', provider: F, usd: 25 });
-      assert.deepEqual([again.body['duplicate'], again.body['corrected'], again.body['corrected_from_usd'], again.body['notice_crossed_now']], [true, true, 0, true]);
-      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0 }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
-      assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30 }).body['corrected_from_usd'], 25);
+      const again = l.settle({ ref: 'run-1', provider: F, usd: 25, correction: true });
+      assert.deepEqual([again.body['duplicate'], again.body['superseded'], again.body['corrected'], again.body['corrected_from_usd'], again.body['notice_crossed_now']], [true, false, true, 0, true]);
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 24, correction: true }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
+      assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30, correction: true }).body['corrected_from_usd'], 25);
       const back = open(dir);
       assert.deepEqual([providerOf(back, F)['spent_usd'], providerOf(back, F)['corrections'], providerOf(back, F)['corrections_usd']], [30, 2, 30]);
-      assert.equal(back.settle({ ref: 'run-1', provider: F, usd: 30 }).body['corrected_from_usd'], 25);
+      assert.equal(back.settle({ ref: 'run-1', provider: F, usd: 30, correction: true }).body['corrected_from_usd'], 25);
     });
   });
 
@@ -565,10 +572,64 @@ describe('a settled amount corrected upwards', () => {
       l.reserve({ ref: 'r', provider: A, usd: 5 });
       l.release('r');
       l.settle({ ref: 'r', provider: A, usd: 1 });
-      const c = l.settle({ ref: 'r', provider: A, usd: 3 });
+      const c = l.settle({ ref: 'r', provider: A, usd: 3, correction: true });
       assert.deepEqual([c.body['after_release'], c.body['corrected']], [true, true]);
       assert.deepEqual([providerOf(l, A)['settled_after_release'], providerOf(l, A)['settled_after_release_usd']], [1, 3]);
       assert.equal(providerOf(open(dir), A)['settled_after_release_usd'], 3);
+    });
+  });
+
+  it('takes a higher amount for a settled ref as a conflict unless it says it is a correction, so a reused ref is not under-counted', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      // A probe settled twice under one fixed ref, by mistake: USD 3, then USD 5.
+      assert.equal(l.settle({ ref: 'probe:qwen3-coder', provider: F, usd: 3, source: 'probe' }).status, 200);
+      assert.deepEqual(l.settle({ ref: 'probe:qwen3-coder', provider: F, usd: 5, source: 'probe' }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.equal(providerOf(l, F)['spent_usd'], 3);
+      assert.equal(lines(dir).length, 1);
+      const c = l.settle({ ref: 'probe:qwen3-coder', provider: F, usd: 5, correction: true });
+      assert.deepEqual([c.status, c.body['corrected'], c.body['corrected_from_usd'], c.body['spent_usd']], [200, true, 3, 5]);
+    });
+  });
+
+  it('refuses a correction of a ref that holds no settled amount, and writes nothing', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.reserve({ ref: 'held', provider: F, usd: 2 });
+      l.reserve({ ref: 'freed', provider: F, usd: 2 });
+      l.release('freed');
+      const before = journal(dir);
+      for (const ref of ['never', 'held', 'freed']) {
+        assert.deepEqual(l.settle({ ref, provider: F, usd: 1, correction: true }), { status: 409, body: { error: LEDGER_TEXT.nothingToCorrect } }, ref);
+      }
+      assert.equal(journal(dir), before);
+      assert.equal(providerOf(l, F)['reserved_usd'], 2);
+    });
+  });
+
+  it('answers a repeat of an amount a correction replaced as a superseded duplicate, and any other lower amount with 409', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.settle({ ref: 'run', provider: F, usd: 10 });
+      l.settle({ ref: 'run', provider: F, usd: 15, correction: true });
+      l.settle({ ref: 'run', provider: F, usd: 20, correction: true });
+      const size = journal(dir);
+      for (const ledger of [l, open(dir)]) {
+        // The first settle, sent again after its answer was lost.
+        const first = ledger.settle({ ref: 'run', provider: F, usd: 10 });
+        assert.deepEqual([first.status, first.body['duplicate'], first.body['superseded'], first.body['spent_usd'], first.body['corrected_from_usd']], [200, true, true, 20, 15]);
+        // The first correction, sent again with or without its flag.
+        for (const correction of [true, false]) {
+          const mid = ledger.settle({ ref: 'run', provider: F, usd: 15, correction });
+          assert.deepEqual([mid.status, mid.body['duplicate'], mid.body['superseded'], mid.body['spent_usd']], [200, true, true, 20], String(correction));
+        }
+        assert.deepEqual(ledger.settle({ ref: 'run', provider: F, usd: 12 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+        assert.deepEqual(ledger.settle({ ref: 'run', provider: F, usd: 12, correction: true }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
+        // The original settle is not a correction, so sending its amount as one is refused.
+        assert.deepEqual(ledger.settle({ ref: 'run', provider: F, usd: 10, correction: true }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
+        assert.equal(providerOf(ledger, F)['spent_usd'], 20);
+      }
+      assert.equal(journal(dir), size);
     });
   });
 
@@ -838,7 +899,7 @@ describe('the journal', () => {
       const most = '100000.00000000000000001';
       assert.equal(l.reserve({ ref: `Q${'q'.repeat(63)}`, provider: name, usd: most, ...notes }).status, 200);
       assert.equal(l.settle({ ref, provider: name, usd: 0, ...notes }).status, 200);
-      assert.equal(l.settle({ ref, provider: name, usd: most, ...notes }).body['corrected'], true);
+      assert.equal(l.settle({ ref, provider: name, usd: most, ...notes, correction: true }).body['corrected'], true);
       const [head = '', ...written] = journal(dir).split('\n').filter(Boolean);
       assert.deepEqual(written.map((w) => (JSON.parse(w) as Row)['op']), ['reserve', 'settle', 'correct']);
       for (const w of written) {
@@ -975,7 +1036,7 @@ describe('the journal', () => {
       assert.deepEqual([j['nearly_full'], j['reserve_limit_bytes'], j['open_reservations'], j['max_open_reservations']], [true, 3072, 2, 2]);
       assert.equal(l.health, 'nearly_full');
       // No correction and no settle after a release.
-      assert.deepEqual(l.settle({ ref: 'b0', provider: A, usd: 0.02 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+      assert.deepEqual(l.settle({ ref: 'b0', provider: A, usd: 0.02, correction: true }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
       // Every open reservation can still be closed, and the owner can still be told.
       assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30, model: 'claude-haiku-5-5', issue_key: 'ROA-5', source: 'live' }).status, 200);
       // A new reservation is refused for want of room, now that one is free under the bound.
@@ -990,6 +1051,39 @@ describe('the journal', () => {
       assert.deepEqual([providerOf(back, F)['spent_usd'], providerOf(back, F)['reserved_usd']], [30, 0]);
     });
   });
+
+  for (const [name, setUp, spend] of [
+    [
+      'a correction',
+      (l: Ledger): void => {
+        l.settle({ ref: RUN, provider: F, usd: 1, ...LONG });
+      },
+      (l: Ledger): LedgerAnswer => l.settle({ ref: RUN, provider: F, usd: 38, ...LONG, correction: true }),
+    ],
+    [
+      'a settle after a release',
+      (l: Ledger): void => {
+        l.reserve({ ref: RUN, provider: F, usd: 38 });
+        l.release(RUN);
+      },
+      (l: Ledger): LedgerAnswer => l.settle({ ref: RUN, provider: F, usd: 38, ...LONG }),
+    ],
+    ['a settle without a reservation', (): void => undefined, (l: Ledger): LedgerAnswer => l.settle({ ref: RUN, provider: F, usd: 38, ...LONG })],
+  ] as const) {
+    it(`allows no reservation after ${name} was refused for want of room`, () => {
+      within(tempDir(), (dir) => {
+        const l = open(dir, budget, { maxJournalBytes: 4096, reserveHeadroomBytes: 1024 });
+        setUp(l);
+        // Fill until the long spend line no longer fits under the limit of 3072, but a short reservation would.
+        let i = 0;
+        while (Buffer.byteLength(journal(dir)) + 248 <= 3072) assert.equal(l.settle({ ref: `p${String(i++)}`, provider: A, usd: 0.01 }).status, 200);
+        assert.ok(Buffer.byteLength(journal(dir)) + 120 <= 3072);
+        assert.deepEqual(spend(l), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+        assert.deepEqual(l.reserve({ ref: 'r', provider: F, usd: 38 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+        assert.equal(journalOf(l)['nearly_full'], true);
+      });
+    });
+  }
 
   it('holds no more reservations at once than the room past the limit can close', () => {
     within(tempDir(), (dir) => {
@@ -1026,7 +1120,14 @@ describe('the journal', () => {
         const o = { maxJournalBytes: 4096 + rnd(4096), reserveHeadroomBytes: 512 * (1 + rnd(4)) };
         const l = open(dir, budget, o);
         const reserved = new Set<string>();
+        const released: string[] = [];
         const settled = new Map<string, number>();
+        // Once a line recording spend is refused for want of room, no reservation may follow.
+        let spendRefused = false;
+        const spending = (a: LedgerAnswer): LedgerAnswer => {
+          if (a.status === 503) spendRefused = true;
+          return a;
+        };
         const past = (): boolean => Buffer.byteLength(journal(dir)) > o.maxJournalBytes - o.reserveHeadroomBytes;
         const keyOf = (key: string): [string, string] => {
           const [p = A, r = ''] = key.split(' ');
@@ -1038,13 +1139,22 @@ describe('the journal', () => {
           const pick = rnd(20);
           const notes = rnd(2) === 0 ? { model: 'm'.repeat(1 + rnd(100)), source: 's'.repeat(1 + rnd(32)) } : {};
           if (pick < 7) {
-            if (l.reserve({ ref, provider, usd: 0.000000001, ...notes }).status === 200) reserved.add(`${provider} ${ref}`);
-          } else if (pick < 13) {
-            if (l.settle({ ref, provider, usd: 0.000000001, ...notes }).status === 200) settled.set(`${provider} ${ref}`, 1);
-          } else if (pick < 16 && settled.size > 0) {
+            const answer = l.reserve({ ref, provider, usd: 0.000000001, ...notes });
+            if (answer.status === 200) {
+              assert.equal(spendRefused, false, `round ${String(round)}: a reservation was allowed after a line recording spend was refused`);
+              reserved.add(`${provider} ${ref}`);
+            }
+          } else if (pick < 12) {
+            if (spending(l.settle({ ref, provider, usd: 0.000000001, ...notes })).status === 200) settled.set(`${provider} ${ref}`, 1);
+          } else if (pick < 15 && settled.size > 0) {
             const [key = '', n = 1] = [...settled][rnd(settled.size)] ?? [];
             const [p, r] = keyOf(key);
-            if (l.settle({ ref: r, provider: p, usd: (n + 1) / 1e9, ...notes }).status === 200) settled.set(key, n + 1);
+            if (spending(l.settle({ ref: r, provider: p, usd: (n + 1) / 1e9, ...LONG, correction: true })).status === 200) settled.set(key, n + 1);
+          } else if (pick < 16 && released.length > 0) {
+            // A late settle of a run released by mistake, with the longest notes a run sends.
+            const key = released.splice(rnd(released.length), 1)[0] ?? '';
+            const [p, r] = keyOf(key);
+            if (spending(l.settle({ ref: r, provider: p, usd: 0.000000001, ...LONG })).status === 200) settled.set(key, 1);
           } else if (pick < 17) {
             l.ack(provider);
           } else if (reserved.size > 0 && (past() || rnd(4) === 0)) {
@@ -1052,9 +1162,12 @@ describe('the journal', () => {
             const key = [...reserved][rnd(reserved.size)] ?? '';
             const [p, r] = keyOf(key);
             if (past()) closedPast += 1;
-            const closed = rnd(2) === 0 ? l.settle({ ref: r, provider: p, usd: 0.000000001, ...notes }) : l.release(r);
+            const settleIt = rnd(2) === 0;
+            const closed = settleIt ? l.settle({ ref: r, provider: p, usd: 0.000000001, ...notes }) : l.release(r);
             assert.equal(closed.status, 200, `round ${String(round)}: closing ${key}`);
             reserved.delete(key);
+            if (settleIt) settled.set(key, 1);
+            else released.push(key);
           }
         }
         assert.equal(journalOf(l)['nearly_full'], true, `round ${String(round)} did not reach its reservation limit`);
@@ -1378,22 +1491,67 @@ describe('a journal that cannot be written', () => {
     });
   }
 
-  it('stops accepting anything when the file cannot be taken back either', () => {
+  it('says the outcome is unknown when the file cannot be taken back either, and refuses every change until restart', () => {
     within(tempDir(), (dir) => {
       const f = failing({ write: true, truncate: true });
-      const l = open(dir, budget, { fs: f.fs });
+      const seen: string[] = [];
+      const l = open(dir, budget, { fs: f.fs, onProblem: (p) => seen.push(p) });
       l.reserve({ ref: 'r1', provider: A, usd: 1 });
       f.arm();
-      assert.deepEqual(l.reserve({ ref: 'r2', provider: A, usd: 2 }), { status: 503, body: { error: LEDGER_TEXT.unwritable } });
-      assert.equal(l.problem, 'unwritable');
-      assert.deepEqual(l.settle({ ref: 'r1', provider: A, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.unwritable } });
+      const unknown = { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } };
+      assert.deepEqual(l.reserve({ ref: 'r2', provider: A, usd: 2 }), unknown);
+      assert.deepEqual([l.problem, l.health, seen], ['outcome_unknown', 'outcome_unknown', ['outcome_unknown']]);
+      assert.deepEqual(l.settle({ ref: 'r1', provider: A, usd: 1 }), unknown);
+      assert.deepEqual(l.release('r1'), unknown);
+      assert.deepEqual(l.ack(A), unknown);
+      // Reads answer from memory, marked as possibly stale.
+      const v = l.view();
+      assert.deepEqual([v.status, v.body['stale'], providerOf(l, A)['reserved_usd']], [200, true, 1]);
       // At the next start the half-written line is the unfinished start of a line, and is dropped.
       const back = open(dir);
       assert.equal(back.problem, undefined);
       assert.ok(back.tornBytesDropped > 0);
       assert.equal(providerOf(back, A)['reserved_usd'], 1);
+      assert.equal(back.view().body['stale'], false);
     });
   });
+
+  for (const [name, keep, syncFails] of [
+    ['the write stops just before its line break', (data: Buffer): Buffer => data.subarray(0, data.length - 1), false],
+    ['the write completes and only the sync fails', (data: Buffer): Buffer => data, true],
+  ] as const) {
+    it(`does not answer refused when ${name} and the cut-back fails, since the next start counts the line`, () => {
+      within(tempDir(), (dir) => {
+        let armed = false;
+        const fs: LedgerFs = {
+          ...REAL_LEDGER_FS,
+          write: (fd, data) => {
+            if (!armed) return REAL_LEDGER_FS.write(fd, data);
+            REAL_LEDGER_FS.write(fd, keep(data));
+            if (!syncFails) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+          },
+          fsync: (fd) => {
+            if (armed && syncFails) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+            REAL_LEDGER_FS.fsync(fd);
+          },
+          truncate: (fd, length) => {
+            if (armed) throw Object.assign(new Error('EIO'), { code: 'EIO' });
+            REAL_LEDGER_FS.truncate(fd, length);
+          },
+        };
+        const l = open(dir, budget, { fs });
+        armed = true;
+        const r = l.reserve({ ref: 'unknown-run', provider: F, usd: 30 });
+        armed = false;
+        assert.deepEqual(r, { status: 503, body: { error: LEDGER_TEXT.outcomeUnknown, code: 'outcome_unknown' } });
+        assert.equal(l.reserve({ ref: 'next', provider: F, usd: 1 }).body['code'], 'outcome_unknown');
+        // The line is whole on disk, so the next start counts it, as the answer warned it might.
+        const back = open(dir, budget, { createIfMissing: false });
+        assert.equal(back.problem, undefined);
+        assert.equal(providerOf(back, F)['reserved_usd'], 30);
+      });
+    });
+  }
 
   it('accepts nothing when the journal cannot be opened for writing', () => {
     within(tempDir(), (dir) => {
@@ -1506,6 +1664,7 @@ describe('the ledger routes', () => {
         notice_acknowledged_at: null,
       });
       assert.deepEqual(r.body, {
+        stale: false,
         providers: { anthropic: row(240, 228, 120), fireworks: row(42, 39.9, 21) },
         reservations: [],
         journal: {
@@ -1621,6 +1780,9 @@ describe('the ledger routes', () => {
         ['/ledger/reserve', { ...ok, model: 'm'.repeat(101) }, 'body.model must be 1 to 100 characters'],
         ['/ledger/reserve', { ...ok, issue_key: MARKER }, 'body.issue_key is not in the accepted form'],
         ['/ledger/settle', { ...ok, source: 'Live!' }, 'body.source is not in the accepted form'],
+        ['/ledger/settle', { ...ok, correction: 'yes' }, 'body.correction must be true or false'],
+        ['/ledger/settle', { ...ok, correction: 1 }, 'body.correction must be true or false'],
+        ['/ledger/reserve', { ...ok, correction: true }, 'body.(field) is not accepted'],
         ['/ledger/release', { ref: 'r', provider: A }, 'body.(field) is not accepted'],
         ['/ledger/release', { ref: [MARKER] }, 'body.ref must be a string'],
         ['/ledger/reserve', `{"ref":"run-1","provider":"anthropic","usd":1,"model":${'['.repeat(40)}${']'.repeat(40)}}`, 'the body is nested too deeply'],
@@ -1732,7 +1894,9 @@ describe('the ledger and the stop switch', () => {
       assert.equal((await s('/ledger/reserve', 'POST', { ref: 'run-1', provider: F, usd: 39 })).status, 200);
       await s('/stop', 'POST', { reason: 'halt' });
       assert.equal((await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 0 })).status, 200);
-      const truth = await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 39 });
+      // Without the flag the true cost is a conflict, so a reused ref is never taken for a correction.
+      assert.equal((await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 39 })).status, 409);
+      const truth = await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 39, correction: true });
       assert.deepEqual([truth.status, truth.body['corrected'], truth.body['corrected_from_usd']], [200, true, 0]);
       await s('/stop', 'DELETE');
       assert.equal((await s('/ledger/reserve', 'POST', { ref: 'run-2', provider: F, usd: 1 })).status, 409);

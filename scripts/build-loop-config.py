@@ -108,7 +108,8 @@ class TagNoticingLoader(yaml.SafeLoader):
         event = self.peek_event()
         node = super().compose_node(parent, index)
         tag = getattr(event, "tag", None)
-        if node is not None and tag not in (None, "!"):
+        # The non-specific tag ! counts too: PyYAML reads ! 240 as a string.
+        if node is not None and tag is not None:
             node.explicit_tag = True
         return node
 
