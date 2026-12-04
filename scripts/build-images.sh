@@ -2,7 +2,9 @@
 # Builds the images the runner starts and the runner itself, from the
 # repository root, and tags them under the names compose.yaml gives the
 # runner. Each service's test stage runs first, so an image is only tagged
-# when its tests pass on Node 24.
+# when its tests pass on Node 24. The runner image holds the loop's table of
+# models, so build it again after scripts/build-loop-config.py changes
+# config/generated/loop-config.json.
 #
 #   scripts/build-images.sh              build and tag agentic-lab/{harness,egress,runner,verify}
 #   IMAGE_PREFIX=x scripts/build-images.sh   tag as x/{harness,egress,runner,verify}
@@ -11,6 +13,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 prefix="${IMAGE_PREFIX:-agentic-lab}"
+
+# The runner image bakes in config/generated/loop-config.json, so nothing is
+# built from a file that config/models.yaml has moved on from.
+python3 scripts/build-loop-config.py --check >/dev/null
 
 build() {
   local dockerfile="$1" name="$2"

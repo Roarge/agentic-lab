@@ -31,6 +31,7 @@ const ARTIFACTS = process.env['ARTIFACT_DIR'] ?? path.join(tmpdir(), PREFIX);
 const IMG = 'lab-runner-test-img';
 const HARNESS_BUILD_IMAGE = `${IMG}/harness-build`;
 const EGRESS_TEST_IMAGE = `${IMG}/egress-ca`;
+const RUNNER_TEST_IMAGE = `${IMG}/runner-models`;
 const SUBNET_OCTET = 100 + (parseInt(ID.slice(0, 2), 16) % 150);
 const OUT_SUBNET = `10.231.${String(SUBNET_OCTET)}.0/24`;
 const OUT_RANGE = `10.231.${String(SUBNET_OCTET)}.0/25`;
@@ -114,7 +115,7 @@ function composeEnv(): NodeJS.ProcessEnv {
     N8N_ENCRYPTION_KEY: 'not-started',
     N8N_RUNNERS_AUTH_TOKEN: 'not-started',
     DOCKER_SOCKET_GID: gid,
-    RUNNER_IMAGE: `${IMG}/runner`,
+    RUNNER_IMAGE: RUNNER_TEST_IMAGE,
     RUNNER_HARNESS_IMAGE: `${IMG}/harness`,
     RUNNER_NPM_IMAGE: `${IMG}/verify`,
     RUNNER_VERIFY_IMAGE: `${IMG}/verify`,
@@ -178,13 +179,34 @@ function makeCerts(dir: string): void {
   rmSync(path.join(dir, 'ca.key'));
 }
 
-/** The egress image with the test CA trusted. */
+// The scripted models of fake-model.ts the test runs, and the prices its run bodies send.
+const SCRIPTED_MODELS = ['default', 'hang', 'hostile', 'policy', 'rework', 'probe', 'id-body', 'id-comment', 'id-filename', 'id-summary', 'intermediate', 'disk', 'checks'].map((m) => `lab-script-${m}`);
+const PRICES = { input: 3, output: 15, cache_read: 0.3, cache_write_5m: 3.75, cache_write_1h: 6 };
+
+/**
+ * A table of models in the form the runner image bakes in, with the
+ * scripted models served from the test's model host and billed to the
+ * provider the test maps that host to. The runner refuses a model it does
+ * not have, and does not start when its host map disagrees with the table.
+ */
+function modelTable(): { models: Record<string, Record<string, unknown>> } {
+  const models: Record<string, Record<string, unknown>> = {};
+  for (const id of SCRIPTED_MODELS) models[id] = { provider: 'lab', upstream: `https://${MODEL}:8443`, api_model: id, prices: PRICES };
+  return { models };
+}
+
+/** The egress image with the test CA trusted, and the runner image with the test's table of models. */
 function testImages(certDir: string): void {
   const egressDir = mkdtempSync(path.join(tmpdir(), `${PREFIX}-egress-`));
   cpSync(path.join(certDir, 'ca.crt'), path.join(egressDir, 'ca.crt'));
   writeFileSync(path.join(egressDir, 'Dockerfile'), `FROM ${IMG}/egress\nCOPY ca.crt /certs/ca.crt\nENV NODE_EXTRA_CA_CERTS=/certs/ca.crt\n`);
   execFileSync('docker', ['build', '-q', '-t', EGRESS_TEST_IMAGE, egressDir], { stdio: ['ignore', 'ignore', 'inherit'] });
   rmSync(egressDir, { recursive: true, force: true });
+  const runnerDir = mkdtempSync(path.join(tmpdir(), `${PREFIX}-runner-`));
+  writeFileSync(path.join(runnerDir, 'loop-config.json'), JSON.stringify(modelTable()));
+  writeFileSync(path.join(runnerDir, 'Dockerfile'), `FROM ${IMG}/runner\nCOPY loop-config.json /app/config/loop-config.json\n`);
+  execFileSync('docker', ['build', '-q', '-t', RUNNER_TEST_IMAGE, runnerDir], { stdio: ['ignore', 'ignore', 'inherit'] });
+  rmSync(runnerDir, { recursive: true, force: true });
 }
 
 // ---------------------------------------------------------- side services
@@ -395,7 +417,7 @@ function runBody(model: string, overrides: Record<string, unknown> = {}): Record
     upstream: `https://${MODEL}:8443`,
     auth_header: 'x-api-key',
     model,
-    prices: { input: 3, output: 15, cache_read: 0.3, cache_write_5m: 3.75, cache_write_1h: 6 },
+    prices: PRICES,
     caps: { requests: 100, max_in_flight: 4, wall_clock_s: 240, max_turns: 10 },
     // The flags harness/README.md lists for a model id that is not Claude's, with the experimental betas on.
     allowed_betas: ['claude-code-20250219', 'context-management-2025-06-27', 'effort-2025-11-24', 'interleaved-thinking-2025-05-14', 'mid-conversation-tool-changes-2026-07-01', 'thinking-display-updates-2026-08-18', 'thinking-token-count-2026-05-13'],
@@ -884,6 +906,8 @@ async function main(): Promise<void> {
   const withCap = runBody('lab-script-default', { caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 240, max_turns: 10 } });
   const ownCap = await api('POST', `/workspaces/${D.id}/agent-runs`, withCap, modelKey);
   check(ownCap.status === 400, 'a run that names its own cost cap is refused', ownCap.json);
+  const unlisted = await api('POST', `/workspaces/${D.id}/agent-runs`, runBody('lab-script-unlisted'), modelKey);
+  check(unlisted.status === 400 && unlisted.json['code'] === 'model_not_in_table', 'a run of a model that is not in the runner\'s table is refused', { status: unlisted.status, code: unlisted.json['code'] });
   findings['reservation_refusals'] = refused;
   const started = Date.now();
   const d1Ref = held();

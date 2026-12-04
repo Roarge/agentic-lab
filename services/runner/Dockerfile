@@ -25,9 +25,11 @@ RUN npm run build --workspace services/runner
 # The inspection tests build real git repositories, so this stage has git.
 FROM build AS test
 # The socket proxy's patterns in compose.yaml are tested against the runner's names,
-# and the runner's map of upstream hosts to providers against config/models.yaml.
+# and the runner's map of upstream hosts to providers against config/models.yaml
+# and the generated table of models.
 COPY compose.yaml ./
 COPY config/models.yaml config/
+COPY config/generated/loop-config.json config/generated/
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 RUN npm run typecheck --workspace services/runner && npm run lint --workspace services/runner && npm test --workspace services/runner
 
@@ -52,6 +54,11 @@ RUN groupadd --gid 10001 runner \
 WORKDIR /app
 COPY --from=build /repo/services/runner/package.json ./package.json
 COPY --from=build /repo/services/runner/dist/src ./dist/src
+# The loop's table of models, which the runner checks its map of upstream
+# hosts to providers against before it starts, and takes each run's model
+# and lowest prices from. It is read when the image is built, so the image
+# must be built again after scripts/build-loop-config.py changes the file.
+COPY config/generated/loop-config.json ./config/loop-config.json
 ENV NODE_ENV=production
 USER 10001:10001
 EXPOSE 8090

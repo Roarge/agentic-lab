@@ -6,6 +6,7 @@
 !eslint.config.js
 !compose.yaml
 !config/models.yaml
+!config/generated/loop-config.json
 !services/runner/
 services/runner/dist/
 **/node_modules/

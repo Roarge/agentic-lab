@@ -23,6 +23,7 @@ import { Runner, RunnerError } from '../src/runner.js';
 import { Secret } from '../src/secret.js';
 import { Store } from '../src/store.js';
 import { sh } from './helpers.js';
+import { testTable } from './table.js';
 
 const GOOD = 'good-token-0123456789abcdef';
 const FORBIDDEN = 'forbidden-token-0123456789';
@@ -210,7 +211,7 @@ describe('a refused token on the routes that reach the remote', () => {
     const docker: Docker = { request: () => Promise.resolve({ status: 200, body: Buffer.from('[]') }) };
     const store = new Store(data);
     const logs: string[] = [];
-    const runner = new Runner(config, docker, store, (event, fields) => logs.push(JSON.stringify({ event, ...fields })));
+    const runner = new Runner(config, docker, store, (event, fields) => logs.push(JSON.stringify({ event, ...fields })), testTable());
     return { runner, store, data, logs };
   }
 

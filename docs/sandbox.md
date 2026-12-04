@@ -28,7 +28,7 @@ Nothing the container says about itself is trusted. Commits are inspected from o
                   starts and stops the two containers ─────────────────┘
 ```
 
-**Runner.** A small HTTP service on the loop network. n8n is its only caller. It is the one component that can start containers, and it reaches Docker through a socket proxy that allows container, network, volume and image calls and refuses the rest. It never runs model-written code in its own process.
+**Runner.** A small HTTP service on the loop network. n8n is its only caller. It is the one component that can start containers, and it reaches Docker through a socket proxy that allows container, network, volume and image calls and refuses the rest. It never runs model-written code in its own process. Its image bakes in the loop's table of models, `config/generated/loop-config.json`. The runner does not start when its map of upstream hosts to providers (`RUNNER_UPSTREAM_PROVIDERS`) disagrees with the table, refuses a run of a model the table does not have at the run's upstream host, and arms each run's proxy with, for each price, the larger of the request's figure and the table's. The image must therefore be built again after `scripts/build-loop-config.py` changes the generated file, and `scripts/build-images.sh` refuses to build from a stale one.
 
 **Egress proxy.** One instance per run, on two networks: the run network and `out`. Its writer listener binds its address on the run network and nothing else, and it forwards to exactly one upstream host over TLS. Its admin listener binds only its fixed address on `out`, and through it the runner hands over the upstream, the real key, the prices and the caps for that run. Neither listener binds every interface, so the model port does not answer on `out` and the admin port does not answer on the run network. The integration test checks both.
 
@@ -131,7 +131,7 @@ Permission mode in the harness is `dontAsk` with an explicit list of tools: read
 | Limit | Enforced by | Why there |
 |---|---|---|
 | Turns | The harness (`maxTurns`) | The only place that counts turns |
-| Cost and tokens | The proxy, from the usage block of each response and the prices in configuration | The harness's own figure is an estimate and is unknown for models it does not recognise |
+| Cost and tokens | The proxy, from the usage block of each response and the prices it is armed with, which are never below those of the table of models in the runner image | The harness's own figure is an estimate and is unknown for models it does not recognise |
 | Requests in flight and requests in total | The proxy | The cost cap is checked before a request is forwarded, so the responses already on their way are still paid for. A limit on requests in flight bounds that overshoot |
 | Time | The runner, which stops the container | The harness has no wall-clock limit |
 | One attempt at a time per issue, and a cap on attempts | The control service | It owns the run log |

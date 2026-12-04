@@ -32,6 +32,7 @@ import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttr
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
 import { capFindings, commitsBetween, type Finding } from './inspect.js';
 import type { Logger } from './log.js';
+import { armPrices, type ModelTable } from './models.js';
 import { pickStaticAddress } from './net.js';
 import {
   agentSpec,
@@ -101,6 +102,9 @@ export const RESERVATION_REFUSALS = {
   ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
 } as const;
 export type ReservationRefusal = keyof typeof RESERVATION_REFUSALS;
+
+/** A run request whose model the runner's table of models does not have at the request's upstream host. The model is not repeated. */
+export const MODEL_NOT_IN_TABLE = 'the model is not in the runner\'s table of models at the run\'s upstream host';
 
 function refusal(code: ReservationRefusal): RunnerError {
   return new RunnerError(code === 'ledger_unavailable' ? 503 : 409, RESERVATION_REFUSALS[code], code);
@@ -299,11 +303,14 @@ export class Runner {
   readonly #reservedAddresses = new Set<string>();
   readonly #depsBuilds = new Map<string, Promise<void>>();
   readonly #reservations: Reservations;
+  /** The loop's table of models, baked into the image and checked against the host map before the runner starts. */
+  readonly #models: ModelTable;
   /** Refs whose run start is being decided, so that two requests with one ref cannot both pass the check before either is recorded. */
   readonly #startingRefs = new Set<string>();
 
-  constructor(config: Config, docker: Docker, store: Store, log: Logger, reservations: Reservations = httpReservations(config.controlUrl)) {
+  constructor(config: Config, docker: Docker, store: Store, log: Logger, models: ModelTable, reservations: Reservations = httpReservations(config.controlUrl)) {
     this.#config = config;
+    this.#models = models;
     this.#docker = docker;
     this.#store = store;
     this.#log = log;
@@ -861,10 +868,17 @@ export class Runner {
    * under it before, here or before a restart. The amount held is the cost
    * cap. A request's own cost cap is refused when it is parsed. The ledger
    * is asked once more, once the run has its slot and just before its proxy
-   * is armed (#confirmAgain).
+   * is armed (#confirmAgain). Before all that, the model must be in the
+   * runner's table of models, and the run is armed with, for each price, the
+   * larger of the request's figure and the table's (armPrices).
    */
   async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
     this.workspace(wsId);
+    // The model must be in the table baked into the image, at the run's upstream host, and the
+    // proxy counts at no less than the table's prices. Checked before the ledger is asked, so the ref stays free.
+    const model = this.#models.modelFor(req);
+    if (model === undefined) throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
+    const priced: RunRequest = { ...req, ...armPrices(req, model) };
     const ref = req.reservation_ref;
     // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
     if (this.#startingRefs.has(ref) || this.#refUsed(ref)) throw refusal('reservation_used');
@@ -877,7 +891,7 @@ export class Runner {
       if (held.kind === 'unavailable') this.#log('reservation_unconfirmed', { workspace_id: wsId, detail: held.detail });
       const cap = capUnder(held, provider);
       // The same lock as deleteWorkspace, and the checks again once it is held.
-      return await this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key, { ref, provider, cap }));
+      return await this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), priced, key, { ref, provider, cap }));
     } finally {
       this.#startingRefs.delete(ref);
     }

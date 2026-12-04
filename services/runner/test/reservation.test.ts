@@ -20,6 +20,7 @@ import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
 import { parseRunRequest, type RunRequest } from '../src/validate.js';
+import { TEST_PRICES, tableJson, testTable } from './table.js';
 
 const dirs: string[] = [];
 after(() => {
@@ -112,7 +113,7 @@ async function setup(table: Record<string, ReservationAnswer>, data = tempDir(),
   const store = new Store(data);
   await store.load();
   const ledger = new FakeLedger(table, delayMs);
-  const runner = new Runner(config, docker, store, () => undefined, ledger);
+  const runner = new Runner(config, docker, store, () => undefined, testTable(), ledger);
   for (const id of [W1, W2]) {
     if (store.workspaces.has(id)) continue;
     mkdirSync(path.join(data, 'ws', id, 'runs'), { recursive: true });
@@ -166,7 +167,7 @@ describe('a run and its reservation', () => {
 
   it('takes the provider from the upstream host, so a fireworks run needs a fireworks reservation', async () => {
     const s = await setup({ a: HELD, f: { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n, forRun: true } });
-    const fireworks = { upstream: 'https://api.fireworks.ai/inference', auth_header: 'bearer' };
+    const fireworks = { upstream: 'https://api.fireworks.ai/inference', auth_header: 'bearer', model: 'accounts/fireworks/models/kimi-k3' };
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'a', fireworks), key()), refusedWith('reservation_other_provider'));
     const id = await s.runner.startRun(W1, request(s.config, 'f', fireworks), key());
     assert.equal(s.store.runs.get(id)?.provider, 'fireworks');
@@ -210,6 +211,21 @@ describe('a run and its reservation', () => {
   it('names the provider before the kind', async () => {
     const s = await setup({ other: { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n, forRun: false } });
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'other'), key()), refusedWith('reservation_other_provider'));
+  });
+
+  it('refuses with 400 a model the table does not have at the run\'s upstream host, before it asks the ledger', async () => {
+    const s = await setup({ e1: HELD });
+    const notInTable = (err: unknown): boolean => err instanceof RunnerError && err.status === 400 && err.code === 'model_not_in_table';
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'e1', { model: 'claude-opus-5-5' }), key()), notInTable);
+    // A model of the table, sent to another provider's host.
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'e1', { model: 'accounts/fireworks/models/kimi-k3' }), key()), notInTable);
+    // The table's own key, where a request carries the api_model.
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'e1', { model: 'kimi-k3', upstream: 'https://api.fireworks.ai/inference', auth_header: 'bearer' }), key()), notInTable);
+    assert.deepEqual(s.ledger.asked, []);
+    assert.equal(s.store.runs.size, 0);
+    // The ref is left free.
+    const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
+    await ended(s, id);
   });
 
   it('refuses with 503 when the ledger gives no answer it can trust', async () => {
@@ -382,7 +398,7 @@ describe('the second read of a reservation, after the slot is taken and before t
     docker: FakeDocker;
   }
 
-  async function second(script: Record<string, ReservationAnswer[]>, holdFirst = false): Promise<Second> {
+  async function second(script: Record<string, ReservationAnswer[]>, holdFirst = false, table = testTable()): Promise<Second> {
     const data = tempDir();
     const config = loadConfig({ ...ENV, RUNNER_DATA_DIR: data, RUNNER_OUT_NETWORK: 'lab-out', RUNNER_MAX_CONCURRENT_RUNS: '1' });
     const store = new Store(data);
@@ -394,7 +410,7 @@ describe('the second read of a reservation, after the slot is taken and before t
     }
     const ledger = new ScriptedLedger(script);
     const docker = new FakeDocker(holdFirst);
-    return { runner: new Runner(config, docker, store, () => undefined, ledger), store, config, ledger, docker };
+    return { runner: new Runner(config, docker, store, () => undefined, table, ledger), store, config, ledger, docker };
   }
 
   async function until(what: string, test: () => boolean): Promise<void> {
@@ -485,6 +501,38 @@ describe('the second read of a reservation, after the slot is taken and before t
       await finished(s, id);
       assert.deepEqual(admin.arms, []);
       refusedAtSecondRead(s, id, 'reservation_not_for_a_run');
+    } finally {
+      admin.restore();
+    }
+  });
+
+  it('arms the proxy with the table\'s price wherever the request names a lower one, prices of 0 included', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({ zero: [HELD], mixed: [HELD] });
+      const zero = await s.runner.startRun(W1, request(s.config, 'zero', { prices: { input: 0, output: 0, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 } }), key());
+      await finished(s, zero);
+      const mixed = await s.runner.startRun(W2, request(s.config, 'mixed', { prices: { input: 0, output: 50, cache_read: 0.1, cache_write_5m: 0, cache_write_1h: 9 } }), key());
+      await finished(s, mixed);
+      assert.deepEqual(admin.arms.map((a) => a['models']), [
+        { 'claude-haiku-5-5': TEST_PRICES },
+        { 'claude-haiku-5-5': { input: 1, output: 50, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 9 } },
+      ]);
+    } finally {
+      admin.restore();
+    }
+  });
+
+  it('arms the proxy with the table\'s long-prompt prices when the request leaves them out', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const json = tableJson();
+      const long = { threshold_tokens: 100_000, input: 2, output: 10, cache_read: 0.2, cache_write_5m: 2.5, cache_write_1h: 4 };
+      (json.models['claude-haiku-5-5'] as Record<string, unknown>)['long_prompt'] = long;
+      const s = await second({ e1: [HELD] }, false, testTable(json));
+      const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
+      await finished(s, id);
+      assert.deepEqual(admin.arms.map((a) => a['models']), [{ 'claude-haiku-5-5': { ...TEST_PRICES, long_prompt: long } }]);
     } finally {
       admin.restore();
     }
@@ -670,6 +718,11 @@ describe('POST /workspaces/{id}/agent-runs', () => {
       const old = runBody({ caps: { cost_usd: 1, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 } });
       delete old['reservation_ref'];
       assert.deepEqual(await post(old), { status: 400, body: { error: 'body.reservation_ref must be a string' } });
+      // A model the runner's table does not have: 400 with its code, and the model is not repeated.
+      const model = await post(runBody({ model: 'zq7model' }));
+      assert.equal(model.status, 400);
+      assert.equal(model.body['code'], 'model_not_in_table');
+      assert.doesNotMatch(String(model.body['error']), /zq7model/);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

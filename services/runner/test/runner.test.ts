@@ -15,6 +15,7 @@ import { Secret } from '../src/secret.js';
 import { type RunRecord, Store, type WorkspaceRecord } from '../src/store.js';
 import { sh } from './helpers.js';
 import { parseRunRequest } from '../src/validate.js';
+import { testTable } from './table.js';
 
 const dirs: string[] = [];
 after(() => {
@@ -62,7 +63,7 @@ async function testRunner(): Promise<{ runner: Runner; store: Store; data: strin
   const docker: Docker = { request: () => Promise.reject(new Error('no docker in this test')) };
   const store = new Store(data);
   await store.load();
-  const runner = new Runner(config, docker, store, () => undefined);
+  const runner = new Runner(config, docker, store, () => undefined, testTable());
   const base = 'b'.repeat(40);
   const head = 'c'.repeat(40);
   const ws: WorkspaceRecord = {
@@ -132,7 +133,7 @@ describe('workspace lock', () => {
     const store = new Store(data);
     await store.load();
     // The ledger holds the reservation, so the run gets as far as the lock.
-    const runner = new Runner(config, docker, store, () => undefined, { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }) });
+    const runner = new Runner(config, docker, store, () => undefined, testTable(), { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }) });
     const sha = 'a'.repeat(40);
     const ws: WorkspaceRecord = {
       id: 'wtest',
@@ -477,7 +478,7 @@ describe('restart after a crash', () => {
     writeFileSync(path.join(runDir, 'out', 'transcript.jsonl'), `${'{"type":"line"}\n'.repeat(200_000)}`);
     writeFileSync(path.join(runDir, 'out', 'result.json'), `{"outcome":"error","final_message":"x","usage":${'['.repeat(50_000)}${']'.repeat(50_000)}}`);
 
-    const runner = new Runner(config, docker, store, () => undefined);
+    const runner = new Runner(config, docker, store, () => undefined, testTable());
     await runner.recover();
 
     assert.equal(existsSync(path.join(base, '.git', 'rebase-apply')), false, 'git am was aborted');
