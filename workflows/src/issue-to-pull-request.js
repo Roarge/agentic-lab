@@ -1401,7 +1401,8 @@ const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop'
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
 const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking');
-const left = [...new Set(reviewedRows.map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
+// The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
+const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
 const lastRow = latestOf(earlier);
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
@@ -4286,7 +4287,8 @@ const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attem
 const made = attempts - (note && note.started ? 0 : 1);
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
-// The branches that reviews of earlier attempts failed are named whenever the issue leaves the queue, as they stay on GitHub.
+// The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
+// issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.
 const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];
 const keptSaid = leftList.length === 0 ? ''
   : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
@@ -4310,7 +4312,7 @@ if (returned) {
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText + keptSaid },
   };
 } else if (outcome === 'planned') {
   // The label stays, so the next execution finds the issue again and starts a writer from the tag.
@@ -4371,7 +4373,7 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {
@@ -4386,7 +4388,7 @@ if (returned) {
           + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
           + ' The issue is back in the backlog and is no longer marked as ready.'
         : cause === 'tests_not_agreed'
-        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.'
+        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'
         : (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]

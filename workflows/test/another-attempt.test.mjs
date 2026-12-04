@@ -199,7 +199,7 @@ ok('with the count and the last cause in the comment', capRec.report.variables.b
 const prAnswer = { statusCode: 201, body: { number: 41 } };
 capRec = rec(third, reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
 ok('a review that fails the change at the cap: a draft, back in the backlog, with the count', capRec.cause === 'review_blocking' && goesBack(capRec) && capRec.row.pr_number === 41
-  && capRec.report.variables.body === 'Pull request, opened as a draft: https://github.com/' + config.target.repository + '/pull/41\n\nA review of the change against the issue found 2 blocking findings. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The issue is back in the backlog and is no longer marked as ready.', capRec.report.variables.body);
+  && capRec.report.variables.body === 'Pull request, opened as a draft: https://github.com/' + config.target.repository + '/pull/41\n\nA review of the change against the issue found 2 blocking findings. 3 attempts have been made at this issue against these tests, and the loop makes at most 3. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request. The issue is back in the backlog and is no longer marked as ready.', capRec.report.variables.body);
 // Causes a further attempt cannot help stay as they were.
 for (const [label, steps] of [
   ['the gate holding the issue', { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks first.', gate: { outcome: 'person' } } }],
@@ -544,5 +544,26 @@ ok('across 200 mixes of titles, numbered names and tests, no chosen name is one 
 const naming = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says how a name is chosen, and no longer that a first attempt against new tests meets an old branch', naming.includes('never takes a name an earlier attempt at the issue may have pushed')
   && !naming.includes('its push is refused while a branch of that name is there'));
+
+// ---------------------------------------------------------------- the branches that stay, in every comment of a writer
+
+const withLeft = pickWith({ rows: [plannedRow(), reviewedRow()] });
+const leftSaid = ' The branch ' + tick + PLAIN + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.';
+const passed = (extra = {}) => reviewFailed({ 'Assess the review': { ok: true, cause: '', detail: '', note: 'A review of the change against the issue passed, with 0 comments.', returned: false,
+  review: { made: true, outcome: 'pass', model: 'claude-opus-5-5', effort: 'high', blocking: 0, comments: 0, next_attempt: null, findings: [] } }, 'Open pull request': prAnswer, ...extra });
+const opened = rec(withLeft, passed());
+ok('a pull request opened at a later attempt names the branch an earlier one left', opened.outcome === 'pull_request' && opened.report.variables.body.includes(leftSaid) && plain(opened.report.variables.body), opened.report.variables.body);
+const draftAfterCi = rec(withLeft, passed({ 'Read CI': { done: true, conclusion: 'failure', url: 'https://github.com/x/runs/1' } }));
+ok('so does one opened as a draft after CI did not pass', draftAfterCi.report !== null && draftAfterCi.report.variables.body.includes(leftSaid), draftAfterCi.report && draftAfterCi.report.variables.body);
+const draftAtCap = rec(pickWith({ rows: [plannedRow(), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' })] }), reviewFailed({ 'Assess the review': { ...reviewFailed()['Assess the review'], returned: false }, 'Open pull request': prAnswer }));
+ok('and a draft at the cap', draftAtCap.report.variables.body.includes(' The branches ' + tick + PLAIN + tick + ', ' + tick + PLAIN + '-2' + tick + ' of earlier attempts'), draftAtCap.report.variables.body);
+const noAgree = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': { ...withLeft, tests_not_agreed: true } }, {}, { executionId: 908 })[0].json;
+ok('and the comment on tests that were not agreed', noAgree.cause === 'tests_not_agreed' && noAgree.report.variables.body.includes(leftSaid), noAgree.report.variables.body);
+const cappedDraftRow = reviewedRow({ branch: PLAIN + '-3', pr_number: 41, started_at: '2026-12-04T10:00:00.000Z' });
+const afterDraft = pickWith({ rows: [plannedRow(), reviewedRow(), reviewedRow({ branch: PLAIN + '-2' }), cappedDraftRow] });
+ok('a branch with a pull request is not said to be without one', afterDraft.attempts_used === true && !afterDraft.left_branches.includes(PLAIN + '-3') && afterDraft.left_branches.length === 2, JSON.stringify(afterDraft.left_branches));
+const leaving = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
+ok('the runbook says which comments name the branches that stay', !leaving.includes('Every comment with which the issue leaves the queue names the branches that stay')
+  && leaving.includes('The comment of an update does not name them'));
 
 end();
