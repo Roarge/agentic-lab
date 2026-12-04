@@ -45,6 +45,8 @@ export interface ContainerSpec {
     SecurityOpt: string[];
     PidsLimit?: number;
     Memory?: number;
+    /** CPUs in billionths of a CPU. */
+    NanoCpus?: number;
     Tmpfs?: Record<string, string>;
     Mounts?: Mount[];
     AutoRemove?: boolean;

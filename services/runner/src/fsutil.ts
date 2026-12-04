@@ -2,7 +2,7 @@
 // them is followed: a symlink, a FIFO or a device in place of a file is
 // refused, and every read has a size limit.
 
-import { constants, promises as fs } from 'node:fs';
+import { constants, type Dir, promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 
 export class UnsafeFileError extends Error {
@@ -49,6 +49,48 @@ export async function listUntrustedFiles(dir: string, maxEntries: number): Promi
   return entries.filter((e) => e.isFile()).map((e) => e.name);
 }
 
+/** What truncateLines did: the bytes of the file it kept, before any marker, and whether it cut. Null bytes when there was no regular file. */
+export interface TruncateOutcome {
+  kept_bytes: number | null;
+  truncated: boolean;
+}
+
+/**
+ * Cuts a file a container wrote to at most maxBytes, at the end of a whole
+ * line, and adds the marker line after the cut. A link, a FIFO or anything
+ * else that is not a regular file is removed instead. A missing file is left
+ * missing.
+ */
+export async function truncateLines(file: string, maxBytes: number, marker: (keptBytes: number, originalBytes: number) => string): Promise<TruncateOutcome> {
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(file, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { kept_bytes: null, truncated: false };
+    await removeTree(file);
+    return { kept_bytes: null, truncated: false };
+  }
+  let removeIt = false;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      removeIt = true;
+      return { kept_bytes: null, truncated: false };
+    }
+    if (stat.size <= maxBytes) return { kept_bytes: stat.size, truncated: false };
+    const head = Buffer.alloc(maxBytes);
+    const { bytesRead } = await handle.read(head, 0, maxBytes, 0);
+    const cut = head.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
+    await handle.truncate(cut);
+    await handle.write(`${marker(cut, stat.size)}\n`, cut);
+    return { kept_bytes: cut, truncated: true };
+  } finally {
+    await handle.close();
+    if (removeIt) await removeTree(file);
+  }
+}
+
 /** Writes a file through a temporary name and a rename, so a reader never sees half of it. */
 export async function writeAtomic(file: string, data: string | Buffer, mode = 0o600): Promise<void> {
   const tmp = `${file}.${String(process.pid)}.${String(Date.now())}.tmp`;
@@ -87,32 +129,175 @@ async function openUp(target: string): Promise<void> {
   }
 }
 
+/** The least an entry counts for: one block, so that empty files and inodes are not free. */
+export const MIN_ENTRY_BYTES = 4096;
+
+export interface TreeLimits {
+  maxBytes: number;
+  maxEntries: number;
+  /** A time from Date.now() after which the walk gives up. Walks start at once, so callers set it when they call. */
+  deadline: number;
+}
+
 /**
- * The bytes under a directory a container may be writing: the larger of
- * each entry's size and its allocated blocks, summed over every entry,
- * found with lstat and never following a link. It stops counting once the
- * sum passes stopAbove. Entries that vanish while it walks are skipped.
+ * Why a walk stopped short: a limit passed, the time ran out, a directory
+ * could not be read, or the tree was deeper or its paths longer than the
+ * walk follows. Each counts as over the cap.
  */
-export async function treeBytes(root: string, stopAbove = Number.POSITIVE_INFINITY): Promise<number> {
-  let total = 0;
-  const stack = [root];
-  while (stack.length > 0 && total <= stopAbove) {
-    const dir = stack.pop() ?? '';
-    let stat;
-    try {
-      stat = await fs.lstat(dir);
-    } catch {
-      continue;
-    }
-    total += Math.max(stat.size, stat.blocks * 512);
-    if (!stat.isDirectory()) continue;
-    let names: string[];
-    try {
-      names = await fs.readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const name of names) stack.push(path.join(dir, name));
+export type TreeOver = 'bytes' | 'entries' | 'time' | 'unreadable' | 'depth' | 'path';
+
+export interface TreeSize {
+  bytes: number;
+  entries: number;
+  /** Null when the whole tree was counted and stayed within every limit. */
+  over: TreeOver | null;
+}
+
+/** Directories below a root that the walk enters. One more level counts as over the cap. */
+export const MAX_WALK_DEPTH = 64;
+/** The longest path, in bytes, that the walk enters or counts. */
+export const MAX_WALK_PATH_BYTES = 4096;
+
+function errorCode(err: unknown): string | undefined {
+  return (err as NodeJS.ErrnoException | null)?.code;
+}
+
+const DIR_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+/** A directory being read: a descriptor that pins it, and an iterator opened through that descriptor. */
+interface Frame {
+  handle: fs.FileHandle;
+  dir: Dir;
+  /** The descriptor's name in /proc, through which entries are reached. */
+  proc: string;
+  /** The path as the tree names it, for the length limit. */
+  shown: string;
+  depth: number;
+}
+
+/**
+ * Opens a directory without following a link: O_NOFOLLOW refuses a link in
+ * the last place, and O_DIRECTORY anything that is not a directory. The
+ * entries are then read through /proc/self/fd, so a name swapped for a link
+ * after the open still reads the directory that was opened. Null when it has
+ * gone, 'unreadable' for anything else, a refused link and a refused mode
+ * included.
+ */
+async function openFrame(where: string, shown: string, depth: number): Promise<Frame | null | 'unreadable'> {
+  let handle: fs.FileHandle;
+  try {
+    handle = await fs.open(where, DIR_FLAGS);
+  } catch (err) {
+    return errorCode(err) === 'ENOENT' ? null : 'unreadable';
   }
-  return total;
+  const proc = `/proc/self/fd/${String(handle.fd)}`;
+  try {
+    const dir = await fs.opendir(proc, { bufferSize: 32 });
+    return { handle, dir, proc, shown, depth };
+  } catch {
+    await handle.close().catch(() => undefined);
+    return 'unreadable';
+  }
+}
+
+async function closeFrame(frame: Frame): Promise<void> {
+  await frame.dir.close().catch(() => undefined);
+  await frame.handle.close().catch(() => undefined);
+}
+
+/**
+ * The bytes under directories a container may be writing: for each entry the
+ * largest of its size, its allocated blocks and MIN_ENTRY_BYTES, found with
+ * lstat. Nothing is followed and nothing is changed: every directory is
+ * opened with O_NOFOLLOW and O_DIRECTORY and read through its descriptor, so
+ * a directory swapped for a link is refused, and no mode is set. The walk
+ * holds one open iterator per level, so its memory grows with the depth of
+ * the tree and not with the number of entries in a directory. It stops as
+ * soon as the bytes, the entry count or the time pass their limit, the tree
+ * is deeper than MAX_WALK_DEPTH, a path is longer than MAX_WALK_PATH_BYTES or
+ * a directory cannot be read, and says which. The time is checked on every
+ * step. Walks do not wait for one another: each starts at once, so its
+ * deadline is its own walking time. Several may run at the same time, which
+ * is safe because each holds memory and descriptors for its depth only, at
+ * most MAX_WALK_DEPTH levels of two descriptors each.
+ */
+export async function measureTrees(roots: readonly string[], limits: TreeLimits): Promise<TreeSize> {
+  return walk(roots, limits);
+}
+
+async function walk(roots: readonly string[], limits: TreeLimits): Promise<TreeSize> {
+  let bytes = 0;
+  let entries = 0;
+  const stack: Frame[] = [];
+  const result = (over: TreeOver | null): TreeSize => ({ bytes, entries, over });
+  const over = (): TreeOver | null => {
+    if (bytes > limits.maxBytes) return 'bytes';
+    if (entries > limits.maxEntries) return 'entries';
+    if (Date.now() > limits.deadline) return 'time';
+    return null;
+  };
+  const count = (stat: Stats): void => {
+    bytes += Math.max(stat.size, stat.blocks * 512, MIN_ENTRY_BYTES);
+    entries += 1;
+  };
+  try {
+    for (const root of roots) {
+      let stop = over();
+      if (stop !== null) return result(stop);
+      let stat: Stats;
+      try {
+        stat = await fs.lstat(root);
+      } catch (err) {
+        if (errorCode(err) === 'ENOENT') continue;
+        return result('unreadable');
+      }
+      count(stat);
+      stop = over();
+      if (stop !== null) return result(stop);
+      if (!stat.isDirectory()) continue;
+      const frame = await openFrame(root, root, 0);
+      if (frame === null) continue;
+      if (frame === 'unreadable') return result('unreadable');
+      stack.push(frame);
+      while (stack.length > 0) {
+        stop = over();
+        if (stop !== null) return result(stop);
+        const top = stack[stack.length - 1] as Frame;
+        let entry;
+        try {
+          entry = await top.dir.read();
+        } catch (err) {
+          if (errorCode(err) !== 'ENOENT') return result('unreadable');
+          entry = null;
+        }
+        if (entry === null) {
+          stack.pop();
+          await closeFrame(top);
+          continue;
+        }
+        const shown = `${top.shown}/${entry.name}`;
+        if (Buffer.byteLength(shown) > MAX_WALK_PATH_BYTES) return result('path');
+        const where = `${top.proc}/${entry.name}`;
+        let child: Stats;
+        try {
+          child = await fs.lstat(where);
+        } catch (err) {
+          if (errorCode(err) === 'ENOENT') continue;
+          return result('unreadable');
+        }
+        count(child);
+        stop = over();
+        if (stop !== null) return result(stop);
+        if (!child.isDirectory()) continue;
+        if (top.depth + 1 > MAX_WALK_DEPTH) return result('depth');
+        const next = await openFrame(where, shown, top.depth + 1);
+        if (next === null) continue;
+        if (next === 'unreadable') return result('unreadable');
+        stack.push(next);
+      }
+    }
+    return result(over());
+  } finally {
+    for (const frame of stack) await closeFrame(frame);
+  }
 }

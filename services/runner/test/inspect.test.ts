@@ -199,13 +199,14 @@ describe('inspection on real repositories', () => {
     assert.ok(!has(await findingsFor({ write: { 'src/npmrc.txt': 'x\n' } }), 'dependency_change'));
   });
 
-  it('mixed_script: a token mixing Latin with Cyrillic or Greek, in content, message and path, never quoted', async () => {
-    const look = 'сlaude';
+  it('unusual_letter: a letter outside the allow list, in content, message and path, with the place and never the text', async () => {
+    const look = '\u1d04laude';
     const f = await findingsFor({ write: { 'src/a.js': `// by ${look}\n`, [`src/${look}.txt`]: 'x\n' }, message: `Add ${look}` });
-    const mixed = f.filter((x) => x.rule === 'mixed_script');
-    assert.deepEqual(mixed.map((x) => x.field).sort(), ['content', 'message', 'path']);
+    const unusual = f.filter((x) => x.rule === 'unusual_letter');
+    assert.deepEqual(unusual.map((x) => x.field).sort(), ['content', 'message', 'path']);
+    for (const x of unusual.filter((u) => u.field !== 'path')) assert.equal(x.line, 1);
     assert.ok(!JSON.stringify(f).includes(look));
-    assert.ok(!has(await findingsFor({ write: { 'src/a.js': '// π да plain\n' } }), 'mixed_script'));
+    assert.ok(!has(await findingsFor({ write: { 'src/a.js': '// Troms\u00f8, K\u00e1r\u00e1\u0161johka, V\u00e6rnes and \u00c5lesund\n' } }), 'unusual_letter'));
   });
 
   it('commitsBetween reads authors from the commit object, so a unit separator in a name shifts nothing', async () => {

@@ -41,6 +41,8 @@ The agent process gets an environment built from scratch and not the harness's o
 
 The cost figure is the SDK's estimate. The proxy's meter is the one that counts.
 
+The agent runs in the same container and can write to `/out`, so `result.json` is the agent's word, and the runner marks what it keeps of it `result_trusted: false`. The harness writes it through `.result.json.tmp`. Whatever stands at that name is removed first, a directory included, and the file is then created only if the name is free, without following a link. A directory at `result.json` is removed so that the rename can land.
+
 Stdout carries one line of JSON per event (`start`, `init`, `assistant`, `result`, `signal`, `done`) with tool names and counts, never the task text or file content.
 
 The SDK itself writes `~/.claude.json`, `~/.claude/` and `/tmp/claude-10001`, and creates `/tmp/cc-socks`, all on the temporary file systems. It needs nothing executable in `/tmp`.

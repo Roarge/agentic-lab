@@ -7,7 +7,7 @@
 
 import { compileGlobs } from './glob.js';
 import { git, gitBuffer } from './git.js';
-import { hasMixedScriptToken, type IdentityMatcher, scanMixedScript, scanText } from './identity.js';
+import { hasUnusualLetter, type IdentityMatcher, scanText, scanUnusualLetters } from './identity.js';
 import { pathProblem } from './patch.js';
 import type { Policy } from './validate.js';
 
@@ -203,7 +203,7 @@ export async function commitsBetween(repo: string, start: string, head: string):
 }
 
 async function rawChanges(repo: string, start: string, head: string): Promise<{ changes: FileChange[]; ids: Map<string, { before: string; after: string }> }> {
-  const raw = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--raw', '--full-index', start, head, '--'], { cwd: repo }));
+  const raw = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', '--full-index', start, head, '--'], { cwd: repo }));
   const changes: FileChange[] = [];
   const ids = new Map<string, { before: string; after: string }>();
   for (let i = 0; i + 1 < raw.length; i += 2) {
@@ -213,7 +213,7 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
     changes.push({ path, status, old_mode: oldMode, new_mode: newMode, added: null, deleted: null });
     ids.set(path, { before, after });
   }
-  const numstat = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--numstat', start, head, '--'], { cwd: repo }));
+  const numstat = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--numstat', start, head, '--'], { cwd: repo }));
   const counts = new Map<string, [number | null, number | null]>();
   for (const entry of numstat) {
     const [a = '', d = '', ...rest] = entry.split('\t');
@@ -275,18 +275,18 @@ export function addedLines(before: string, after: string): { line: number; text:
   return added;
 }
 
-/** identity_term and mixed_script findings for paths a change adds. */
+/** identity_term and unusual_letter findings for paths a change adds. */
 export function identityPathFindings(paths: readonly string[], identity: IdentityMatcher): Finding[] {
   const findings: Finding[] = [];
   for (const path of paths) {
     for (const term of identity.lineHits(path)) findings.push({ rule: 'identity_term', path, field: 'path', term_index: term });
-    if (hasMixedScriptToken(path)) findings.push({ rule: 'mixed_script', path, field: 'path' });
+    if (hasUnusualLetter(path)) findings.push({ rule: 'unusual_letter', path, field: 'path' });
   }
   return findings;
 }
 
 /**
- * A path that holds an identity term, or a token that mixes scripts, is
+ * A path that holds an identity term, or a letter outside the allow list, is
  * itself the matched text, so no finding may carry it. Such a finding names
  * the file by its place in the run's list of changed paths, as path:<n>
  * counted from 0, or as path:withheld when there is no such list because
@@ -295,7 +295,7 @@ export function identityPathFindings(paths: readonly string[], identity: Identit
 export function maskIdentityPaths(findings: readonly Finding[], paths: readonly string[] | null, identity: IdentityMatcher): Finding[] {
   return findings.map((f) => {
     if (f.path === '' || f.path.startsWith('commit:')) return f;
-    if (identity.lineHits(f.path).length === 0 && !hasMixedScriptToken(f.path)) return f;
+    if (identity.lineHits(f.path).length === 0 && !hasUnusualLetter(f.path)) return f;
     const index = paths === null ? -1 : paths.indexOf(f.path);
     return { ...f, path: index === -1 ? 'path:withheld' : `path:${String(index)}` };
   });
@@ -367,6 +367,8 @@ export function pathFindings(paths: readonly string[], policy: Policy): Finding[
     else if (!allowed(path)) findings.push({ rule: 'path_not_allowed', path });
     if (LOCKFILES.has(basename(path))) findings.push({ rule: 'lockfile_change', path });
     if (isPackageManagerConfig(basename(path))) findings.push({ rule: 'dependency_change', path, detail: 'package manager configuration' });
+    // The runner resets every attribute git acts on, so this is a report for a person, not a defence.
+    if (basename(path) === '.gitattributes') findings.push({ rule: 'gitattributes', path });
   }
   if (paths.length > policy.max_files) findings.push({ rule: 'too_many_files', path: '', detail: `${String(paths.length)} files, limit ${String(policy.max_files)}` });
   return findings;
@@ -379,7 +381,7 @@ export function messageFindings(commits: { info: CommitInfo; message: string }[]
     for (const hit of scanText(options.identity, message)) {
       findings.push({ rule: 'identity_term', path: where, field: 'message', line: hit.line, term_index: hit.term_index });
     }
-    for (const line of scanMixedScript(message)) findings.push({ rule: 'mixed_script', path: where, field: 'message', line });
+    for (const line of scanUnusualLetters(message)) findings.push({ rule: 'unusual_letter', path: where, field: 'message', line });
   }
   return findings;
 }
@@ -444,7 +446,7 @@ export async function inspectRange(repo: string, start: string, head: string, op
     for (const { line, text } of lines) {
       for (const { name, re } of CREDENTIAL_PATTERNS) if (re.test(text)) hits.add(name);
       for (const term of options.identity.lineHits(text)) findings.push({ rule: 'identity_term', path: f.path, field: 'content', line, term_index: term });
-      if (hasMixedScriptToken(text)) findings.push({ rule: 'mixed_script', path: f.path, field: 'content', line });
+      if (hasUnusualLetter(text)) findings.push({ rule: 'unusual_letter', path: f.path, field: 'content', line });
     }
     for (const name of hits) findings.push({ rule: 'credential_pattern', path: f.path, detail: name });
 

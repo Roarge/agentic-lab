@@ -429,9 +429,20 @@ interface Sample {
   logs: Map<string, string>;
   agentInsides: Map<string, Buffer>;
   networks: Map<string, string>;
+  /** For each running proxy: what its out address answers on the writer port and on the admin port. */
+  proxyProbes: Map<string, { writer: string; admin: string }>;
 }
 
-const samples: Sample = { inspects: new Map(), logs: new Map(), agentInsides: new Map(), networks: new Map() };
+const samples: Sample = { inspects: new Map(), logs: new Map(), agentInsides: new Map(), networks: new Map(), proxyProbes: new Map() };
+
+/** Connects from the test git server, which sits on out, to a port of an address there. */
+function connectOnOut(host: string, port: number): string {
+  const probe = spawnSync('docker', [
+    'exec', GIT, 'node', '-e',
+    `const s=require('net').connect(${String(port)},'${host}');s.setTimeout(3000,()=>{console.log('timeout');process.exit(0)});s.on('connect',()=>{console.log('open');process.exit(0)});s.on('error',(e)=>{console.log(e.code);process.exit(0)})`,
+  ], { encoding: 'utf8' });
+  return probe.stdout.trim();
+}
 let sampling = true;
 
 /** Saves the inspect output, logs and, for writers, the environment and temporary files of every container the runner starts. */
@@ -446,6 +457,12 @@ async function sampler(): Promise<void> {
       if (!samples.agentInsides.has(id) && inspect.stdout.includes('"agentic-lab.kind": "agent"') && inspect.stdout.includes('"Running": true')) {
         const inside = spawnSync('docker', ['exec', id, 'sh', '-c', 'stat -c TASK_MODE=%a /task/task.json; cat /proc/1/environ; echo; env; tar -c -C / tmp home/agent 2>/dev/null'], { maxBuffer: 512 * 1024 * 1024 });
         if (inside.status === 0) samples.agentInsides.set(id, inside.stdout);
+      }
+      if (!samples.proxyProbes.has(id) && inspect.stdout.includes('"agentic-lab.kind": "proxy"') && inspect.stdout.includes('"Running": true')) {
+        const parsed = (JSON.parse(inspect.stdout) as { NetworkSettings?: { Networks?: Record<string, { IPAddress?: string }> } }[])[0];
+        const outAddress = parsed?.NetworkSettings?.Networks?.[OUT_NETWORK]?.IPAddress ?? '';
+        // The admin port answering is the control: the probe reaches the proxy's out address.
+        if (outAddress !== '') samples.proxyProbes.set(id, { writer: connectOnOut(outAddress, 8080), admin: connectOnOut(outAddress, 8081) });
       }
     }
     const nets = spawnSync('docker', ['network', 'ls', '-q', '--filter', `label=agentic-lab.runner=${PREFIX}`], { encoding: 'utf8' }).stdout.split('\n').filter((x) => x !== '');
@@ -967,6 +984,11 @@ async function main(): Promise<void> {
   }
   findings['mount_kinds_seen'] = [...kindsSeen];
   check(['agent', 'export', 'proxy'].every((k) => kindsSeen.has(k)), 'the sampler saw writer, export and proxy containers', [...kindsSeen]);
+  const probes = [...samples.proxyProbes.values()];
+  findings['proxy_out_probes'] = probes;
+  // A probe can land while its proxy is starting or being removed, so the control asks for at least one answer.
+  check(probes.some((p) => p.admin === 'open'), 'a container on out reaches a proxy\'s admin port on its out address (control)', probes);
+  check(probes.length > 0 && probes.every((p) => p.writer !== 'open'), 'the proxy\'s writer port does not answer on its out address', probes);
   check(mountProblems.length === 0, 'every container the runner started mounts only its own subpaths, read-only where it only reads', mountProblems.slice(0, 20));
   // The task directory is removed once a run ends, so the mode is the one the sampler saw inside running writers.
   const taskModes = [...samples.agentInsides.values()].map((b) => /TASK_MODE=(\d+)/.exec(b.subarray(0, 200).toString('utf8'))?.[1] ?? 'none');

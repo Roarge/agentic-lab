@@ -3,7 +3,7 @@
 
 import http from 'node:http';
 
-import { compileTerms, scanMixedScript, scanText } from './identity.js';
+import { compileTerms, scanText, scanUnusualLetters } from './identity.js';
 import type { Logger } from './log.js';
 import { RunnerError, type Runner } from './runner.js';
 import { credentialFromAuthorization, modelKeyFromHeaders } from './secret.js';
@@ -84,9 +84,11 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
         const body = parseIdentityScanRequest(await readJson(req));
         const matcher = compileTerms(body.terms);
         const findings = Object.entries(body.texts).flatMap(([name, text]) => scanText(matcher, text).map((h) => ({ name, line: h.line, term_index: h.term_index })));
-        // Lines with a token that mixes Latin with Cyrillic or Greek letters, never the token.
-        const mixed = Object.entries(body.texts).flatMap(([name, text]) => scanMixedScript(text).map((line) => ({ name, line })));
-        send(res, 200, { findings, mixed_script: mixed });
+        // Lines with a letter outside the allow list (unusual_letter), never
+        // the letter. The field keeps its first name, mixed_script, so that
+        // the answer's shape does not change.
+        const unusual = Object.entries(body.texts).flatMap(([name, text]) => scanUnusualLetters(text).map((line) => ({ name, line })));
+        send(res, 200, { findings, mixed_script: unusual });
         return;
       }
       case 'POST /stop-all': {

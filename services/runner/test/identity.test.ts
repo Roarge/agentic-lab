@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, hasMixedScriptToken, IdentityTermError, scanMixedScript, scanText, termProblem } from '../src/identity.js';
+import { compileTerms, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -50,12 +50,59 @@ describe('identity term matcher', () => {
     for (const text of ['claude\u2013opus', 'claude\u2011opus', 'claude\u00a0opus', 'claude\u2014opus']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
   });
 
-  it('reports a token that mixes Latin with Cyrillic or Greek, without the token', () => {
-    assert.equal(hasMixedScriptToken('\u0441laude'), true);
-    assert.equal(hasMixedScriptToken('op\u03c5s'), true);
-    assert.equal(hasMixedScriptToken('\u043f\u0440\u0438\u0432\u0435\u0442 world'), false);
-    assert.equal(hasMixedScriptToken('\u03c0 = 3.14'), false);
-    assert.deepEqual(scanMixedScript('fine\nby \u0441laude\n'), [2]);
+  it('flags every look-alike spelling a review found, and the plain name as a term', () => {
+    const terms = compileTerms(['claude', 'anthropic', 'opus', 'claude-opus']);
+    const lookAlikes: Record<string, string> = {
+      latin_small_cap_c: 'Written by \u1d04laude',
+      latin_alpha: 'Written by Cl\u0251ude',
+      dotless_i: 'Anthrop\u0131c',
+      armenian_mix: 'Cla\u057dde',
+      all_nonlatin: '\u0421\u04cf\u0430\u057d\u0501\u0435',
+      cherokee: '\u13df\u13de\u13aa',
+      cyrillic_mix: 'Cl\u0430ude',
+      opus_greek_upsilon: '\u043e\u0440\u03c5\u0455',
+    };
+    for (const [name, text] of Object.entries(lookAlikes)) assert.equal(hasUnusualLetter(text), true, name);
+    assert.deepEqual(terms.lineHits('Written by Claude'), [0]);
+    assert.deepEqual(scanUnusualLetters('fine\nby \u0441laude\n'), [2]);
+  });
+
+  it('accepts English, Norwegian and Sami letters', () => {
+    for (const text of ['Troms\u00f8', 'K\u00e1r\u00e1\u0161johka', 'V\u00e6rnes', '\u00c5lesund', '\u010c\u0111\u014a\u0161\u0167\u017e \u00c1', 'plain ASCII 10 + 2', 'A\u030alesund', '\u00b0C \u00d7 \u00f7 \u2014 \u201cquoted\u201d \u2192 \u2713']) {
+      assert.equal(hasUnusualLetter(text), false, text);
+    }
+    // Every letter of Latin-1 Supplement is allowed: the micro sign in µg/m³ and the ordinal indicators included.
+    for (const text of ['PM2.5 in 10 \u00b5g/m\u00b3', '1\u00aa', 'n\u00ba 3']) assert.equal(hasUnusualLetter(text), false, text);
+    // Other Latin letters, Greek letters and full-width letters are outside the list.
+    for (const text of ['\u0142\u00f3d\u017a', '\u03c0 = 3.14', '\uff23laude', 'Gda\u0144sk', '\u03bcs']) assert.equal(hasUnusualLetter(text), true, text);
+  });
+
+  it('folds the Nordic and Sami letters for matching, so a look-alike made from allowed letters is a term', () => {
+    const terms = compileTerms(['anthropic', 'opus', 'claude', 'sonnet', 'haiku']);
+    const lookAlikes: Record<string, string> = {
+      o_slash: 'Anthr\u00f8pic',
+      o_slash_start: '\u00f8pus',
+      capital_o_slash: '\u00d8PUS',
+      d_stroke: 'Clau\u0111e',
+      capital_eth: 'CLAU\u00d0E',
+      eth: 'clau\u00f0e',
+      t_stroke: 'An\u0167hropic',
+      capital_t_stroke: 'AN\u0166HROPIC',
+      eng: 'A\u014bthropic',
+      capital_eng: 'A\u014aTHROPIC',
+      a_ring: 'h\u00e5iku',
+      micro_sign: 'Written by Cla\u00b5de',
+      micro_sign_opus: 'model: Op\u00b5s',
+      greek_mu: 'Cla\u03bcde',
+    };
+    for (const [name, text] of Object.entries(lookAlikes)) assert.notDeepEqual(terms.lineHits(text), [], name);
+    // æ, þ and ß fold to two letters.
+    assert.deepEqual(hits(['caesar', 'thor', 'strasse'], 'C\u00e6sar \u00feor stra\u00dfe'), [0, 1, 2]);
+    assert.deepEqual(hits(['caesar', 'thor'], 'C\u00c6SAR \u00deOR'), [0, 1]);
+    // A term spelt with such a letter matches its plain spelling too.
+    assert.deepEqual(hits(['tr\u00f8ndelag'], 'trondelag'), [0]);
+    // Only the copy that is matched is folded. Ordinary Norwegian words stay clear of the terms.
+    assert.deepEqual(terms.lineHits('V\u00e6ret i Troms\u00f8, s\u00f8nnavind og \u00f8st p\u00e5 Bj\u00f8rn\u00f8ya'), []);
   });
 
   it('matches at the start and at the end of the text', () => {

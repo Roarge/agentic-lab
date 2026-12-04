@@ -1,6 +1,6 @@
 # Sandbox design
 
-How one run of a loop agent is contained on this machine. This is a design for review. Nothing here has run yet, and no run happens before the owner has read it. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
+How one run of a loop agent is contained on this machine. This is a design for review. What has run is the unit tests of the runner, the egress proxy and the harness, and the integration test, which drives the runner against the real images with a stand-in for the model API. No run against a real model has happened yet, and none happens before the owner has read this. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
 
 ## What the sandbox has to guarantee
 
@@ -11,7 +11,7 @@ Four guarantees follow from that.
 1. A writer can change files in its own working copy of the node's repository and nothing else.
 2. A writer can talk to one model API and to no other host. It cannot reach GitHub, the package registry, n8n, the control service or the rest of this machine.
 3. A writer never holds a secret. It has no model key, no GitHub credential and no credential for n8n or Linear.
-4. A run ends. It cannot exceed its caps on time, turns and cost, and one command stops every run.
+4. A run ends. It cannot exceed its caps on time, turns and cost. One command, `scripts/stop-all.sh`, removes every run's containers and networks and asks the runner to mark its runs failed. It does not stop n8n from starting new runs.
 
 Nothing the container says about itself is trusted. Commits are inspected from outside, cost is measured outside, and tests are run again outside.
 
@@ -30,23 +30,23 @@ Nothing the container says about itself is trusted. Commits are inspected from o
 
 **Runner.** A small HTTP service on the loop network. n8n is its only caller. It is the one component that can start containers, and it reaches Docker through a socket proxy that allows container, network, volume and image calls and refuses the rest. It never runs model-written code in its own process.
 
-**Egress proxy.** One instance per run. It listens for the writer on the run network and forwards to exactly one upstream host over TLS. It has a second listener, reachable only from the runner, through which the runner hands it the upstream, the real key, the prices and the caps for that run.
+**Egress proxy.** One instance per run, on two networks: the run network and `out`. Its writer listener binds its address on the run network and nothing else, and it forwards to exactly one upstream host over TLS. Its admin listener binds only its fixed address on `out`, and through it the runner hands over the upstream, the real key, the prices and the caps for that run. Neither listener binds every interface, so the model port does not answer on `out` and the admin port does not answer on the run network. The integration test checks both.
 
 **Writer container.** One image for every writer, whichever model is behind it. It holds the pinned Agent SDK, git, Node 24 and the harness entry point.
 
-**Verification container.** The same image with no network at all. It runs the repository's own check script on a copy of the workspace.
+**Verification container.** The image built from `services/runner/verify.Dockerfile` (`agentic-lab/verify`, named by `RUNNER_VERIFY_IMAGE`): Node 24 slim with a user for uid 10001 and nothing else, the same image the dependency helper uses. It has no network at all. It runs the command the caller gives on a throwaway clone of the workspace head, with the dependency cache read-only.
 
 ## The life of one run
 
-1. **Workspace.** The runner creates a Docker volume and clones the node's repository into it at the requested commit. The GitHub token arrives in the header of n8n's request and is passed to git for that one command through its environment. It is not written into the clone's configuration, and the remote URL in the workspace carries no credential.
+1. **Workspace.** The runner clones the node's repository at the requested commit into a directory of its own, `/data/ws/<id>/base`, on the one data volume that every workspace shares. No container mounts the whole volume. Each mounts only the subpaths it needs, such as the work copy, the task, the out directory and the dependency cache. The GitHub token arrives in the header of n8n's request and is passed to git for that one command through its environment. It is not written into the clone's configuration, and the remote URL in the workspace carries no credential.
 2. **Dependencies.** The runner mounts a dependency cache keyed by the hash of the lockfile. The cache is built once per lockfile, outside any run, with registry access and with install scripts disabled. A run never contacts the registry.
 3. **Network.** The runner creates an internal network for the run and starts the proxy on it. It then arms the proxy through the admin listener with the upstream and the key that n8n sent for this run.
 4. **Agent.** The runner starts the writer container on the run network only, with the workspace mounted read-write, a placeholder where the key would be, and the task as a file. The harness runs the agent, which reads, edits, runs the tests and commits locally under its pseudonym.
 5. **Stop.** The container exits on its own, or the runner stops it when the time cap is reached. The proxy stops forwarding when the cost cap is reached, which ends the agent's turn loop with an error.
-6. **Inspection.** With the writer gone, the runner reads the commits from the volume: paths against the policy, size of the change, author and committer fields, a scan for secrets and for model identifiers. The harness's own report is recorded and not relied on.
-7. **Verification.** In a replay, and before any push, the verification container runs the check script with no network.
+6. **Inspection.** With the writer gone, an export container with no network takes the writer's commits out as patches, working from a fresh repository that fetched them from the work copy. The export is bounded where it is written: the patches go through a cut at one byte past the patch limit (64 MiB) inside the container, more than 500 commits are refused before a patch is written, and the export directory, which also holds the fetched repository while the container runs, is watched by the same disk walk as the writer's directories. Any of the three refuses the run with nothing applied. The runner then refuses the patches if they could write more than they show, or if they name more than 1,000 paths, a path more than 64 directories deep or one longer than 4,096 bytes, applies them to the clean clone, measures the clone against the disk cap and undoes the apply when it is over, and makes one commit of its own from the resulting tree. Its author and committer are the pseudonym and its dates the runner's clock, whatever the writer's commits said, and its message is built from their subjects. That commit is inspected: paths against the policy, size of the change, a scan for secrets and for model identifiers in the message, the paths and the added lines. The harness's own report is recorded and not relied on.
+7. **Verification.** In a replay, and before any push, the verification container runs the check script with no network. It runs on a fresh copy that holds exactly the bytes of the committed blobs: the runner resets every attribute git acts on before the checkout, so a `.gitattributes` in the change cannot alter line endings, encodings or `$Id$` lines in what is checked.
 8. **Push.** In a live run, the runner pushes the one branch for this task, with a token that arrives in the header of that request. Nothing is pushed in a replay.
-9. **Clean-up.** The runner removes the containers, the network and, once the result is stored, the volume.
+9. **Clean-up.** The runner removes the containers and the network. Of the run's files it keeps the transcript, cut to `RUNNER_KEPT_TRANSCRIPT_MB` (16 MiB by default), and `result.json` reduced to its known plain fields, and it removes the task, the export and the work copy. The workspace's directory on the shared volume stays until `DELETE /workspaces/{id}`.
 
 A planner run is the same sequence with a planner task. A review is one API call from n8n over text the control service assembles, so it needs no sandbox.
 
@@ -81,7 +81,7 @@ One result needs a follow-up. The bridge's own address answered with a refusal a
 
 This was a probe with a stock image. The same checks run again against the real images in the test suite below.
 
-Still to be shown by test: that the proxy's admin listener cannot be reached from the writer's side.
+The integration test shows that the proxy's admin listener cannot be reached from the run network, and that its writer port does not answer on its address on `out`.
 
 The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, telemetry off). If it tries anyway, the request has nowhere to go.
 
@@ -89,7 +89,7 @@ The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_
 
 | Path in the writer container | What it is | Access |
 |---|---|---|
-| `/workspace` | The run's clone of the node's repository, on its own volume | Read and write |
+| `/workspace` | The workspace's work copy of the node's repository, a subpath of the shared data volume | Read and write |
 | `/workspace/node_modules` | Dependency cache for this lockfile | Read only |
 | `/task` | The issue text, the plan, the instructions | Read only |
 | `/home/agent` and `/tmp` | Temporary file systems that vanish with the container | Read and write, no execute on `/tmp` |
@@ -120,9 +120,9 @@ That check has a second reading. Each credential in n8n has a setting named Allo
 - Runs as an unprivileged user with a fixed id.
 - All Linux capabilities dropped, and `no-new-privileges` set.
 - Read-only root file system.
-- Limits on memory, CPU and number of processes, set in `config/loop.yaml` and recorded with the run.
+- Limits from the runner's configuration: memory (`RUNNER_AGENT_MEMORY_MB`, 2048 by default), CPUs (`RUNNER_AGENT_CPUS`, 2), processes (`RUNNER_AGENT_PIDS_LIMIT`, 512), and a disk cap on the work copy and the out directory (`RUNNER_DISK_CAP_MB`, 2048, and `RUNNER_DISK_MAX_ENTRIES`, 200,000 entries). The cap is checked every 5 seconds by a walk that counts every entry as at least 4,096 bytes, so that empty files and directories are not free, and that stops the writer when it passes either limit, takes longer than `RUNNER_DISK_WALK_S` (30), meets a directory it cannot read, a tree more than 64 directories deep or a path longer than 4,096 bytes. It follows no link and changes no mode. Its 30 seconds are its own walking time, counted from when it starts: walks do not wait for one another, which is safe because each holds memory for the depth of the tree only, so one run's large tree cannot use up another run's time. A walk of 36,000 empty directories took 19 seconds on this machine (WSL), so a tree of about 55,000 directories already ends the run by time. Limits that come with each run request: `caps.wall_clock_s`, `caps.max_turns`, `caps.cost_usd`, `caps.requests` and `caps.max_in_flight`.
 - Docker's default seccomp profile.
-- Images pinned by digest.
+- Base images pinned by digest: every Dockerfile starts from `node:24-slim` at a fixed digest. The runner starts its containers from local tags built from them (`agentic-lab/harness`, `agentic-lab/egress` and `agentic-lab/verify` by default), so a tag means whatever was last built on this machine.
 
 Permission mode in the harness is `dontAsk` with an explicit list of tools: read, edit, write, search and shell. Web tools and subagents are off. The bypass mode is not used.
 
@@ -135,7 +135,7 @@ Permission mode in the harness is `dontAsk` with an explicit list of tools: read
 | Requests in flight and requests in total | The proxy | The cost cap is checked before a request is forwarded, so the responses already on their way are still paid for. A limit on requests in flight bounds that overshoot |
 | Time | The runner, which stops the container | The harness has no wall-clock limit |
 | One attempt at a time per issue, and a cap on attempts | The control service | It owns the run log |
-| Stop everything | `scripts/stop-all.sh` stops every container that carries the run label, sets the stop flag that each stage checks, and unpublishes the workflow | One command, usable when n8n itself is the problem |
+| Stop everything | `scripts/stop-all.sh` removes every container and network that carries the run label, then asks the runner to cancel queued runs and mark the stopped ones failed. It does not unpublish a workflow or stop n8n from starting new runs | One command, usable when n8n itself is the problem, because its first step talks to Docker directly |
 
 ## What a writer can still do
 

@@ -62,8 +62,16 @@ export interface RunRecord {
   files: FileChange[];
   stats: { commits: number; files: number; added: number; deleted: number } | null;
   findings: Finding[];
-  /** identity_term and mixed_script hits in the writer's final message. Listed apart: they do not block a push. */
+  /** identity_term and unusual_letter hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
+  /**
+   * Set once the run's files are cleaned: true when the runner cut the
+   * transcript, with the bytes it kept. The marker line in the transcript is
+   * not proof of a cut, since an agent can write one.
+   */
+  transcript_truncated?: boolean;
+  /** The bytes of the transcript kept, before the marker line. Null when there was no transcript. */
+  transcript_kept_bytes?: number | null;
 }
 
 export class Store {

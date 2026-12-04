@@ -1,9 +1,11 @@
-// What the harness records about a run in /out/result.json. The runner
-// keeps it but does not rely on it: cost is measured at the proxy and
-// commits are inspected from outside.
+// What the harness records about a run in /out/result.json. The agent runs
+// in the same container and can write the same directory, so the file is the
+// agent's word. The runner keeps a few plain fields of it, marked
+// result_trusted: false, and does not rely on it: the exit code and the
+// proxy's usage are the authority, and commits are inspected from outside.
 
 import { createHash } from 'node:crypto';
-import { renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export type Outcome = 'completed' | 'max_turns' | 'error';
@@ -270,11 +272,43 @@ export function buildResult(inputs: ResultInputs): RunResult {
   };
 }
 
-/** Writes result.json through a temporary file, so a reader never sees half of it. */
+/**
+ * Removes what stands at a path, without following a link: a directory with
+ * what it holds, or a file or link. Nothing happens when the path is free.
+ */
+function clear(file: string): void {
+  let stat;
+  try {
+    stat = lstatSync(file);
+  } catch {
+    return;
+  }
+  if (stat.isDirectory()) rmSync(file, { recursive: true, force: true });
+  else unlinkSync(file);
+}
+
+/**
+ * Writes result.json through a temporary file, so a reader never sees half
+ * of it. The agent can write to the same directory, so whatever stands at
+ * the temporary name is removed first, and the file is then created only if
+ * the name is still free, which never follows a link put there meanwhile. A
+ * directory at result.json is removed too, so that the rename can land.
+ */
 export function writeResult(outDir: string, result: RunResult): void {
   const target = path.join(outDir, 'result.json');
   const temporary = path.join(outDir, '.result.json.tmp');
-  writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o644 });
+  clear(temporary);
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  try {
+    writeFileSync(fd, `${JSON.stringify(result, null, 2)}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    if (lstatSync(target).isDirectory()) clear(target);
+  } catch {
+    // Nothing at result.json yet.
+  }
   renameSync(temporary, target);
 }
 

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 
 import { runNetworkIsolated } from '../src/docker.js';
 import { pickStaticAddress } from '../src/net.js';
-import { declaredBinaryBytes, mimeProblem, patchPaths, pathProblem, unquote } from '../src/patch.js';
+import { declaredBinaryBytes, hasDeltaHunk, impliedBytes, mimeProblem, renameOrCopy, patchPaths, pathProblem, unquote } from '../src/patch.js';
 
 const ORDINARY = `From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Test Author <author@example.invalid>
@@ -97,9 +97,56 @@ describe('mimeProblem and declaredBinaryBytes', () => {
     assert.equal(mimeProblem('Content-Type: multipart/mixed; boundary=b\n'), 'mime_multipart');
   });
 
-  it('sums the sizes binary hunks declare', () => {
-    assert.equal(declaredBinaryBytes('GIT binary patch\nliteral 100\nzz\n\nliteral 0\nHcmV?d00001\n\ndelta 20\nx\n'), 120);
+  it('accepts only the exact encodings 7bit and 8bit, as git mailinfo finds base64 anywhere in the value', () => {
+    assert.equal(mimeProblem('Content-Transfer-Encoding:  8bit \r\n'), undefined);
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 7bit (base64)\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 8bit; base64\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 7bit\n (base64)\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 7bit\n\tquoted-printable\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 8bit\nSubject: x\nContent-Transfer-Encoding: base64\n'), 'mime_encoding');
+    assert.equal(mimeProblem('Content-Transfer-Encoding: 8bit\nContent-Transfer-Encoding: 7bit (x)\n'), 'mime_encoding');
+  });
+
+  it('refuses a boundary attribute on any Content-Type', () => {
+    assert.equal(mimeProblem('Content-Type: text/plain; boundary=x\n'), 'mime_multipart');
+    assert.equal(mimeProblem('Content-Type: text/plain; charset=UTF-8;\n BOUNDARY="x"\n'), 'mime_multipart');
+    assert.equal(mimeProblem('Content-Type: text/plain\nContent-Type: message/rfc822\n'), 'mime_multipart');
+    assert.equal(mimeProblem('Content-Type: text/plain; charset=UTF-8\nContent-Type: text/plain; boundary=b\n'), 'mime_multipart');
+  });
+
+  it('sums the sizes literal hunks declare, read as git reads them', () => {
+    assert.equal(declaredBinaryBytes('GIT binary patch\nliteral 100\nzz\n\nliteral 0\nHcmV?d00001\n'), 100);
     assert.equal(declaredBinaryBytes('no binary here\n'), 0);
-    assert.equal(declaredBinaryBytes(`literal ${'9'.repeat(30)}\n`), Number.POSITIVE_INFINITY);
+    const bin = (line: string): string => `GIT binary patch\n${line}`;
+    assert.equal(declaredBinaryBytes(bin(`literal ${'9'.repeat(30)}\n`)), Number.POSITIVE_INFINITY);
+    // git reads the number with strtoul: leading blanks and trailing text are allowed.
+    assert.equal(declaredBinaryBytes(bin('literal   50000000 x\n')), 50000000);
+    assert.equal(declaredBinaryBytes(bin('literal \t+7\r\n')), 7);
+    assert.equal(declaredBinaryBytes(bin('literal -1\n')), Number.POSITIVE_INFINITY);
+  });
+
+  it('finds a delta hunk in any form git would read, inside a binary section only', () => {
+    assert.equal(hasDeltaHunk('GIT binary patch\ndelta 20\nx\n'), true);
+    assert.equal(hasDeltaHunk('GIT binary patch\r\ndelta   20 junk\r\n'), true);
+    assert.equal(hasDeltaHunk('GIT binary patch\nliteral 20\nx\n\ndelta 3\ny\n'), true);
+    assert.equal(hasDeltaHunk('GIT binary patch\nliteral 20\nx\n'), false);
+    assert.equal(hasDeltaHunk('+the delta 20 in a line of text\n'), false);
+    // A commit message line, outside any binary section.
+    assert.equal(hasDeltaHunk('Subject: [PATCH] x\n\ndelta 5 between runs\n---\ndiff --git a/x b/x\n'), false);
+    assert.equal(declaredBinaryBytes('Subject: x\n\nliteral 999999999999\n---\n'), 0);
+  });
+
+  it('sums what a patch writes: added lines and literal hunks', () => {
+    // Every line that starts with a plus sign counts, in the message too, so the sum is never too low.
+    const text = 'Subject: x\n\n+a line in the message\n---\ndiff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n-old\n+new\n+more\ndiff --git a/b b/b\nGIT binary patch\nliteral 100\nzz\n';
+    const plus = ['+a line in the message', '+++ b/a', '+new', '+more'];
+    assert.equal(impliedBytes(text), plus.reduce((n, l) => n + l.length, 0) + 100);
+  });
+
+  it('finds copy and rename headers in a diff header only', () => {
+    assert.equal(renameOrCopy('diff --git a/a b/c\nsimilarity index 100%\ncopy from a\ncopy to c\n'), true);
+    assert.equal(renameOrCopy('diff --git a/a b/c\nsimilarity index 90%\nrename from a\nrename to c\n--- a/a\n+++ b/c\n@@ -1 +1 @@\n'), true);
+    assert.equal(renameOrCopy('diff --git a/a b/c\nrename old a\nrename new c\n'), true);
+    assert.equal(renameOrCopy('Subject: x\n\nrename from the old name\n---\ndiff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+rename to y\n'), false);
   });
 });

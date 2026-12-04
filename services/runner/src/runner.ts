@@ -23,12 +23,13 @@ import {
   stopContainer,
   waitContainer,
 } from './docker.js';
-import { applyPatches } from './apply.js';
+import { type ApplyOutcome, applyPatches } from './apply.js';
+import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
-import { watchDisk } from './disk.js';
-import { listUntrustedFiles, readUntrusted, removeTree, treeBytes, writeAtomic } from './fsutil.js';
-import { git, SHA } from './git.js';
-import { compileTerms, hasMixedScriptToken, scanMixedScript, scanText } from './identity.js';
+import { type DiskLimits, watchDisk } from './disk.js';
+import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
+import { abortAm, cloneReachable, dropUnreachable, git, resetAttributes, SHA } from './git.js';
+import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
 import { capFindings, commitsBetween, type Finding } from './inspect.js';
 import type { Logger } from './log.js';
 import { pickStaticAddress } from './net.js';
@@ -36,6 +37,8 @@ import {
   agentSpec,
   dataVolume,
   depsSpec,
+  EXPORT_TOO_LARGE,
+  EXPORT_TOO_MANY,
   exportSpec,
   LABEL_RUNNER,
   NODE_MODULES_CACHE_DIRS,
@@ -70,8 +73,21 @@ export class RunnerError extends Error {
 
 const MAX_PATCHES = 500;
 export const MAX_PATCH_BYTES = 64 * 1024 * 1024;
-const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 export const MAX_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
+
+/**
+ * What the export's end means for the run: null when it went well, the
+ * findings of a refusal when the script stopped at one of its limits or the
+ * disk watch stopped it, and 'error' for any other failure. A refusal
+ * applies nothing, and the workspace head stays where it was.
+ */
+export function exportRefusal(code: number, diskReason: TreeOver | null): Finding[] | null | 'error' {
+  const notApplied = { rule: 'patch_not_applied', path: '', detail: 'the export was refused' };
+  if (diskReason !== null) return [{ rule: 'export_too_large', path: '', detail: `the export directory passed the disk cap (${diskReason})` }, notApplied];
+  if (code === EXPORT_TOO_LARGE) return [{ rule: 'export_too_large', path: '', detail: `the patches reached ${String(MAX_PATCH_BYTES)} bytes` }, notApplied];
+  if (code === EXPORT_TOO_MANY) return [{ rule: 'too_many_commits', path: '', detail: `more than ${String(MAX_PATCHES)} commits` }, notApplied];
+  return code === 0 ? null : 'error';
+}
 const WORK_BRANCH = 'work';
 
 function now(): string {
@@ -142,8 +158,55 @@ export interface VerifyResult {
   output_truncated: boolean;
 }
 
-/** The files of a run's out directory that are kept once the run has ended. */
-const KEPT_OUTPUT = new Set(['transcript.jsonl', 'result.json']);
+export interface AppliedRecord {
+  run: RunRecord;
+  ws: WorkspaceRecord;
+  outcome: Extract<ApplyOutcome, { kind: 'applied' }>;
+  /** Findings from before the apply, such as the export's. */
+  findings: Finding[];
+  saveRun: (run: RunRecord) => Promise<void>;
+  saveWorkspace: (ws: WorkspaceRecord) => Promise<void>;
+  /** Puts the clean clone back at the run's start commit. */
+  undo: () => Promise<void>;
+  /** stop-all's signal, checked under the lock before the head moves. */
+  signal: AbortSignal;
+}
+
+/**
+ * Records an applied outcome. The run is saved first. If that fails, or
+ * stop-all has been called, the run fails with the head where it was: the
+ * run record forgets the commit, the clean clone goes back to the start
+ * commit, and the workspace head and its inspection are left alone. Only once
+ * the run is saved, and with no stop asked for, does the head move. The
+ * caller holds the workspace lock.
+ */
+export async function recordApplied(a: AppliedRecord): Promise<void> {
+  const { run, ws, outcome } = a;
+  run.findings = capFindings([...a.findings, ...outcome.findings]);
+  run.commits = outcome.own.commits;
+  run.files = outcome.own.files;
+  run.stats = outcome.own.stats;
+  run.agent_commits = outcome.agent_commits;
+  run.head_sha = outcome.head;
+  run.branch = outcome.branch;
+  run.applied = true;
+  try {
+    if (a.signal.aborted) throw new Error('stopped');
+    await a.saveRun(run);
+    if (a.signal.aborted) throw new Error('stopped');
+  } catch (err) {
+    run.commits = [];
+    run.files = [];
+    run.head_sha = null;
+    run.branch = null;
+    run.applied = false;
+    await a.undo().catch(() => undefined);
+    throw err;
+  }
+  ws.head_sha = outcome.head;
+  ws.last_inspection = { run_id: run.id, head_sha: outcome.head, findings: capFindings([...a.findings, ...outcome.whole_findings]) };
+  await a.saveWorkspace(ws);
+}
 
 export class Runner {
   readonly #config: Config;
@@ -200,27 +263,63 @@ export class Runner {
     }
   }
 
+  #diskLimits(): DiskLimits {
+    return { capBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs };
+  }
+
   // ------------------------------------------------------------ start-up
 
-  /** Marks runs that were in flight at the last stop as failed and removes what they left behind. */
+  /**
+   * Marks runs that were in flight at the last stop as failed and removes
+   * what they left behind: their task and export directories, their output
+   * beyond what a finished run keeps, every work copy and verify copy, and in
+   * each clean clone a half-done git am, the scratch branches and the
+   * crashed runs' branches. The clean clone is then put back at the
+   * workspace head and what no ref reaches is removed from it.
+   */
   async recover(): Promise<void> {
     await fs.mkdir(this.#abs('ws'), { recursive: true });
     await fs.mkdir(this.#abs('deps'), { recursive: true });
+    // Containers first, so that nothing still writes to the files removed below.
+    const removed = await this.#removeAllResources();
+    if (removed.containers + removed.networks > 0) this.#log('leftovers_removed', removed);
+    const crashed = new Map<string, string[]>();
     for (const run of this.#store.inFlight()) {
       run.status = 'failed';
       run.error = 'the runner restarted while the run was in flight';
       run.timings['finished_at'] = now();
       await this.#store.saveRun(run);
       this.#log('run_failed', { run_id: run.id, workspace_id: run.workspace_id, reason: 'runner_restarted' });
+      await this.#cleanRunFiles(run).catch(() => undefined);
+      crashed.set(run.workspace_id, [...(crashed.get(run.workspace_id) ?? []), run.id]);
     }
     for (const ws of this.#store.workspaces.values()) {
       if (ws.active_run !== null) {
         ws.active_run = null;
         await this.#store.saveWorkspace(ws);
       }
+      await removeTree(this.#abs(this.#rel(ws.id, 'verify')));
+      await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+      await this.#repairBase(ws, crashed.get(ws.id) ?? []).catch(() => {
+        this.#log('recover_failed', { workspace_id: ws.id });
+      });
     }
-    const removed = await this.#removeAllResources();
-    if (removed.containers + removed.networks > 0) this.#log('leftovers_removed', removed);
+  }
+
+  async #repairBase(ws: WorkspaceRecord, crashedRuns: readonly string[]): Promise<void> {
+    const repo = this.#abs(this.#rel(ws.id, 'base'));
+    await fs.access(repo);
+    await resetAttributes(repo);
+    await abortAm(repo);
+    await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: repo });
+    const scratch = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/scratch/'], { cwd: repo })).split('\n').filter((l) => l !== '');
+    const branches = [...scratch, ...crashedRuns.map((id) => `refs/heads/run/${id}`)];
+    for (const ref of branches) {
+      const sha = await git(['rev-parse', '--verify', '-q', ref], { cwd: repo }).catch(() => '');
+      // A run whose commit became the head was applied, and its branch stays.
+      if (sha.trim() !== '' && sha.trim() !== ws.head_sha) await git(['update-ref', '-d', ref], { cwd: repo });
+    }
+    await dropUnreachable(repo);
   }
 
   /** True for a name this runner may have given, the only names the socket proxy lets it address. */
@@ -263,6 +362,7 @@ export class Runner {
       }
       const sha = await this.#resolveRef(base, req.ref);
       if (sha === undefined) throw new RunnerError(404, 'the ref was not found in the repository');
+      await resetAttributes(base);
       await git(['checkout', '-q', '-f', '--detach', sha], { cwd: base });
       let defaultBranch: string | null = null;
       try {
@@ -364,7 +464,7 @@ export class Runner {
     const container = await createContainer(
       this.#docker,
       name,
-      depsSpec({ image: this.#config.npmImage, instance: this.#config.instance, id, volume: this.#volume, depsRel: rel, network: this.#config.outNetwork }),
+      depsSpec({ image: this.#config.npmImage, instance: this.#config.instance, id, volume: this.#volume, depsRel: rel, network: this.#config.outNetwork, nanoCpus: this.#config.cpus.deps }),
     );
     try {
       await startContainer(this.#docker, container);
@@ -398,7 +498,7 @@ export class Runner {
     const dir = this.#abs(this.#rel(ws.id));
     const work = path.join(dir, 'work');
     await removeTree(work);
-    await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-hardlinks', '--no-checkout', '--', path.join(dir, 'base'), work], { cwd: dir });
+    await cloneReachable(path.join(dir, 'base'), work);
     await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, ws.head_sha], { cwd: work });
     await git(['remote', 'remove', 'origin'], { cwd: work });
     if (ws.deps.status === 'ready' && ws.deps.key !== null) {
@@ -434,9 +534,10 @@ export class Runner {
       } catch {
         throw new RunnerError(404, 'base is not a commit in this workspace');
       }
+      await resetAttributes(repo);
       const opts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
       const diff = await git(['diff', ...opts, from, ws.head_sha, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-      const names = (await git(['diff', '--name-status', '-z', '--no-renames', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
+      const names = (await git(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
       const files: { status: string; path: string }[] = [];
       for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: names[i] ?? '', path: names[i + 1] ?? '' });
       if (forReview) {
@@ -473,7 +574,7 @@ export class Runner {
     const head = ws.head_sha;
     await this.#withLock(id, async () => {
       await fs.mkdir(path.dirname(copy), { recursive: true });
-      await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-hardlinks', '--no-checkout', '--', this.#abs(this.#rel(id, 'base')), copy], { cwd: path.dirname(copy) });
+      await cloneReachable(this.#abs(this.#rel(id, 'base')), copy);
     });
     let containerId: string | null = null;
     const started = Date.now();
@@ -500,6 +601,7 @@ export class Runner {
           command: req.command,
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
+          nanoCpus: this.#config.cpus.verify,
         }),
       );
       await startContainer(this.#docker, containerId);
@@ -508,7 +610,7 @@ export class Runner {
       const timeout = AbortSignal.timeout(req.timeout_s * 1000);
       const full = new AbortController();
       const name = containerId;
-      const disk = watchDisk([copy], this.#config.diskCapBytes, () => {
+      const disk = watchDisk([copy], this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, name, 2).catch(() => undefined);
       });
@@ -525,7 +627,7 @@ export class Runner {
       const limit = this.#config.verifyOutputBytes;
       const raw = await containerOutput(this.#docker, containerId, limit + 1);
       const duration = Date.now() - started;
-      this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.exceeded, duration_ms: duration });
+      this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: duration });
       return {
         exit_code: code,
         timed_out: timedOut,
@@ -575,7 +677,7 @@ export class Runner {
     if (!this.#config.branchPattern.test(req.branch)) throw new RunnerError(403, 'the branch name does not match the allowed pattern');
     if (req.branch === ws.default_branch) throw new RunnerError(403, 'the default branch is never pushed');
     if (compileTerms(ws.identity_terms).lineHits(req.branch).length > 0) throw new RunnerError(403, 'the branch name contains an identity term');
-    if (hasMixedScriptToken(req.branch)) throw new RunnerError(403, 'the branch name mixes Latin with Cyrillic or Greek letters');
+    if (hasUnusualLetter(req.branch)) throw new RunnerError(403, 'the branch name holds a letter outside the allowed set');
     return this.#withLock(id, async () => {
       this.#pushable(this.workspace(id), req.expect_sha);
       const repo = this.#abs(this.#rel(id, 'base'));
@@ -730,8 +832,9 @@ export class Runner {
       key.forget();
       if (signal.aborted) throw new Error('stopped');
       await this.#setStatus(run, 'exporting');
+      // stop-all is checked under the lock before the head moves. Once it
+      // has moved, the run is finished and is recorded as done.
       await this.#exportAndApply(run, ws, req, signal);
-      if (signal.aborted) throw new Error('stopped');
       run.timings['duration_ms'] = Date.now() - started;
       await this.#setStatus(run, 'done');
       this.#log('run_done', {
@@ -762,22 +865,24 @@ export class Runner {
 
   /**
    * A run has reached a final state: its export and its task go, its out
-   * directory keeps only the transcript and the result, and the work copy
-   * goes, since the next run makes a fresh one.
+   * directory keeps only the transcript, cut to the configured size, and the
+   * sanitised result, and the work copy goes, since the next run makes a
+   * fresh one.
    */
   async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
-    const runDir = this.#abs(this.#rel(ws.id, 'runs', run.id));
+    await this.#cleanRunFiles(run);
+    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+  }
+
+  /** Removes the export and the task, keeps what keepRunOutput keeps, and records any cut of the transcript in the run. */
+  async #cleanRunFiles(run: RunRecord): Promise<void> {
+    const runDir = this.#abs(this.#rel(run.workspace_id, 'runs', run.id));
     await removeTree(path.join(runDir, 'export'));
     await removeTree(path.join(runDir, 'task'));
-    const out = path.join(runDir, 'out');
-    const entries = await fs.readdir(out).catch(() => [] as string[]);
-    for (const name of entries) {
-      const entry = path.join(out, name);
-      const st = await fs.lstat(entry).catch(() => null);
-      if (KEPT_OUTPUT.has(name) && st?.isFile() === true) continue;
-      await removeTree(entry);
-    }
-    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+    const cut = await keepRunOutput(path.join(runDir, 'out'), this.#config.keptTranscriptBytes);
+    run.transcript_truncated = cut.truncated;
+    run.transcript_kept_bytes = cut.kept_bytes;
+    await this.#store.saveRun(run);
   }
 
   async #allocateProxyAddress(): Promise<string> {
@@ -912,6 +1017,7 @@ export class Runner {
           depsRel,
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
+          nanoCpus: this.#config.cpus.agent,
         }),
       );
       await startContainer(this.#docker, agentId);
@@ -926,7 +1032,7 @@ export class Runner {
       // The directories the agent can write, summed every few seconds.
       const full = new AbortController();
       const agentName = agentId;
-      const disk = watchDisk([this.#abs(this.#rel(ws.id, 'work')), this.#abs(path.posix.join(runDirRel, 'out'))], this.#config.diskCapBytes, () => {
+      const disk = watchDisk([this.#abs(this.#rel(ws.id, 'work')), this.#abs(path.posix.join(runDirRel, 'out'))], this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
       });
@@ -946,7 +1052,7 @@ export class Runner {
       if (disk.exceeded) run.exit.cause = 'disk_limit';
       run.timings['agent_finished_at'] = now();
       run.timings['agent_ms'] = Date.now() - agentStarted;
-      this.#log('agent_exited', { run_id: run.id, code, timed_out: timedOut, duration_ms: Date.now() - agentStarted });
+      this.#log('agent_exited', { run_id: run.id, code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: Date.now() - agentStarted });
 
       try {
         // A stop cuts these short: the proxy may already be gone.
@@ -975,13 +1081,8 @@ export class Runner {
   async #exportAndApply(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, signal: AbortSignal): Promise<void> {
     const runDirRel = this.#rel(ws.id, 'runs', run.id);
     const outDir = this.#abs(path.posix.join(runDirRel, 'out'));
-    try {
-      const raw = await readUntrusted(path.join(outDir, 'result.json'), MAX_RESULT_BYTES);
-      run.result = raw === null ? null : (JSON.parse(raw.toString('utf8')) as unknown);
-    } catch (err) {
-      // A fixed text: a parse error would quote part of the file.
-      run.result = { unreadable: err instanceof SyntaxError ? 'result.json is not valid JSON' : 'result.json could not be read' };
-    }
+    // The agent's word, kept as plain values only. See result.ts.
+    run.result = await readRunResult(path.join(outDir, 'result.json'));
     const identity = compileTerms(req.identity_terms);
     // The terms of the last run are the ones the push checks the branch name against.
     ws.identity_terms = req.identity_terms;
@@ -992,7 +1093,7 @@ export class Runner {
         ? []
         : capFindings([
             ...scanText(identity, summary).map((h) => ({ rule: 'identity_term', path: 'summary', line: h.line, term_index: h.term_index })),
-            ...scanMixedScript(summary).map((line) => ({ rule: 'mixed_script', path: 'summary', line })),
+            ...scanUnusualLetters(summary).map((line) => ({ rule: 'unusual_letter', path: 'summary', line })),
           ]);
 
     const exportRel = path.posix.join(runDirRel, 'export');
@@ -1008,22 +1109,57 @@ export class Runner {
         workRel: this.#rel(ws.id, 'work'),
         exportRel,
         startSha: run.start_sha,
+        nanoCpus: this.#config.cpus.export,
+        maxPatchBytes: MAX_PATCH_BYTES,
+        maxCommits: MAX_PATCHES,
       }),
     );
     let code: number;
+    // The fresh repository and the patches are written into the export
+    // directory, so it is watched as the writer's directories are. The
+    // patches are also cut inside the script, at one byte past the limit.
+    const full = new AbortController();
+    const disk = watchDisk([exportDir], this.#diskLimits(), () => {
+      full.abort();
+      void stopContainer(this.#docker, container, 2).catch(() => undefined);
+    });
     try {
       await startContainer(this.#docker, container);
-      code = await waitContainer(this.#docker, container, AbortSignal.any([signal, AbortSignal.timeout(this.#config.exportTimeoutMs)]));
+      try {
+        code = await waitContainer(this.#docker, container, AbortSignal.any([signal, AbortSignal.timeout(this.#config.exportTimeoutMs), full.signal]));
+      } catch (err) {
+        if (!full.signal.aborted) throw err;
+        code = -1;
+      }
     } finally {
+      disk.stop();
       await removeContainer(this.#docker, container).catch(() => undefined);
     }
     run.timings['exported_at'] = now();
-    if (code !== 0) throw new Error(`the export container exited with ${String(code)}`);
+    const refusal = exportRefusal(code, disk.reason);
+    if (refusal === 'error') throw new Error(`the export container exited with ${String(code)}`);
 
     // What the export container wrote is untrusted: a hostile repository
     // configuration may have run inside it. Its size is checked before
     // anything in it is read.
-    if ((await treeBytes(exportDir, MAX_PATCH_BYTES)) > MAX_PATCH_BYTES) throw new Error('the export is larger than the patch limit');
+    const exportSize =
+      refusal === null ? await measureTrees([exportDir], { maxBytes: MAX_PATCH_BYTES + 64 * 1024, maxEntries: 16, deadline: Date.now() + this.#config.diskWalkMs }) : null;
+    const refused =
+      refusal ??
+      (exportSize?.over === null || exportSize === null
+        ? null
+        : [
+            { rule: 'export_too_large', path: '', detail: `the export directory is over the patch limit (${exportSize.over})` },
+            { rule: 'patch_not_applied', path: '', detail: 'the export was refused' },
+          ]);
+    if (refused !== null) {
+      run.findings = capFindings(refused);
+      run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
+      ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
+      await this.#store.saveWorkspace(ws);
+      await this.#store.saveRun(run);
+      return;
+    }
     let hint: Record<string, unknown> = {};
     try {
       const raw = await readUntrusted(path.join(exportDir, 'export.json'), 64 * 1024);
@@ -1067,6 +1203,7 @@ export class Runner {
     }
 
     await this.#withLock(ws.id, async () => {
+      if (signal.aborted) throw new Error('stopped');
       const outcome = await applyPatches({
         repo: this.#abs(this.#rel(ws.id, 'base')),
         runId: run.id,
@@ -1078,6 +1215,7 @@ export class Runner {
         identity,
         maxFileBytes: this.#config.maxFileBytes,
         now: new Date(),
+        limits: { applyBytes: this.#config.applyMaxBytes, cloneBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs },
       });
       if (outcome.kind !== 'applied') {
         // The workspace head stays where it was, so the next run starts from it.
@@ -1094,18 +1232,21 @@ export class Runner {
         await this.#store.saveRun(run);
         return;
       }
-      run.findings = capFindings([...findings, ...outcome.findings]);
-      run.commits = outcome.own.commits;
-      run.files = outcome.own.files;
-      run.stats = outcome.own.stats;
-      run.agent_commits = outcome.agent_commits;
-      run.head_sha = outcome.head;
-      run.branch = outcome.branch;
-      run.applied = true;
-      ws.head_sha = outcome.head;
-      ws.last_inspection = { run_id: run.id, head_sha: outcome.head, findings: capFindings([...findings, ...outcome.whole_findings]) };
-      await this.#store.saveWorkspace(ws);
-      await this.#store.saveRun(run);
+      const repo = this.#abs(this.#rel(ws.id, 'base'));
+      await recordApplied({
+        run,
+        ws,
+        outcome,
+        findings,
+        saveRun: (r) => this.#store.saveRun(r),
+        saveWorkspace: (w) => this.#store.saveWorkspace(w),
+        undo: async () => {
+          await git(['checkout', '-q', '-f', '--detach', run.start_sha], { cwd: repo });
+          await git(['branch', '-q', '-D', outcome.branch], { cwd: repo });
+          await dropUnreachable(repo);
+        },
+        signal,
+      });
     });
   }
 

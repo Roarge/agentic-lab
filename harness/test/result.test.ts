@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -200,6 +200,34 @@ describe('writing the result', () => {
     const written = JSON.parse(readFileSync(path.join(dir, 'result.json'), 'utf8')) as { outcome: string; error: string };
     assert.equal(written.outcome, 'error');
     assert.equal(written.error, 'second write');
+  });
+
+  it('removes a directory or a link the agent left at the temporary name or at result.json, and follows no link', () => {
+    const out = mkdtempSync(path.join(tmpdir(), 'harness-planted-'));
+    const elsewhere = mkdtempSync(path.join(tmpdir(), 'harness-elsewhere-'));
+    try {
+      mkdirSync(path.join(out, '.result.json.tmp'));
+      writeFileSync(path.join(out, '.result.json.tmp', 'inside'), 'x');
+      writeResult(out, buildResult(inputs()));
+      assert.ok(lstatSync(path.join(out, 'result.json')).isFile());
+
+      const target = path.join(elsewhere, 'target');
+      writeFileSync(target, 'untouched');
+      symlinkSync(target, path.join(out, '.result.json.tmp'));
+      writeResult(out, buildResult(inputs({ error: 'after a link' })));
+      assert.equal(readFileSync(target, 'utf8'), 'untouched');
+      assert.ok(lstatSync(path.join(out, 'result.json')).isFile());
+      assert.equal((JSON.parse(readFileSync(path.join(out, 'result.json'), 'utf8')) as { error: string }).error, 'after a link');
+
+      rmSync(path.join(out, 'result.json'));
+      mkdirSync(path.join(out, 'result.json'));
+      writeResult(out, buildResult(inputs()));
+      assert.ok(lstatSync(path.join(out, 'result.json')).isFile());
+      assert.deepEqual(readdirSync(out), ['result.json']);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it('throws when the directory cannot be written', () => {

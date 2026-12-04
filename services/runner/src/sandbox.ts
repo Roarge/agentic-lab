@@ -56,6 +56,7 @@ export function agentSpec(o: {
   depsRel: string | null;
   memoryBytes: number;
   pidsLimit: number;
+  nanoCpus: number;
 }): ContainerSpec {
   const mounts: Mount[] = [
     o.volume.subpath(o.workRel, '/workspace', false),
@@ -82,6 +83,7 @@ export function agentSpec(o: {
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: o.pidsLimit,
       Memory: o.memoryBytes,
+      NanoCpus: o.nanoCpus,
       Tmpfs: tmpfs,
       Mounts: mounts,
     },
@@ -128,32 +130,63 @@ export function proxySpec(o: {
   };
 }
 
-// Run inside the export container. Settings on the command line win over
-// whatever the agent put in .git/config, but nothing depends on that: the
-// container has no network, no credential and a read-only view of the work.
+// Run inside the export container. No git command runs with the work
+// copy's configuration: a fresh bare repository, whose configuration the
+// runner wrote, fetches the agent's HEAD over file://, so that only
+// upload-pack, the part of git meant to face an untrusted repository, reads
+// the work copy. format-patch then runs in the fresh repository with every
+// option that shapes the output given on the command line, renames and
+// copies off. A bare repository has no work tree, so no attributes or
+// mailmap from the agent's tree apply either. WORK and OUT are set in tests.
+/** The export script's exit code when the patches reach MAX_PATCH_BYTES. */
+export const EXPORT_TOO_LARGE = 3;
+/** Its exit code when there are more than MAX_COMMITS commits to export. */
+export const EXPORT_TOO_MANY = 4;
+
 export const EXPORT_SCRIPT = `set -eu
-cd /workspace
-g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.untrackedCache=false -c core.pager=cat -c safe.directory=/workspace "$@"; }
-mkdir -p /export/patches
-head=$(g rev-parse --verify -q 'HEAD^{commit}' || true)
-if [ -z "$head" ]; then printf '{"head":null}\\n' > /export/export.json; exit 0; fi
+W=\${WORK:-/workspace}
+E=\${OUT:-/export}
+R="$E/repo"
+MAXB=\${MAX_PATCH_BYTES:-67108864}
+MAXC=\${MAX_COMMITS:-500}
+export GIT_NO_REPLACE_OBJECTS=1
+g() { git -c init.defaultBranch=main -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.pager=cat -c protocol.allow=never -c protocol.file.allow=always -c safe.directory="$W" "$@"; }
+rm -rf "$R"
+g init -q --bare "$R"
+export GIT_DIR="$R"
+mkdir -p "$E/patches"
+if [ -z "$(g ls-remote "file://$W" HEAD)" ]; then rm -rf "$R"; printf '{"head":null}\\n' > "$E/export.json"; exit 0; fi
+g fetch -q --no-tags --no-recurse-submodules --no-write-fetch-head "file://$W" "+HEAD:refs/heads/agent"
+head=$(g rev-parse --verify -q 'refs/heads/agent^{commit}')
 ancestor=false
-if g merge-base --is-ancestor "$START" "$head"; then ancestor=true; fi
-count=$(g rev-list --count --no-merges "$START..$head")
-merges=$(g rev-list --count --merges "$START..$head")
-if [ "$count" -gt 0 ]; then
-  g format-patch -q --binary --full-index --no-signature --no-stat --no-ext-diff --no-textconv --no-color -o /export/patches "$START..$head"
+count=0
+merges=0
+if g merge-base --is-ancestor "$START" "$head" 2>/dev/null; then
+  ancestor=true
+  count=$(g rev-list --count --no-merges "$START..$head")
+  merges=$(g rev-list --count --merges "$START..$head")
 fi
-printf '{"head":"%s","ancestor":%s,"commits":%s,"merges":%s}\\n' "$head" "$ancestor" "$count" "$merges" > /export/export.json
+if [ "$count" -gt "$MAXC" ]; then rm -rf "$R"; exit ${String(EXPORT_TOO_MANY)}; fi
+if [ "$ancestor" = true ] && [ "$count" -gt 0 ]; then
+  # One mailbox, written through head, which stops at one byte past the
+  # limit. format-patch then dies on the closed pipe instead of writing on.
+  P="$E/patches/0001-export.patch"
+  { if g -c diff.renames=false format-patch -q --stdout --no-renames --binary --full-index --no-signature --no-stat --no-notes --no-thread --no-cover-letter --no-ext-diff --no-textconv --no-color --no-relative --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ "$START..$head"; then echo 0 > "$E/status"; else echo $? > "$E/status"; fi; } | head -c $((MAXB + 1)) > "$P"
+  if [ "$(wc -c < "$P")" -gt "$MAXB" ]; then rm -rf "$R" "$E/status"; exit ${String(EXPORT_TOO_LARGE)}; fi
+  st=$(cat "$E/status"); rm -f "$E/status"
+  if [ "$st" != 0 ]; then rm -rf "$R"; exit 1; fi
+fi
+rm -rf "$R"
+printf '{"head":"%s","ancestor":%s,"commits":%s,"merges":%s}\\n' "$head" "$ancestor" "$count" "$merges" > "$E/export.json"
 `;
 
-export function exportSpec(o: { image: string; instance: string; run: string; volume: Volume; workRel: string; exportRel: string; startSha: string }): ContainerSpec {
+export function exportSpec(o: { image: string; instance: string; run: string; volume: Volume; workRel: string; exportRel: string; startSha: string; nanoCpus: number; maxPatchBytes: number; maxCommits: number }): ContainerSpec {
   return {
     Image: o.image,
     User: USER,
     Entrypoint: ['sh', '-c', EXPORT_SCRIPT],
-    Env: [`START=${o.startSha}`, 'HOME=/tmp', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_OPTIONAL_LOCKS=0', 'LC_ALL=C'],
-    WorkingDir: '/workspace',
+    Env: [`START=${o.startSha}`, `MAX_PATCH_BYTES=${String(o.maxPatchBytes)}`, `MAX_COMMITS=${String(o.maxCommits)}`, 'HOME=/tmp', 'GIT_CONFIG_NOSYSTEM=1', 'GIT_CONFIG_GLOBAL=/dev/null', 'GIT_OPTIONAL_LOCKS=0', 'LC_ALL=C'],
+    WorkingDir: '/export',
     NetworkDisabled: true,
     Labels: labels(o.instance, o.run, 'export'),
     HostConfig: {
@@ -163,6 +196,7 @@ export function exportSpec(o: { image: string; instance: string; run: string; vo
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: 256,
       Memory: 1024 * 1024 * 1024,
+      NanoCpus: o.nanoCpus,
       Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=64m' },
       Mounts: [o.volume.subpath(o.workRel, '/workspace', true), o.volume.subpath(o.exportRel, '/export', false)],
     },
@@ -180,6 +214,7 @@ export function verifySpec(o: {
   command: string[];
   memoryBytes: number;
   pidsLimit: number;
+  nanoCpus: number;
 }): ContainerSpec {
   const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', false)];
   const tmpfs: Record<string, string> = {
@@ -208,6 +243,7 @@ export function verifySpec(o: {
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: o.pidsLimit,
       Memory: o.memoryBytes,
+      NanoCpus: o.nanoCpus,
       Tmpfs: tmpfs,
       Mounts: mounts,
     },
@@ -238,7 +274,7 @@ function cacheTmpfs(): Record<string, string> {
  * route out to the registry and no credential of any kind. It sees the
  * manifest and lockfile of the base commit and nothing else.
  */
-export function depsSpec(o: { image: string; instance: string; id: string; volume: Volume; depsRel: string; network: string }): ContainerSpec {
+export function depsSpec(o: { image: string; instance: string; id: string; volume: Volume; depsRel: string; network: string; nanoCpus: number }): ContainerSpec {
   return {
     Image: o.image,
     User: USER,
@@ -254,6 +290,7 @@ export function depsSpec(o: { image: string; instance: string; id: string; volum
       SecurityOpt: [...HARDENING.SecurityOpt],
       PidsLimit: 512,
       Memory: 2048 * 1024 * 1024,
+      NanoCpus: o.nanoCpus,
       Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=1g' },
       Mounts: [o.volume.subpath(o.depsRel, '/deps', false)],
     },

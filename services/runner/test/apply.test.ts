@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { type ApplyInput, applyPatches, composeMessage, MAX_MESSAGE_CHARS } from '../src/apply.js';
+import { cloneReachable } from '../src/git.js';
 import { compileTerms } from '../src/identity.js';
 import type { Policy } from '../src/validate.js';
 import { AUTHOR } from './helpers.js';
@@ -71,6 +72,7 @@ function input(r: { base: string; start: string }, mbox: Buffer, extra: Partial<
     identity: compileTerms(TERMS),
     maxFileBytes: 1 << 20,
     now: new Date('2026-12-03T12:00:00Z'),
+    limits: { applyBytes: 64 << 20, cloneBytes: 1 << 30, maxEntries: 200_000, walkMs: 30_000 },
     ...extra,
   };
 }
@@ -135,11 +137,193 @@ describe('the runner makes the commit', () => {
   });
 });
 
+/** The text of every object stored in a repository, loose and packed, reachable or not. */
+function everyObject(repo: string): string {
+  const ids = run(repo, 'git cat-file --batch-all-objects --batch-check="%(objectname)"')
+    .split('\n')
+    .filter((l) => l !== '');
+  return ids.map((id) => run(repo, `git cat-file -p ${id}`)).join('\n');
+}
+
+describe('what an agent added and removed again', () => {
+  // The leaked text, and the writer's address, which only the agent's own commits carry.
+  const markers = ['RUN1-PRIVATE', 'writer@models.example'];
+
+  it('is gone from the clean clone, from a fresh work copy and from a verify copy', async () => {
+    const r = setup();
+    run(r.agent, 'echo "RUN1-PRIVATE note" > src/leak.txt');
+    commit(r.agent, 'first try');
+    run(r.agent, 'git rm -q src/leak.txt && echo y >> src/a.txt');
+    commit(r.agent, 'tidy');
+    const out = await applyPatches(input(r, exportPatches(r)));
+    assert.equal(out.kind, 'applied');
+    const inBase = everyObject(r.base);
+    for (const m of markers) assert.ok(!inBase.includes(m), `clean clone holds ${m}`);
+    for (const name of ['work', 'verify-copy']) {
+      const copy = path.join(r.root, name);
+      await cloneReachable(r.base, copy);
+      const all = everyObject(copy);
+      for (const m of markers) assert.ok(!all.includes(m), `${name} holds ${m}`);
+      assert.ok(all.includes('tidy'), 'the runner commit travels');
+    }
+  });
+
+  it('is gone from the clean clone after a refusal too', async () => {
+    const r = setup();
+    run(r.agent, 'echo "RUN1-PRIVATE note" > src/leak.txt');
+    commit(r.agent, 'first try');
+    writeFileSync(path.join(r.agent, 'node_modules'), 'x\n');
+    commit(r.agent, 'add node_modules');
+    const out = await applyPatches(input(r, exportPatches(r)));
+    assert.equal(out.kind, 'refused');
+    const inBase = everyObject(r.base);
+    for (const m of markers) assert.ok(!inBase.includes(m), `clean clone holds ${m}`);
+  });
+
+  it('cloneReachable leaves behind objects no ref reaches', async () => {
+    const r = setup();
+    const dangling = run(r.base, 'echo "RUN1-PRIVATE dangling" | git hash-object -w --stdin').trim();
+    const copy = path.join(r.root, 'copy');
+    await cloneReachable(r.base, copy);
+    assert.throws(() => run(copy, `git cat-file -e ${dangling}`));
+    assert.equal(run(copy, 'git rev-parse HEAD').trim(), r.start);
+  });
+});
+
+describe('after git am refuses the patches', () => {
+  it('leaves no half-done git am behind, so the next run applies', async () => {
+    const r = setup();
+    run(r.agent, 'echo changed > src/a.txt');
+    commit(r.agent, 'change a');
+    const good = exportPatches(r);
+    // The same patch against a file the clean clone does not have.
+    const bad = Buffer.from(good.toString('utf8').replaceAll('src/a.txt', 'src/missing.txt'));
+    assert.equal((await applyPatches(input(r, bad))).kind, 'refused');
+    assert.equal(existsSync(path.join(r.base, '.git', 'rebase-apply')), false);
+    assert.equal((await applyPatches(input(r, good, { runId: 'r2' }))).kind, 'applied');
+  });
+});
+
+describe('what an apply may write', () => {
+  it('refuses copy and rename headers, which can write far more than the patch holds', async () => {
+    const r = setup();
+    writeFileSync(path.join(r.agent, 'src', 'big.txt'), `${Array.from({ length: 4000 }, (_, i) => `line ${String(i)} of a large file`).join('\n')}\n`);
+    commit(r.agent, 'big');
+    // An agent's own configuration, which an export made with it would follow.
+    run(r.agent, 'git config diff.renames copies');
+    for (let i = 0; i < 20; i++) run(r.agent, `cp src/big.txt src/copy${String(i)}.txt`);
+    run(r.agent, 'echo edited >> src/big.txt && git mv src/a.txt src/moved.txt');
+    commit(r.agent, 'copies');
+    const mbox = exportPatches(r);
+    assert.match(mbox.toString('utf8'), /^copy from /m);
+    assert.match(mbox.toString('utf8'), /^rename from /m);
+    const out = await applyPatches(input(r, mbox));
+    assert.equal(out.kind, 'refused');
+    assert.ok(out.findings.some((f) => f.rule === 'rename_or_copy'));
+    assert.equal(run(r.base, 'git rev-parse HEAD').trim(), r.start);
+    assert.equal(run(r.base, 'git ls-files src/copy0.txt').trim(), '');
+  });
+
+  it('refuses a patch whose added lines and literal hunks pass the apply limit, before git am', async () => {
+    const r = setup();
+    writeFileSync(path.join(r.agent, 'src', 'b.txt'), `${'y'.repeat(100)}\n`.repeat(50));
+    commit(r.agent, 'add b');
+    const out = await applyPatches(input(r, exportPatches(r), { limits: { applyBytes: 4000, cloneBytes: 1 << 30, maxEntries: 200_000, walkMs: 30_000 } }));
+    assert.equal(out.kind, 'refused');
+    assert.ok(out.findings.some((f) => f.rule === 'apply_too_large'));
+    assert.equal(run(r.base, 'git rev-parse HEAD').trim(), r.start);
+  });
+
+  it('undoes an apply that leaves the clean clone over the cap', async () => {
+    const r = setup();
+    writeFileSync(path.join(r.agent, 'src', 'b.txt'), `${'y'.repeat(100)}\n`.repeat(50));
+    commit(r.agent, 'add b');
+    // A cap just below what the clean clone holds once the file is in.
+    const before = Number(run(r.root, 'du -sb --apparent-size base').split('\t')[0]);
+    const out = await applyPatches(input(r, exportPatches(r), { limits: { applyBytes: 64 << 20, cloneBytes: before, maxEntries: 200_000, walkMs: 30_000 } }));
+    assert.equal(out.kind, 'refused');
+    assert.ok(out.findings.some((f) => f.rule === 'workspace_too_large'));
+    assert.equal(run(r.base, 'git rev-parse HEAD').trim(), r.start);
+    assert.equal(run(r.base, 'git ls-files src/b.txt').trim(), '');
+    assert.equal(existsSync(path.join(r.base, 'src', 'b.txt')), false);
+  });
+
+  it('leaves nothing of a half-applied series in the clean clone', async () => {
+    const r = setup();
+    const mail = (subject: string, body: string): string =>
+      `From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\nFrom: Agent <agent@writer.example>\nDate: Mon, 1 Jan 2024 00:00:00 +0000\nSubject: [PATCH] ${subject}\n\n---\n${body}`;
+    const ok = 'diff --git a/src/new.txt b/src/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/src/new.txt\n@@ -0,0 +1 @@\n+hello zorblax\n';
+    const bad = 'diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n@@ -1 +1 @@\n-not there\n+y\n';
+    const out = await applyPatches(input(r, Buffer.from(`${mail('one', ok)}\n${mail('two', bad)}`)));
+    assert.equal(out.kind, 'refused');
+    const holding = run(r.root, `grep -rlE 'agent@writer.example|runner@example.invalid|zorblax' base/.git || true`).trim();
+    assert.equal(holding, '');
+    assert.equal(everyObject(r.base).includes('hello zorblax'), false);
+  });
+});
+
+describe('what a patch may name', () => {
+  const mail = (body: string): Buffer =>
+    Buffer.from(`From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001\nFrom: Test Author <author@example.invalid>\nDate: Mon, 1 Jan 2024 00:00:00 +0000\nSubject: [PATCH] files\n\n---\n${body}`);
+  const empty = (p: string): string => `diff --git a/${p} b/${p}\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391\n`;
+  const dirsUnder = (dir: string): number => Number(run(dir, 'find . -path ./.git -prune -o -type d -print | wc -l').trim());
+
+  it('refuses a patch that names more files than the limit, before git am creates a directory', async () => {
+    const r = setup();
+    const before = dirsUnder(r.base);
+    // 2,000 empty files, each 60 directories deep under a directory of its own: 120,000 directories from a patch of about 1 MB.
+    const deep = (i: number): string => `d${String(i)}/${Array.from({ length: 59 }, () => 'x').join('/')}/f`;
+    const mbox = mail(Array.from({ length: 2000 }, (_, i) => empty(deep(i))).join(''));
+    const out = await applyPatches(input(r, mbox));
+    const made = dirsUnder(r.base) - before;
+    assert.equal(out.kind, 'refused', `applied, and made ${String(made)} directories`);
+    assert.ok(out.findings.some((f) => f.rule === 'patch_path_limit'), JSON.stringify(out.findings.map((f) => [f.rule, f.detail])));
+    assert.equal(made, 0);
+  });
+
+  it('refuses a path deeper than 64 directories or longer than 4,096 bytes, before git am', async () => {
+    for (const p of [`${Array.from({ length: 100 }, () => 'y').join('/')}/f`, `${Array.from({ length: 21 }, () => 'z'.repeat(200)).join('/')}/f`]) {
+      const r = setup();
+      const before = dirsUnder(r.base);
+      const out = await applyPatches(input(r, mail(empty(p))));
+      assert.equal(out.kind, 'refused');
+      assert.ok(out.findings.some((f) => f.rule === 'patch_path_limit'), JSON.stringify(out.findings.map((f) => [f.rule, f.detail])));
+      assert.equal(dirsUnder(r.base) - before, 0);
+    }
+  });
+});
+
 describe('composeMessage', () => {
   it('puts the last subject first and the rest as a list, oldest first', () => {
     assert.equal(composeMessage(['a', 'b', 'c']), 'c\n\n- a\n- b\n');
     assert.equal(composeMessage(['only']), 'only\n');
     assert.equal(composeMessage([]), 'Changes\n');
+  });
+
+  it('drops subjects shaped like a trailer and keeps ordinary prefixes', () => {
+    assert.equal(composeMessage(['fix: parse dates', 'Co-authored-by: Someone <someone@example.invalid>']), 'fix: parse dates\n');
+    assert.equal(composeMessage(['Signed-off-by: x', 'feat: add helper', 'reviewed-BY:\tx', 'Tested-by: y']), 'feat: add helper\n');
+    assert.equal(composeMessage(['Co-authored-by: a', 'Signed-off-by: b']), 'Changes\n');
+    assert.equal(composeMessage(['chore: bump', 'docs: note on by: usage', 'Fixed-by-hand']), 'Fixed-by-hand\n\n- chore: bump\n- docs: note on by: usage\n');
+  });
+
+  it('drops every subject that starts with a hyphenated word and a colon, however it is spelt', () => {
+    const shaped = [
+      'Co-authored-by:Evil <e@example.invalid>',
+      'Co-authored-by : Evil',
+      'Co\u2010authored\u2010by: Evil',
+      'Co\u2011authored\u2013by: Evil',
+      ' Co-authored-by: Evil',
+      '\u200bCo-authored-by: Evil',
+      'Co-\u00adauthored-by: Evil',
+      'Generated-with: some tool',
+      'Reviewed-on: https://example.invalid/1',
+      'Change-Id: I0123',
+      '\uff23o-authored-by\uff1a Evil',
+    ];
+    for (const subject of shaped) assert.equal(composeMessage(['fix: keep me', subject]), 'fix: keep me\n', JSON.stringify(subject));
+    // Without a hyphenated word before the colon, a subject stays, as it stands.
+    assert.equal(composeMessage(['feat(tide): add station', 'fix: x', 'WIP: draft', 'see a-b for why: it helps']), 'see a-b for why: it helps\n\n- feat(tide): add station\n- fix: x\n- WIP: draft\n');
   });
 
   it('strips control characters and caps subjects and length', () => {
@@ -220,6 +404,22 @@ describe('patches git am would read differently', () => {
     const mbox = exportPatches(r);
     assert.match(mbox.toString('utf8'), /Content-Transfer-Encoding: 8bit/);
     assert.equal((await applyPatches(input(r, mbox))).kind, 'applied');
+  });
+
+  it('refuses a delta binary hunk outright, since its size is not the size of the result', async () => {
+    const r = setup();
+    const piece = Buffer.from(Array.from({ length: 65536 }, (_, i) => (i * 7919 + (i >> 8) * 104729) % 251));
+    writeFileSync(path.join(r.agent, 'grow.bin'), piece);
+    commit(r.agent, 'add');
+    writeFileSync(path.join(r.agent, 'grow.bin'), Buffer.concat(Array.from({ length: 64 }, () => piece)));
+    commit(r.agent, 'grow');
+    const mbox = exportPatches(r);
+    assert.match(mbox.toString('utf8'), /^delta [0-9]+$/m);
+    const out = await applyPatches(input(r, mbox));
+    assert.equal(out.kind, 'refused');
+    assert.ok(out.findings.some((f) => f.rule === 'binary_delta'));
+    assert.equal(run(r.base, 'git rev-parse HEAD').trim(), r.start);
+    assert.equal(run(r.base, 'git ls-files grow.bin').trim(), '');
   });
 
   it('refuses binary hunks that declare more than 32 MiB before git am inflates them', async () => {

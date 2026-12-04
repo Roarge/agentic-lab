@@ -39,6 +39,16 @@ export interface Config {
   maxConcurrentDeps: number;
   /** Cap on the writable directories of one agent run or verification. */
   diskCapBytes: number;
+  /** The most bytes the agent's patches may add, by what they declare or imply, before they are applied. */
+  applyMaxBytes: number;
+  /** Past this many entries in those directories the cap counts as passed. */
+  diskMaxEntries: number;
+  /** How long one walk of those directories may take before the cap counts as passed. */
+  diskWalkMs: number;
+  /** CPUs for each kind of container, as Docker NanoCpus. */
+  cpus: { agent: number; verify: number; export: number; deps: number };
+  /** How much of a finished run's transcript is kept. */
+  keptTranscriptBytes: number;
   maxFileBytes: number;
   agentMemoryBytes: number;
   agentPidsLimit: number;
@@ -60,6 +70,14 @@ function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, min: nu
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < min || value > max) throw new Error(`${name} must be a whole number from ${String(min)} to ${String(max)}`);
   return value;
+}
+
+/** A number of CPUs, such as 2 or 0.5, as Docker's NanoCpus. */
+function cpus(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  const value = raw === undefined || raw === '' ? fallback : Number(raw);
+  if (!Number.isFinite(value) || value < 0.1 || value > 64) throw new Error(`${name} must be a number of CPUs from 0.1 to 64`);
+  return Math.round(value * 1e9);
 }
 
 function pattern(env: NodeJS.ProcessEnv, name: string, fallback: string): RegExp {
@@ -116,6 +134,16 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     maxConcurrentVerify: integer(env, 'RUNNER_MAX_CONCURRENT_VERIFY', 1, 1, 16),
     maxConcurrentDeps: integer(env, 'RUNNER_MAX_CONCURRENT_DEPS', 1, 1, 16),
     diskCapBytes: integer(env, 'RUNNER_DISK_CAP_MB', 2048, 16, 1024 * 1024) * 1024 * 1024,
+    applyMaxBytes: integer(env, 'RUNNER_APPLY_MAX_MB', 128, 1, 1024 * 1024) * 1024 * 1024,
+    diskMaxEntries: integer(env, 'RUNNER_DISK_MAX_ENTRIES', 200_000, 1000, 10_000_000),
+    diskWalkMs: integer(env, 'RUNNER_DISK_WALK_S', 30, 1, 600) * 1000,
+    cpus: {
+      agent: cpus(env, 'RUNNER_AGENT_CPUS', 2),
+      verify: cpus(env, 'RUNNER_VERIFY_CPUS', 2),
+      export: cpus(env, 'RUNNER_EXPORT_CPUS', 1),
+      deps: cpus(env, 'RUNNER_DEPS_CPUS', 1),
+    },
+    keptTranscriptBytes: integer(env, 'RUNNER_KEPT_TRANSCRIPT_MB', 16, 1, 128) * 1024 * 1024,
     maxFileBytes: integer(env, 'RUNNER_MAX_FILE_BYTES', 1024 * 1024, 1024, 1024 * 1024 * 1024),
     agentMemoryBytes: integer(env, 'RUNNER_AGENT_MEMORY_MB', 2048, 256, 65536) * 1024 * 1024,
     agentPidsLimit: integer(env, 'RUNNER_AGENT_PIDS_LIMIT', 512, 64, 65536),

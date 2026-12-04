@@ -4,6 +4,9 @@
 // credential reaches git through GIT_CONFIG_* variables of that one process.
 
 import { execFile } from 'node:child_process';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import type { Secret } from './secret.js';
 
@@ -48,6 +51,23 @@ export const SAFE_SETTINGS = [
   'advice.detachedHead=false',
   'init.defaultBranch=main',
 ];
+
+/**
+ * An identity for git commands that record one without making a commit,
+ * such as git am --abort, which writes a reflog entry and fails without
+ * one. The reflogs of the clean clone are emptied after every apply.
+ */
+export const HOUSEKEEPING_IDENTITY: Readonly<Record<string, string>> = {
+  GIT_COMMITTER_NAME: 'runner',
+  GIT_COMMITTER_EMAIL: 'runner@example.invalid',
+  GIT_AUTHOR_NAME: 'runner',
+  GIT_AUTHOR_EMAIL: 'runner@example.invalid',
+};
+
+/** Aborts a git am that is in progress, and does nothing when none is. */
+export async function abortAm(repo: string): Promise<void> {
+  await git(['am', '--abort'], { cwd: repo, env: { ...HOUSEKEEPING_IDENTITY } }).catch(() => undefined);
+}
 
 export function basicAuthHeader(token: Secret): string {
   return `Authorization: Basic ${Buffer.from(`x-access-token:${token.reveal()}`).toString('base64')}`;
@@ -111,3 +131,46 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
 }
 
 export const SHA = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
+
+/**
+ * The attributes the runner writes to $GIT_DIR/info/attributes of the clean
+ * clone and of every clone it makes. That file takes precedence over every
+ * .gitattributes in the tree, an agent's included, and !attr sets an
+ * attribute back to unspecified, so none of the attributes git itself acts
+ * on can change what the runner counts, detects, serves or checks out: a
+ * file is binary when its bytes say so, line endings and encodings are
+ * left as the blobs hold them, and no ident or filter runs. A macro defined
+ * in the tree expands into these same attributes and is reset with them.
+ */
+export const ATTRIBUTE_RESET =
+  '* !text !eol !crlf !working-tree-encoding !ident !filter !diff !merge !conflict-marker-size !whitespace !delta !encoding !export-ignore !export-subst\n';
+
+/** Writes ATTRIBUTE_RESET into a non-bare repository the runner made. */
+export async function resetAttributes(repo: string): Promise<void> {
+  const info = path.join(repo, '.git', 'info');
+  await fs.mkdir(info, { recursive: true });
+  await fs.writeFile(path.join(info, 'attributes'), ATTRIBUTE_RESET, { mode: 0o644 });
+}
+
+/**
+ * Clones a repository on this machine through the file:// transport. A
+ * plain path would copy the whole object directory, objects that no ref
+ * reaches included, such as an earlier agent's commits. Through the
+ * transport only what the source's refs reach travels.
+ */
+export async function cloneReachable(source: string, dest: string): Promise<void> {
+  await git(['-c', 'protocol.file.allow=always', 'clone', '-q', '--no-checkout', '--', pathToFileURL(source).href, dest], { cwd: path.dirname(dest) });
+  // Before anything is checked out, so the copy holds the bytes of the blobs.
+  await resetAttributes(dest);
+}
+
+/**
+ * Empties the reflogs and removes loose objects that no ref reaches. Run in
+ * the clean clone after every apply, so the agent's own commits and any file
+ * it added and removed again are gone from it. gc.auto is off, so what git am
+ * wrote stays loose and prune reaches it.
+ */
+export async function dropUnreachable(repo: string): Promise<void> {
+  await git(['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all'], { cwd: repo });
+  await git(['prune', '--expire=now'], { cwd: repo });
+}
