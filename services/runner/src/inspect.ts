@@ -6,7 +6,7 @@
 // made from the tree the agent's patches produced.
 
 import { compileGlobs } from './glob.js';
-import { git, gitBuffer } from './git.js';
+import { git, gitBuffer, gitFields, timeLeft } from './git.js';
 import { isUtf8Path, pathText, splitZ } from './gitpath.js';
 import { hasUnusualLetter, type IdentityMatcher, scanText, scanUnusualLetters } from './identity.js';
 import { pathProblem } from './patch.js';
@@ -237,15 +237,22 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
 /**
  * Reads blobs by id in one git process. Blobs larger than maxBytes are listed
  * with their size and no data. With timeoutMs, each of the two git commands
- * may take that long, and one that takes longer fails with a GitError whose
- * reason is timeout.
+ * may take that long, and with deadline, a time in milliseconds since the
+ * epoch, both together must end before it. A command that takes longer
+ * fails with a GitError whose reason is timeout.
  */
-export async function readBlobs(repo: string, ids: string[], maxBytes: number, options: { timeoutMs?: number } = {}): Promise<Map<string, { size: number; data: Buffer | null }>> {
+export async function readBlobs(
+  repo: string,
+  ids: string[],
+  maxBytes: number,
+  options: { timeoutMs?: number; deadline?: number } = {},
+): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
-  const limit = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
-  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit }))
+  const deadline = options.deadline;
+  const limit = (): { timeoutMs?: number } => (deadline !== undefined ? { timeoutMs: Math.min(timeLeft(deadline), options.timeoutMs ?? Infinity) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
+  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit() }))
     .split('\n')
     .filter((l) => l !== '');
   const wanted: string[] = [];
@@ -257,7 +264,7 @@ export async function readBlobs(repo: string, ids: string[], maxBytes: number, o
     if (n <= maxBytes) wanted.push(id);
   }
   if (wanted.length === 0) return result;
-  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...limit });
+  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...limit() });
   let offset = 0;
   while (offset < out.length) {
     const nl = out.indexOf(0x0a, offset);
@@ -339,26 +346,50 @@ export function capFindings(findings: readonly Finding[], limit = MAX_FINDINGS_P
  * mounted. A path that is not strict UTF-8 or holds U+FFFD is refused where
  * the tree adds or changes it against from, or anywhere when from is not
  * given, so a path of that kind that was there before and is left alone
- * stops nothing.
+ * stops nothing. git's listings are read as they arrive, so the whole tree
+ * is never held in memory, and the findings are capped as capFindings caps
+ * them.
  */
 export async function treeFindings(repo: string, tree: string, from?: string): Promise<Finding[]> {
-  const out = await gitBuffer(['ls-tree', '-r', '-t', '-z', '--full-tree', tree], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-  const findings: Finding[] = [];
-  for (const entry of splitZ(out)) {
+  const findings = new CappedFindings();
+  await gitFields(['ls-tree', '-r', '-t', '-z', '--full-tree', tree], { cwd: repo }, (entry) => {
     const tab = entry.indexOf(0x09);
     const bytes = tab === -1 ? Buffer.alloc(0) : entry.subarray(tab + 1);
     const path = pathText(bytes);
     // The shape of the path, its slashes, dots and backslashes, is judged on the bytes as they are.
     const problem = pathProblem(bytes.toString('utf8'));
-    if (problem !== undefined) findings.push({ rule: problem, path: path.replace(/[\p{Cc}]/gu, '?').slice(0, 300) });
-    if (basename(path) === 'node_modules') findings.push({ rule: 'node_modules_entry', path });
-    if (from === undefined && !isUtf8Path(bytes)) findings.push({ rule: 'path_not_utf8', path: path.slice(0, 300) });
-  }
+    if (problem !== undefined) findings.add({ rule: problem, path: path.replace(/[\p{Cc}]/gu, '?').slice(0, 300) });
+    if (basename(path) === 'node_modules') findings.add({ rule: 'node_modules_entry', path: path.slice(0, 300) });
+    if (from === undefined && !isUtf8Path(bytes)) findings.add({ rule: 'path_not_utf8', path: path.slice(0, 300) });
+  });
   if (from !== undefined) {
-    const changed = splitZ(await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', from, tree, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 }));
-    for (const bytes of changed) if (!isUtf8Path(bytes)) findings.push({ rule: 'path_not_utf8', path: pathText(bytes).slice(0, 300) });
+    await gitFields(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', from, tree, '--'], { cwd: repo }, (bytes) => {
+      if (!isUtf8Path(bytes)) findings.add({ rule: 'path_not_utf8', path: pathText(bytes).slice(0, 300) });
+    });
   }
-  return findings;
+  return findings.list();
+}
+
+/** Findings kept as they come, MAX_FINDINGS_PER_RULE of each rule, with what capFindings would give for the whole list. */
+class CappedFindings {
+  readonly #kept: Finding[] = [];
+  readonly #counts = new Map<string, number>();
+  readonly #last = new Map<string, number>();
+
+  add(f: Finding): void {
+    const n = (this.#counts.get(f.rule) ?? 0) + 1;
+    this.#counts.set(f.rule, n);
+    if (n > MAX_FINDINGS_PER_RULE) return;
+    this.#last.set(f.rule, this.#kept.length);
+    this.#kept.push(f);
+  }
+
+  list(): Finding[] {
+    return this.#kept.map((f, i) => {
+      const more = (this.#counts.get(f.rule) ?? 0) - MAX_FINDINGS_PER_RULE;
+      return more > 0 && this.#last.get(f.rule) === i ? { ...f, more } : f;
+    });
+  }
 }
 
 function dependencyFieldsChanged(before: string | null, after: string | null): string[] | 'unreadable' {

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { compileTerms } from '../src/identity.js';
-import { GitError } from '../src/git.js';
+import { GitError, gitFields } from '../src/git.js';
 import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, readBlobs, treeFindings } from '../src/inspect.js';
 import type { Policy } from '../src/validate.js';
 import { apply, AUTHOR, type Change, makeRepo, sh } from './helpers.js';
@@ -287,6 +287,44 @@ describe('treeFindings', () => {
     const f = await treeFindings(repo.dir, tree);
     assert.deepEqual(f.filter((x) => x.rule === 'node_modules_entry').map((x) => x.path).sort(), ['lib/node_modules', 'node_modules', 'pkg/node_modules']);
     assert.deepEqual(await treeFindings(repo.dir, sh(repo.dir, ['rev-parse', `${repo.base}^{tree}`]).trim()), []);
+  });
+
+  it('reads the tree as git lists it, and keeps the findings capFindings would keep', async () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'runner-inspect-'));
+    repos.push(() => {
+      rmSync(d, { recursive: true, force: true });
+    });
+    const p = plumb(path.join(d, 'repo'));
+    // 250 directories that each hold a node_modules file, in a listing far longer than one read of git's output.
+    const many = p.tree(Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`${'p'.repeat(200)}${String(i).padStart(3, '0')}/node_modules`, 'x\n'])));
+    const f = await treeFindings(p.dir, many);
+    assert.equal(f.length, 100);
+    assert.deepEqual(f, capFindings(Array.from({ length: 250 }, (_, i) => ({ rule: 'node_modules_entry', path: `${'p'.repeat(200)}${String(i).padStart(3, '0')}/node_modules` }))));
+    assert.equal(f[99]?.more, 150);
+  });
+});
+
+describe('gitFields', () => {
+  it('hands over each field of git\'s output as it comes, and ends git on a field longer than the cap', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const fields: string[] = [];
+    await gitFields(['ls-tree', '-r', '-z', '--name-only', repo.base], { cwd: repo.dir }, (f) => fields.push(f.toString()));
+    assert.deepEqual(fields, sh(repo.dir, ['ls-tree', '-r', '--name-only', repo.base]).trim().split('\n'));
+    const err = await gitFields(['ls-tree', '-r', '-z', repo.base], { cwd: repo.dir, maxField: 10 }, () => undefined).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError && err.reason === 'output', String(err));
+    const thrown = await gitFields(['ls-tree', '-r', '-z', '--name-only', repo.base], { cwd: repo.dir }, () => {
+      throw new Error('stop here');
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.equal((thrown as Error).message, 'stop here');
   });
 });
 
