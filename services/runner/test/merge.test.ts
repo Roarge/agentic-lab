@@ -382,6 +382,25 @@ function withFailing<T>(command: string, how: string, work: () => Promise<T>): P
   return withGit(`${args}if [ "$cmd" = ${command} ]; then\n  ${how}\nfi\nexec git "$@"\n`, work);
 }
 
+/** The path, once it is known to lie in a directory a test made under the system's temporary directory. */
+function insideTemp(p: string): string {
+  const rel = path.relative(tmpdir(), p);
+  assert.ok(!rel.startsWith('..') && !path.isAbsolute(rel) && rel.includes(path.sep), `${p} lies outside the tests' temporary directories`);
+  return p;
+}
+
+/** Merges b and asserts an error of the runner, not a refusal, with what git wrote logged once as merge_git_error. */
+async function refusedAsClone(b: Built, name: string): Promise<void> {
+  const { log, events } = keptLog();
+  const err = await mergeDefault(input(b, { log })).then(
+    (o) => o,
+    (e: unknown) => e,
+  );
+  assert.ok(err instanceof GitError && !(err instanceof MergeRefused), `${name}: ${JSON.stringify(err)}`);
+  assert.deepEqual(events.map((e) => e.event), ['merge_git_error'], name);
+  assert.ok(String(events[0]?.fields['stderr']).trim() !== '', name);
+}
+
 /** A log that keeps what it is given. */
 function keptLog(): { log: (event: string, fields?: Record<string, LogValue>) => void; events: { event: string; fields: Record<string, LogValue> }[] } {
   const events: { event: string; fields: Record<string, LogValue> }[] = [];
@@ -869,7 +888,8 @@ describe('the merge of the default branch', () => {
   });
 
   it('answers a fault of the clone itself, not of its content, as an error of the runner, and logs what git wrote', async () => {
-    const faults: { name: string; spoil: (b: Built) => void; wrote: RegExp }[] = [
+    // Whatever words this git uses, the outcome is the same: an error of the runner, not a refusal, and what git wrote logged.
+    const faults: { name: string; spoil: (b: Built) => void }[] = [
       {
         name: 'a lock a killed git left',
         spoil: (b) => {
@@ -877,49 +897,32 @@ describe('the merge of the default branch', () => {
           mkdirSync(refs, { recursive: true });
           writeFileSync(path.join(refs, 'conflict.lock'), '');
         },
-        wrote: /cannot lock ref/,
       },
       {
         name: 'an object damaged on disk',
         spoil: (b) => {
           const blob = b.p.git(['rev-parse', `${b.def}:f.txt`]);
-          const file = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', `objects/${blob.slice(0, 2)}/${blob.slice(2)}`]));
+          const file = insideTemp(path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', `objects/${blob.slice(0, 2)}/${blob.slice(2)}`])));
           chmodSync(file, 0o644);
           truncateSync(file, 5);
         },
-        wrote: /too long|corrupt|unable to/,
-      },
-      {
-        name: 'object directories git may not open',
-        spoil: (b) => {
-          const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
-          for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o000);
-        },
-        wrote: /Permission denied/,
       },
     ];
     for (const fault of faults) {
       const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
-      const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
       fault.spoil(b);
-      const { log, events } = keptLog();
-      let err: unknown;
-      try {
-        err = await mergeDefault(input(b, { log })).then(
-          (o) => o,
-          (e: unknown) => e,
-        );
-      } finally {
-        // The modes back, so that the test's own clean-up can remove the clone.
-        for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o755);
-      }
-      assert.ok(err instanceof GitError && !(err instanceof MergeRefused), `${fault.name}: ${JSON.stringify(err)}`);
-      assert.equal(events.length, 1, fault.name);
-      assert.equal(events[0]?.event, 'merge_git_error', fault.name);
-      assert.match(String(events[0]?.fields['stderr']), fault.wrote, fault.name);
+      await refusedAsClone(b, fault.name);
     }
     // A full disk and a full quota, as git says them, by a stand-in for git.
-    for (const said of ["fatal: sha1 file '.git/objects/pack/tmp_pack_x' write error. Out of diskspace", 'error: unable to write file: No space left on device', 'fatal: unable to write new index file: Disk quota exceeded']) {
+    // Then object directories git may not open, as git 2.43 says it and as git 2.39 says it.
+    const sha = 'b8c253457532a644ab2406adcfc187420cb31d45';
+    for (const said of [
+      "fatal: sha1 file '.git/objects/pack/tmp_pack_x' write error. Out of diskspace",
+      'error: unable to write file: No space left on device',
+      'fatal: unable to write new index file: Disk quota exceeded',
+      `error: unable to open loose object ${sha}: Permission denied`,
+      `fatal: Not a valid commit name ${sha}`,
+    ]) {
       const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
       const { log, events } = keptLog();
       const err = await withFailing('merge-tree', `echo "${said}" >&2\n  exit 128`, () => mergeDefault(input(b, { log }))).then(
@@ -940,6 +943,21 @@ describe('the merge of the default branch', () => {
     assert.deepEqual(events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
   });
 
+
+  // Under uid 0 a directory at mode 000 opens all the same, so the fault does not bite and the case is skipped, as the image's test stage runs it.
+  it('answers object directories git may not open as a fault of the clone itself, as an error of the runner (skipped under uid 0)', { skip: process.getuid?.() === 0 }, async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const objects = insideTemp(path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects'])));
+    const fanOut = readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n));
+    for (const d of fanOut) chmodSync(path.join(objects, d), 0o000);
+    try {
+      // git 2.43 writes Permission denied, git 2.39 that the commit is not a valid name: the outcome is the same.
+      await refusedAsClone(b, 'object directories git may not open');
+    } finally {
+      // The modes back, so that the test's own clean-up can remove the clone.
+      for (const d of fanOut) chmodSync(path.join(objects, d), 0o755);
+    }
+  });
   it('bounds what git holds beside what it reads in every git command of a merge and of the check of a settling run', async () => {
     const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
     let out: MergeOutcome | undefined;

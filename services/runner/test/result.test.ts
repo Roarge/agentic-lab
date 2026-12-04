@@ -74,6 +74,7 @@ describe('the output a run leaves', () => {
   };
 
   it('cuts a transcript the container made read-only or unreadable, as any other', async () => {
+    // Under uid 0 the modes do not bite, and the case then checks the cut alone.
     for (const mode of [0o444, 0o000]) {
       const { out, failed, remove } = setup();
       const transcript = path.join(out, 'transcript.jsonl');
@@ -88,7 +89,8 @@ describe('the output a run leaves', () => {
     }
   });
 
-  it('reports result.json when it can neither be rewritten nor removed, and leaves nothing the container wrote in its place', async () => {
+  // Under uid 0 a directory at mode 0555 takes new names all the same, so the fault does not bite and the case is skipped, as the image's test stage runs it.
+  it('reports result.json when it can neither be rewritten nor removed (skipped under uid 0)', { skip: process.getuid?.() === 0 }, async () => {
     const { out, failed, remove } = setup();
     writeFileSync(path.join(out, 'result.json'), JSON.stringify(GOOD));
     // A directory the container made read-only takes no new name and gives none up.
@@ -99,7 +101,10 @@ describe('the output a run leaves', () => {
       chmodSync(out, 0o755);
     }
     assert.deepEqual(failed, ['result.json']);
-    // Writable again, the same output is rewritten.
+  });
+
+  it('rewrites a result.json the container made unreadable, and leaves nothing the container wrote in its place', async () => {
+    // Under uid 0 the mode does not bite, and the case then checks the rewrite alone.
     const again = setup();
     writeFileSync(path.join(again.out, 'result.json'), JSON.stringify({ ...GOOD, extra: 'x' }));
     chmodSync(path.join(again.out, 'result.json'), 0o000);
