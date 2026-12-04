@@ -61,6 +61,19 @@ planner:
     wall_clock_s: 1200
     max_turns: 60
 
+# The safety gate (D-041). A small model reads the issue and nothing else, in
+# one request to its provider's own API, and the control service combines its
+# answer with the rules of the policy. kinds and requesters are the Linear
+# labels that say what an issue is and who asked for it.
+gate:
+  classifier:
+    model: claude-haiku-5-5
+    api_version: "2026-10-21"
+    max_output_tokens: 4000
+    timeout_s: 60
+  kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
+  requesters: [Maintainer, User]
+
 # The stage that reads a finished change against its issue before a pull
 # request is opened (D-040). One request to the model's own API from n8n, in a
 # session that holds nothing from planning or routing. The reviewer sees the

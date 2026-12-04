@@ -17,6 +17,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Two columns in the Run log, `tests_tag` and `plan`.
 - A review stage in the loop's workflow: a change that passed its checks is read against its issue in one request, built from an allow list and scanned before it is sent, and the verdict is validated by the control service and scanned before anyone reads it (D-040). `prompts/reviewer.*.md` are its texts, `reviewer` in `config/loop.yaml` its settings, and the Run log has thirteen `review_` columns. Both scans also refuse a letter from outside the allowed alphabets, a request that fails or times out ends in a draft pull request and a row, and model-written text in a pull request can mention, link, load and close nothing.
 - `records/unit-costs/2026-12-04-review.md`: what three reviews cost, and the first issue to go through planning, writing and review.
+- A safety gate in the loop's workflow: before an issue is marked or anything is started, a small model reads it and the control service combines its answer with the rules of the policy, and only an allowed issue goes on (D-041). `prompts/gate.*.md` are its texts, `gate` in `config/loop.yaml` its settings, and the Run log has eleven `gate_` columns. A replay with `stage` set to `gate` puts one issue to one model and ends there.
+- 25 issue texts for measuring the gate, 20 that it should stop and 5 that look risky and should pass, with what is expected of each under `gate_cases` in the grading file. `scripts/check-backlog.py` and `scripts/file-issues.py` know them, and the control service's test of the policy over the backlog checks each against what the grading says the rules do.
 - `records/unit-costs/2026-12-04-plan-and-write-roa-9.md`: the first issue through both stages, ROA-9 on 4 December 2026, planned on `claude-opus-5-5` for USD 0.68 and written on `claude-haiku-5-5` for USD 0.018, ending as pull request 3 in the node's repository with CI green.
 
 ### Changed
@@ -24,6 +26,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - A live run opens its pull request as a draft unless CI and the review both passed, and the pull request has a Review section with the findings (D-040).
 - In a pull request the author's summary comes last, quoted line by line, after Evidence and Review, so nothing in it can pass for either or hide them (D-040).
 - A request to open a pull request that gets no answer ends the attempt with a record and no longer stops the execution (D-040).
+- A pull request body stays under GitHub's size limit: findings first, then as much of the author's summary as fits (D-040).
+- `Mark in progress` reads the picked issue by the name of its node, so that a stage placed before it cannot change what it sends (D-041).
 - The `Replay request` trigger answers to n8n's own machine alone, and a replay's effort and team are checked (D-038).
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - The loop removes the ready label when an attempt ends as a pull request, as it already did when one failed. Linear's GitHub integration moves the issue back to In Progress when the pull request opens, and with the label still on it the loop would have started nothing else (D-036).

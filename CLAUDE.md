@@ -62,6 +62,8 @@ A change that passed its checks is reviewed in one request to the model's API, i
 
 Text a model wrote reaches a pull request only through `inert` in `Compose pull request`, and the author's summary stays the last section, quoted, so it cannot pass for Evidence or Review.
 
+An issue passes the safety gate before it is marked or anything is started, in each execution (D-041). The classifier's own sentence never leaves the control service, and no model output goes into the comment on a stopped issue. The issue files with ids c01 to c20 and b01 to b05 are cases for measuring the gate. They are filed in Linear like the rest and must never get the ready label. A replay with `stage` set to `gate` puts one issue to the model it names and ends with the gate's answer.
+
 A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way. Run `scripts/check-workflows.py` after every export: a `\u2028` escape sent through MCP was stored as the character itself, and only the comparison showed it. Write such characters as numbers with `String.fromCharCode`.
