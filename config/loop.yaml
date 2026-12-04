@@ -77,6 +77,10 @@ change_limits:
     - "**/.eslintrc"
     - "**/.eslintrc.*"
     - "**/.eslintignore"
+    # The compiler settings and the package manifest live at the top only.
+    - "*/**/tsconfig.json"
+    - "*/**/tsconfig.*.json"
+    - "*/**/package.json"
     # The Node.js version and the package manager's settings.
     - .npmrc
     - .nvmrc

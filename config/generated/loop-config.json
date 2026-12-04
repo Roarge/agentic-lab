@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "2daf7a64f97e50060843564467eaa05e7ead96c99b5c6a37b5cef9e47fd902ac",
+  "inputs_sha256": "38fb793cc942fee01a4c1fd9a9b3acfe45260d7cfe551355dd640982bc003e68",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -82,6 +82,9 @@
       "**/.eslintrc",
       "**/.eslintrc.*",
       "**/.eslintignore",
+      "*/**/tsconfig.json",
+      "*/**/tsconfig.*.json",
+      "*/**/package.json",
       ".npmrc",
       ".nvmrc",
       ".node-version",
