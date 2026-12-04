@@ -23,11 +23,12 @@ const BANDS = [
     },
     {
       title: 'Open pull requests',
-      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
         [],
-        ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Hand back the issue', 'Note the hand-back', 'Write the hand-back']
+        ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Note the hand-back', 'Write the hand-back', 'Check the hand-back row'],
+        [null, null, null, null, null, null, null, null, null, null, null, 'Hand back the issue', 'Note what Linear did', 'Write what Linear did', 'Check what was written']
       ]
     }
   ],
@@ -99,10 +100,10 @@ const BANDS = [
   [
     {
       title: 'Log and the way back',
-      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A replay writes its result to its set and says nothing on the issue.',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. An update writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
       rows: [
-        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Remove workspace', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
-        [null, null, null, 'Settle the budget', null, null, 'Report on the issue']
+        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Update row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report the update?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report on the update']
       ]
     }
   ]
@@ -755,13 +756,82 @@ const handBackTheIssue = node({
   }
 });
 
-// The row that says the pull request was handed back for these two heads. The next execution reads it and does not
-// hand it back again until one of them has moved.
+// The first row of a hand-back, written before anything is changed in Linear. The next execution reads it and does not
+// hand the pull request back again for these two heads, whatever Linear does with this one.
 const noteTheHandBack = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
     name: 'Note the hand-back', position: at('Note the hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const h = $('Choose a hand-back').first().json.hand_back;
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: h.key,
+  stage: 'update',
+  attempt: 1,
+  outcome: 'handing_back',
+  cause: '',
+  detail: 'GitHub says the pull request no longer merges',
+  branch: h.branch,
+  base_sha: h.head_sha,
+  pr_number: h.number,
+  pr_url: h.url,
+  merge_default_sha: h.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+
+// The row has to be in the Run log before Linear is asked. A row that cannot be written stops the execution, so a Run
+// log that takes nothing can never let a hand-back repeat at every tick, and no issue is taken in that execution.
+const writeTheHandBack = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the hand-back', position: at('Write the hand-back'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// The table answers an insert with the row it took, under the id it gave it. Without that the row is not taken as written.
+const checkTheHandBackRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the hand-back row', position: at('Check the hand-back row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row of the hand-back, so nothing was changed in Linear and no issue was taken in this execution. The answer: ' + JSON.stringify(written).slice(0, 200));
+}
+return [{ json: { row_id: id, hand_back: $('Choose a hand-back').first().json.hand_back } }];`
+    }
+  }
+});
+
+// What Linear did, in a second row. The first is never written again.
+const noteWhatLinearDid = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note what Linear did', position: at('Note what Linear did'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -792,18 +862,36 @@ return [{ json: {
   }
 });
 
-// A row that cannot be written does not keep the execution from taking an issue.
-const writeTheHandBack = node({
+const writeWhatLinearDid = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write the hand-back', position: at('Write the hand-back'),
-    onError: 'continueRegularOutput',
+    name: 'Write what Linear did', position: at('Write what Linear did'),
+    alwaysOutputData: true,
     parameters: {
       resource: 'row',
       operation: 'insert',
       dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
       columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// A Run log that took the first row and not the second is failing, and an issue taken now could not be recorded either.
+const checkWhatWasWritten = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check what was written', position: at('Check what was written'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row with what Linear did for the hand-back, so no issue was taken in this execution. The answer: ' + JSON.stringify(written).slice(0, 200));
+}
+return [{ json: { row_id: id } }];`
     }
   }
 });
@@ -3641,6 +3729,107 @@ const reportOnIssue = node({
   }
 });
 
+// An update's row is what keeps the look from handing its pull request back again, so it is written before anything of
+// the update is said in Linear. The other stages are guarded by the state of their issue in Linear, and their rows keep
+// Linear's answer to the report, so they report first.
+const updateRowFirst = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Update row first?', position: at('Update row first?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportTheUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Report the update?', position: at('Report the update?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportOnTheUpdate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Report on the update', position: at('Report on the update'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Build the record").first().json.report) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The table answers an insert with the row it took, under the id it gave it. An update whose row is not there says
+// nothing in Linear: the execution stops, and the issue is left as the update found it.
+const checkTheRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the row', position: at('Check the row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row of this attempt at ' + pick.issue.key
+    + (pick.stage === 'update' ? '. Nothing of the update was said in Linear, and the issue was left as it was.' : '.')
+    + ' The answer: ' + JSON.stringify(written).slice(0, 200));
+}
+return $input.all();`
+    }
+  }
+});
+
+// An update's report comes after its row and the workspace is removed either way. A report that Linear did not take
+// leaves the issue as the update found it, In Progress with the ready label, and that keeps the loop from taking another.
+// The execution then ends in an error, so that a notice says so.
+const checkTheReport = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the report', position: at('Check the report'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+if (ran('Report on the update')) {
+  const res = $('Report on the update').first().json || {};
+  const data = res.data && typeof res.data === 'object' ? res.data : null;
+  const ok = !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  if (!ok) {
+    throw new Error('Linear did not take all of the report of the update of ' + $('Pick one issue').first().json.issue.key
+      + '. Its row is in the Run log. The issue may still be In Progress with the ready label, which keeps the loop from taking another. Linear: '
+      + (res.errors ? JSON.stringify(res.errors) : 'no answer').slice(0, 200));
+  }
+}
+return $input.all();`
+    }
+  }
+});
+
 // What was held is settled before the record is written, so that the row says what the ledger counted.
 const closeTheBudget = node({
   type: 'n8n-nodes-base.code',
@@ -3909,15 +4098,19 @@ const scoreTheResult = node({
   }
 });
 
-const afterRecord = removeWorkspace.to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
+const afterRecord = removeWorkspace.to(checkTheReport).to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
 
 // The budget is closed before anything is said in Linear, so that a report that fails cannot leave a reservation held.
 const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
   anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
+// An update's row comes before its report. Every other stage reports first, and its row keeps Linear's answer.
 const report = readTheSettles.to(
-  reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
+  updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
+);
+const afterRow = runLogRow.to(writeRunLog).to(checkTheRow).to(
+  reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace)
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
@@ -3941,8 +4134,9 @@ const lookLane = lookAtOpenPullRequests
       .onFalse(chooseAHandBack)
   ))
   .onFalse(findReadyIssues);
+// The first row of a hand-back is written and checked before Linear is asked, and Linear's answer goes into a second.
 const afterLook = chooseAHandBack.to(
-  handBack.onTrue(handBackTheIssue.to(noteTheHandBack).to(writeTheHandBack).to(findReadyIssues)).onFalse(findReadyIssues)
+  handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(handBackTheIssue).to(noteWhatLinearDid).to(writeWhatLinearDid).to(checkWhatWasWritten).to(findReadyIssues)).onFalse(findReadyIssues)
 );
 
 // An update. A merge without a conflict goes to its checks. A conflict is held for and settled by a writer first, and the
@@ -4047,7 +4241,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(afterReview)
   .add(record)
   .add(settle)
-  .add(report);
+  .add(report)
+  .add(afterRow);
 
 for (const name of PLACES.keys()) {
   if (!placed.has(name)) throw new Error('a place on the canvas for a node that is not there: ' + name);

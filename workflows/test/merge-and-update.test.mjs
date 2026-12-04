@@ -186,8 +186,6 @@ look = choose({ rows: [{ ...handedBack, pr_number: '12' }] });
 ok('the number is compared as a number, however the table gives it', look.hand_back === null);
 look = choose({ rows: [{ ...handedBack, outcome: 'failed', cause: 'merge_closed_path' }] });
 ok('an update that failed for these two heads is not handed back again', look.hand_back === null);
-look = choose({ rows: [{ ...handedBack, outcome: 'failed', cause: 'hand_back_failed' }] });
-ok('a hand-back that Linear did not take is tried again', look.hand_back !== null && look.hand_back.number === 12);
 look = choose({ rows: [{ ...handedBack, merge_default_sha: sha('9') }] });
 ok('the default branch has moved since: handed back again', look.hand_back !== null);
 look = choose({ rows: [{ ...handedBack, base_sha: sha('9') }] });
@@ -227,18 +225,57 @@ const draftsOnly = readOpen({ statusCode: 200, body: [pr(14, 'issue/ROA-14-a-dra
 look = choose({ looked: draftsOnly, limit: 1 });
 ok('nothing to look at: the count still holds the limit', look.at_limit === true && look.hand_back === null && look.pull_requests.length === 1);
 
-// ---- the row of a hand-back
-const note = (answer, hand = choose().hand_back) => run(code('Note the hand-back'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand } }, answer, { executionId: 777 })[0].json;
-let row = note({ data: { commentCreate: { success: true }, issueAddLabel: { success: true }, issueUpdate: { success: true } } });
-ok('a hand-back is a row of the update stage with the pull request and the two heads it was for',
-  row.stage === 'update' && row.outcome === 'handed_back' && row.cause === '' && row.issue_key === 'ROA-12' && row.pr_number === 12 && row.base_sha === HEAD && row.merge_default_sha === MAIN
+// ---- the rows of a hand-back
+// The first row is written before anything is changed in Linear, and Linear's answer goes into a second row.
+const note = (hand = choose().hand_back) => run(code('Note the hand-back'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand } }, {}, { executionId: 777 })[0].json;
+let row = note();
+ok('the hand-back is a row of the update stage, written first, with the pull request and the two heads it is for',
+  row.stage === 'update' && row.outcome === 'handing_back' && row.cause === '' && row.issue_key === 'ROA-12' && row.pr_number === 12 && row.base_sha === HEAD && row.merge_default_sha === MAIN
   && row.pr_url.endsWith('/pull/12') && row.branch === 'issue/ROA-12-read-the-forecast' && row.execution_id === '777' && row.source === 'loop');
-row = note({ errors: [{ message: 'not allowed' }], data: null });
-ok('Linear refused: the row says so and does not count as a hand-back', row.outcome === 'failed' && row.cause === 'hand_back_failed' && row.detail.startsWith('linear: '));
-row = note({ data: { commentCreate: { success: true }, issueAddLabel: { success: false }, issueUpdate: { success: true } } });
+const checkRow = (name, written, extra = {}) => takes(() => run(code(name), { 'Choose a hand-back': { hand_back: choose().hand_back }, ...extra }, written));
+const checkedRow = (written) => run(code('Check the hand-back row'), { 'Choose a hand-back': { hand_back: choose().hand_back } }, written)[0].json;
+ok('a row the Run log took goes on to Linear, with the hand-back', checkRow('Check the hand-back row', { id: 412, outcome: 'handing_back' }) === true && checkedRow({ id: 412 }).hand_back.number === 12);
+for (const [label, written] of [['an error', { error: 'the table could not be written' }], ['nothing', {}], ['an id that is not a number', { id: '412' }], ['two rows', [{ id: 1 }, { id: 2 }]]]) {
+  ok('a row the Run log did not take (' + label + ') stops the execution before Linear, so no issue is taken', checkRow('Check the hand-back row', written) !== true);
+}
+const lineOf = (s) => s.replace(/\s+/g, ' ');
+ok('the row is written and checked before Linear is asked, and the answer goes into a second row before an issue is taken',
+  lineOf(SOURCE).includes('handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(handBackTheIssue).to(noteWhatLinearDid).to(writeWhatLinearDid).to(checkWhatWasWritten).to(findReadyIssues)).onFalse(findReadyIssues)'));
+ok('the hand-back asks Linear for what the check passed on', jsonBodyOf('Hand back the issue', checkedRow({ id: 412 })).query === choose().hand_back.mutation.query);
+const insertOf = (name) => SOURCE.slice(SOURCE.indexOf("name: '" + name + "'"), SOURCE.indexOf("name: '" + name + "'") + 500);
+ok('a row that cannot be written is never passed over: both inserts give their answer to the check, and an error stops the execution',
+  ['Write the hand-back', 'Write what Linear did'].every((n) => /alwaysOutputData: true/.test(insertOf(n)) && !/onError/.test(insertOf(n).split('parameters')[0]) && /operation: 'insert'/.test(insertOf(n))));
+const said = (answer, hand = choose().hand_back) => run(code('Note what Linear did'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand } }, answer, { executionId: 777 })[0].json;
+row = said({ data: { commentCreate: { success: true }, issueAddLabel: { success: true }, issueUpdate: { success: true } } });
+ok('Linear did all of it: the second row says the issue was handed back', row.stage === 'update' && row.outcome === 'handed_back' && row.cause === '' && row.pr_number === 12 && row.base_sha === HEAD && row.merge_default_sha === MAIN && row.execution_id === '777');
+row = said({ errors: [{ message: 'not allowed' }], data: null });
+ok('Linear refused: the second row says so', row.outcome === 'failed' && row.cause === 'hand_back_failed' && row.detail.startsWith('linear: '));
+row = said({ data: { commentCreate: { success: true }, issueAddLabel: { success: false }, issueUpdate: { success: true } } });
 ok('a part that Linear did not do is a failed hand-back', row.outcome === 'failed' && row.cause === 'hand_back_failed');
-row = note({});
+row = said({});
 ok('no answer from Linear is a failed hand-back', row.cause === 'hand_back_failed' && row.detail === 'linear: no answer');
+ok('a second row that the Run log did not take stops the execution too', takes(() => run(code('Check what was written'), {}, {})) !== true && takes(() => run(code('Check what was written'), {}, { id: 413 })) === true);
+look = choose({ rows: [{ ...handedBack, outcome: 'handing_back' }] });
+ok('a hand-back whose first row is written is not made again for the same two heads, whatever Linear answered', look.hand_back === null);
+
+// ---- the row of an update comes before its report
+ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
+  lineOf(SOURCE).includes('readTheSettles.to( updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
+  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace) )'));
+ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Update row first?'"), SOURCE.indexOf("name: 'Update row first?'") + 700))
+  && /stage === "update" && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report the update?'"), SOURCE.indexOf("name: 'Report the update?'") + 700)));
+const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
+const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
+ok('a row the Run log took lets the update be reported', theRow({ id: 900 }) === true);
+for (const [label, written] of [['nothing', {}], ['an id that is not a number', { id: 'x' }]]) {
+  ok('an update row the Run log did not take (' + label + ') stops the execution: nothing is said and the issue is left as it is', theRow(written) !== true);
+}
+ok('the same check after the report of the other stages', theRow({}, 'write') !== true && theRow({ id: 5 }, 'write') === true);
+const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
+ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
+ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
+  && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
+  && lineOf(SOURCE).includes('removeWorkspace.to(checkTheReport).to(fromAReplaySet'));
 
 // ---------------------------------------------------------------- taking an issue
 

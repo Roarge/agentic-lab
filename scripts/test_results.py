@@ -106,7 +106,7 @@ class UpdateRows(unittest.TestCase):
         self.assertIn("No planner's or writer's run, and no update of a pull request, has ended as failed.", out)
 
     def test_a_hand_back_does_not_count_as_taking_an_issue(self):
-        for back in (dict(outcome="handed_back"), dict(outcome="failed", cause="hand_back_failed")):
+        for back in (dict(outcome="handed_back"), dict(outcome="failed", cause="hand_back_failed"), dict(outcome="handing_back")):
             with self.subTest(**back):
                 out = []
                 results.use(out, SOURCES, snapshot(), [row(id=9, issue_key="ROA-31", stage="update", started_at="2027-01-02T10:00:00Z", **back)])
