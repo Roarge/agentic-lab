@@ -546,3 +546,18 @@ The runner decides from git's own lines, those that start with `fatal:` or `erro
 **Rejected.** A request to `api.github.com` at the start of the workflow would renew a stale token before the clone, with no change to the runner. It does nothing for the push, and it leaves a boundary that answers a credential problem with a server fault.
 
 Addition to D-011: the same Claude Opus 5.5 builder made the change in one round of about 16 minutes, tests first. The main session read the diff and ran the checks itself.
+
+## D-036 What the first real run showed, and what changed because of it
+
+*2026-12-04*
+
+**The run.** At 04:23 CET the loop took ROA-5 from Linear and ended 5 minutes 29 seconds later with pull request 2 in the node's repository, opened by the GitHub App, with one commit under the writer's pseudonym. The writer was `claude-haiku-5-5` at medium effort. It used 41 turns and 39 requests in 236 seconds and cost USD 0.0563 by the proxy's count, against a cap of USD 1.00. It made three commits, which the runner published as one: 6 files and 501 added lines. `npm run check` passed on a clean copy without network in 14 seconds, the inspection found nothing, and the repository's CI passed on the pushed branch. The row is in the Run log with the configuration hash `6bcfd6376a83`. This is one run of one issue on one model. It is not a measure of the model.
+
+Nobody has reviewed the change. The review stage does not exist yet, so the pull request stays open for the owner.
+
+**Linear moves the issue by itself.** The workflow set the issue to In Review, and four seconds later Linear's GitHub integration set it back to In Progress because a pull request had opened for it. The workflow treats an issue that is In Progress and carries the ready label as an attempt under way, and starts nothing else while one exists. The label stayed on after a success, so the loop would have waited for ever. The ready label is now removed when an attempt ends, whichever way it ends. The status Linear shows after that is Linear's own, and the loop does not depend on it. The integration's setting for an opened pull request is the owner's to change if In Review is wanted there.
+
+**Two things the writer could not know.** Its summary said the branch was called `work` and not the name it had been given, and asked for that to be fixed. It also listed the ids of its three commits, which exist nowhere once the runner has made its own commit. Both were true observations of an environment the prompt had not described. The prompt now names the working branch, says that the work is published as one commit under another branch name, and asks for summaries without commit ids and with headings that fit under the pull request's own.
+
+**A point for the subject.** The writer read R-ID-05 literally and refuses MET's three example contacts only as whole values, so the same host with a scheme in front is accepted. It said so in its summary. Whether the requirement should be wider is a question about the specification, and it is noted in `docs/ideas.md`.
+

@@ -30,6 +30,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 
 - **A second subject.** Another community node, or a different kind of package, to see whether the routing table transfers.
 - **A second harness.** The same tasks through a different open-source coding harness, to separate the model from the harness in the results.
+- **MET's example contacts with a scheme in front.** R-ID-05 names three example contacts, and the first change for ROA-5 (4 December 2026) refuses them only as whole values, so the same host behind `https://` is accepted. The requirement could say that a Contact whose host is one of them is refused. That is a change to `subjects/met-norway/` and a new issue, and it waits until a reviewer has looked at the pull request.
 - **Frost.** MET Norway's observation API is a separate service with its own registration. A later backlog could add it as a second credential type.
 
 ## This repository

@@ -12,7 +12,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 - There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
 - `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`. `npx` works only for packages that are already installed.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
-- You are on a working branch made for your issue. Do not create or switch branches.
+- You are on a working branch named `work`, made for your task. Do not create or switch branches. What you commit there is published under another branch name, as one commit that holds your whole change. Its message is the subject of your last commit, followed by the subjects of your earlier ones.
 
 # How to work
 
@@ -40,5 +40,7 @@ Your last message is your hand-over summary, and it goes into the pull request d
 - choices you made that the issue left open
 - anything in the issue, the specification, a recorded response or an acceptance test that looks wrong, with the reason
 - anything you did not finish
+
+Leave out the ids of your own commits, because they are not published. If you use headings, start at the third level (`###`), since the summary sits under a second-level heading of its own.
 
 Report what happened. If a test fails, say so. Do not describe work you did not do.

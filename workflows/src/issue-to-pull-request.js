@@ -749,8 +749,9 @@ let report;
 if (outcome === 'pull_request') {
   const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';
   report = {
-    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states['In Review'], body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+    // The label goes when an attempt ends, whichever way, so that the next issue can start.
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
   };
 } else {
   report = {
