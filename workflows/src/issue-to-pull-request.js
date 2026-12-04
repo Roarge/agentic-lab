@@ -4111,8 +4111,16 @@ const checkTheRow = node({
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
-  throw new Error('The Run log did not take the row of this attempt at ' + pick.issue.key
-    + (pick.stage === 'update' ? '. Nothing of the update was said in Linear, and the issue was left as it was.' : '.')
+  const row = $('Build the record').first().json.row;
+  // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
+  // takes out any run of 32 letters and digits, a whole commit id among them.
+  const what = ['the outcome ' + (row.outcome || 'not known')];
+  if (row.pr_number) what.push('pull request ' + row.pr_number);
+  if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
+  if (row.workspace_id) what.push('workspace ' + row.workspace_id);
+  throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
+    + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
+    + (pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.' : ' Linear was told before the row.')
     + ' The answer: ' + JSON.stringify(written).slice(0, 200));
 }
 return $input.all();`

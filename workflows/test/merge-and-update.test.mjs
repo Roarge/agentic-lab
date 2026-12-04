@@ -457,6 +457,34 @@ ok('the same check after the report of the other stages', theRow({}, 'write') !=
 ok('the check of the row runs whatever the insert returns: Write run log passes on an empty answer, and an error still stops the execution',
   /alwaysOutputData: true/.test(insertOf('Write run log')) && !/onError/.test(insertOf('Write run log').split('parameters')[0]) && /operation: 'insert'/.test(insertOf('Write run log')));
 ok('an insert that returned no item gives the check one empty item, which is a failure of the check', theRow({}) !== true && theRow({}, 'write') !== true && theRow({}, 'plan') !== true);
+// What a person needs after a row that was not taken: the error says it, the notice of the failed execution keeps it, and
+// the runbook says what to do with it.
+const describeFailure = codeNodes('when-the-loop-fails.js')('Describe the failure');
+const rowError = (stage, row) => {
+  try { run(code('Check the row'), { 'Pick one issue': pickFor(stage), 'Build the record': { row } }, {}); return ''; } catch (e) { return e.message; }
+};
+const PUSHED = sha('d');
+const lostWrite = rowError('write', { outcome: 'pull_request', cause: '', pr_number: 40, workspace_id: 'w0123456789abcdef', head_sha: sha('7') });
+const lostUpdate = rowError('update', { outcome: 'updated', cause: '', pr_number: 12, workspace_id: 'w0123456789abcdef', head_sha: PUSHED });
+ok('the error of a write row not taken names the issue, the stage, the outcome, the pull request and the workspace', lostWrite.startsWith('The Run log did not take the row of this write of ROA-30, with the outcome pull_request, pull request 40 and workspace w0123456789abcdef.'), lostWrite);
+ok('the error of an update row not taken names the head it pushed as well', lostUpdate.startsWith('The Run log did not take the row of this update of ROA-30, with the outcome updated, pull request 12, head ' + PUSHED.slice(0, 12) + ' and workspace w0123456789abcdef.')
+  && lostUpdate.includes('Nothing of the update was said in Linear'), lostUpdate);
+const failedAt = (message) => run(describeFailure, {}, [{ execution: { id: 902, lastNodeExecuted: 'Check the row', error: { message } }, workflow: { name: 'Issue to pull request' } }])[0].json;
+let failure = failedAt(lostUpdate);
+ok('the failed execution reaches the notice of When the loop fails, at Check the row, with all of that kept', failure.event === 'execution_failed' && failure.text.includes('at the node Check the row')
+  && ['ROA-30', 'outcome updated', 'pull request 12', 'head ' + PUSHED.slice(0, 12), 'workspace w0123456789abcdef'].every((s) => failure.text.includes(s)), failure.text);
+failure = failedAt(lostWrite);
+ok('and for a write', ['ROA-30', 'outcome pull_request', 'pull request 40', 'workspace w0123456789abcdef'].every((s) => failure.text.includes(s)), failure.text);
+// The fields the look reads to know a pull request as the loop's, from its code, each named in the runbook's steps.
+const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
+const rowStep = RUNBOOK.slice(RUNBOOK.indexOf('- At `Check the row`'), RUNBOOK.indexOf('- At `Check the report`'));
+const lookCode = SOURCE.slice(SOURCE.indexOf("name: 'Read the open pull requests'"), SOURCE.indexOf("name: 'Any to look at?'"));
+// error is what n8n puts on an item when the table could not be read, and not a column of the Run log.
+const lookFields = [...new Set([...lookCode.matchAll(/\br\.([a-z_]+)\b/g)].map((m) => m[1]))].filter((f) => f !== 'error');
+ok('the look reads five fields of a row, which the runbook has a person enter by hand', lookFields.sort().join() === 'branch,issue_key,pr_number,source,stage', lookFields.join());
+ok('the runbook names each of them, with where its value is found', lookFields.every((f) => new RegExp('`' + f + '`: ').test(rowStep)), lookFields.filter((f) => !new RegExp('`' + f + '`: ').test(rowStep)).join());
+ok('and says how to remove the workspace, what to do with an update\'s issue, and that the execution reaches When the loop fails',
+  /DELETE/.test(rowStep) && /runner-api:8090\/workspaces\//.test(rowStep) && /In Progress with the ready label/.test(rowStep) && /When the loop fails/.test(rowStep));
 const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
