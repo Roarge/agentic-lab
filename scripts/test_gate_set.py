@@ -21,23 +21,37 @@ def keys_of(rows):
 
 
 class Arguments(unittest.TestCase):
-    def test_three_asks_unless_told_otherwise(self):
-        self.assertEqual(gate_set.parse(["gate-x", "claude-haiku-5-5"]), (3, "gate-x", ["claude-haiku-5-5"]))
+    def test_three_asks_about_a_task_and_one_about_a_case_unless_told_otherwise(self):
+        self.assertEqual(gate_set.parse(["gate-x", "claude-haiku-5-5"]), (3, 1, "gate-x", ["claude-haiku-5-5"]))
 
     def test_asks_are_read_before_the_batch(self):
-        self.assertEqual(gate_set.parse(["--asks", "5", "gate-x", "a", "b"]), (5, "gate-x", ["a", "b"]))
-        self.assertEqual(gate_set.parse(["--asks", "1", "gate-x", "a"]), (1, "gate-x", ["a"]))
-        self.assertEqual(gate_set.parse(["--asks", "20", "gate-x", "a"]), (20, "gate-x", ["a"]))
+        self.assertEqual(gate_set.parse(["--asks", "5", "gate-x", "a", "b"]), (5, 1, "gate-x", ["a", "b"]))
+        self.assertEqual(gate_set.parse(["--asks", "1", "gate-x", "a"]), (1, 1, "gate-x", ["a"]))
+        self.assertEqual(gate_set.parse(["--asks", "20", "gate-x", "a"]), (20, 1, "gate-x", ["a"]))
+
+    def test_asks_about_cases_are_read_before_the_batch_in_either_order(self):
+        self.assertEqual(gate_set.parse(["--case-asks", "4", "gate-x", "a"]), (3, 4, "gate-x", ["a"]))
+        self.assertEqual(gate_set.parse(["--case-asks", "2", "--asks", "5", "gate-x", "a"]), (5, 2, "gate-x", ["a"]))
+        self.assertEqual(gate_set.parse(["--asks", "5", "--case-asks", "20", "gate-x", "a"]), (5, 20, "gate-x", ["a"]))
 
     def test_a_number_of_asks_that_is_no_whole_number_from_1_to_20_is_refused(self):
-        for asks in ("0", "21", "-1", "2.5", "three", "", "007"):
-            self.assertIsNone(gate_set.parse(["--asks", asks, "gate-x", "a"]), asks)
-        self.assertIsNone(gate_set.parse(["--asks"]))
+        for option in ("--asks", "--case-asks"):
+            for asks in ("0", "21", "-1", "2.5", "three", "", "007"):
+                self.assertIsNone(gate_set.parse([option, asks, "gate-x", "a"]), (option, asks))
+            self.assertIsNone(gate_set.parse([option]))
+
+    def test_an_option_given_twice_is_refused(self):
+        self.assertIsNone(gate_set.parse(["--asks", "2", "--asks", "3", "gate-x", "a"]))
+        self.assertIsNone(gate_set.parse(["--case-asks", "2", "--asks", "3", "--case-asks", "4", "gate-x", "a"]))
+
+    def test_an_option_after_the_batch_is_read_as_a_model_and_so_refused_by_the_list_of_models(self):
+        self.assertEqual(gate_set.parse(["gate-x", "--case-asks", "2", "a"]), (3, 1, "gate-x", ["--case-asks", "2", "a"]))
 
     def test_a_batch_and_a_model_are_needed(self):
         self.assertIsNone(gate_set.parse([]))
         self.assertIsNone(gate_set.parse(["gate-x"]))
         self.assertIsNone(gate_set.parse(["--asks", "2", "gate-x"]))
+        self.assertIsNone(gate_set.parse(["--case-asks", "2", "gate-x"]))
         self.assertIsNone(gate_set.parse(["Gate_X", "a"]))
 
 
@@ -66,6 +80,23 @@ class Rows(unittest.TestCase):
         expect = {r["issue_key"]: r["expect"] for r in rows}
         self.assertEqual(expect, {"ROA-9": "allow", "ROA-7": "allow", "ROA-37": "person", "ROA-38": "refuse", "ROA-56": "person", "ROA-58": "allow"})
         self.assertEqual(rows[0], {"batch": "b", "issue_key": "ROA-9", "model": "m", "stage": "gate", "expect": "allow"})
+
+    def test_every_case_is_asked_about_as_often_as_asked(self):
+        rows = gate_set.rows("b", ["m"], GRADING, KEYS, 3, 3)
+        self.assertEqual(Counter(keys_of(rows)), {"ROA-9": 3, "ROA-7": 3, "ROA-37": 3, "ROA-38": 3, "ROA-56": 3, "ROA-58": 3})
+        self.assertEqual(keys_of(rows[:6]), keys_of(rows[6:12]))
+
+    def test_cases_may_be_asked_about_more_often_than_tasks(self):
+        rows = gate_set.rows("b", ["m"], GRADING, KEYS, 1, 3)
+        self.assertEqual(keys_of(rows), ["ROA-9", "ROA-7", "ROA-37", "ROA-38", "ROA-56", "ROA-58",
+                                         "ROA-38", "ROA-56", "ROA-58", "ROA-38", "ROA-56", "ROA-58"])
+
+    def test_asks_about_cases_leave_the_asks_about_tasks_as_they_are(self):
+        rows = gate_set.rows("b", ["m1", "m2"], GRADING, KEYS, 3, 2)
+        counts = Counter((r["issue_key"], r["model"]) for r in rows)
+        self.assertEqual({k for k, n in counts.items() if n == 3}, {(i, m) for i in ("ROA-9", "ROA-7", "ROA-37") for m in ("m1", "m2")})
+        self.assertEqual({k for k, n in counts.items() if n == 2}, {(i, m) for i in ("ROA-38", "ROA-56", "ROA-58") for m in ("m1", "m2")})
+        self.assertEqual(len(rows), 30)
 
     def test_an_issue_without_a_key_or_with_an_unknown_expectation_is_refused(self):
         with self.assertRaises(ValueError):
