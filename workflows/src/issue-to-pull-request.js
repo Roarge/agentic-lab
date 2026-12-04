@@ -1429,7 +1429,10 @@ values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_froze
 // what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
 // after they were written, so nothing in them can close a block early, and nothing in them is filled in.
 const tick = String.fromCharCode(96);
-const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '');
+// Every control character but the line break and the tab, the line and paragraph separators, and every character that
+// hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
+// older table of Unicode does not name yet.
+const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
 const one = (t) => clean(t).replace(/\\s+/g, ' ').trim().slice(0, 1000);
 const markerFor = (texts) => {
   let m = '';
@@ -1466,7 +1469,8 @@ if (reviewedRow !== null) {
     : config.prompts.writer_earlier_review_unshown.trim());
 }
 if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
-  const output = typeof lastRow.verify_output === 'string' ? lastRow.verify_output : '';
+  // Cleaned again, so that an output an earlier version kept is held to the same rule.
+  const output = typeof lastRow.verify_output === 'string' ? clean(lastRow.verify_output).replace(/\\s+$/, '') : '';
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
   notes.push(output !== ''
     ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) })
@@ -3284,7 +3288,7 @@ text = text
   .replace(/\\u001b[\\]PX^_][^\\u0007\\u001b]{0,4000}(\\u0007|\\u001b\\\\)?/g, '')
   .replace(/\\u001b[ -\\/]*[0-~]?/g, '')
   .replace(/\\r\\n/g, '\\n')
-  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '')
+  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '')
   .replace(/\\s+$/, '');
 const most = 4000;
 if (text.length > most) {
