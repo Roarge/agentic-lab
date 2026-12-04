@@ -469,4 +469,32 @@ ok('a line spelled in tag characters reaches neither the Run log nor the next wr
 const oldRowTask = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: 'FAIL x' + String.fromCodePoint(0xe0041, 0xad, 0x180e) + 'y' })] }).run_body.prompt;
 ok('an output kept by an earlier version is cleaned again before it is quoted', oldRowTask.includes('FAIL xy') && !hiding.test(oldRowTask.slice(oldRowTask.indexOf('An earlier'))));
 
+// ---------------------------------------------------------------- no writer starts once the cap is reached
+
+// Linear may move the issue at the cap and not take its label off, or a person may put the label back. The count is read
+// when an issue is taken, so the next execution ends before anything is held, whatever the label says.
+const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' })];
+const used = pickWith({ rows: usedRows });
+ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === 4 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
+ok('and ends before the budget, the gate and a writer', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
+  && /\$json\.tests_not_agreed !== true && \$json\.attempts_used !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
+ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third].every((x) => x.attempts_used === false)
+  && pickWith({ rows: usedRows, b: replayBase }).attempts_used === false && pickWith({ tags: tagsOf() }).attempts_used === false
+  && pickWith({ rows: usedRows, pull: { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false } }).attempts_used === false);
+const usedRec = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': used }, {}, { executionId: 905 })[0].json;
+ok('its record: failed with a cause of its own, no run and nothing spent, so it is not counted as an attempt', usedRec.outcome === 'failed' && usedRec.cause === 'attempts_used'
+  && usedRec.row.run_id === '' && usedRec.row.cost_usd === null && usedRec.row.gate_outcome === '' && usedRec.returned === false, JSON.stringify([usedRec.cause, usedRec.row.run_id]));
+ok('the issue goes to the backlog without the label', goesBack(usedRec));
+ok('and the comment says how many attempts were made, which branches stay and how to have more', usedRec.report.variables.body === 'This issue was not started again. 3 attempts have been made at it against the agreed tests in '
+  + tick + TAG + tick + ', and the loop makes at most 3. The branch ' + tick + 'issue/ROA-11-read-the-forecast' + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
+  + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back. The issue is back in the backlog and is no longer marked as ready.'
+  && plain(usedRec.report.variables.body), usedRec.report.variables.body);
+const usedAgain = pickWith({ rows: usedRows.concat([{ ...usedRec.row, id: 60, detail: usedRec.row.detail + ' linear: [{"message":"x"}]' }]) });
+const usedAgainRec = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': usedAgain }, {}, { executionId: 906 })[0].json;
+ok('the comment is asked for once, and later only the label and the move', usedAgain.attempts_used_said === true && usedAgainRec.cause === 'attempts_used' && !/commentCreate/.test(usedAgainRec.report.query) && goesBack(usedAgainRec));
+ok('a raised cap lets the next attempt start', pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: 5 } } }).attempts_used === false && pickWith({ rows: usedRows, cfg: { ...config, attempts: { max: 5 } } }).attempt === 4);
+const capSection = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
+ok('the runbook says that no writer starts at the cap, and the two ways to have more attempts', capSection.includes("`attempts_used`") && /raise `attempts\.max`/i.test(capSection)
+  && capSection.includes('push-loop-config') && /delete the tag/i.test(capSection));
+
 end();

@@ -16,7 +16,7 @@ const BANDS = [
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
         ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
-        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Tests agreed?'],
+        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
         ['Replay request'],
         ['Replay set']
       ]
@@ -1386,6 +1386,12 @@ const most = config.attempts && Number.isInteger(config.attempts.max) && config.
 if (most === 0) throw new Error('the configuration has no attempts.max');
 // A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
 const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
+// Once the attempts have reached the cap no writer starts, whatever Linear did with the label: the issue ends before the
+// budget and the gate, and goes back without it. A raised cap, or new agreed tests, which start a count of their own, give more.
+const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && attempt > most;
+// The comment that says so is asked for once for the issue and the tests, unless Linear ran none of the report that asked.
+const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && r.tests_tag === testsTag
+  && !String(r.detail || '').includes('linear: not run'));
 // What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
 // as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
 // holds. A review that failed a change left that change's branch on GitHub with no pull request. The runner only moves a
@@ -1527,6 +1533,8 @@ return [{ json: {
   no_criteria: noCriteria,
   tests_not_agreed: testsNotAgreed,
   tests_not_agreed_said: testsNotAgreedSaid,
+  attempts_used: attemptsUsed,
+  attempts_used_said: attemptsUsedSaid,
   attempt,
   attempts_max: most,
   may_return: mayReturn,
@@ -1563,14 +1571,14 @@ return [{ json: {
   }
 });
 
-const testsAgreed = ifElse({
+const mayStart = ifElse({
   version: 2.2,
   config: {
-    name: 'Tests agreed?', position: at('Tests agreed?'),
+    name: 'Agreed and under the cap?', position: at('Agreed and under the cap?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -4133,6 +4141,7 @@ for (const step of [budget, gated, prep, settleBudget, assess, settling, planChe
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
+if (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }
 if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }
 // A settled merge goes out only on a review that passed as the reviewer gave it.
 if (!cause && update && reviewed) {
@@ -4203,6 +4212,7 @@ const reasons = {
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
+  attempts_used: 'the loop has made as many attempts at it as it makes',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
@@ -4360,7 +4370,11 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: cause === 'tests_not_agreed'
+      body: cause === 'attempts_used'
+        ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '
+          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
+          + ' The issue is back in the backlog and is no longer marked as ready.'
+        : cause === 'tests_not_agreed'
         ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.'
         : (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
@@ -4372,7 +4386,7 @@ if (returned) {
   };
   // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
   // that makes the comment and not the move is not asked for the comment at every execution.
-  if (cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) {
+  if ((cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) || (cause === 'attempts_used' && pick.attempts_used_said === true)) {
     report = {
       query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
       variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
@@ -5023,7 +5037,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .to(readThePlannedTests)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
   .add(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)

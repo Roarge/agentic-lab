@@ -649,8 +649,8 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
   && !/keyName: 'outcome'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
   && lineOf(SOURCE).includes('.to(chooseTheIssue) .to(readThePlannedTests) .to(findTheTestsTag) .to(pickOneIssue)'));
-ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))')
-  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Tests agreed?'"), SOURCE.indexOf("name: 'Tests agreed?'") + 700)));
+ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
+  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
 const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;
 ok('its record: failed with a cause of its own, the tag in the row, nothing spent', notAgreedRecord.outcome === 'failed' && notAgreedRecord.cause === 'tests_not_agreed' && notAgreedRecord.row.tests_tag === 'tests/ROA-30/v1' && notAgreedRecord.row.gate_outcome === '' && notAgreedRecord.row.cost_usd === null, JSON.stringify([notAgreedRecord.outcome, notAgreedRecord.cause]));
