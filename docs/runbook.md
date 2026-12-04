@@ -121,7 +121,11 @@ A failed update says on the issue why and which files it concerns, and then the 
 
 The causes of a failed update:
 
-- A cause that starts with `merge_` and lists paths in `detail` is the runner declining to make the merge at all. `services/runner/README.md` gives the meaning of each code. A conflict in a path no writer may change (`merge_closed_path`), a binary file, a rename and more than 100 files in conflict are among them, and each needs a person. A code the README does not describe is treated the same way, and the comment names it.
+- A cause that starts with `merge_` and lists paths in `detail` is the runner declining to make the merge at all. `services/runner/README.md` gives the meaning of each code. A conflict in a path no writer may change (`merge_closed_path`), a binary file, a rename and more than 100 files in conflict are among them, and each needs a person. A code the README does not describe is treated the same way, and the comment names it. Four of them need a word more:
+  - `merge_path_not_utf8`: a path that one side changed is not valid UTF-8 or holds U+FFFD. `detail` shows each such path with its odd bytes written as `\xNN`. Rename the file on the branch by hand, then merge.
+  - `merge_dependency_file`: `package.json` or a lockfile is in conflict. A person settles the manifest and makes the lockfile again with `npm install`, since a settled lockfile cannot be checked line by line.
+  - `merge_too_many_shared_paths`: both sides changed more of the same paths than the runner reads before it merges. `detail` names no paths. Merge by hand, or split the work.
+  - `merge_rename_limit`: one side added and deleted more paths than git's search for renamed files takes. `detail` names no paths. Merge by hand.
 - `merge_unsettled` means the writer's run ended with the merge still in conflict, or the workspace could not be read afterwards.
 - `change_not_allowed` means the runner refused the settled files before applying them. The row's `findings` lists the rules, such as `merge_mark_left` for a conflict mark left in a file or `merge_path_not_in_conflict` for a change to a file that was not in conflict. A rule this page does not name is read the same way.
 - `check_failed`, `check_timed_out` and `verify_error` mean `npm run check` did not pass on the merged branch. Two changes that merge cleanly as text can still break each other.

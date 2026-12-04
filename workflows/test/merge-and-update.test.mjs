@@ -438,7 +438,8 @@ const answer = (outcome, extra = {}) => ({ statusCode: 201, body: { workspace_id
 const refusal = (code, paths = ['src/a.ts']) => ({ statusCode: 409, body: { error: 'the merge cannot be made', code, paths } });
 const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': pick, 'Plan the spend': holds }, res)[0].json;
 const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
-  'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file', 'merge_brand_new_reason'];
+  'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file',
+  'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_brand_new_reason'];
 
 // ---- at the write
 let prep = prepare(write, answer('merged'));
@@ -767,5 +768,15 @@ r = record(update, { 'Prepare run': prepare(update, otherBranch('merged', { base
 ok('a workspace whose merge was not taken keeps the pair the look saw, never half of each', r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN);
 r = record(update, { 'Prepare run': prepare(update, (() => { const a = answer('merged', { base: 'not a sha' }); return a; })()) });
 ok('a ref head that is not a commit id is not taken', r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN);
+
+// Two of the runner's refusals name no paths.
+for (const c of ['merge_too_many_shared_paths', 'merge_rename_limit']) {
+  const noPaths = { statusCode: 409, body: { error: 'the merge cannot be made', code: c } };
+  r = record(update, { 'Prepare run': prepare(update, noPaths) });
+  ok('an update refused with ' + c + ', which names no paths: failed, said in words, with no list of files', r.outcome === 'failed' && r.cause === c && !comment(r).includes(c)
+    && !comment(r).includes('The files concerned') && plain(comment(r)) && sendsBack(r, 'In Review'), comment(r));
+  r = record(write, { 'Prepare run': prepare(write, noPaths), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } } });
+  ok('and a write refused with ' + c + ' the same', r.cause === c && !comment(r).includes(c) && !comment(r).includes('The files concerned') && plain(comment(r)), comment(r));
+}
 
 end();

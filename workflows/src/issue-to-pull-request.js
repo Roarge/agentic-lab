@@ -1858,7 +1858,7 @@ const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
 delete caps.cost_usd;
 let cause = '';
 let detail = '';
-if (refusedCode) { cause = refusedCode; detail = ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
+if (refusedCode) { cause = refusedCode; detail = refusedPaths.length === 0 ? 'no paths named' : ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
 else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300); }
 else if (asked && otherBranch) {
   cause = 'workspace_failed';
@@ -3586,8 +3586,11 @@ const mergeWhy = {
   merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
   merge_time_limit: 'the merge took too long',
   merge_output_too_large: "git's account of the merge was too long",
-  merge_path_not_utf8: 'a path the merge touches is not plain UTF-8',
+  merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',
   merge_dependency_file: 'the package manifest or a lockfile is in conflict, which only a person settles',
+  // These two name no paths.
+  merge_too_many_shared_paths: 'both sides changed more of the same paths, each in its own way, than are merged here',
+  merge_rename_limit: 'one side added and deleted more paths than the search for renamed files takes',
 };
 const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';
 const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
