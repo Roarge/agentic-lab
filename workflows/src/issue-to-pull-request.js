@@ -1969,7 +1969,7 @@ const live = base.replay === null && pick.replay === false && ['plan', 'write', 
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
   && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0)
-  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
+  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
   && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
   .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
 const reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;
@@ -2043,9 +2043,12 @@ const weighTheEarlierAnswer = node({
 const res = $input.first().json;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
 const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
-// The rules allow the issue now, and the policy and the question are those of the allow that may be reused.
+// The hash of what else decides in the control service: its code, its schemas and its dependencies. A new image that could
+// decide otherwise gives another, and an answer without one is never matched.
+const service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';
+// The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.
 const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
-const hash = policy ? compose.input_sha + ':' + policy : '';
+const hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';
 const reuse = allows && hash !== '' && hash === compose.reuse_hash;
 // What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
 return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? b.rules.map(String).join(',').slice(0, 500) : '' } }];`
@@ -2223,7 +2226,10 @@ if (decided) {
     return rule ? rule + at : '';
   }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
   gate.policy = String(v.policy_sha256 || '').slice(0, 12);
-  gate.hash = typeof v.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(v.policy_sha256) ? compose.input_sha + ':' + v.policy_sha256 : '';
+  // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later
+  // execution can reuse the answer.
+  const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);
+  gate.hash = hex(v.policy_sha256) && hex(v.service_sha256) ? compose.input_sha + ':' + v.policy_sha256 + ':' + v.service_sha256 : '';
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
 } else {

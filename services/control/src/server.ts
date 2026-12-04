@@ -150,6 +150,8 @@ async function drain(req: http.IncomingMessage, holding: Holding): Promise<void>
 
 export interface ControlDeps extends ServerLimits {
   policy: Policy;
+  /** The hash of what decides, from serviceShaFor. The answers of the gate and /healthz carry it. */
+  serviceSha256: string;
   schemas: Schemas;
   stop: StopSwitch;
   ledger: Ledger;
@@ -216,6 +218,7 @@ function targetOf(raw: string): Target | undefined {
 
 export function createControlServer(deps: ControlDeps): http.Server {
   const { policy, schemas, stop, ledger } = deps;
+  const service = { service_sha256: deps.serviceSha256 };
   const isProvider = (name: string): boolean => ledger.hasProvider(name);
 
   const maxHeld = deps.maxBytesInFlight ?? DEFAULT_MAX_BYTES_IN_FLIGHT;
@@ -308,12 +311,12 @@ export function createControlServer(deps: ControlDeps): http.Server {
     switch (route) {
       case '/healthz':
         await drain(req, holding);
-        return decide({ status: 'ok', policy_sha256: policy.sha256, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
+        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
       case '/gate/rules':
-        return decide(evaluateGate(policy, parseIssue(await body())));
+        return decide({ ...evaluateGate(policy, parseIssue(await body())), ...service });
       case '/gate/combine': {
         const b = parseCombine(await body());
-        return decide(combineGate(policy, schemas, b.issue, b.classifier_output, b.classifier_refused));
+        return decide({ ...combineGate(policy, schemas, b.issue, b.classifier_output, b.classifier_refused), ...service });
       }
       case '/validate/plan': {
         const b = parsePlanRequest(await body());
