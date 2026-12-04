@@ -56,6 +56,9 @@ async function startMain(env: Record<string, string>): Promise<{ child: ReturnTy
   return { child, out, port };
 }
 
+/** The first line of a journal, which says when it was created. */
+const FIRST = '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\n';
+
 function policyDir(text: string): string {
   const dir = tempDir();
   writeFileSync(path.join(dir, 'policy.yaml'), text);
@@ -181,7 +184,7 @@ describe('starting the service', () => {
 
   it('uses an existing journal when CONTROL_LEDGER_NEW is yes, and says the variable should go', async () => {
     const dir = tempDir();
-    const whole = '{"op":"settle","ref":"s1","provider":"anthropic","at":"2026-12-04T10:00:00.000Z","nano":"5"}\n';
+    const whole = `${FIRST}{"op":"settle","ref":"s1","provider":"anthropic","at":"2026-12-04T10:00:00.000Z","nano":"5"}\n`;
     writeFileSync(path.join(dir, LEDGER_FILE), whole);
     const started = await startMain({ CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
     try {
@@ -203,16 +206,39 @@ describe('starting the service', () => {
     try {
       assert.match(started.out, /"event":"ledger_created"/);
       assert.match(started.out, /"event":"listening".*"ledger":"ok"/);
-      assert.equal(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), '');
+      assert.match(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), /^\{"op":"created","at":"[0-9T:.Z-]+"\}\n$/);
     } finally {
       started.child.kill('SIGTERM');
       cleanup(dir);
     }
   });
 
+  for (const value of ['yes', 'no']) {
+    it(`takes an empty journal file for a lost history unless CONTROL_LEDGER_NEW is yes, here ${value}`, async () => {
+      const dir = tempDir();
+      writeFileSync(path.join(dir, LEDGER_FILE), '');
+      const started = await startMain({ CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_LEDGER_NEW: value, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+      try {
+        const text = readFileSync(path.join(dir, LEDGER_FILE), 'utf8');
+        if (value === 'yes') {
+          assert.match(started.out, /"event":"ledger_created"/);
+          assert.match(started.out, /"event":"listening".*"ledger":"ok"/);
+          assert.match(text, /^\{"op":"created","at":"[0-9T:.Z-]+"\}\n$/);
+        } else {
+          assert.match(started.out, /"event":"ledger_unusable","problem":"unreadable"/);
+          assert.match(started.out, /"event":"listening".*"ledger":"unreadable"/);
+          assert.equal(text, '');
+        }
+      } finally {
+        started.child.kill('SIGTERM');
+        cleanup(dir);
+      }
+    });
+  }
+
   it('drops a torn last line of the journal at start and logs it', async () => {
     const dir = tempDir();
-    const whole = '{"op":"settle","ref":"s1","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n';
+    const whole = `${FIRST}{"op":"settle","ref":"s1","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n`;
     writeFileSync(path.join(dir, LEDGER_FILE), `${whole}{"op":"sett`);
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {

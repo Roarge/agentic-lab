@@ -70,7 +70,7 @@ def plain_yaml(text):
     for event in yaml.parse(text, Loader=yaml.SafeLoader):
         if isinstance(event, yaml.AliasEvent):
             fail("loop.yaml: uses a YAML alias, which the control service does not accept")
-    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    root = yaml.compose(text, Loader=TagNoticingLoader)
 
     def walk(node, where):
         if isinstance(node, yaml.MappingNode):
@@ -100,6 +100,33 @@ def keys_of(node):
     return [k.value for k, _ in node.value]
 
 
+class TagNoticingLoader(yaml.SafeLoader):
+    """Marks every node that was written with an explicit tag, which the
+    composed node does not show when the tag is the one it would have had."""
+
+    def compose_node(self, parent, index):
+        event = self.peek_event()
+        node = super().compose_node(parent, index)
+        tag = getattr(event, "tag", None)
+        if node is not None and tag not in (None, "!"):
+            node.explicit_tag = True
+        return node
+
+
+def untagged(node, where):
+    """Refuses an explicit tag such as !!str, !!int or !!float anywhere under
+    node. The control service refuses them all, so the check does too."""
+    if getattr(node, "explicit_tag", False):
+        fail(f"loop.yaml: {where} has a YAML tag, which the control service does not accept")
+    if isinstance(node, yaml.MappingNode):
+        for key_node, value in node.value:
+            untagged(key_node, where)
+            untagged(value, f"{where}.{key_node.value}")
+    elif isinstance(node, yaml.SequenceNode):
+        for i, value in enumerate(node.value):
+            untagged(value, f"{where}[{i}]")
+
+
 def plain_number(node, where):
     if not isinstance(node, yaml.ScalarNode) or node.style is not None or len(node.value) > 40 or not PLAIN_DECIMAL.match(node.value):
         fail(f"loop.yaml: {where} must be written as a plain decimal number, such as 240 or 0.95")
@@ -114,6 +141,7 @@ def check_budget_text(text, providers):
     budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
     if not isinstance(budget, yaml.MappingNode):
         fail("loop.yaml: budget is missing or not a mapping")
+    untagged(budget, "budget")
     extra = set(keys_of(budget)) - {"stop_fraction", "notice_fraction", "providers"}
     if extra:
         fail(f"loop.yaml: budget.{sorted(extra)[0]} is not accepted")

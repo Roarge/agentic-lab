@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -78,9 +78,20 @@ function journal(dir: string): string {
   return readFileSync(file(dir), 'utf8');
 }
 
+/** The entries of the journal, without its first line. */
 function lines(dir: string): string[] {
-  return journal(dir).split('\n').filter(Boolean);
+  return journal(dir).split('\n').filter(Boolean).slice(1);
 }
+
+/** The journal after its first line. */
+function body(dir: string): string {
+  const text = journal(dir);
+  return text.slice(text.indexOf('\n') + 1);
+}
+
+/** The first line of a journal, which says when it was created. */
+const FIRST = '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\n';
+const FIRST_LINE = /^\{"op":"created","at":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"\}\n/;
 
 function budgetOf(usd: number, stop = 1, notice = 1): Budget {
   return budgetFromData({ budget: { stop_fraction: stop, notice_fraction: notice, providers: { [A]: { usd } } } });
@@ -254,6 +265,20 @@ describe('the budget configuration', () => {
       assert.equal(loadBudget(f).providers.get(A)?.budgetNano, 239_999_999_999n);
       writeFileSync(f, text('240.0', '1.0'));
       assert.equal(loadBudget(f).providers.get(A)?.stopLineNano, 240_000_000_000n);
+      // An explicit tag is refused, even one that gives the value it would have had.
+      for (const usd of ['!!int 240', '!!float 240', '!!str 240', '!<tag:yaml.org,2002:int> 240']) {
+        writeFileSync(f, text(usd));
+        assert.throws(() => loadBudget(f), BudgetError, usd);
+      }
+      writeFileSync(f, text('240', '!!float 0.95'));
+      assert.throws(() => loadBudget(f), /budget.stop_fraction must be written as a plain decimal/);
+      // Ranges are checked on the text, which a double can round into range.
+      writeFileSync(f, text('1000000.0000000000000001'));
+      assert.throws(() => loadBudget(f), /usd must be a finite number above 0 and at most 1000000/);
+      writeFileSync(f, text('240', '1.0000000000000000001'));
+      assert.throws(() => loadBudget(f), /budget.stop_fraction must be a number above 0 and at most 1/);
+      writeFileSync(f, text('240').replace('notice_fraction: 0.5', 'notice_fraction: 0.95000000000000000001'));
+      assert.throws(() => loadBudget(f), /budget.notice_fraction must not be above budget.stop_fraction/);
     });
   });
 });
@@ -373,7 +398,7 @@ describe('the stop line', () => {
         assert.deepEqual(l.settle({ ref: 'r', provider: p, usd: 1 }), { status: 400, body: { error: LEDGER_TEXT.unknownProvider } }, p);
         assert.deepEqual(l.ack(p), { status: 400, body: { error: LEDGER_TEXT.unknownProvider } }, p);
       }
-      assert.equal(journal(dir), '');
+      assert.equal(body(dir), '');
     });
   });
 });
@@ -448,8 +473,9 @@ describe('a ref sent twice', () => {
       assert.deepEqual([first.body['duplicate'], first.body['released_usd']], [false, 1]);
       const again = l.settle({ ref: 'run-1', provider: A, usd: 0.4 });
       assert.deepEqual([again.status, again.body['duplicate'], again.body['released_usd'], again.body['notice_crossed_now']], [200, true, 1, false]);
-      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.5 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: A, usd: 0.399999999 }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
       assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0.4 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0.5 }), { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } });
       assert.equal(providerOf(l, A)['spent_usd'], 0.4);
       assert.equal(providerOf(l, F)['spent_usd'], 0);
       assert.equal(open(dir).settle({ ref: 'run-1', provider: A, usd: 0.4 }).body['released_usd'], 1);
@@ -498,9 +524,69 @@ describe('a ref sent twice', () => {
       const l = open(dir);
       assert.deepEqual(l.release('ghost'), { status: 409, body: { error: LEDGER_TEXT.notReserved } });
       assert.deepEqual(l.release('ghost'), { status: 409, body: { error: LEDGER_TEXT.notReserved } });
-      assert.equal(journal(dir), '');
+      assert.equal(body(dir), '');
       assert.equal(l.reserve({ ref: 'ghost', provider: A, usd: 1 }).status, 200);
     });
+  });
+});
+
+// ------------------------------------------------------------ corrections
+
+describe('a settled amount corrected upwards', () => {
+  it('raises the spend by the difference, says what it corrected, and is journalled as a line of its own', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.reserve({ ref: 'run-1', provider: F, usd: 39 });
+      const wrong = l.settle({ ref: 'run-1', provider: F, usd: 0 });
+      assert.deepEqual([wrong.body['corrected'], wrong.body['corrected_from_usd'], wrong.body['released_usd']], [false, null, 39]);
+      const right = l.settle({ ref: 'run-1', provider: F, usd: 25, source: 'console' });
+      assert.equal(right.status, 200);
+      assert.deepEqual(
+        [right.body['duplicate'], right.body['corrected'], right.body['corrected_from_usd'], right.body['spent_usd'], right.body['released_usd'], right.body['notice_crossed_now']],
+        [false, true, 0, 25, 39, true],
+      );
+      const row = providerOf(l, F);
+      assert.deepEqual([row['spent_usd'], row['reserved_usd'], row['corrections'], row['corrections_usd']], [25, 0, 1, 25]);
+      assert.deepEqual(JSON.parse(lines(dir).at(-1) ?? '') as Row, { op: 'correct', ref: 'run-1', provider: F, at: (JSON.parse(lines(dir).at(-1) ?? '') as Row)['at'], source: 'console', nano: '25000000000' });
+      // A repeat of the correction answers what it answered. A lower amount is refused.
+      const again = l.settle({ ref: 'run-1', provider: F, usd: 25 });
+      assert.deepEqual([again.body['duplicate'], again.body['corrected'], again.body['corrected_from_usd'], again.body['notice_crossed_now']], [true, true, 0, true]);
+      assert.deepEqual(l.settle({ ref: 'run-1', provider: F, usd: 0 }), { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } });
+      assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30 }).body['corrected_from_usd'], 25);
+      const back = open(dir);
+      assert.deepEqual([providerOf(back, F)['spent_usd'], providerOf(back, F)['corrections'], providerOf(back, F)['corrections_usd']], [30, 2, 30]);
+      assert.equal(back.settle({ ref: 'run-1', provider: F, usd: 30 }).body['corrected_from_usd'], 25);
+    });
+  });
+
+  it('counts a correction of a settle after a release with the settles after a release', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.reserve({ ref: 'r', provider: A, usd: 5 });
+      l.release('r');
+      l.settle({ ref: 'r', provider: A, usd: 1 });
+      const c = l.settle({ ref: 'r', provider: A, usd: 3 });
+      assert.deepEqual([c.body['after_release'], c.body['corrected']], [true, true]);
+      assert.deepEqual([providerOf(l, A)['settled_after_release'], providerOf(l, A)['settled_after_release_usd']], [1, 3]);
+      assert.equal(providerOf(open(dir), A)['settled_after_release_usd'], 3);
+    });
+  });
+
+  it('refuses a journal whose correction lowers, repeats or has nothing to correct', () => {
+    const settle = '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"5"}\n';
+    const correct = (nano: string, provider = F, ref = 'a'): string => `{"op":"correct","ref":"${ref}","provider":"${provider}","at":"2026-12-04T10:00:01.000Z","nano":"${nano}"}\n`;
+    for (const [name, text] of [
+      ['lower', settle + correct('4')],
+      ['the same', settle + correct('5')],
+      ['nothing settled', correct('6')],
+      ['another provider', settle + correct('6', A)],
+      ['a reservation', '{"op":"reserve","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"5"}\n' + correct('6')],
+    ] as const) {
+      within(tempDir(), (dir) => {
+        writeFileSync(file(dir), FIRST + text);
+        assert.equal(open(dir).problem, 'unreadable', name);
+      });
+    }
   });
 });
 
@@ -544,6 +630,22 @@ describe('the notice line', () => {
     });
   });
 
+  it('a retried settle reports the crossing only while the notice for the current line is not acknowledged', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.settle({ ref: 'x', provider: F, usd: 22 });
+      assert.equal(l.ack(F).status, 200);
+      assert.equal(l.settle({ ref: 'x', provider: F, usd: 22 }).body['notice_crossed_now'], false);
+      assert.equal(open(dir).settle({ ref: 'x', provider: F, usd: 22 }).body['notice_crossed_now'], false);
+    });
+    within(tempDir(), (dir) => {
+      open(dir).settle({ ref: 'x', provider: F, usd: 22 });
+      // The owner raises fireworks to USD 50, so the line moves to USD 25, which x did not reach.
+      const raised = budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240 }, [F]: { usd: 50 } } } });
+      assert.equal(open(dir, raised).settle({ ref: 'x', provider: F, usd: 22 }).body['notice_crossed_now'], false);
+    });
+  });
+
   it('is crossed by one settle that jumps past it', () => {
     within(tempDir(), (dir) => {
       const l = open(dir);
@@ -555,7 +657,7 @@ describe('the notice line', () => {
     within(tempDir(), (dir) => {
       const l = open(dir);
       assert.deepEqual(l.ack(A), { status: 409, body: { error: LEDGER_TEXT.notCrossed } });
-      assert.equal(journal(dir), '');
+      assert.equal(body(dir), '');
       l.settle({ ref: 's1', provider: A, usd: 121 });
       assert.equal(providerOf(l, A)['notice_acknowledged'], false);
       const ack = l.ack(A);
@@ -588,16 +690,16 @@ describe('the notice line', () => {
   it('a journal whose acknowledgement comes before the crossing cannot be read', () => {
     within(tempDir(), (dir) => {
       // The notice line on fireworks is USD 21.
-      writeFileSync(file(dir), '{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:00.000Z"}\n');
+      writeFileSync(file(dir), `${FIRST}{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:00.000Z"}\n`);
       assert.equal(open(dir).problem, 'unreadable');
       writeFileSync(
         file(dir),
-        '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"20999999999"}\n{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:01.000Z"}\n',
+        `${FIRST}{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"20999999999"}\n{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:01.000Z"}\n`,
       );
       assert.equal(open(dir).problem, 'unreadable');
       writeFileSync(
         file(dir),
-        '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"21000000000"}\n{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:01.000Z"}\n',
+        `${FIRST}{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"21000000000"}\n{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-04T10:00:01.000Z"}\n`,
       );
       const l = open(dir);
       assert.equal(l.problem, undefined);
@@ -642,7 +744,7 @@ describe('the journal', () => {
         () => l.reserve({ ref: 'r3', provider: A, usd: 0.056288995 }),
       ];
       const snapshot = (x: Ledger): string => JSON.stringify({ p: x.view().body['providers'], r: x.view().body['reservations'] });
-      const ends = [0];
+      const ends = [Buffer.byteLength(journal(work))];
       const views = [snapshot(l)];
       for (const op of ops) {
         assert.equal(op().status, 200);
@@ -650,9 +752,26 @@ describe('the journal', () => {
         views.push(snapshot(l));
       }
       const bytes = readFileSync(file(work));
+      const first = ends[0] ?? 0;
       for (let cut = 0; cut <= bytes.length; cut++) {
         rmSync(file(scratch), { force: true });
         writeFileSync(file(scratch), bytes.subarray(0, cut));
+        if (cut < first - 1) {
+          // A crash while the journal was being created: nothing was ever
+          // recorded, and only CONTROL_LEDGER_NEW=yes starts it again.
+          assert.equal(open(scratch, budget, { createIfMissing: false }).problem, 'unreadable', `cut ${String(cut)}`);
+          assert.deepEqual(readFileSync(file(scratch)), bytes.subarray(0, cut), `cut ${String(cut)}`);
+          const again = open(scratch);
+          assert.deepEqual([again.problem, again.created], [undefined, true], `cut ${String(cut)}`);
+          assert.match(journal(scratch), FIRST_LINE);
+          assert.equal(Buffer.byteLength(journal(scratch)), first);
+          continue;
+        }
+        if (cut === first - 1) {
+          const mended = open(scratch, budget, { createIfMissing: false });
+          assert.deepEqual([mended.problem, mended.lineBreakAdded, journalOf(mended)['entries']], [undefined, true, 0]);
+          continue;
+        }
         // Entries whose line break made it, and whether the next one is whole without its break.
         let full = 0;
         while (full + 1 < ends.length && (ends[full + 1] ?? Infinity) <= cut) full++;
@@ -713,18 +832,30 @@ describe('the journal', () => {
       const name = `p${'x'.repeat(31)}`;
       const wide = budgetFromData({ budget: { stop_fraction: 1, notice_fraction: 1, providers: { [name]: { usd: 1_000_000 } } } });
       const l = open(dir, wide);
-      const r = l.settle({ ref: `R${'r'.repeat(63)}`, provider: name, usd: '99999.999999999', model: `m${'/'.repeat(99)}`, issue_key: `ABCDEFGHIJKLMNOPQ-12`, source: `s${'_'.repeat(31)}` });
-      assert.equal(r.status, 200);
-      const line = journal(dir);
-      assert.ok(Buffer.byteLength(line) - 1 < MAX_LINE_BYTES, String(Buffer.byteLength(line)));
-      // Every proper prefix of it is recognised as unfinished, and the whole of it without the break is kept.
-      for (let cut = 1; cut < line.length - 1; cut++) {
-        writeFileSync(file(dir), line.slice(0, cut));
-        const back = open(dir, wide);
-        assert.deepEqual([back.problem, back.tornBytesDropped], [undefined, cut], `cut ${String(cut)}`);
+      const notes = { model: `m${'/'.repeat(99)}`, issue_key: `ABCDEFGHIJKLMNOPQ-12`, source: `s${'_'.repeat(31)}` };
+      const ref = `R${'r'.repeat(63)}`;
+      // The longest amount a request can carry, rounded up past USD 100,000.
+      const most = '100000.00000000000000001';
+      assert.equal(l.reserve({ ref: `Q${'q'.repeat(63)}`, provider: name, usd: most, ...notes }).status, 200);
+      assert.equal(l.settle({ ref, provider: name, usd: 0, ...notes }).status, 200);
+      assert.equal(l.settle({ ref, provider: name, usd: most, ...notes }).body['corrected'], true);
+      const [head = '', ...written] = journal(dir).split('\n').filter(Boolean);
+      assert.deepEqual(written.map((w) => (JSON.parse(w) as Row)['op']), ['reserve', 'settle', 'correct']);
+      for (const w of written) {
+        const line = `${w}\n`;
+        assert.ok(Buffer.byteLength(line) < MAX_LINE_BYTES, String(Buffer.byteLength(line)));
+        // Every proper start of it is recognised as unfinished, and the whole of it without the break is kept.
+        for (let cut = 1; cut < line.length - 1; cut++) {
+          writeFileSync(file(dir), `${head}\n${line.slice(0, cut)}`);
+          const back = open(dir, wide);
+          assert.deepEqual([back.problem, back.tornBytesDropped], [undefined, cut], `cut ${String(cut)} of ${w.slice(0, 20)}`);
+        }
       }
-      writeFileSync(file(dir), line.slice(0, -1));
-      assert.equal(open(dir, wide).lineBreakAdded, true);
+      const last = written.at(-1) ?? '';
+      writeFileSync(file(dir), `${head}\n${written.join('\n')}`);
+      const back = open(dir, wide);
+      assert.deepEqual([back.problem, back.lineBreakAdded], [undefined, true]);
+      assert.ok(last.includes('"nano":"100000000000001"'));
     });
   });
 
@@ -773,7 +904,8 @@ describe('the journal', () => {
       ['a broken line before a good one', '{"op":\n{"op":"settle","ref":"a","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n'],
       ['bytes that are not UTF-8', Buffer.concat([Buffer.from('{"op":"settle","ref":"'), Buffer.from([0xff]), Buffer.from('","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n')])],
     ];
-    for (const [name, content] of bad) {
+    for (const [name, raw] of bad) {
+      const content = Buffer.concat([Buffer.from(FIRST), Buffer.from(raw)]);
       within(tempDir(), (dir) => {
         writeFileSync(file(dir), content);
         const l = open(dir);
@@ -784,7 +916,7 @@ describe('the journal', () => {
         assert.deepEqual(l.release('r'), refused, name);
         assert.deepEqual(l.ack(A), refused, name);
         assert.deepEqual(l.view(), refused, name);
-        assert.deepEqual(readFileSync(file(dir)), Buffer.from(content), name);
+        assert.deepEqual(readFileSync(file(dir)), content, name);
       });
     }
   });
@@ -827,23 +959,129 @@ describe('the journal', () => {
     });
   });
 
-  it('stops new reservations short of the size, and takes settles and releases up to it', () => {
+  it('past the reservation limit takes only what closes a reservation, so settles without one cannot strand it', () => {
     within(tempDir(), (dir) => {
-      const l = open(dir, budget, { maxJournalBytes: 700, reserveHeadroomBytes: 350 });
-      assert.equal(l.reserve({ ref: 'r1', provider: A, usd: 1 }).status, 200);
-      assert.equal(l.reserve({ ref: 'r2', provider: A, usd: 1 }).status, 200);
-      assert.equal(l.reserve({ ref: 'r3', provider: A, usd: 1 }).status, 200);
-      assert.deepEqual(l.reserve({ ref: 'r4', provider: A, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
-      assert.equal(l.settle({ ref: 'r1', provider: A, usd: 1 }).status, 200);
-      assert.equal(l.release('r2').status, 200);
-      assert.equal(l.settle({ ref: 'r3', provider: A, usd: 1 }).status, 200);
-      const before = journal(dir);
-      assert.deepEqual(l.settle({ ref: 'more', provider: A, usd: 1, model: 'claude-haiku-5-5', issue_key: 'ROA-5', source: 'backfill' }), { status: 503, body: { error: LEDGER_TEXT.full } });
-      assert.equal(journal(dir), before);
-      assert.ok(Buffer.byteLength(before) <= 700);
-      const back = open(dir, budget, { maxJournalBytes: 700 });
+      const o = { maxJournalBytes: 4096, reserveHeadroomBytes: 1024 };
+      const l = open(dir, budget, o);
+      assert.equal(l.reserve({ ref: 'run-1', provider: F, usd: 30 }).status, 200);
+      assert.equal(l.reserve({ ref: 'run-2', provider: F, usd: 1 }).status, 200);
+      // Settles without a reservation, as a backfill sends them, until they are refused.
+      let i = 0;
+      while (l.settle({ ref: `b${String(i)}`, provider: A, usd: 0.01 }).status === 200) i++;
+      assert.ok(i > 10);
+      assert.deepEqual(l.settle({ ref: 'one-more', provider: A, usd: 0.01 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+      assert.ok(Buffer.byteLength(journal(dir)) <= 3072);
+      const j = journalOf(l);
+      assert.deepEqual([j['nearly_full'], j['reserve_limit_bytes'], j['open_reservations'], j['max_open_reservations']], [true, 3072, 2, 2]);
+      assert.equal(l.health, 'nearly_full');
+      // No correction and no settle after a release.
+      assert.deepEqual(l.settle({ ref: 'b0', provider: A, usd: 0.02 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+      // Every open reservation can still be closed, and the owner can still be told.
+      assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30, model: 'claude-haiku-5-5', issue_key: 'ROA-5', source: 'live' }).status, 200);
+      // A new reservation is refused for want of room, now that one is free under the bound.
+      assert.deepEqual(l.reserve({ ref: 'run-3', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+      assert.equal(l.ack(F).status, 200);
+      assert.equal(l.release('run-2').status, 200);
+      assert.deepEqual(l.settle({ ref: 'run-2', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
+      assert.equal(providerOf(l, F)['reserved_usd'], 0);
+      assert.ok(Buffer.byteLength(journal(dir)) <= 4096);
+      const back = open(dir, budget, { ...o, createIfMissing: false });
       assert.equal(back.problem, undefined);
-      assert.equal(providerOf(back, A)['spent_usd'], 2);
+      assert.deepEqual([providerOf(back, F)['spent_usd'], providerOf(back, F)['reserved_usd']], [30, 0]);
+    });
+  });
+
+  it('holds no more reservations at once than the room past the limit can close', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir, budget, { maxJournalBytes: 8192, reserveHeadroomBytes: 1024 });
+      const held: string[] = [];
+      for (let i = 0; i < 10; i++) {
+        const r = l.reserve({ ref: `r${String(i)}`, provider: A, usd: 0.000000001 });
+        if (r.status !== 200) {
+          assert.deepEqual(r, { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } });
+          break;
+        }
+        held.push(`r${String(i)}`);
+      }
+      assert.equal(held.length, 2);
+      assert.equal(l.settle({ ref: 'r0', provider: A, usd: 0 }).status, 200);
+      assert.equal(l.reserve({ ref: 'r9', provider: A, usd: 0.000000001 }).status, 200);
+      // A journal holding more open reservations than that was not written by this ledger.
+      const text = journal(dir);
+      writeFileSync(file(dir), `${text}{"op":"reserve","ref":"extra","provider":"anthropic","at":"2026-12-04T11:00:00.000Z","nano":"1"}\n`);
+      assert.equal(open(dir, budget, { maxJournalBytes: 8192, reserveHeadroomBytes: 1024 }).problem, 'unreadable');
+    });
+  });
+
+  it('never strands an open reservation, whatever order the writes come in', () => {
+    let seed = 11;
+    // The high bits of a linear congruential generator, since its low bits repeat quickly.
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return Math.floor(seed / 2 ** 16) % n;
+    };
+    let closedPast = 0;
+    for (let round = 0; round < 30; round++) {
+      within(tempDir(), (dir) => {
+        const o = { maxJournalBytes: 4096 + rnd(4096), reserveHeadroomBytes: 512 * (1 + rnd(4)) };
+        const l = open(dir, budget, o);
+        const reserved = new Set<string>();
+        const settled = new Map<string, number>();
+        const past = (): boolean => Buffer.byteLength(journal(dir)) > o.maxJournalBytes - o.reserveHeadroomBytes;
+        const keyOf = (key: string): [string, string] => {
+          const [p = A, r = ''] = key.split(' ');
+          return [p, r];
+        };
+        for (let k = 0; k < 400; k++) {
+          const ref = `x${String(k)}`;
+          const provider = rnd(2) === 0 ? A : F;
+          const pick = rnd(20);
+          const notes = rnd(2) === 0 ? { model: 'm'.repeat(1 + rnd(100)), source: 's'.repeat(1 + rnd(32)) } : {};
+          if (pick < 7) {
+            if (l.reserve({ ref, provider, usd: 0.000000001, ...notes }).status === 200) reserved.add(`${provider} ${ref}`);
+          } else if (pick < 13) {
+            if (l.settle({ ref, provider, usd: 0.000000001, ...notes }).status === 200) settled.set(`${provider} ${ref}`, 1);
+          } else if (pick < 16 && settled.size > 0) {
+            const [key = '', n = 1] = [...settled][rnd(settled.size)] ?? [];
+            const [p, r] = keyOf(key);
+            if (l.settle({ ref: r, provider: p, usd: (n + 1) / 1e9, ...notes }).status === 200) settled.set(key, n + 1);
+          } else if (pick < 17) {
+            l.ack(provider);
+          } else if (reserved.size > 0 && (past() || rnd(4) === 0)) {
+            // Below the limit reservations are mostly left open, so that many are open when it is reached.
+            const key = [...reserved][rnd(reserved.size)] ?? '';
+            const [p, r] = keyOf(key);
+            if (past()) closedPast += 1;
+            const closed = rnd(2) === 0 ? l.settle({ ref: r, provider: p, usd: 0.000000001, ...notes }) : l.release(r);
+            assert.equal(closed.status, 200, `round ${String(round)}: closing ${key}`);
+            reserved.delete(key);
+          }
+        }
+        assert.equal(journalOf(l)['nearly_full'], true, `round ${String(round)} did not reach its reservation limit`);
+        for (const key of reserved) {
+          const [p, r] = keyOf(key);
+          if (past()) closedPast += 1;
+          const closed = rnd(2) === 0 ? l.settle({ ref: r, provider: p, usd: 0.000000001, model: 'm'.repeat(100), issue_key: 'ABCDEFGHIJKLMNOPQ-12', source: 's'.repeat(32) }) : l.release(r);
+          assert.equal(closed.status, 200, `round ${String(round)}: closing ${key} at ${String(Buffer.byteLength(journal(dir)))} bytes`);
+        }
+        assert.ok(Buffer.byteLength(journal(dir)) <= o.maxJournalBytes);
+        assert.equal(open(dir, budget, { ...o, createIfMissing: false }).problem, undefined);
+      });
+    }
+    // Reservations closed past the limit are the case that matters, so the rounds must hold many.
+    assert.ok(closedPast >= 30, String(closedPast));
+  });
+
+  it('answers that the journal is full rather than pass its size', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.reserve({ ref: 'r1', provider: A, usd: 1 });
+      const size = Buffer.byteLength(journal(dir));
+      // Only a journal read with a smaller size than it was written with can be this close to full.
+      const tight = open(dir, budget, { maxJournalBytes: size + 10, reserveHeadroomBytes: 512 });
+      assert.equal(tight.problem, undefined);
+      assert.deepEqual(tight.settle({ ref: 'r1', provider: A, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.full } });
+      assert.equal(Buffer.byteLength(journal(dir)), size);
     });
   });
 
@@ -859,10 +1097,64 @@ describe('the journal', () => {
     });
   });
 
+  it('takes a journal emptied by hand for a lost history, and starts it again only when allowed', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.settle({ ref: 'spent', provider: F, usd: 39 });
+      writeFileSync(file(dir), '');
+      const back = open(dir, budget, { createIfMissing: false });
+      assert.equal(back.problem, 'unreadable');
+      assert.deepEqual(back.reserve({ ref: 'fresh', provider: F, usd: 39.9 }), { status: 503, body: { error: LEDGER_TEXT.unreadable } });
+      assert.equal(journal(dir), '');
+      const again = open(dir);
+      assert.deepEqual([again.problem, again.created], [undefined, true]);
+      assert.match(journal(dir), FIRST_LINE);
+      assert.equal(again.reserve({ ref: 'fresh', provider: F, usd: 39.9 }).status, 200);
+    });
+  });
+
+  it('refuses a journal that does not begin with the line that says it was created, whatever it is allowed', () => {
+    const settle = '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"5"}';
+    const cases: [string, string][] = [
+      ['entries without the first line', `${settle}\n`],
+      ['one entry without the first line or a line break', settle],
+      ['the first line twice', `${FIRST}${FIRST}`],
+      ['the first line after an entry', `${settle}\n${FIRST}`],
+      ['the first line with another field', '{"op":"created","at":"2026-12-04T09:00:00.000Z","by":"x"}\n'],
+      ['a start that is not the first line', '{"op":"settle","ref":"a'],
+    ];
+    for (const [name, content] of cases) {
+      for (const createIfMissing of [false, true]) {
+        within(tempDir(), (dir) => {
+          writeFileSync(file(dir), content);
+          assert.equal(open(dir, budget, { createIfMissing }).problem, 'unreadable', `${name}, ${String(createIfMissing)}`);
+          assert.equal(journal(dir), content, name);
+        });
+      }
+    }
+  });
+
+  it('keeps a first line without its line break, and starts again a journal cut inside its first line only when allowed', () => {
+    within(tempDir(), (dir) => {
+      writeFileSync(file(dir), FIRST.slice(0, -1));
+      const l = open(dir, budget, { createIfMissing: false });
+      assert.deepEqual([l.problem, l.lineBreakAdded, l.created], [undefined, true, false]);
+      assert.equal(journal(dir), FIRST);
+    });
+    within(tempDir(), (dir) => {
+      writeFileSync(file(dir), FIRST.slice(0, 20));
+      assert.equal(open(dir, budget, { createIfMissing: false }).problem, 'unreadable');
+      assert.equal(journal(dir), FIRST.slice(0, 20));
+      assert.equal(open(dir).created, true);
+      assert.match(journal(dir), FIRST_LINE);
+    });
+  });
+
   it('creates an empty journal when allowed, and uses an existing one when there is one', () => {
     within(tempDir(), (dir) => {
       const l = open(dir);
-      assert.deepEqual([l.problem, l.created, journal(dir)], [undefined, true, '']);
+      assert.deepEqual([l.problem, l.created, body(dir)], [undefined, true, '']);
+      assert.match(journal(dir), FIRST_LINE);
       l.settle({ ref: 's', provider: A, usd: 2 });
       const again = open(dir);
       assert.deepEqual([again.problem, again.created, providerOf(again, A)['spent_usd']], [undefined, false, 2]);
@@ -918,6 +1210,103 @@ describe('the journal file under a running ledger', () => {
       assert.equal(l.settle({ ref: 'more', provider: F, usd: 0.5 }).status, 503);
       assert.equal(l.view().status, 503);
       assert.equal(open(dir, budget, { createIfMissing: false }).problem, 'missing');
+    });
+  });
+
+  it('an edit in place that keeps the size stops the ledger', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      l.settle({ ref: 'a', provider: F, usd: 5 });
+      const text = journal(dir);
+      const edited = text.replace('"nano":"5000000000"', '"nano":"9000000000"');
+      assert.equal(edited.length, text.length);
+      // Straight after the ledger's own write, through another descriptor.
+      const fd = openSync(file(dir), 'r+');
+      writeSync(fd, edited, 0);
+      closeSync(fd);
+      assert.equal(statSync(file(dir)).size, Buffer.byteLength(text));
+      assert.deepEqual(l.settle({ ref: 'b', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.changed } });
+    });
+  });
+
+  it('never takes its own writes, cut-backs or mended line for another writer', () => {
+    within(tempDir(), (dir) => {
+      const l = open(dir);
+      // Many writes within the same millisecond, each checked before the next.
+      for (let i = 0; i < 300; i++) assert.equal(l.settle({ ref: `s${String(i)}`, provider: A, usd: 0 }).status, 200, String(i));
+      assert.equal(l.view().status, 200);
+      writeFileSync(file(dir), `${journal(dir)}{"op":"sett`);
+      const torn = open(dir);
+      assert.ok(torn.tornBytesDropped > 0);
+      assert.equal(torn.settle({ ref: 'after-cut', provider: A, usd: 0 }).status, 200);
+      writeFileSync(file(dir), journal(dir).replace(/\n$/, ''));
+      const mended = open(dir);
+      assert.equal(mended.lineBreakAdded, true);
+      assert.equal(mended.settle({ ref: 'after-mend', provider: A, usd: 0 }).status, 200);
+      assert.equal(mended.view().status, 200);
+    });
+    within(tempDir(), (dir) => {
+      const f = failing({ write: true });
+      const l = open(dir, budget, { fs: f.fs });
+      l.settle({ ref: 'a', provider: A, usd: 1 });
+      f.arm();
+      assert.equal(l.settle({ ref: 'b', provider: A, usd: 1 }).status, 500);
+      assert.equal(l.settle({ ref: 'b', provider: A, usd: 1 }).status, 200);
+      assert.equal(l.view().status, 200);
+    });
+  });
+
+  it('does not cut away a line another writer appended between a failed write and its cut-back', () => {
+    within(tempDir(), (dir) => {
+      const peer: { other?: Ledger } = {};
+      let theirs: LedgerAnswer | undefined;
+      let armed = false;
+      const fs: LedgerFs = {
+        ...REAL_LEDGER_FS,
+        write: (fd, data) => {
+          if (armed) {
+            armed = false;
+            theirs = peer.other?.settle({ ref: 'theirs', provider: F, usd: 30 });
+            REAL_LEDGER_FS.write(fd, data.subarray(0, 10));
+            throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+          }
+          REAL_LEDGER_FS.write(fd, data);
+        },
+      };
+      const seen: string[] = [];
+      const one = open(dir, budget, { fs, onProblem: (p) => seen.push(p) });
+      peer.other = open(dir);
+      armed = true;
+      assert.deepEqual(one.settle({ ref: 'mine', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.changed } });
+      assert.equal(theirs?.status, 200);
+      assert.deepEqual(seen, ['changed']);
+      assert.ok(journal(dir).includes('"ref":"theirs"'));
+    });
+  });
+
+  it('does not cut away a short line another writer appended when nothing of its own reached the file', () => {
+    within(tempDir(), (dir) => {
+      const peer: { other?: Ledger } = {};
+      let armed = false;
+      const fs: LedgerFs = {
+        ...REAL_LEDGER_FS,
+        write: (fd, data) => {
+          if (armed) {
+            armed = false;
+            assert.equal(peer.other?.release('t').status, 200);
+            throw Object.assign(new Error('EIO'), { code: 'EIO' });
+          }
+          REAL_LEDGER_FS.write(fd, data);
+        },
+      };
+      const one = open(dir, budget, { fs });
+      one.reserve({ ref: 't', provider: F, usd: 1 });
+      peer.other = open(dir);
+      armed = true;
+      // This line is longer than the other writer's release, so the size alone would pass.
+      const mine = one.settle({ ref: `m${'m'.repeat(63)}`, provider: F, usd: 1, model: 'm'.repeat(100), source: 's'.repeat(32) });
+      assert.deepEqual(mine, { status: 503, body: { error: LEDGER_TEXT.changed } });
+      assert.ok(lines(dir).at(-1)?.startsWith('{"op":"release","ref":"t"'));
     });
   });
 
@@ -1008,7 +1397,7 @@ describe('a journal that cannot be written', () => {
 
   it('accepts nothing when the journal cannot be opened for writing', () => {
     within(tempDir(), (dir) => {
-      writeFileSync(file(dir), '');
+      writeFileSync(file(dir), FIRST);
       const l = open(dir, budget, {
         fs: {
           ...REAL_LEDGER_FS,
@@ -1109,6 +1498,8 @@ describe('the ledger routes', () => {
         over_stop_line: false,
         settled_after_release: 0,
         settled_after_release_usd: 0,
+        corrections: 0,
+        corrections_usd: 0,
         notice_crossed: false,
         notice_crossed_at: null,
         notice_acknowledged: false,
@@ -1117,8 +1508,19 @@ describe('the ledger routes', () => {
       assert.deepEqual(r.body, {
         providers: { anthropic: row(240, 228, 120), fireworks: row(42, 39.9, 21) },
         reservations: [],
-        journal: { entries: 0, bytes: 0, max_bytes: 8 * 1024 * 1024, torn_bytes_dropped: 0, line_break_added: false },
+        journal: {
+          entries: 0,
+          bytes: Buffer.byteLength(journal(c.dataDir)),
+          max_bytes: 8 * 1024 * 1024,
+          reserve_limit_bytes: 8 * 1024 * 1024 - 512 * 1024,
+          nearly_full: false,
+          open_reservations: 0,
+          max_open_reservations: 1024,
+          torn_bytes_dropped: 0,
+          line_break_added: false,
+        },
       });
+      assert.match(journal(c.dataDir), FIRST_LINE);
       assert.equal((await call(`${c.url}/healthz`, 'GET')).body['ledger'], 'ok');
     } finally {
       await c.close();
@@ -1317,6 +1719,25 @@ describe('the ledger and the stop switch', () => {
       assert.equal((await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 39 })).status, 200);
       const p = ((await s('/ledger', 'GET')).body['providers'] as Record<string, Row>)[F] ?? {};
       assert.ok(Number(p['spent_usd']) + Number(p['reserved_usd']) <= Number(p['stop_line_usd']));
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('a settle of 0 sent while stopped can be corrected by the true cost, which then counts', async () => {
+    const c = await startControl();
+    try {
+      const s = (route: string, method: string, body?: unknown): Promise<{ status: number; body: Row }> => call(`${c.url}${route}`, method, body);
+      assert.equal((await s('/ledger/reserve', 'POST', { ref: 'run-1', provider: F, usd: 39 })).status, 200);
+      await s('/stop', 'POST', { reason: 'halt' });
+      assert.equal((await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 0 })).status, 200);
+      const truth = await s('/ledger/settle', 'POST', { ref: 'run-1', provider: F, usd: 39 });
+      assert.deepEqual([truth.status, truth.body['corrected'], truth.body['corrected_from_usd']], [200, true, 0]);
+      await s('/stop', 'DELETE');
+      assert.equal((await s('/ledger/reserve', 'POST', { ref: 'run-2', provider: F, usd: 1 })).status, 409);
+      const p = ((await s('/ledger', 'GET')).body['providers'] as Record<string, Row>)[F] ?? {};
+      assert.deepEqual([p['spent_usd'], p['corrections']], [39, 1]);
     } finally {
       await c.close();
       cleanup(c.dataDir);

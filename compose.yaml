@@ -178,10 +178,11 @@ services:
       CONTROL_BUDGET_PATH: /app/config/loop.yaml
       # The stop switch and the ledger journal.
       CONTROL_DATA_DIR: /data
-      # yes lets the ledger create a journal that is not there. Set it for
-      # the first start and for a deliberate reset, and remove it after.
-      # Otherwise a missing journal, which is what a lost volume looks like,
-      # leaves the ledger refusing every reservation.
+      # yes lets the ledger create a journal that is not there, or start one
+      # that is empty. Set it for the first start and for a deliberate reset,
+      # and remove it after. Otherwise a missing or empty journal, which is
+      # what a lost volume looks like, leaves the ledger refusing every
+      # reservation.
       CONTROL_LEDGER_NEW: ${CONTROL_LEDGER_NEW:-no}
       # The API listens on the service's loop address only. control-api is
       # an alias that exists on loop and nowhere else.

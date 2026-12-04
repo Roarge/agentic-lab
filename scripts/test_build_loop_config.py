@@ -54,6 +54,16 @@ class BudgetCheck(unittest.TestCase):
                 self.refused(text(usd=usd), "must be written as a plain decimal number")
         self.refused(text(stop="9.5e-1"), "budget.stop_fraction must be written as a plain decimal number")
 
+    def test_refuses_a_tag_in_the_budget(self):
+        # PyYAML reads !!str 240 as a string and !!float 240 as 240.0, and the
+        # control service refuses both.
+        for usd in ("!!str 240", "!!float 240", "!!int 240", "!<tag:yaml.org,2002:str> 240", "!local 240"):
+            with self.subTest(usd=usd):
+                self.refused(text(usd=usd), "has a YAML tag")
+        self.refused(text(stop="!!float 0.95"), "has a YAML tag")
+        self.refused(text().replace("  providers:\n", "  providers: !!map\n"), "has a YAML tag")
+        self.refused(text().replace("    anthropic:\n", "    !!str anthropic:\n"), "has a YAML tag")
+
     def test_refuses_values_out_of_range(self):
         self.refused(text(usd="0"), "usd must be a finite number above 0")
         self.refused(text(usd="2000000"), "at most 1000000")

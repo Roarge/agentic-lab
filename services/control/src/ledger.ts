@@ -24,7 +24,7 @@
 // between them, so two requests cannot both pass a check that only one of
 // them fits.
 
-import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync, type Stats } from 'node:fs';
+import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 
 import { isScalar, parseDocument } from 'yaml';
@@ -85,6 +85,20 @@ export function nanoToUsd(nano: bigint): number {
   return Number(`${(nano / NANO_PER_USD).toString()}.${(nano % NANO_PER_USD).toString().padStart(9, '0')}`);
 }
 
+/**
+ * Compares two numbers written in decimal, exactly. Used on the budget, whose
+ * texts are plain decimals of at most 40 characters or the shortest form of a
+ * finite double, so the powers of ten stay small.
+ */
+export function compareDecimal(a: string, b: string): -1 | 0 | 1 {
+  const x = decimalParts(a);
+  const y = decimalParts(b);
+  const low = Math.min(x.exp, y.exp);
+  const xs = BigInt(x.digits === '' ? '0' : x.digits) * 10n ** BigInt(x.exp - low);
+  const ys = BigInt(y.digits === '' ? '0' : y.digits) * 10n ** BigInt(y.exp - low);
+  return xs < ys ? -1 : xs > ys ? 1 : 0;
+}
+
 /** A fraction of an amount, rounded down. A string is the fraction as written. */
 export function fractionOf(nano: bigint, fraction: number | string): bigint {
   const { digits, exp } = decimalParts(typeof fraction === 'number' ? String(fraction) : fraction);
@@ -138,7 +152,10 @@ function fraction(obj: Record<string, unknown>, key: string, sourceOf: SourceOf 
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > 1) {
     throw new BudgetError(`budget.${key} must be a number above 0 and at most 1`);
   }
-  return { value, text: writtenAs(value, ['budget', key], sourceOf) };
+  const text = writtenAs(value, ['budget', key], sourceOf);
+  // The double can round a text such as 1.0000000000000000001 into range, so the text is checked too.
+  if (compareDecimal(text, '0') <= 0 || compareDecimal(text, '1') > 0) throw new BudgetError(`budget.${key} must be a number above 0 and at most 1`);
+  return { value, text };
 }
 
 /**
@@ -153,7 +170,7 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
   onlyKeys(section, 'budget', ['stop_fraction', 'notice_fraction', 'providers']);
   const stop = fraction(section, 'stop_fraction', sourceOf);
   const notice = fraction(section, 'notice_fraction', sourceOf);
-  if (notice.value > stop.value) throw new BudgetError('budget.notice_fraction must not be above budget.stop_fraction');
+  if (notice.value > stop.value || compareDecimal(notice.text, stop.text) > 0) throw new BudgetError('budget.notice_fraction must not be above budget.stop_fraction');
   const raw = section['providers'];
   if (!isRecord(raw) || Object.keys(raw).length < 1 || Object.keys(raw).length > 16) throw new BudgetError('budget.providers must name 1 to 16 providers');
   const providers = new Map<string, ProviderBudget>();
@@ -166,7 +183,11 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
     if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0 || usd > MAX_BUDGET_USD) {
       throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
     }
-    const budgetNano = usdToNano(writtenAs(usd, ['budget', 'providers', name, 'usd'], sourceOf), 'down');
+    const usdText = writtenAs(usd, ['budget', 'providers', name, 'usd'], sourceOf);
+    if (compareDecimal(usdText, '0') <= 0 || compareDecimal(usdText, String(MAX_BUDGET_USD)) > 0) {
+      throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
+    }
+    const budgetNano = usdToNano(usdText, 'down');
     const stopLineNano = fractionOf(budgetNano, stop.text);
     const noticeLineNano = fractionOf(budgetNano, notice.text);
     if (noticeLineNano < 1n) throw new BudgetError(`${where}.usd is too small to draw a line in nano-dollars`);
@@ -203,7 +224,8 @@ export function loadBudget(file: string): Budget {
   // plain decimal means the same to both.
   const sourceOf: SourceOf = (keys) => {
     const node = doc.getIn(keys, true);
-    return isScalar(node) && node.type === 'PLAIN' && typeof node.source === 'string' ? node.source : undefined;
+    // An explicit tag such as !!int or !!str is refused, as the configuration script refuses it.
+    return isScalar(node) && node.type === 'PLAIN' && node.tag === undefined && typeof node.source === 'string' ? node.source : undefined;
   };
   return budgetFromData(data, sourceOf);
 }
@@ -263,7 +285,7 @@ export const LEDGER_TEXT = {
   refused: 'the reservation would take the provider past its stop line',
   reservedOtherwise: 'the ref already holds a reservation with another amount or provider',
   closed: 'the ref is closed, because it was settled or released',
-  settledOtherwise: 'the ref was already settled with another amount or provider',
+  settledOtherwise: 'the ref was already settled for another provider',
   otherProvider: 'the ref holds a reservation for another provider',
   alreadySettled: 'the ref is already settled',
   notReserved: 'no reservation is held under this ref',
@@ -274,7 +296,9 @@ export const LEDGER_TEXT = {
   changed: 'the ledger journal was changed by something other than this service, so the ledger accepts nothing until the service restarts',
   notWritten: 'the ledger journal could not be written, so nothing was recorded',
   full: 'the ledger journal is full, so nothing was recorded',
-  nearlyFull: 'the ledger journal is nearly full, so no new reservation is accepted',
+  nearlyFull: 'the ledger journal is nearly full, so it accepts only the settle or release of a reservation already held, and acknowledgements',
+  tooManyOpen: 'too many reservations are open, so no new reservation is accepted until one is settled or released',
+  lowerCorrection: 'the ref was already settled with a higher amount, and a settled amount is never lowered',
 } as const;
 
 // ------------------------------------------------------------------ journal
@@ -287,9 +311,12 @@ export const LEDGER_FILE = 'ledger.jsonl';
  */
 export const MAX_JOURNAL_BYTES = 8 * 1024 * 1024;
 /**
- * Room kept at the end of the journal for what follows a reservation: its
- * settle or release, a settle after a release, and acknowledgements. A new
- * reservation is refused once the journal is this close to full.
+ * Room kept at the end of the journal for the lines that close the open
+ * reservations. Past the reservation limit, which is this far below the full
+ * size, the ledger takes only the settle or release of a reservation it holds,
+ * and an acknowledgement that leaves room for those. At most this many bytes
+ * divided by MAX_LINE_BYTES reservations may be open at once, so every one of
+ * them can always be closed.
  */
 export const RESERVE_HEADROOM_BYTES = 512 * 1024;
 /** No line the ledger writes is longer than this. A test writes the longest one. */
@@ -300,6 +327,9 @@ export interface FileState {
   ino: number;
   size: number;
   regular: boolean;
+  /** Modification and change times in nanoseconds, so two writes in one millisecond differ. */
+  mtimeNs: bigint;
+  ctimeNs: bigint;
 }
 
 /** The file operations the ledger uses, so that tests can make them fail. */
@@ -319,15 +349,15 @@ export interface LedgerFs {
   syncDir(dir: string): void;
 }
 
-function state(st: Stats): FileState {
-  return { dev: st.dev, ino: st.ino, size: st.size, regular: st.isFile() };
+function state(st: BigIntStats): FileState {
+  return { dev: Number(st.dev), ino: Number(st.ino), size: Number(st.size), regular: st.isFile(), mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs };
 }
 
 export const REAL_LEDGER_FS: LedgerFs = {
   openRead: (file) => openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK),
   openAppend: (file, create) => openSync(file, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | (create ? constants.O_CREAT | constants.O_EXCL : 0), 0o600),
-  fstat: (fd) => state(fstatSync(fd)),
-  lstat: (file) => state(lstatSync(file)),
+  fstat: (fd) => state(fstatSync(fd, { bigint: true })),
+  lstat: (file) => state(lstatSync(file, { bigint: true })),
   read: (fd, buffer, offset) => readSync(fd, buffer, offset, buffer.length - offset, offset),
   write: (fd, data) => {
     let done = 0;
@@ -353,7 +383,8 @@ export const REAL_LEDGER_FS: LedgerFs = {
 };
 
 type Entry =
-  | ({ op: 'reserve' | 'settle'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
+  | { op: 'created'; at: string }
+  | ({ op: 'reserve' | 'settle' | 'correct'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
   | { op: 'release'; ref: string; at: string }
   | { op: 'ack'; provider: string; line: bigint; at: string };
 
@@ -365,8 +396,11 @@ const JOURNAL_LIMITS = { maxDepth: 1, maxTokens: 64 };
 // unfinished start of a line.
 function serialise(entry: Entry): string {
   switch (entry.op) {
+    case 'created':
+      return JSON.stringify({ op: entry.op, at: entry.at });
     case 'reserve':
-    case 'settle': {
+    case 'settle':
+    case 'correct': {
       const notes = { ...(entry.model === undefined ? {} : { model: entry.model }), ...(entry.issue_key === undefined ? {} : { issue_key: entry.issue_key }), ...(entry.source === undefined ? {} : { source: entry.source }) };
       return JSON.stringify({ op: entry.op, ref: entry.ref, provider: entry.provider, at: entry.at, ...notes, nano: entry.nano.toString() });
     }
@@ -388,7 +422,11 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
   const at = text('at');
   if (at === undefined || !TIME.test(at) || !Number.isFinite(Date.parse(at))) return 'no valid time';
   const op = v['op'];
-  if (op === 'reserve' || op === 'settle') {
+  if (op === 'created') {
+    if (!has(['op', 'at'])) return 'fields not as written';
+    return { op, at };
+  }
+  if (op === 'reserve' || op === 'settle' || op === 'correct') {
     if (!has(['op', 'ref', 'provider', 'nano', 'at'], ['model', 'issue_key', 'source'])) return 'fields not as written';
     const ref = text('ref');
     const provider = text('provider');
@@ -397,7 +435,7 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
     if (provider === undefined || !providers.has(provider)) return 'a provider that is not configured';
     if (nano === undefined || !NANO.test(nano)) return 'no valid amount';
     const amount = BigInt(nano);
-    if (op === 'reserve' && amount === 0n) return 'a reservation of nothing';
+    if ((op === 'reserve' || op === 'correct') && amount === 0n) return `a ${op === 'reserve' ? 'reservation' : 'correction'} of nothing`;
     const entry: Entry = { op, ref, provider, nano: amount, at };
     const model = text('model');
     const issueKey = text('issue_key');
@@ -452,7 +490,7 @@ function lineGrammar(providers: readonly string[]): Part[][] {
   return [
     [
       { lit: '{"op":"' },
-      { any: [[{ lit: 'reserve' }], [{ lit: 'settle' }]] },
+      { any: [[{ lit: 'reserve' }], [{ lit: 'settle' }], [{ lit: 'correct' }]] },
       { lit: '","ref":"' },
       REF_PART,
       { lit: '","provider":"' },
@@ -496,7 +534,17 @@ function strictPrefix(s: string, parts: readonly Part[], k: number, pos: number)
   return part.any.some((choice) => strictPrefix(s, [...choice, ...parts.slice(k + 1)], 0, pos));
 }
 
-/** A last line that is the unfinished start of a line this ledger writes. */
+/** The first line of every journal, which says when it was created. */
+const CREATED_LINE: Part[] = [{ lit: '{"op":"created","at":"' }, ...TIME_PARTS, { lit: '"}' }];
+
+/** A file that is empty or holds only the unfinished start of the first line: a journal whose creation did not finish. */
+function isUnfinishedCreation(bytes: Buffer): boolean {
+  if (bytes.length === 0) return true;
+  for (const byte of bytes) if (byte < 0x20 || byte > 0x7e) return false;
+  return strictPrefix(bytes.toString('latin1'), CREATED_LINE, 0, 0);
+}
+
+/** A last line that is the unfinished start of a line this ledger writes after the first. */
 function isTornLine(tail: Buffer, providers: readonly string[]): boolean {
   if (tail.length === 0 || tail.length >= MAX_LINE_BYTES) return false;
   // Every line is printable ASCII, which also rules out NUL, CR and invalid UTF-8.
@@ -509,7 +557,17 @@ function isTornLine(tail: Buffer, providers: readonly string[]): boolean {
 
 type RefState =
   | { state: 'reserved'; provider: string; nano: bigint; since: string }
-  | { state: 'settled'; provider: string; nano: bigint; releasedNano: bigint; crossedNow: boolean; afterRelease: boolean }
+  | {
+      state: 'settled';
+      provider: string;
+      nano: bigint;
+      releasedNano: bigint;
+      /** Whether the latest write for this ref, a settle or a correction, crossed the notice line. */
+      crossedNow: boolean;
+      afterRelease: boolean;
+      /** The amount before the latest correction, when there was one. */
+      correctedFromNano: bigint | undefined;
+    }
   | { state: 'released'; provider: string; nano: bigint };
 
 interface Totals {
@@ -521,6 +579,9 @@ interface Totals {
   /** Settles that arrived for a ref already released: the caller released a run that did spend. */
   lateSettles: number;
   lateNano: bigint;
+  /** Corrections that raised a settled amount, and what they added. */
+  corrections: number;
+  correctedNano: bigint;
 }
 
 export type LedgerProblem = 'unreadable' | 'missing' | 'unwritable' | 'changed';
@@ -528,7 +589,7 @@ export type LedgerProblem = 'unreadable' | 'missing' | 'unwritable' | 'changed';
 export interface LedgerOptions {
   fs?: LedgerFs;
   now?: () => Date;
-  /** Whether a missing journal may be created. CONTROL_LEDGER_NEW=yes in the service. */
+  /** Whether a missing or empty journal may be started. CONTROL_LEDGER_NEW=yes in the service. */
   createIfMissing?: boolean;
   /** For tests. MAX_JOURNAL_BYTES otherwise. */
   maxJournalBytes?: number;
@@ -537,6 +598,9 @@ export interface LedgerOptions {
   /** Told when the ledger stops accepting after it has started. */
   onProblem?: (problem: LedgerProblem, detail: string) => void;
 }
+
+/** What a write does to the open reservations, which decides whether it may go past the reservation limit. */
+type WriteKind = 'reserve' | 'closing' | 'ack' | 'other';
 
 /** The most open reservations GET /ledger lists, oldest first. */
 const MAX_LISTED = 100;
@@ -550,21 +614,24 @@ export class Ledger {
   tornBytesDropped = 0;
   /** True when the last line was a whole entry without its line break, and the break was added at start. */
   lineBreakAdded = false;
-  /** True when this start created the journal. */
+  /** True when this start began the journal: created it, or wrote the first line of an empty one. */
   created = false;
 
   private readonly file: string;
   private readonly fs: LedgerFs;
   private readonly now: () => Date;
   private readonly maxJournalBytes: number;
-  private readonly reserveHeadroomBytes: number;
+  private readonly reserveLimit: number;
+  private readonly maxOpen: number;
   private readonly onProblem: ((problem: LedgerProblem, detail: string) => void) | undefined;
   private readonly refs = new Map<string, RefState>();
   private readonly totals = new Map<string, Totals>();
   private fd: number | undefined;
-  private id: { dev: number; ino: number } | undefined;
+  /** The file this ledger writes, as it left it after its own last write. */
+  private seen: FileState | undefined;
   private size = 0;
   private entries = 0;
+  private open = 0;
   private started = false;
 
   constructor(
@@ -576,10 +643,12 @@ export class Ledger {
     this.fs = options.fs ?? REAL_LEDGER_FS;
     this.now = options.now ?? (() => new Date());
     this.maxJournalBytes = options.maxJournalBytes ?? MAX_JOURNAL_BYTES;
-    this.reserveHeadroomBytes = options.reserveHeadroomBytes ?? RESERVE_HEADROOM_BYTES;
+    const headroom = options.reserveHeadroomBytes ?? RESERVE_HEADROOM_BYTES;
+    this.reserveLimit = this.maxJournalBytes - headroom;
+    this.maxOpen = Math.floor(headroom / MAX_LINE_BYTES);
     this.onProblem = options.onProblem;
     for (const name of budget.providers.keys()) {
-      this.totals.set(name, { spent: 0n, reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n });
+      this.totals.set(name, { spent: 0n, reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n, corrections: 0, correctedNano: 0n });
     }
     this.load();
     this.started = true;
@@ -589,9 +658,14 @@ export class Ledger {
     return this.budget.providers.has(name);
   }
 
-  /** ok, or why the ledger accepts nothing. */
-  get health(): 'ok' | LedgerProblem {
-    return this.problem ?? 'ok';
+  /** True once a new reservation may no longer fit below the reservation limit. */
+  private get nearlyFull(): boolean {
+    return this.size + MAX_LINE_BYTES > this.reserveLimit;
+  }
+
+  /** ok, nearly_full when reservations are about to stop for want of room, or why the ledger accepts nothing. */
+  get health(): 'ok' | 'nearly_full' | LedgerProblem {
+    return this.problem ?? (this.nearlyFull ? 'nearly_full' : 'ok');
   }
 
   private fail(problem: LedgerProblem, detail: string): void {
@@ -607,6 +681,11 @@ export class Ledger {
     } catch {
       // Nothing more can be done.
     }
+  }
+
+  /** Notes the file as this ledger's own write left it, so the next check does not take that write for another's. */
+  private remember(fd: number): void {
+    this.seen = this.fs.fstat(fd);
   }
 
   private load(): void {
@@ -650,6 +729,18 @@ export class Ledger {
       this.closeQuietly(readFd);
     }
 
+    // A journal begins with the line that says it was created. An empty file,
+    // or one cut off inside that line, is a creation that did not finish, or a
+    // journal emptied by hand. Only CONTROL_LEDGER_NEW=yes starts it again.
+    if (isUnfinishedCreation(bytes)) {
+      if (this.options.createIfMissing !== true) {
+        this.fail('unreadable', 'the journal is empty or holds only the start of its first line, and a new one was not allowed');
+        return;
+      }
+      this.begin(read);
+      return;
+    }
+
     const decoder = new TextDecoder('utf-8', { fatal: true });
     let pos = 0;
     let lineNo = 0;
@@ -657,7 +748,7 @@ export class Ledger {
       const end = bytes.indexOf(0x0a, pos);
       if (end < 0) break;
       lineNo += 1;
-      const problem = this.replay(bytes.subarray(pos, end), decoder);
+      const problem = this.replay(bytes.subarray(pos, end), decoder, lineNo === 1);
       if (problem !== undefined) {
         this.fail('unreadable', `journal line ${String(lineNo)}: ${problem}`);
         return;
@@ -669,11 +760,11 @@ export class Ledger {
     const tail = bytes.subarray(pos);
     if (tail.length > 0) {
       // A whole entry without its line break, as an editor may save it, is kept.
-      if (tail.length <= MAX_LINE_BYTES && this.replay(tail, decoder) === undefined) {
+      if (tail.length <= MAX_LINE_BYTES && this.replay(tail, decoder, lineNo === 0) === undefined) {
         whole = bytes.length;
         addBreak = true;
-      } else if (!isTornLine(tail, [...this.budget.providers.keys()])) {
-        this.fail('unreadable', 'the last line is neither a whole entry nor the unfinished start of one');
+      } else if (lineNo === 0 || !isTornLine(tail, [...this.budget.providers.keys()])) {
+        this.fail('unreadable', lineNo === 0 ? 'the journal does not begin with the line that says it was created' : 'the last line is neither a whole entry nor the unfinished start of one');
         return;
       }
     }
@@ -681,7 +772,7 @@ export class Ledger {
     try {
       this.fd = this.fs.openAppend(this.file, false);
       const opened = this.fs.fstat(this.fd);
-      if (opened.dev !== read.dev || opened.ino !== read.ino || opened.size !== read.size) {
+      if (!sameFile(opened, read)) {
         this.fail('changed', 'the journal was replaced or written while it was read');
         return;
       }
@@ -697,7 +788,7 @@ export class Ledger {
         this.fs.fsync(this.fd);
         this.tornBytesDropped = bytes.length - whole;
       }
-      this.id = { dev: opened.dev, ino: opened.ino };
+      this.remember(this.fd);
     } catch {
       this.fail('unwritable', 'the journal could not be opened for writing, or its last line could not be mended');
       return;
@@ -706,7 +797,7 @@ export class Ledger {
   }
 
   /** Applies one line at start. A string says why the journal cannot be read. */
-  private replay(line: Buffer, decoder: { decode(input: Uint8Array): string }): string | undefined {
+  private replay(line: Buffer, decoder: { decode(input: Uint8Array): string }, first: boolean): string | undefined {
     let text: string;
     try {
       text = decoder.decode(line);
@@ -715,11 +806,14 @@ export class Ledger {
     }
     const entry = readEntry(text, this.budget.providers);
     if (typeof entry === 'string') return entry;
+    if (first !== (entry.op === 'created')) return first ? 'the journal does not begin with the line that says it was created' : 'a second line saying the journal was created';
+    if (entry.op === 'created') return undefined;
     const problem = this.apply(entry).problem;
     if (problem === undefined) this.entries += 1;
     return problem;
   }
 
+  /** A journal that is not there: created, with its first line, when allowed. */
   private create(): void {
     if (this.options.createIfMissing !== true) {
       this.fail('missing', 'there is no journal, and a new one was not allowed');
@@ -727,37 +821,63 @@ export class Ledger {
     }
     try {
       this.fd = this.fs.openAppend(this.file, true);
+      this.writeFirstLine(this.fd);
       // A new file's name is durable only once its directory is.
-      this.fs.fsync(this.fd);
       this.fs.syncDir(this.dataDir);
-      const opened = this.fs.fstat(this.fd);
-      this.id = { dev: opened.dev, ino: opened.ino };
+      this.remember(this.fd);
     } catch {
       this.fail('unwritable', 'a new journal could not be created');
       return;
     }
-    this.size = 0;
     this.created = true;
+  }
+
+  /** An empty journal, or one whose creation did not finish: started again, when allowed. */
+  private begin(read: FileState): void {
+    try {
+      this.fd = this.fs.openAppend(this.file, false);
+      if (!sameFile(this.fs.fstat(this.fd), read)) {
+        this.fail('changed', 'the journal was replaced or written while it was read');
+        return;
+      }
+      if (read.size > 0) this.fs.truncate(this.fd, 0);
+      this.writeFirstLine(this.fd);
+      this.remember(this.fd);
+    } catch {
+      this.fail('unwritable', 'the journal could not be started');
+      return;
+    }
+    this.created = true;
+  }
+
+  private writeFirstLine(fd: number): void {
+    const line = Buffer.from(`${serialise({ op: 'created', at: this.at() })}\n`, 'utf8');
+    this.fs.write(fd, line);
+    this.fs.fsync(fd);
+    this.size = line.length;
   }
 
   /**
    * Before every operation: the file at the path must still be the one this
-   * ledger opened, with the size it left it at. Two processes writing one
-   * journal, or a journal replaced or removed, stop the ledger here.
+   * ledger opened, with the size and the modification and change times its
+   * own last write left. Two processes writing one journal, a journal edited,
+   * replaced or removed, stop the ledger here.
    */
   private check(): LedgerAnswer | undefined {
     if (this.problem !== undefined) return this.refusal();
-    if (this.fd === undefined || this.id === undefined) {
+    if (this.fd === undefined || this.seen === undefined) {
       this.fail('unwritable', 'the journal is not open');
       return this.refusal();
     }
     try {
       const open = this.fs.fstat(this.fd);
       const named = this.fs.lstat(this.file);
-      if (!named.regular || named.dev !== this.id.dev || named.ino !== this.id.ino || open.dev !== this.id.dev || open.ino !== this.id.ino) {
+      if (!named.regular || named.dev !== this.seen.dev || named.ino !== this.seen.ino || open.dev !== this.seen.dev || open.ino !== this.seen.ino) {
         this.fail('changed', 'the file at the journal path is no longer the one this service opened');
       } else if (open.size !== this.size) {
         this.fail('changed', 'the journal has a size this service did not leave it at');
+      } else if (open.mtimeNs !== this.seen.mtimeNs || open.ctimeNs !== this.seen.ctimeNs) {
+        this.fail('changed', 'the journal was written by something other than this service');
       }
     } catch {
       this.fail('changed', 'the journal is no longer at its path');
@@ -766,7 +886,7 @@ export class Ledger {
   }
 
   /** Applies an entry to the state in memory. A problem means the entry could not have been written by this ledger. */
-  private apply(entry: Entry): { problem?: string; releasedNano?: bigint; crossedNow?: boolean; afterRelease?: boolean } {
+  private apply(entry: Exclude<Entry, { op: 'created' }>): { problem?: string; releasedNano?: bigint; crossedNow?: boolean; afterRelease?: boolean; correctedFromNano?: bigint } {
     if (entry.op === 'ack') {
       const t = this.totals.get(entry.provider);
       const b = this.budget.providers.get(entry.provider);
@@ -784,9 +904,11 @@ export class Ledger {
       const t = this.totals.get(entry.provider);
       if (t === undefined) return { problem: 'a provider that is not configured' };
       if (existing !== undefined) return { problem: 'a ref reserved twice' };
+      if (this.open >= this.maxOpen) return { problem: 'more reservations open at once than the ledger allows' };
       this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at });
       t.reserved += entry.nano;
       t.open += 1;
+      this.open += 1;
       return {};
     }
     if (entry.op === 'release') {
@@ -796,13 +918,31 @@ export class Ledger {
       if (t === undefined) return { problem: 'a provider that is not configured' };
       t.reserved -= existing.nano;
       t.open -= 1;
+      this.open -= 1;
       this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano });
       return { releasedNano: existing.nano };
     }
-    // settle
     const t = this.totals.get(entry.provider);
     const b = this.budget.providers.get(entry.provider);
     if (t === undefined || b === undefined) return { problem: 'a provider that is not configured' };
+    const cross = (): boolean => {
+      if (t.crossedAt !== undefined || t.spent < b.noticeLineNano) return false;
+      t.crossedAt = entry.at;
+      return true;
+    };
+    if (entry.op === 'correct') {
+      if (existing?.state !== 'settled' || existing.provider !== entry.provider) return { problem: 'a correction of a ref not settled for that provider' };
+      if (entry.nano <= existing.nano) return { problem: 'a correction that does not raise the settled amount' };
+      const added = entry.nano - existing.nano;
+      t.spent += added;
+      t.corrections += 1;
+      t.correctedNano += added;
+      if (existing.afterRelease) t.lateNano += added;
+      const crossedNow = cross();
+      this.refs.set(entry.ref, { ...existing, nano: entry.nano, crossedNow, correctedFromNano: existing.nano });
+      return { releasedNano: existing.releasedNano, crossedNow, afterRelease: existing.afterRelease, correctedFromNano: existing.nano };
+    }
+    // settle
     let releasedNano = 0n;
     let afterRelease = false;
     if (existing !== undefined) {
@@ -811,6 +951,7 @@ export class Ledger {
         if (existing.provider !== entry.provider) return { problem: 'a settle for another provider than its reservation' };
         t.reserved -= existing.nano;
         t.open -= 1;
+        this.open -= 1;
         releasedNano = existing.nano;
       } else {
         afterRelease = true;
@@ -819,42 +960,92 @@ export class Ledger {
       }
     }
     t.spent += entry.nano;
-    let crossedNow = false;
-    if (t.crossedAt === undefined && t.spent >= b.noticeLineNano) {
-      t.crossedAt = entry.at;
-      crossedNow = true;
-    }
-    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossedNow, afterRelease });
+    const crossedNow = cross();
+    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossedNow, afterRelease, correctedFromNano: undefined });
     return { releasedNano, crossedNow, afterRelease };
   }
 
-  /** Appends one entry and syncs it. An answer when it could not be written. */
-  private persist(entry: Entry): LedgerAnswer | undefined {
+  /**
+   * Appends one entry and syncs it. An answer when it could not be written.
+   *
+   * The journal is read whole at start, so it has a size it may not pass, and
+   * below that a reservation limit. Only a write that closes an open
+   * reservation may go past the limit unchecked, and an acknowledgement may as
+   * long as it leaves a line's room for every open reservation. Since at most
+   * maxOpen reservations are open, and the room past the limit holds that many
+   * lines, every open reservation can always be settled or released.
+   */
+  private persist(entry: Entry, kind: WriteKind): LedgerAnswer | undefined {
     if (this.fd === undefined) return this.refusal();
     const data = Buffer.from(`${serialise(entry)}\n`, 'utf8');
-    // The journal is read whole at start, so it has a size it may not pass. A
-    // new reservation stops short of it, which leaves room for the settles
-    // and releases of the reservations already held.
-    const limit = entry.op === 'reserve' ? this.maxJournalBytes - this.reserveHeadroomBytes : this.maxJournalBytes;
-    if (this.size + data.length > limit) return { status: 503, body: { error: entry.op === 'reserve' ? LEDGER_TEXT.nearlyFull : LEDGER_TEXT.full } };
+    const end = this.size + data.length;
+    if (end > this.maxJournalBytes) return { status: 503, body: { error: LEDGER_TEXT.full } };
+    const pastLimit = end > this.reserveLimit;
+    if (kind === 'reserve' || kind === 'other') {
+      if (pastLimit) return { status: 503, body: { error: LEDGER_TEXT.nearlyFull } };
+    } else if (kind === 'ack' && pastLimit && end + this.open * MAX_LINE_BYTES > this.maxJournalBytes) {
+      return { status: 503, body: { error: LEDGER_TEXT.nearlyFull } };
+    }
     try {
       this.fs.write(this.fd, data);
       this.fs.fsync(this.fd);
     } catch {
-      // Take the file back to its last whole entry, so a half-written line
-      // does not run into the next one. If even that fails, accept nothing.
-      try {
-        this.fs.truncate(this.fd, this.size);
-        this.fs.fsync(this.fd);
-      } catch {
-        this.fail('unwritable', 'a write failed and the journal could not be cut back');
+      return this.cutBack(data);
+    }
+    this.size = end;
+    try {
+      this.remember(this.fd);
+    } catch {
+      // The line is written and synced, so it is applied and answered. The
+      // next operation finds the file cannot be checked and stops.
+      this.seen = undefined;
+    }
+    if (entry.op !== 'created') this.entries += 1;
+    return undefined;
+  }
+
+  /**
+   * After a failed write, takes the file back to its last whole entry, so a
+   * half-written line does not run into the next one. Only bytes that are the
+   * start of what this ledger tried to write are cut. Anything else is another
+   * writer's, and cutting it would erase a line that writer was answered for,
+   * so the ledger stops instead.
+   */
+  private cutBack(tried: Buffer): LedgerAnswer {
+    if (this.fd === undefined) return this.refusal();
+    try {
+      const now = this.fs.fstat(this.fd);
+      if (now.size < this.size || now.size > this.size + tried.length || !this.endIsOurs(now.size, tried)) {
+        this.fail('changed', 'a write failed and the journal holds bytes this service did not write');
         return this.refusal();
       }
-      return { status: 500, body: { error: LEDGER_TEXT.notWritten } };
+      this.fs.truncate(this.fd, this.size);
+      this.fs.fsync(this.fd);
+      this.remember(this.fd);
+    } catch {
+      this.fail('unwritable', 'a write failed and the journal could not be cut back');
+      return this.refusal();
     }
-    this.size += data.length;
-    this.entries += 1;
-    return undefined;
+    return { status: 500, body: { error: LEDGER_TEXT.notWritten } };
+  }
+
+  /** Whether the bytes past the last whole entry, up to `size`, are the start of `tried`. */
+  private endIsOurs(size: number, tried: Buffer): boolean {
+    if (size === this.size) return true;
+    const fd = this.fs.openRead(this.file);
+    try {
+      if (!sameFile(this.fs.fstat(fd), { ...this.fs.fstat(this.fd ?? fd), size })) return false;
+      const bytes = Buffer.alloc(size);
+      let got = this.size;
+      while (got < size) {
+        const n = this.fs.read(fd, bytes, got);
+        if (n === 0) return false;
+        got += n;
+      }
+      return bytes.subarray(this.size).equals(tried.subarray(0, size - this.size));
+    } finally {
+      this.closeQuietly(fd);
+    }
   }
 
   private refusal(): LedgerAnswer {
@@ -884,6 +1075,8 @@ export class Ledger {
       over_stop_line: t.spent > b.stopLineNano,
       settled_after_release: t.lateSettles,
       settled_after_release_usd: nanoToUsd(t.lateNano),
+      corrections: t.corrections,
+      corrections_usd: nanoToUsd(t.correctedNano),
       notice_crossed: t.crossedAt !== undefined,
       notice_crossed_at: t.crossedAt ?? null,
       notice_acknowledged: t.acknowledgedAt !== undefined,
@@ -916,8 +1109,9 @@ export class Ledger {
     if (t.spent + t.reserved + nano > b.stopLineNano) {
       return { status: 409, body: { error: LEDGER_TEXT.refused, allowed: false, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider) } };
     }
+    if (this.open >= this.maxOpen) return { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } };
     const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
-    const failed = this.persist(entry);
+    const failed = this.persist(entry, 'reserve');
     if (failed !== undefined) return failed;
     this.apply(entry);
     return { status: 200, body: { allowed: true, duplicate: false, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider) } };
@@ -925,50 +1119,49 @@ export class Ledger {
 
   /**
    * Records what a run cost and releases its reservation. Never refused for
-   * being over the line. A repeat answers what the first settle answered.
+   * being over the line. A repeat answers what the first settle answered. A
+   * higher amount for a settled ref corrects it, and a lower one is refused.
    */
   settle(r: LedgerRequest): LedgerAnswer {
     const refused = this.check();
     if (refused !== undefined) return refused;
-    if (!this.budget.providers.has(r.provider)) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
+    const t = this.totals.get(r.provider);
+    if (t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
     const existing = this.refs.get(r.ref);
-    if (existing?.state === 'settled') {
-      if (existing.provider !== r.provider || existing.nano !== nano) return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
-      return {
-        status: 200,
-        body: {
-          settled: true,
-          duplicate: true,
-          ref: r.ref,
-          provider: r.provider,
-          spent_usd: nanoToUsd(nano),
-          released_usd: nanoToUsd(existing.releasedNano),
-          after_release: existing.afterRelease,
-          notice_crossed_now: existing.crossedNow,
-          ledger: this.summary(r.provider),
-        },
-      };
-    }
-    if (existing?.state === 'reserved' && existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.otherProvider } };
-    const entry: Entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
-    const failed = this.persist(entry);
-    if (failed !== undefined) return failed;
-    const applied = this.apply(entry);
-    return {
+    const answer = (duplicate: boolean, state: Extract<RefState, { state: 'settled' }>): LedgerAnswer => ({
       status: 200,
       body: {
         settled: true,
-        duplicate: false,
+        duplicate,
         ref: r.ref,
         provider: r.provider,
-        spent_usd: nanoToUsd(nano),
-        released_usd: nanoToUsd(applied.releasedNano ?? 0n),
-        after_release: applied.afterRelease === true,
-        notice_crossed_now: applied.crossedNow === true,
+        spent_usd: nanoToUsd(state.nano),
+        released_usd: nanoToUsd(state.releasedNano),
+        after_release: state.afterRelease,
+        corrected: state.correctedFromNano !== undefined,
+        corrected_from_usd: state.correctedFromNano === undefined ? null : nanoToUsd(state.correctedFromNano),
+        // A repeat says the line was crossed only while that is still news.
+        notice_crossed_now: state.crossedNow && (!duplicate || t.acknowledgedAt === undefined),
         ledger: this.summary(r.provider),
       },
-    };
+    });
+    let entry: Entry;
+    if (existing?.state === 'settled') {
+      if (existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
+      if (nano === existing.nano) return answer(true, existing);
+      if (nano < existing.nano) return { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } };
+      entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+    } else {
+      if (existing?.state === 'reserved' && existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.otherProvider } };
+      entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+    }
+    const failed = this.persist(entry, entry.op === 'settle' && existing?.state === 'reserved' ? 'closing' : 'other');
+    if (failed !== undefined) return failed;
+    this.apply(entry);
+    const now = this.refs.get(r.ref);
+    if (now?.state !== 'settled') throw new Error('a settle was not applied');
+    return answer(false, now);
   }
 
   /** Frees the reservation of a run the runner refused to start. A repeat answers what the first release answered. */
@@ -982,7 +1175,7 @@ export class Ledger {
       return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider) } };
     }
     const entry: Entry = { op: 'release', ref, at: this.at() };
-    const failed = this.persist(entry);
+    const failed = this.persist(entry, 'closing');
     if (failed !== undefined) return failed;
     const applied = this.apply(entry);
     return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider) } };
@@ -998,7 +1191,7 @@ export class Ledger {
     if (t.crossedAt === undefined) return { status: 409, body: { error: LEDGER_TEXT.notCrossed } };
     if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider) } };
     const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at: this.at() };
-    const failed = this.persist(entry);
+    const failed = this.persist(entry, 'ack');
     if (failed !== undefined) return failed;
     this.apply(entry);
     return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider) } };
@@ -1018,7 +1211,26 @@ export class Ledger {
     }
     return {
       status: 200,
-      body: { providers, reservations, journal: { entries: this.entries, bytes: this.size, max_bytes: this.maxJournalBytes, torn_bytes_dropped: this.tornBytesDropped, line_break_added: this.lineBreakAdded } },
+      body: {
+        providers,
+        reservations,
+        journal: {
+          entries: this.entries,
+          bytes: this.size,
+          max_bytes: this.maxJournalBytes,
+          reserve_limit_bytes: this.reserveLimit,
+          nearly_full: this.nearlyFull,
+          open_reservations: this.open,
+          max_open_reservations: this.maxOpen,
+          torn_bytes_dropped: this.tornBytesDropped,
+          line_break_added: this.lineBreakAdded,
+        },
+      },
     };
   }
+}
+
+/** The same file, unchanged: device, inode, size and both times. */
+function sameFile(a: FileState, b: FileState): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
