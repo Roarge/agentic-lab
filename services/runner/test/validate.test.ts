@@ -150,6 +150,23 @@ describe('agent run request', () => {
     }
   });
 
+  it('refuses a name or an address that git would change, for a run and a merge alike, and accepts what git keeps as it is', () => {
+    // git 2.43 removes from both ends of each what it counts as crud, bytes up to the space and , : ; < > " \\ ', and the rest of the form already refuses spaces, controls, < and >.
+    const names = ["'Merge Bot'", '"Merge Bot"', 'Merge Bot,', ',Merge Bot', 'Merge Bot:', ';Merge Bot', 'Merge Bot\\', "'", ':;'];
+    const emails = ["'m@example.invalid", 'm@example.invalid,', 'm@example.invalid;', '"m@example.invalid"', ':m@example.invalid', 'm@example.invalid\\'];
+    const bad = [...names.map((name) => ({ name, email: 'm@example.invalid' })), ...emails.map((email) => ({ name: 'Merge Bot', email }))];
+    for (const author of bad) {
+      assert.throws(() => parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }), ValidationError, JSON.stringify(author));
+      assert.throws(() => parseRunRequest(runBody({ git_author: author }), HOSTS), ValidationError, JSON.stringify(author));
+    }
+    // Inside a name or an address, and a full stop at either end, git keeps them.
+    const good = [{ name: 'Merge Bot.', email: 'm@example.invalid' }, { name: '.', email: 'm@example.invalid' }, { name: "O'Brien, Merge", email: "o'brien@example.invalid" }, { name: '\u00c6rlig Bot', email: 'm@example.invalid' }];
+    for (const author of good) {
+      assert.deepEqual(parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }).merge?.author, author);
+      assert.deepEqual(parseRunRequest(runBody({ git_author: author }), HOSTS).git_author, author);
+    }
+  });
+
   it('refuses bad caps, author, effort, betas and policy', () => {
     const bad: Record<string, unknown>[] = [
       { caps: { requests: 0, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },

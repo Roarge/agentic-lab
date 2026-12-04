@@ -832,10 +832,31 @@ describe('the merge of the default branch', () => {
     await refusedAs({ p, base: '', ref, def }, 'merge_several_bases');
   });
 
-  it('refuses a merge whose git commands run out of time or write too much', async () => {
-    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'r\n' }, { 'f.txt': 'd\n' });
-    await refusedAs(b, 'merge_time_limit', { timeoutMs: 1 });
+  it('refuses a merge whose git commands run out of time or write too much', { timeout: 60_000 }, async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'r, which git cannot read\n' }, { 'f.txt': 'd\n' });
     await refusedAs(b, 'merge_output_too_large', { maxOutput: 50 });
+    // The ref's version of the file becomes a named pipe, which git blocks on
+    // when it opens it, so the merge runs out of time wherever it first reads it.
+    const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']).trim());
+    const oid = b.p.git(['rev-parse', `${b.ref}:f.txt`]).trim();
+    const loose = path.join(objects, oid.slice(0, 2), oid.slice(2));
+    rmSync(loose, { force: true });
+    execFileSync('mkfifo', [loose]);
+    const started = Date.now();
+    await refusedAs(b, 'merge_time_limit', { timeoutMs: 2000 });
+    assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('has one time limit for all the git commands of a merge, not one for each', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'r\n' }, { 'f.txt': 'd\n' });
+    // A clock that moves a second each time it is read: each command finds a second less left.
+    const ticking = (): (() => number) => {
+      let t = 0;
+      return () => (t += 1000);
+    };
+    await refusedAs(b, 'merge_time_limit', { timeoutMs: 5000, clock: ticking() });
+    // With time enough for all of them together, the same merge is made.
+    assert.equal((await mergeDefault(input(b, { timeoutMs: 600_000, clock: ticking() }))).outcome, 'conflict');
   });
 });
 

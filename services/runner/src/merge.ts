@@ -107,7 +107,7 @@ export const MERGE_REFUSALS = {
   merge_file_too_large: 'a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
   merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
-  merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
+  merge_time_limit: `the git commands of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
   merge_output_too_large: `git's account of the merge or of what a side changed is larger than ${String(MAX_MERGE_OUTPUT)} bytes, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
   merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
 } as const;
@@ -421,8 +421,13 @@ export interface MergeInput {
   maxReadBytes?: number;
   /** The runner's clock, for the commit dates. */
   now: Date;
-  /** For tests: the time each git command may take, the most git merge-tree and each side's diff may write, and the most a listing of named paths may write. */
+  /**
+   * For tests: the time all the merge's git commands together may take, the
+   * clock that time is read from, the most git merge-tree and each side's diff
+   * may write, and the most a listing of named paths may write.
+   */
   timeoutMs?: number;
+  clock?: () => number;
   maxOutput?: number;
   maxListing?: number;
 }
@@ -548,14 +553,16 @@ export async function mergedTreeProblem(
   tree: string,
   settled: ReadonlyMap<string, SettledFile>,
   markerSize: number,
-  options: { timeoutMs?: number; maxListing?: number } = {},
+  options: { timeoutMs?: number; deadline?: number; clock?: () => number; maxListing?: number } = {},
 ): Promise<{ problem: string; path: string } | undefined> {
-  const limits = { ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) };
+  // With a deadline, each command has what is left of it. Otherwise each has timeoutMs.
+  const limits = (): { timeoutMs?: number } =>
+    options.deadline !== undefined ? { timeoutMs: timeLeft(options.deadline, options.clock) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
   const out = await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', gitTree, tree, '--'], {
     cwd: repo,
     env: { GIT_NO_REPLACE_OBJECTS: '1' },
     maxBuffer: options.maxListing ?? MAX_LISTING_OUTPUT,
-    ...limits,
+    ...limits(),
   });
   const settledKeys = new Map([...settled].map(([p, f]) => [byteKey(pathBytes(p)), f]));
   const fields = splitZ(out);
@@ -570,7 +577,7 @@ export async function mergedTreeProblem(
     repo,
     [...differs.values()].map((d) => d.newOid),
     Number.MAX_SAFE_INTEGER,
-    limits,
+    limits(),
   );
   for (const [key, file] of settledKeys) {
     const d = differs.get(key);
@@ -587,15 +594,27 @@ export async function mergedTreeProblem(
 
 class Merger {
   readonly #o: MergeInput;
-  readonly #timeout: number;
+  readonly #clock: () => number;
+  /** One time limit for the whole merge: each git command has what is left of it. */
+  readonly #deadline: number;
   readonly #listing: number;
   readonly #settings: string[];
 
   constructor(o: MergeInput) {
     this.#o = o;
-    this.#timeout = o.timeoutMs ?? MERGE_TIMEOUT_MS;
+    this.#clock = o.clock ?? Date.now;
+    this.#deadline = this.#clock() + (o.timeoutMs ?? MERGE_TIMEOUT_MS);
     this.#listing = o.maxListing ?? MAX_LISTING_OUTPUT;
     this.#settings = MERGE_SETTINGS.flatMap((s) => ['-c', s]);
+  }
+
+  /** The time left for the next git command, or merge_time_limit when none is. */
+  #left(): number {
+    try {
+      return timeLeft(this.#deadline, this.#clock);
+    } catch (err) {
+      throw limitRefusal(err) ?? err;
+    }
   }
 
   #env(extra: Record<string, string> = {}): Record<string, string> {
@@ -608,7 +627,7 @@ class Merger {
 
   async #gitBuffer(args: string[], input?: string | Buffer, env: Record<string, string> = {}, maxBuffer?: number): Promise<Buffer> {
     try {
-      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#timeout, ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
     } catch (err) {
       throw limitRefusal(err) ?? err;
     }
@@ -654,7 +673,7 @@ class Merger {
       const res = await gitStatus(
         // git writes its messages after the conflicts whenever there are conflicts, and none for a clean merge.
         [...this.#settings, 'merge-tree', '--write-tree', '-z', this.#o.refSha, this.#o.defaultSha],
-        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#timeout, maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
+        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
         [0, 1],
       );
       try {
@@ -843,7 +862,7 @@ class Merger {
     if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
-    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes, { timeoutMs: this.#timeout }).catch((err: unknown) => {
+    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes, { timeoutMs: this.#left() }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     const tooLarge = paths.filter((p) => {
@@ -887,7 +906,7 @@ class Merger {
     // settled may differ from git's own result, each with the rule's content
     // and no mark, and a merge commit leaves no path in conflict.
     const settledFiles = new Map([...appended].map(([p, data]) => [p, { data, versions: versionsOf(p) }]));
-    const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, markerSize, { timeoutMs: this.#timeout, maxListing: this.#listing }).catch((err: unknown) => {
+    const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, markerSize, { deadline: this.#deadline, clock: this.#clock, maxListing: this.#listing }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     // No content of the repository should fail the check. Should it fail, the

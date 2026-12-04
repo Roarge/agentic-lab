@@ -327,12 +327,25 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   return run;
 }
 
-/** A git author, as the harness accepts git_author: a name and an address, in the same forms for a run and a merge. */
+/**
+ * What git 2.43 counts as crud (ident.c) and removes from both ends of a
+ * name and of an address when it writes an author or committer: a byte up to
+ * the space, and , : ; < > " \ and '. Inside, it drops a line feed, < and >.
+ * The forms above already refuse spaces at the ends, controls, < and >.
+ */
+const GIT_CRUD_END = /^[,:;"\\']|[,:;"\\']$/;
+
+/**
+ * A git author, as the harness accepts git_author: a name and an address, in
+ * the same forms for a run and a merge, and only as git writes them, so that
+ * a commit's author is the one asked for.
+ */
 export function parseAuthor(value: unknown, where: string): { name: string; email: string } {
   const authorObj = fields(value, where, ['name', 'email']);
   const name = str(authorObj, 'name', where, AUTHOR_NAME, 200);
-  if (name !== name.trim()) throw new ValidationError(`${where}.name is not in the accepted form`);
+  if (name !== name.trim() || GIT_CRUD_END.test(name)) throw new ValidationError(`${where}.name is not in the accepted form`);
   const email = str(authorObj, 'email', where, AUTHOR_EMAIL, 301);
+  if (GIT_CRUD_END.test(email)) throw new ValidationError(`${where}.email is not in the accepted form`);
   return { name, email };
 }
 
