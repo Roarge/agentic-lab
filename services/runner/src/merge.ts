@@ -25,6 +25,12 @@ export const DEFAULT_MARKER_SIZE = 7;
 export const MAX_MARKER_SIZE = 200;
 /** The most paths that may be in conflict. */
 export const MAX_CONFLICTS = 100;
+/**
+ * The most paths that both sides may have changed, each in its own way. git
+ * reads every version of such a path to merge it, so they are counted, and
+ * their sizes checked, before git merges anything.
+ */
+export const MAX_SHARED_PATHS = 1000;
 /** The time each git command of the merge may take. */
 export const MERGE_TIMEOUT_MS = 120_000;
 /** The most git merge-tree may write about one merge. */
@@ -71,7 +77,8 @@ export const MERGE_REFUSALS = {
   merge_not_content: 'a conflict is not about the content of one file: a file deleted on one side and changed on the other, a rename, a file against a directory, a change of type or of mode, or a symlink',
   merge_closed_path: 'a path that the request closes to every writer is in conflict',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
-  merge_file_too_large: 'a version of a file in conflict is larger than RUNNER_MAX_FILE_BYTES',
+  merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
+  merge_file_too_large: 'a version of a file that both sides changed, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
   merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
@@ -380,6 +387,7 @@ export async function mergedTreeProblem(repo: string, gitTree: string, tree: str
     repo,
     [...settledKeys.keys()].map((k) => ours.get(k)?.oid ?? ''),
     Number.MAX_SAFE_INTEGER,
+    timeoutMs === undefined ? {} : { timeoutMs },
   );
   for (const [key, file] of settledKeys) {
     const a = theirs.get(key);
@@ -471,6 +479,19 @@ class Merger {
     }
   }
 
+  /** The size of each blob, as git records it, read without the blob. Ids that are not blobs, or all zeros, are left out. */
+  async #sizes(oids: readonly string[]): Promise<Map<string, number>> {
+    const unique = [...new Set(oids.filter((id) => /^[0-9a-f]+$/.test(id) && !/^0+$/.test(id)))];
+    const sizes = new Map<string, number>();
+    if (unique.length === 0) return sizes;
+    const out = await this.#git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], `${unique.join('\n')}\n`);
+    for (const line of out.split('\n')) {
+      const [id = '', type = '', size = ''] = line.split(' ');
+      if (type === 'blob') sizes.set(id, Number(size));
+    }
+    return sizes;
+  }
+
   /** Each path's entry in a commit's tree, as mode and oid, for the paths asked about. */
   async #entries(treeish: string, paths: ReadonlySet<string>): Promise<Map<string, { mode: string; oid: string }>> {
     const out = await this.#gitBuffer(['ls-tree', '-r', '-z', '--full-tree', treeish], undefined, {}, 256 * 1024 * 1024);
@@ -538,6 +559,21 @@ class Merger {
     const submodules = [...new Set(touched.filter((c) => c.oldMode === '160000' || c.newMode === '160000').map((c) => c.path))];
     if (submodules.length > 0) throw new MergeRefused('merge_submodule', submodules.slice(0, MAX_CONFLICTS));
 
+    // Before git merges anything: the paths both sides changed, each in its
+    // own way, are the ones git reads every version of. Their number and the
+    // size of each version, as git records it, are checked without reading a
+    // blob. A path both sides changed alike needs no reading, and a path one
+    // side changed is taken as it is.
+    const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
+    const shared = toRef.flatMap((r) => {
+      const d = fromDefault.get(byteKey(r.bytes));
+      return d === undefined || (d.newMode === r.newMode && d.newOid === r.newOid) ? [] : [{ r, d }];
+    });
+    if (shared.length > MAX_SHARED_PATHS) throw new MergeRefused('merge_too_many_shared_paths');
+    const sizes = await this.#sizes(shared.flatMap(({ r, d }) => [r.oldOid, r.newOid, d.newOid]));
+    const sharedTooLarge = shared.filter(({ r, d }) => [r.oldOid, r.newOid, d.newOid].some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map(({ r }) => r.path);
+    if (sharedTooLarge.length > 0) throw new MergeRefused('merge_file_too_large', sharedTooLarge.sort().slice(0, MAX_CONFLICTS));
+
     const first = await this.#mergeTree(DEFAULT_MARKER_SIZE);
     if (first.code === 0) {
       const commit = await this.#commit(first.tree, mergeMessage(o.defaultBranch, o.ref));
@@ -583,7 +619,9 @@ class Merger {
     if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
-    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes);
+    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes, { timeoutMs: this.#timeout }).catch((err: unknown) => {
+      throw limitRefusal(err) ?? err;
+    });
     const tooLarge = paths.filter((p) => {
       const v = versions.get(p);
       return v === undefined || [v.base, v.ref, v.def].some((e) => e !== undefined && (blobs.get(e.oid)?.data ?? null) === null);

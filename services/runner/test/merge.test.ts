@@ -456,6 +456,33 @@ describe('the merge of the default branch', () => {
     assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
   });
 
+  it('refuses a file changed on both sides with a version over the file limit before git merges it, even where it would merge cleanly', async () => {
+    const big = 'x'.repeat(300);
+    // The two sides change lines far apart, so git would merge the file without a conflict.
+    const b = build({ 'f.txt': `a\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a ref\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a\n${big}\nz main\n`, 'g.txt': 'g\n' });
+    assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
+    // A large file only one side changed, or both changed the same way, is git's to merge without reading it.
+    const one = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nref\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\n`, 'g.txt': 'g main\n' });
+    assert.equal((await mergeDefault(input(one, { maxFileBytes: 200 }))).outcome, 'merged');
+    const same = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g main\n' });
+    assert.equal((await mergeDefault(input(same, { maxFileBytes: 200 }))).outcome, 'merged');
+  });
+
+  it('refuses more than 1000 paths changed on both sides before git merges them, though none would be in conflict', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const blobs = ['a\nb\nc\nd\ne\n', 'a ref\nb\nc\nd\ne\n', 'a\nb\nc\nd\ne main\n'].map((t) => p.blob(t));
+    const treeOf = (oid: string, n: number): string => p.git(['mktree'], `${Array.from({ length: n }, (_, i) => `100644 blob ${oid}\tf${String(i).padStart(4, '0')}.txt`).join('\n')}\n`);
+    const commits = (n: number): Built => {
+      const base = commitOf(p, treeOf(blobs[0] ?? '', n), [], 'Base');
+      const ref = commitOf(p, treeOf(blobs[1] ?? '', n), [base], 'On the ref');
+      const def = commitOf(p, treeOf(blobs[2] ?? '', n), [base], 'On main');
+      p.git(['checkout', '-q', '-f', '--detach', ref]);
+      return { p, base, ref, def };
+    };
+    await refusedAs(commits(1001), 'merge_too_many_shared_paths');
+    assert.equal((await mergeDefault(input(commits(1000)))).outcome, 'merged');
+  });
+
   it('refuses histories with no commit in common', async () => {
     const p = plumb(path.join(temp(), 'clone'));
     const ref = p.commit({ 'a.txt': 'a\n' }, [], 'One root');

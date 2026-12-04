@@ -5,7 +5,8 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { compileTerms } from '../src/identity.js';
-import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, treeFindings } from '../src/inspect.js';
+import { GitError } from '../src/git.js';
+import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, readBlobs, treeFindings } from '../src/inspect.js';
 import type { Policy } from '../src/validate.js';
 import { apply, AUTHOR, type Change, makeRepo, sh } from './helpers.js';
 import { byteTree, commitOf, plumb, type Plumb } from './plumbing.js';
@@ -329,6 +330,24 @@ describe('paths that are not strict UTF-8', () => {
     assert.deepEqual(await findings(p.dir, untouched, before), []);
     // Without a tree to compare with, every such path counts.
     assert.deepEqual(await findings(p.dir, untouched), [{ rule: 'path_not_utf8', path: '\\xfe.md' }]);
+  });
+});
+
+describe('readBlobs', () => {
+  it('runs under a time limit when one is given, and fails as git ran out of time', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const id = sh(repo.dir, ['rev-parse', `${repo.base}:README.md`]).trim();
+    const read = readBlobs;
+    assert.equal((await read(repo.dir, [id], 1024)).get(id)?.data?.toString(), '# pkg\n');
+    const err = await read(repo.dir, [id], 1024, { timeoutMs: 1 }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, String(err));
+    assert.equal(err.reason, 'timeout');
   });
 });
 

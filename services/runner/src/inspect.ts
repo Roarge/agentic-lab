@@ -234,12 +234,18 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
   return { changes, ids, notUtf8 };
 }
 
-/** Reads blobs by id in one git process. Blobs larger than maxBytes are listed with their size and no data. */
-export async function readBlobs(repo: string, ids: string[], maxBytes: number): Promise<Map<string, { size: number; data: Buffer | null }>> {
+/**
+ * Reads blobs by id in one git process. Blobs larger than maxBytes are listed
+ * with their size and no data. With timeoutMs, each of the two git commands
+ * may take that long, and one that takes longer fails with a GitError whose
+ * reason is timeout.
+ */
+export async function readBlobs(repo: string, ids: string[], maxBytes: number, options: { timeoutMs?: number } = {}): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
-  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n` }))
+  const limit = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
+  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit }))
     .split('\n')
     .filter((l) => l !== '');
   const wanted: string[] = [];
@@ -251,7 +257,7 @@ export async function readBlobs(repo: string, ids: string[], maxBytes: number): 
     if (n <= maxBytes) wanted.push(id);
   }
   if (wanted.length === 0) return result;
-  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024 });
+  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...limit });
   let offset = 0;
   while (offset < out.length) {
     const nl = out.indexOf(0x0a, offset);
