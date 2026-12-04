@@ -81,9 +81,9 @@ const BANDS = [
   [
     {
       title: 'Checks',
-      text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
+      text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. The end of what a check that did not pass printed is made plain, scanned with the texts and kept for the Run log without the lines the scan flags. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
       rows: [
-        ['Verify change', 'Scan texts', 'Assess checks', 'Checks passed?', 'Publish the change?'],
+        ['Verify change', 'Read the check output', 'Scan texts', 'Assess checks', 'Checks passed?', 'Publish the change?'],
         ['Push branch', 'Check push', 'Pushed?', 'Wait for CI', 'Get check runs', 'Read CI', 'CI finished?', 'CI of an update?']
       ]
     },
@@ -3025,6 +3025,47 @@ const verifyChange = node({
   }
 });
 
+const readTheCheckOutput = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the check output', position: at('Read the check output'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The end of what the check printed, kept only when the check did not pass. It comes from code a writer wrote, so it is
+// made plain here and scanned with the change's other texts before anything keeps it. The escape sequences of a terminal
+// and every control character but the line break and the tab are taken out, and so are the characters that turn or hide
+// text. At most the last 4,000 characters are kept, from the start of a line.
+const verify = $input.first().json;
+const v = verify && verify.body && typeof verify.body === 'object' ? verify.body : {};
+const failed = verify.statusCode === 200 && (v.timed_out === true || v.exit_code !== 0);
+let text = failed && typeof v.output === 'string' ? v.output : '';
+text = text
+  .replace(/\\u001b\\[[0-?]*[ -\\/]*[@-~]/g, '')
+  .replace(/\\u009b[0-?]*[ -\\/]*[@-~]/g, '')
+  .replace(/\\u001b[\\]PX^_][^\\u0007\\u001b]{0,4000}(\\u0007|\\u001b\\\\)?/g, '')
+  .replace(/\\u001b[ -\\/]*[0-~]?/g, '')
+  .replace(/\\r\\n/g, '\\n')
+  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '')
+  .replace(/\\s+$/, '');
+const most = 4000;
+if (text.length > most) {
+  text = text.slice(text.length - most);
+  // A character cut in two, and the line cut short, are left out.
+  if (/^[\\udc00-\\udfff]/.test(text)) text = text.slice(1);
+  const line = text.indexOf('\\n');
+  if (line >= 0 && line < text.length - 1) text = text.slice(line + 1);
+}
+const assess = $('Assess run').first().json;
+return [{ json: {
+  check_output: text,
+  scan_body: { terms: assess.scan_body.terms, texts: Object.assign({}, assess.scan_body.texts, { check_output: text }) },
+} }];`
+    }
+  }
+});
+
 const scanTexts = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -3037,7 +3078,7 @@ const scanTexts = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Assess run").first().json.scan_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($json.scan_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
     }
   }
@@ -3053,9 +3094,12 @@ const assessChecks = node({
       language: 'javaScript',
       jsCode: `const verify = $('Verify change').first().json;
 const assessed = $('Assess run').first().json.head_sha;
+const kept = $('Read the check output').first().json;
 const scan = $input.first().json;
 const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
 const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
+// What the scan found in the change's own texts. The check's output is scanned with them and judged apart.
+const own = (list) => (Array.isArray(list) ? list : []).filter((f) => f && f.name !== 'check_output');
 let cause = '';
 let detail = '';
 if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + String(v.error || '').slice(0, 300); }
@@ -3064,19 +3108,27 @@ else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_
 // The commit that was checked has to be the commit that was inspected.
 else if (v.head_sha !== assessed) { cause = 'head_moved'; detail = 'checked another commit than the one inspected'; }
 else if (scan.statusCode !== 200) { cause = 'scan_error'; detail = 'status ' + scan.statusCode; }
-else if ((s.findings || []).length > 0) {
+else if (own(s.findings).length > 0) {
   cause = 'identity_leak';
-  detail = JSON.stringify({ texts: [...new Set(s.findings.map((f) => f.name))] });
+  detail = JSON.stringify({ texts: [...new Set(own(s.findings).map((f) => f.name))] });
 }
 // The runner lists lines with a letter outside the accepted alphabets under this name.
-else if ((s.mixed_script || []).length > 0) {
+else if (own(s.mixed_script).length > 0) {
   cause = 'letters_not_allowed';
-  detail = JSON.stringify({ texts: [...new Set(s.mixed_script.map((f) => f.name))] });
+  detail = JSON.stringify({ texts: [...new Set(own(s.mixed_script).map((f) => f.name))] });
+}
+// The output of a check that did not pass, for the Run log. A line in which the scan found the name of a model or a vendor,
+// or a letter from outside the alphabets, is left out, and without the scan's answer none of it is kept.
+let verifyOutput = '';
+if (typeof kept.check_output === 'string' && kept.check_output !== '' && scan.statusCode === 200 && Array.isArray(s.findings) && Array.isArray(s.mixed_script)) {
+  const flagged = new Set(s.findings.concat(s.mixed_script).filter((f) => f && f.name === 'check_output').map((f) => f.line));
+  verifyOutput = kept.check_output.split('\\n').map((l, i) => (flagged.has(i + 1) ? '[line left out]' : l)).join('\\n');
 }
 return [{ json: {
   ok: cause === '',
   cause,
   detail,
+  verify_output: verifyOutput,
   verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
   verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
   verify_sha: v.head_sha || '',
@@ -4094,6 +4146,8 @@ const row = {
   ci_conclusion: ci ? ci.conclusion : '',
   verify_exit: checks ? checks.verify_exit : (updateChecks ? updateChecks.verify_exit : null),
   verify_ms: checks ? checks.verify_ms : (updateChecks ? updateChecks.verify_ms : null),
+  // The end of what a writer's check printed when it did not pass, made plain and without the lines the scan flagged.
+  verify_output: checks && typeof checks.verify_output === 'string' ? checks.verify_output : '',
   cost_usd: n(m.cost_usd),
   requests: n(m.requests),
   requests_unmetered: n(m.requests_unmetered),
@@ -4641,7 +4695,7 @@ const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
 const afterRun = runUsable
   .onTrue(planning.onTrue(planLane).onFalse(settlingAMerge
     .onTrue(readTheSettledWorkspace.to(checkTheSettling).to(settled.onTrue(verifyTheUpdate).onFalse(buildTheRecord)))
-    .onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
+    .onFalse(verifyChange.to(readTheCheckOutput).to(scanTexts).to(assessChecks).to(
       checksPassed
         .onTrue(publishTheChange
           .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
