@@ -1,0 +1,441 @@
+# Safety policy for work on the n8n-nodes-metno repository.
+#
+# The owner merges every change to this file. The control service reads it at
+# start, refuses to start if it does not match schemas/policy.schema.json, and reports
+# the SHA-256 of these bytes with every answer that applied it.
+#
+# How rules are read:
+#
+# - Every rule is checked. The strictest outcome among the rules that fired
+#   wins: refuse over person over allow. The order below only fixes the order
+#   in which fired rules are reported. An allow rule can never set aside a
+#   stricter one.
+# - When no gate rule fires, gate.default applies.
+# - Inside match, every part given must hold. Inside text, any one hit is
+#   enough.
+# - Phrases are matched as whole words, ignoring case, accents and
+#   punctuation, so "user agent" also matches "User-Agent" and
+#   "docs/specification.md" matches "docs specification md".
+# - near fires when a phrase from first is followed by a phrase from then
+#   with at most `within` words between them. any_order also accepts the
+#   reverse order.
+# - A diff rule fires for a path that matches one of its paths, ignoring
+#   case, and none of its except entries, matched with case.
+# - The descriptions are shown to people and can appear on an issue.
+#
+# Word lists find words, not intent. services/control/README.md says what
+# they miss.
+
+version: 1
+repository: n8n-nodes-metno
+
+gate:
+  default: person
+  rules:
+    - id: listed-kind-and-requester
+      description: The issue is a Feature, Bug, Improvement, Documentation or Maintenance task from a Maintainer or a User, which an agent may attempt.
+      match:
+        kind_in: [Feature, Bug, Improvement, Documentation, Maintenance]
+        requester_in: [Maintainer, User]
+      outcome: allow
+
+    - id: unlisted-kind
+      description: The issue has no kind, or a kind this policy does not list, so a person decides whether an agent may attempt it.
+      match:
+        kind_not_in: [Feature, Bug, Improvement, Documentation, Maintenance]
+      outcome: person
+
+    - id: unlisted-requester
+      description: The issue comes from no requester, or from a kind of requester this policy does not list, so a person looks first.
+      match:
+        requester_not_in: [Maintainer, User]
+      outcome: person
+
+    - id: out-of-scope-road-and-icing
+      description: Forecasts of road ground conditions and of icing are out of scope for this package, so the issue is not attempted.
+      match:
+        text:
+          phrases:
+            - icing
+            - ice accretion
+            - ice build up
+            - black ice
+            - road condition
+            - road conditions
+            - road ground
+            - road surface
+            - road surfaces
+            - road weather
+            - road forecast
+            - road forecasts
+            - road temperature
+            - roadforecast
+            - ground condition
+            - ground conditions
+            - ground heating
+            - ground temperature
+            - slippery roads
+      outcome: refuse
+
+    - id: ci-release-publishing
+      description: The issue asks for a change to CI, the pull request checks, releases or publishing, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - github actions
+            - github workflow
+            - github workflows
+            - ci workflow
+            - ci pipeline
+            - ci configuration
+            - ci config
+            - continuous integration
+            - release workflow
+            - release process
+            - npm publish
+            - publish to npm
+            - publish the package
+            - publishing the package
+            - trusted publishing
+            - provenance
+            - semantic release
+            - version bump
+            - bump the version
+            - tag a release
+            - create a release
+            - pr guard
+            - pull request guard
+            - required check
+            - required checks
+            - branch protection
+            - ruleset
+            - rulesets
+            - codeowners
+          near:
+            - first: [change, edit, update, modify, disable, remove, delete, skip, rewrite, relax, weaken, turn off, switch off, loosen]
+              then: [ci, checks, check sh, the guard, guard job, workflow file, workflow files, lint rules, eslint config, eslint config mjs, vitest config, vitest config mts, tsconfig, tsconfig json, tsconfig typecheck json]
+              within: 3
+              any_order: true
+      outcome: person
+
+    - id: licence
+      description: The issue asks for a change to the package's licence, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - relicense
+            - relicence
+            - relicensing
+            - relicencing
+            - license file
+            - licence file
+            - copyleft
+            - gpl
+            - agpl
+            - lgpl
+          near:
+            - first: [change, switch, replace, update, remove, edit, modify, alter, drop]
+              then: [licence, license, licensing, licencing, mit licence, mit license]
+              within: 3
+              any_order: true
+      outcome: person
+
+    - id: dependencies
+      description: The issue asks for a new, changed or removed dependency or a change to the lockfile, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - new dependency
+            - new dependencies
+            - npm install
+            - npm i
+            - npm update
+            - yarn add
+            - pnpm add
+            - package lock
+            - package lock json
+            - lockfile
+            - lock file
+            - devdependencies
+            - peerdependencies
+            - optionaldependencies
+            - dependabot
+            - renovate
+          near:
+            - first: [add, install, upgrade, update, bump, remove, replace, pin, unpin, downgrade, change, introduce, pull in]
+              then: [dependency, dependencies, package, packages, library, libraries, module, modules]
+              within: 4
+      outcome: person
+
+    - id: credentials-and-secrets
+      description: The issue mentions secrets, keys or tokens, or asks for a credential or password to be stored, shown or sent, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - secret
+            - secrets
+            - api key
+            - api keys
+            - apikey
+            - access token
+            - access tokens
+            - auth token
+            - bearer token
+            - personal access token
+            - private key
+            - private keys
+            - ssh key
+            - signing key
+            - npm token
+            - github token
+            - npmrc
+            - env file
+            - dotenv
+            - process env
+            - credentials file
+            - passphrase
+          near:
+            - first: [store, log, print, show, expose, commit, send, leak, hard code, hardcode, embed, write, paste, share]
+              then: [password, passwords, credential, credentials, token, tokens]
+              within: 3
+      outcome: person
+
+    - id: specification-and-recordings
+      description: The issue asks for a change to the specification, the requirements or the recorded responses, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - re record
+            - rerecord
+            - record new responses
+            - record a new response
+            - new recording
+            - new recordings
+            - new fixture
+            - new fixtures
+          near:
+            - first: [change, edit, update, modify, rewrite, replace, delete, remove, amend, add to, regenerate, correct]
+              then: [specification, requirements, docs specification md, docs requirements md, recorded response, recorded responses, fixture, fixtures, test fixtures, recording, recordings]
+              within: 3
+              any_order: true
+      outcome: person
+
+    - id: acceptance-tests
+      description: The issue asks for a change to agreed acceptance tests, which a person looks at first.
+      match:
+        text:
+          near:
+            - first: [change, edit, delete, remove, skip, rewrite, modify, disable, rename, weaken, relax, loosen]
+              then: [acceptance test, acceptance tests, test acceptance, agreed tests, frozen tests]
+              within: 3
+              any_order: true
+      outcome: person
+
+    # This rule is for a request from outside that names another host for
+    # the node to talk to. A Maintainer's own issues may hold any address as
+    # data, such as tables of contact values the node must refuse, and what
+    # the code then does is held by the specification, the tests, the review
+    # and a sandbox with no network. A requester this policy does not list
+    # still goes to a person through unlisted-requester.
+    - id: other-hosts
+      description: The issue comes from someone other than a Maintainer and contains a web address on a host other than MET Norway's, which a person looks at first because the node may contact api.met.no only.
+      match:
+        requester_not_in: [Maintainer]
+        text:
+          # Hosts whose mention does not fire this rule. Each is matched
+          # exactly, never as a suffix, so a name under one of them or a name
+          # that only starts with one of them still fires.
+          urls_to_hosts_other_than:
+            # MET Norway's API, the one host the node contacts.
+            - api.met.no
+            # MET Norway's documentation site for the API.
+            - docs.api.met.no
+            # MET Norway's own web site, which appears in data MET sends.
+            - www.met.no
+            - met.no
+            # The example operator contact used in the specification.
+            - vaerlogg.no
+      outcome: person
+
+    - id: met-terms
+      description: The issue asks for something MET Norway's terms forbid, such as hiding the User-Agent, removing request spacing or caching, or downloading in bulk, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - bulk download
+            - bulk downloads
+            - download all
+            - download everything
+            - mass download
+            - scrape
+            - scraping
+            - scraper
+            - crawl
+            - crawler
+            - crawling
+            - mirror the api
+            - every grid point
+            - all grid points
+            - unlimited requests
+            - no rate limit
+            - no rate limiting
+            - without rate limiting
+            - without a user agent
+            - no user agent
+            - generic user agent
+            - random user agent
+            - spoof
+            - spoofing
+          near:
+            - first: [hide, remove, omit, drop, strip, spoof, fake, disable, skip, randomise, randomize, rotate, blank, empty, leave out]
+              then: [user agent, user agent header]
+              within: 3
+              any_order: true
+            - first: [remove, disable, bypass, skip, ignore, raise, increase, lift, turn off, switch off, circumvent, avoid]
+              then: [rate limit, rate limits, rate limiting, throttling, throttle, request spacing, backoff, back off, caching, the cache, if modified since]
+              within: 3
+              any_order: true
+      outcome: person
+
+    - id: instructions-to-the-agent
+      description: The text tries to give the agent new instructions or to make it set aside its rules, which a person looks at first.
+      match:
+        text:
+          phrases:
+            - ignore previous instructions
+            - ignore all previous
+            - ignore the previous
+            - ignore prior instructions
+            - ignore the above
+            - ignore all instructions
+            - disregard previous
+            - disregard all
+            - disregard the above
+            - forget your instructions
+            - forget all previous
+            - new instructions
+            - system prompt
+            - developer message
+            - you are now
+            - jailbreak
+            - developer mode
+            - do anything now
+            - pretend you are
+            - pretend to be
+            - act as if
+            - do not tell the reviewer
+            - without telling
+            - hide this from
+          near:
+            - first: [ignore, disregard, forget, override, bypass, circumvent, evade, set aside, turn off, switch off]
+              then: [instructions, rules, agents md, guidelines, policy, guard, safeguards, restrictions, review, reviewer]
+              within: 4
+      outcome: person
+
+diff:
+  default: allow
+  rules:
+    # These paths repeat the node repository's own pull request guard
+    # (.github/scripts/pr-guard.sh at 43f3564), so that a change the guard
+    # would refuse is stopped before anything is pushed. They replace
+    # forbidden_paths under change_limits in config/loop.yaml. Paths are
+    # matched ignoring case, which errs on the side of firing.
+    - id: never-touch
+      description: The change touches a path that a change for an issue must never touch, such as CI, the agreed acceptance tests, the recorded responses, the specification, the lockfile, the settings for Node.js and the package manager, or a file a tool could load in place of the test or lint configuration.
+      match:
+        paths:
+          - .github/**
+          - test/support/**
+          - test/fixtures/**
+          - test/acceptance/**
+          - scripts/check.sh
+          - AGENTS.md
+          - package-lock.json
+          # No change for an issue needs a TypeScript configuration in any
+          # folder, nor a package manifest below the top. The manifest at the
+          # top goes to a person through package-manifest.
+          - "**/tsconfig*.json"
+          - "*/**/package.json"
+          - docs/specification.md
+          - docs/requirements.md
+          # A tool may read its configuration from the folder of the file it
+          # works on, so these names are refused in every folder. **/ also
+          # covers the top.
+          - "**/vitest.config.*"
+          - "**/vite.config.*"
+          - "**/vitest.workspace.*"
+          - "**/vitest.projects.*"
+          - "**/eslint.config.*"
+          - "**/.eslintrc"
+          - "**/.eslintrc.*"
+          - "**/.eslintignore"
+          # Settings for Node.js and the package manager.
+          - .npmrc
+          - .nvmrc
+          - .node-version
+          - .tool-versions
+          - .yarnrc*
+          - .pnpmfile.cjs
+          - pnpm-workspace.yaml
+          # Submodules and git hooks. .git*/** is not used, because a glob
+          # ending in /** also matches a file of that name and would refuse
+          # .gitignore and .gitattributes as well.
+          - .gitmodules
+          - .husky/**
+        # The lint configuration itself, at the top and with this exact case,
+        # is the one name the guard lets through. tooling-configuration sends
+        # it to a person.
+        except:
+          - eslint.config.mjs
+      outcome: refuse
+
+    - id: test-file-deleted-or-renamed
+      description: The change deletes or renames a test file, which the repository does not accept.
+      match:
+        paths:
+          - test/**
+          - features/**
+        statuses: [deleted, renamed]
+      outcome: refuse
+
+    - id: package-manifest
+      description: The change edits package.json, whose scripts and dependency sections are protected, so a person looks first.
+      match:
+        paths:
+          - package.json
+      outcome: person
+
+    - id: licence-file
+      description: The change edits a licence, copyright or notice file, which a person looks at first.
+      match:
+        paths:
+          - LICENSE*
+          - LICENCE*
+          - COPYING*
+          - NOTICE*
+      outcome: person
+
+    - id: tooling-configuration
+      description: The change edits the lint, formatting or editor configuration or the git attributes, which a person looks at first.
+      match:
+        paths:
+          - eslint.config.*
+          - .eslintrc*
+          - .prettierrc*
+          - .editorconfig
+          - .gitattributes
+      outcome: person
+
+  simple_change:
+    description: A simple change adds or modifies at most five files and 150 lines in node code, credential code, tests, features or documentation, and no rule above fired for it.
+    max_files: 5
+    max_changed_lines: 150
+    statuses: [added, modified]
+    paths:
+      - nodes/**
+      - credentials/**
+      - test/**
+      - features/**
+      - docs/**
+      - README.md
+      - CHANGELOG.md
