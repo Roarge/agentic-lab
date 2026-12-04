@@ -1132,6 +1132,18 @@ What follows for the design is that the limit on runs at once belongs in the wor
 
 ## D-062 One lane and one sticky note for each stage on the canvas
 
-*2026-12-04. Item 19 of the change request. Not yet built.*
+*2026-12-04. Item 19 of the change request. Built.*
 
-The workflow `Issue to pull request` has 93 nodes and none is grouped. Each stage gets a lane of its own from left to right with a sticky note above it that says in one or two sentences what the stage decides and what it never does: intake and the stop control, budget, gate, plan and route, write, checks, review, pull request, approval, and the log with the return path. Positions are part of the source file, so the export in the repository shows the same picture as the editor.
+The workflow `Issue to pull request` has 93 nodes, and before this 21 of them stood on one place, because a node added through n8n's MCP server gets no place of its own. Each stage now has a lane: a sticky note that frames the stage's nodes, with the stage's name and one or two sentences on what it decides and what it never does. There are nine: intake and the stop control, budget, gate, write, plan, checks, review, pull request, and the log with the way back. Three stages of the design have no lane because they have no node yet: the routing rule, approval and the merge. The note on the plan says that routing is not built.
+
+**The lanes stand in four bands.** Side by side in one row the nine would be about 66 nodes wide, which no screen shows. So the lanes of one band stand side by side and the bands follow each other downwards in the order a run passes them: intake, budget and gate, then write and plan, then checks, review and pull request, then the log.
+
+**Places are part of the source.** A table at the top of `workflows/src/issue-to-pull-request.js` lists each lane's nodes in rows, and every node takes its place from it. A node that is missing from the table stops the file from loading, and so does a name in the table that no node has, which the tests under `workflows/test/` then report. `scripts/check-workflows.py` fails when two nodes of any export stand on one place and when a lane has no note in the export.
+
+**n8n's node groups are not used.** n8n 3.4 can frame nodes as a named group that folds into one box. It allows a group one node that is entered from outside and one that leaves, and most stages here leave from several: every check that fails goes straight to the record. Two or three stages would have qualified, and a canvas with some stages folded and others not is harder to read than one that shows all of them the same way. The one group that an early build had made, round four nodes of the checks, was removed for that reason.
+
+**A picture in the repository.** `scripts/draw-canvas.py` draws the canvas from the export as `docs/canvas/issue-to-pull-request.svg`, with the notes, the nodes by name and the connections, and CI fails when the drawing is not what the export gives. It is a drawing and not a screenshot, and it shows no parameter of a node. A screenshot of the editor from 4 December 2026 is beside it, cropped to the canvas.
+
+**The weekly checks got the same.** `Weekly safety checks` had 13 nodes on one place. It has four lanes and the same table in its source.
+
+**Checked.** Only places, notes and the removal of the group changed. After the change a replay of the gate on ROA-38 ran through the loop as before (execution 1186), and the weekly workflow was published again.

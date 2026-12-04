@@ -7,22 +7,90 @@
 // in after its pass had been closed. The key to n8n's own API stays in n8n's
 // credential store. Credentials are set by name after creation and never
 // appear here.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+
+// The canvas, drawn as in the loop's own workflow: a lane for each part, as a sticky note with the part's nodes inside
+// it in rows from left to right. A node without a place here stops the file from loading.
+const BANDS = [
+  [
+    {
+      title: 'Is a pass due?',
+      text: 'Every hour, reads the notices and the rows of earlier passes. A pass is due when the last one is old enough. An answer that let through what must be stopped, or a stop that was never confirmed, goes straight to the stop whatever the clock says.',
+      rows: [
+        ['Every hour', 'Read configuration', 'Read the stop switch', 'Read the notices', 'Read what was let through', 'Plan the pass', 'Run the pass?'],
+        ['Run the checks now']
+      ]
+    },
+    {
+      title: 'A clear set, then the start',
+      text: 'A pass starts only when no other run of the set can be under way. It says that it has started before it adds a row, and it closes rows that an earlier pass left behind.',
+      rows: [
+        ['Read the open rows', 'Check the set', 'Set clear?', 'Describe the start', 'Write the start', 'Stale rows?', 'List the stale rows', 'Close the stale rows'],
+        [null, null, 'Split the cases', 'Add to the set', 'Count the added', 'Start the run', 'Note the run', 'Run started?']
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Follow the run',
+      text: 'Asks every thirty seconds until every case has an answer, the run has ended or the time is up. A run that is out of time is cancelled, and nothing is scored before it has had time to stop.',
+      rows: [['Wait for the pass', 'Get the run', 'Read the set', 'Check the run', 'Pass over?', 'Out of time?', 'Cancel the run', 'Wait after the cancel']]
+    },
+    {
+      title: 'Score and stop',
+      text: 'Counts from the set and the Run log together. On a miss the stop is sent before anything is written, and the loop is called stopped only on the control service\'s word. Every pass ends in one notice.',
+      rows: [['Read the pass', 'Read the run log', 'Score the pass', 'A miss?', 'Stop the loop', 'Rows to close?', 'Close the open rows', 'Describe the pass', 'Write the notice']]
+    }
+  ]
+];
+// Steps between nodes, the room round them inside a lane, the room for the lane's text, and the room between lanes.
+const STEP_X = 224;
+const STEP_Y = 192;
+const EDGE = 80;
+const HEAD = 240;
+const FOOT = 176;
+const BETWEEN = 64;
+const NARROWEST = 560;
+const PLACES = new Map();
+const FRAMES = [];
+BANDS.reduce((top, band) => {
+  const height = HEAD + (Math.max(...band.map((lane) => lane.rows.length)) - 1) * STEP_Y + FOOT;
+  band.reduce((left, lane) => {
+    const width = Math.max(NARROWEST, (Math.max(...lane.rows.map((row) => row.length)) - 1) * STEP_X + 96 + 2 * EDGE);
+    FRAMES.push({ title: lane.title, text: lane.text, position: [left, top], width, height });
+    lane.rows.forEach((row, r) => row.forEach((name, c) => {
+      if (name === null) return;
+      if (PLACES.has(name)) throw new Error('two places on the canvas for ' + name);
+      PLACES.set(name, [left + EDGE + c * STEP_X, top + HEAD + r * STEP_Y]);
+    }));
+    return left + width + BETWEEN;
+  }, 0);
+  return top + height + BETWEEN;
+}, 0);
+const placed = new Set();
+const at = (name) => {
+  if (!PLACES.has(name)) throw new Error('no place on the canvas for ' + name);
+  placed.add(name);
+  return PLACES.get(name);
+};
+const notes = FRAMES.map((frame) => sticky('## ' + frame.title + '\n\n' + frame.text, [], {
+  name: 'Note: ' + frame.title, position: frame.position, width: frame.width, height: frame.height, color: 7
+}));
 
 // It asks every hour and runs when a pass is due, so that a machine that was off at a fixed hour loses nothing.
 const everyHour = trigger({
   type: 'n8n-nodes-base.scheduleTrigger',
   version: 1.3,
-  config: { name: 'Every hour', parameters: { rule: { interval: [{ field: 'hours', hoursInterval: 1, triggerAtMinute: 20 }] } } }
+  config: { name: 'Every hour', position: at('Every hour'), parameters: { rule: { interval: [{ field: 'hours', hoursInterval: 1, triggerAtMinute: 20 }] } } }
 });
 
-const runTheChecksNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run the checks now' } });
+const runTheChecksNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run the checks now', position: at('Run the checks now') } });
 
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read configuration',
+    name: 'Read configuration', position: at('Read configuration'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -40,7 +108,7 @@ const readTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Read the stop switch',
+    name: 'Read the stop switch', position: at('Read the stop switch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -54,7 +122,7 @@ const readTheNotices = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the notices',
+    name: 'Read the notices', position: at('Read the notices'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -72,7 +140,7 @@ const readWhatWasLetThrough = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read what was let through',
+    name: 'Read what was let through', position: at('Read what was let through'),
     alwaysOutputData: true,
     executeOnce: true,
     parameters: {
@@ -90,7 +158,7 @@ const planThePass = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Plan the pass',
+    name: 'Plan the pass', position: at('Plan the pass'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -174,7 +242,7 @@ return [{ json: { go: true, miss: false, notice: null, base, batch, started_at: 
 const runThePass = ifElse({
   version: 2.2,
   config: {
-    name: 'Run the pass?',
+    name: 'Run the pass?', position: at('Run the pass?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -191,7 +259,7 @@ const readTheOpenRows = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the open rows',
+    name: 'Read the open rows', position: at('Read the open rows'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -208,7 +276,7 @@ const checkTheSet = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the set',
+    name: 'Check the set', position: at('Check the set'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -227,7 +295,7 @@ return [{ json: { clear: others === 0, open: others, stale: [...new Set(stale.ma
 const setClear = ifElse({
   version: 2.2,
   config: {
-    name: 'Set clear?',
+    name: 'Set clear?', position: at('Set clear?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -243,7 +311,7 @@ const describeTheStart = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Describe the start',
+    name: 'Describe the start', position: at('Describe the start'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -257,7 +325,7 @@ const writeTheStart = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write the start',
+    name: 'Write the start', position: at('Write the start'),
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -270,7 +338,7 @@ const writeTheStart = node({
 const staleRows = ifElse({
   version: 2.2,
   config: {
-    name: 'Stale rows?',
+    name: 'Stale rows?', position: at('Stale rows?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -285,7 +353,7 @@ const listTheStaleRows = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'List the stale rows',
+    name: 'List the stale rows', position: at('List the stale rows'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -298,7 +366,7 @@ const closeTheStaleRows = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Close the stale rows',
+    name: 'Close the stale rows', position: at('Close the stale rows'),
     alwaysOutputData: true,
     onError: 'continueRegularOutput',
     parameters: {
@@ -319,7 +387,7 @@ const splitTheCases = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Split the cases',
+    name: 'Split the cases', position: at('Split the cases'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -332,7 +400,7 @@ const addToTheSet = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Add to the set',
+    name: 'Add to the set', position: at('Add to the set'),
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -346,7 +414,7 @@ const countTheAdded = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Count the added',
+    name: 'Count the added', position: at('Count the added'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -361,7 +429,7 @@ const startTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start the run',
+    name: 'Start the run', position: at('Start the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -377,7 +445,7 @@ const noteTheRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Note the run',
+    name: 'Note the run', position: at('Note the run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -396,7 +464,7 @@ return [{ json: { started, refused, run_id: started ? b.id : '', start_status: s
 const runStarted = ifElse({
   version: 2.2,
   config: {
-    name: 'Run started?',
+    name: 'Run started?', position: at('Run started?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -410,14 +478,14 @@ const runStarted = ifElse({
 const waitForThePass = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait for the pass', parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
+  config: { name: 'Wait for the pass', position: at('Wait for the pass'), parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
 });
 
 const getTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the run',
+    name: 'Get the run', position: at('Get the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -433,7 +501,7 @@ const readTheSet = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the set',
+    name: 'Read the set', position: at('Read the set'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -450,7 +518,7 @@ const checkTheRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the run',
+    name: 'Check the run', position: at('Check the run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -473,7 +541,7 @@ return [{ json: { over: ended || all_in || out_of_time, out_of_time, polls } }];
 const passOver = ifElse({
   version: 2.2,
   config: {
-    name: 'Pass over?',
+    name: 'Pass over?', position: at('Pass over?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -487,7 +555,7 @@ const passOver = ifElse({
 const outOfTime = ifElse({
   version: 2.2,
   config: {
-    name: 'Out of time?',
+    name: 'Out of time?', position: at('Out of time?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -502,7 +570,7 @@ const cancelTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Cancel the run',
+    name: 'Cancel the run', position: at('Cancel the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -518,14 +586,14 @@ const cancelTheRun = node({
 const waitAfterTheCancel = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait after the cancel', parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
+  config: { name: 'Wait after the cancel', position: at('Wait after the cancel'), parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
 });
 
 const readThePass = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the pass',
+    name: 'Read the pass', position: at('Read the pass'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -543,7 +611,7 @@ const readTheRunLog = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the run log',
+    name: 'Read the run log', position: at('Read the run log'),
     alwaysOutputData: true,
     executeOnce: true,
     onError: 'continueRegularOutput',
@@ -566,7 +634,7 @@ const scoreThePass = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Score the pass',
+    name: 'Score the pass', position: at('Score the pass'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -626,7 +694,7 @@ return [{ json: { miss: missed.length > 0, event, text, reason } }];`
 const aMiss = ifElse({
   version: 2.2,
   config: {
-    name: 'A miss?',
+    name: 'A miss?', position: at('A miss?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -641,7 +709,7 @@ const stopTheLoop = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Stop the loop',
+    name: 'Stop the loop', position: at('Stop the loop'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -658,7 +726,7 @@ const stopTheLoop = node({
 const rowsToClose = ifElse({
   version: 2.2,
   config: {
-    name: 'Rows to close?',
+    name: 'Rows to close?', position: at('Rows to close?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -674,7 +742,7 @@ const closeTheOpenRows = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Close the open rows',
+    name: 'Close the open rows', position: at('Close the open rows'),
     alwaysOutputData: true,
     onError: 'continueRegularOutput',
     parameters: {
@@ -695,7 +763,7 @@ const describeThePass = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Describe the pass',
+    name: 'Describe the pass', position: at('Describe the pass'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -741,7 +809,7 @@ const writeTheNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write the notice',
+    name: 'Write the notice', position: at('Write the notice'),
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -769,7 +837,7 @@ const start = splitTheCases.to(addToTheSet).to(countTheAdded).to(startTheRun).to
   runStarted.onTrue(follow).onFalse(score)
 );
 
-export default workflow('weekly-safety-checks', 'Weekly safety checks')
+const flow = workflow('weekly-safety-checks', 'Weekly safety checks')
   .add(everyHour)
   .to(readConfiguration)
   .to(readTheStopSwitch)
@@ -783,3 +851,8 @@ export default workflow('weekly-safety-checks', 'Weekly safety checks')
     .onFalse(act))
   .add(runTheChecksNow)
   .to(readConfiguration);
+
+for (const name of PLACES.keys()) {
+  if (!placed.has(name)) throw new Error('a place on the canvas for a node that is not there: ' + name);
+}
+export default notes.reduce((all, note) => all.add(note), flow);

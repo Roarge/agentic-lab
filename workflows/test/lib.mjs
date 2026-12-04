@@ -19,8 +19,8 @@ export function codeNodes(file) {
     if (config.parameters && typeof config.parameters.jsCode === 'string') nodes.set(config.name, config.parameters.jsCode);
     return chain;
   };
-  new Function('workflow', 'node', 'trigger', 'ifElse', 'expr', source.replace(/^export default /m, 'void ').replace(/^export /gm, ''))(
-    () => chain, keep, keep, keep, (text) => '=' + text,
+  new Function('workflow', 'node', 'trigger', 'ifElse', 'expr', 'sticky', source.replace(/^export default /m, 'void ').replace(/^export /gm, ''))(
+    () => chain, keep, keep, keep, (text) => '=' + text, () => chain,
   );
   return (name) => {
     if (!nodes.has(name)) throw new Error(`${file} has no Code node named ${name}`);

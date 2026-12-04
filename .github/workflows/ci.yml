@@ -80,5 +80,7 @@ jobs:
         run: python scripts/check-backlog.py
       - name: The exported workflows agree with their sources
         run: python scripts/check-workflows.py
+      - name: The drawings of the canvas are what the exports give
+        run: python scripts/draw-canvas.py --check
       - name: The results page is what the records give
         run: python scripts/results.py --check

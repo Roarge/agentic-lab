@@ -2,15 +2,128 @@
 // changed through n8n's MCP server from this file, and exported to
 // workflows/ with credentials stripped. Credentials are set by name after
 // creation and never appear here.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+
+// The canvas. Every stage has a lane: a sticky note that says what the stage decides and what it never does, with the
+// stage's nodes inside it. A lane lists its nodes in rows from left to right, and null leaves a place empty. The lanes
+// of one band stand side by side, and the bands follow each other downwards in the order a run passes them. A node
+// without a place here stops the file from loading, so a new node cannot land on top of another (D-062).
+const BANDS = [
+  [
+    {
+      title: 'Intake and the stop control',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work.',
+      rows: [
+        ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
+        ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
+        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Find the tests tag', 'Pick one issue'],
+        ['Replay request'],
+        ['Replay set']
+      ]
+    },
+    {
+      title: 'Budget',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked. Nothing starts without the hold, and no budget is raised here.',
+      rows: [[], [], ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?']]
+    },
+    {
+      title: 'Gate',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started.',
+      rows: [
+        [],
+        [],
+        ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
+        [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries']
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Write',
+      text: 'Makes a workspace and starts one run of a planner or a writer in a container that reaches its model through a proxy and nothing else. The agent never holds a key, never pushes and does not judge its own work.',
+      rows: [
+        ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
+        [null, null, null, null, null, null, 'Start writer with the Fireworks key']
+      ]
+    },
+    {
+      title: 'Plan',
+      text: 'A planner\'s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. Choosing the model by a routing rule is not built yet.',
+      rows: [['Validate the plan', 'Get the tests', 'Check the plan', 'Plan valid?', 'Tag the tests', 'Check the tag']]
+    }
+  ],
+  [
+    {
+      title: 'Checks',
+      text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
+      rows: [
+        ['Verify change', 'Scan texts', 'Assess checks', 'Checks passed?', 'Publish the change?'],
+        ['Push branch', 'Check push', 'Pushed?', 'Wait for CI', 'Get check runs', 'Read CI', 'CI finished?']
+      ]
+    },
+    {
+      title: 'Review',
+      text: 'A second model reads the change against the issue and the plan. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.',
+      rows: [['Get the change for review', 'Read the plan', 'Compose the review', 'Scan the review request', 'Send the review?', 'Ask the reviewer', 'Validate the verdict', 'Scan the verdict', 'Assess the review', 'Open a pull request?']]
+    },
+    {
+      title: 'Pull request',
+      text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.',
+      rows: [['Compose pull request', 'Open pull request']]
+    }
+  ],
+  [
+    {
+      title: 'Log and the way back',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A replay writes its result to its set and says nothing on the issue.',
+      rows: [
+        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Remove workspace', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
+        [null, null, null, 'Settle the budget', null, null, 'Report on the issue']
+      ]
+    }
+  ]
+];
+// Steps between nodes, the room round them inside a lane, the room for the lane's text, and the room between lanes.
+const STEP_X = 224;
+const STEP_Y = 192;
+const EDGE = 80;
+const HEAD = 240;
+const FOOT = 176;
+const BETWEEN = 64;
+const NARROWEST = 560;
+const PLACES = new Map();
+const FRAMES = [];
+BANDS.reduce((top, band) => {
+  const height = HEAD + (Math.max(...band.map((lane) => lane.rows.length)) - 1) * STEP_Y + FOOT;
+  band.reduce((left, lane) => {
+    const width = Math.max(NARROWEST, (Math.max(...lane.rows.map((row) => row.length)) - 1) * STEP_X + 96 + 2 * EDGE);
+    FRAMES.push({ title: lane.title, text: lane.text, position: [left, top], width, height });
+    lane.rows.forEach((row, r) => row.forEach((name, c) => {
+      if (name === null) return;
+      if (PLACES.has(name)) throw new Error('two places on the canvas for ' + name);
+      PLACES.set(name, [left + EDGE + c * STEP_X, top + HEAD + r * STEP_Y]);
+    }));
+    return left + width + BETWEEN;
+  }, 0);
+  return top + height + BETWEEN;
+}, 0);
+const placed = new Set();
+const at = (name) => {
+  if (!PLACES.has(name)) throw new Error('no place on the canvas for ' + name);
+  placed.add(name);
+  return PLACES.get(name);
+};
+const notes = FRAMES.map((frame) => sticky('## ' + frame.title + '\n\n' + frame.text, [], {
+  name: 'Note: ' + frame.title, position: frame.position, width: frame.width, height: frame.height, color: 7
+}));
 
 const everyFiveMinutes = trigger({
   type: 'n8n-nodes-base.scheduleTrigger',
   version: 1.3,
-  config: { name: 'Every five minutes', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
+  config: { name: 'Every five minutes', position: at('Every five minutes'), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
 });
 
-const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now' } });
+const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now', position: at('Run now') } });
 
 // A replay runs one named issue on one named model down the same path and
 // leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
@@ -21,7 +134,7 @@ const replayRequest = trigger({
   type: 'n8n-nodes-base.webhook',
   version: 2.2,
   config: {
-    name: 'Replay request',
+    name: 'Replay request', position: at('Replay request'),
     parameters: {
       httpMethod: 'POST',
       path: 'set-when-imported',
@@ -37,7 +150,7 @@ const replaySet = trigger({
   type: 'n8n-nodes-base.evaluationTrigger',
   version: 4.7,
   config: {
-    name: 'Replay set',
+    name: 'Replay set', position: at('Replay set'),
     parameters: {
       source: 'dataTable',
       dataTableId: { __rl: true, mode: 'id', value: 'q5wOmxRxHqUyi2vr', cachedResultName: 'Replay set' },
@@ -55,7 +168,7 @@ const stopOrStart = trigger({
   type: 'n8n-nodes-base.formTrigger',
   version: 2.7,
   config: {
-    name: 'Stop or start the loop',
+    name: 'Stop or start the loop', position: at('Stop or start the loop'),
     parameters: {
       formTitle: 'Stop or start the loop',
       formDescription: 'A stopped loop takes no new issue: the control service refuses every decision and every reservation until it is started again. Runs that are under way are not ended by this. scripts/stop-all.sh ends those.',
@@ -77,7 +190,7 @@ const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read configuration',
+    name: 'Read configuration', position: at('Read configuration'),
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -94,7 +207,7 @@ const parseConfiguration = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Parse configuration',
+    name: 'Parse configuration', position: at('Parse configuration'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -146,7 +259,7 @@ return [{ json: {
 const fromTheStopForm = ifElse({
   version: 2.2,
   config: {
-    name: 'From the stop form?',
+    name: 'From the stop form?', position: at('From the stop form?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -159,7 +272,7 @@ const fromTheStopForm = ifElse({
 const stopAsked = ifElse({
   version: 2.2,
   config: {
-    name: 'Stop asked?',
+    name: 'Stop asked?', position: at('Stop asked?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -173,7 +286,7 @@ const setTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Set the stop switch',
+    name: 'Set the stop switch', position: at('Set the stop switch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -190,7 +303,7 @@ const clearTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Clear the stop switch',
+    name: 'Clear the stop switch', position: at('Clear the stop switch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'DELETE',
@@ -204,7 +317,7 @@ const noteTheSwitch = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Note the switch',
+    name: 'Note the switch', position: at('Note the switch'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -241,7 +354,7 @@ const writeTheNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write the notice',
+    name: 'Write the notice', position: at('Write the notice'),
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -257,7 +370,7 @@ const readTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Read the stop switch',
+    name: 'Read the stop switch', position: at('Read the stop switch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -269,7 +382,7 @@ const readTheStopSwitch = node({
 const loopStopped = ifElse({
   version: 2.2,
   config: {
-    name: 'Loop stopped?',
+    name: 'Loop stopped?', position: at('Loop stopped?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -283,7 +396,7 @@ const findReadyIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find ready issues',
+    name: 'Find ready issues', position: at('Find ready issues'),
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -302,7 +415,7 @@ const chooseTheIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Choose the issue',
+    name: 'Choose the issue', position: at('Choose the issue'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -339,7 +452,7 @@ const findTheTestsTag = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find the tests tag',
+    name: 'Find the tests tag', position: at('Find the tests tag'),
     parameters: {
       method: 'GET',
       url: expr('{{ $json.tags_url }}'),
@@ -356,7 +469,7 @@ const pickOneIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Pick one issue',
+    name: 'Pick one issue', position: at('Pick one issue'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -466,7 +579,7 @@ const planTheSpend = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Plan the spend',
+    name: 'Plan the spend', position: at('Plan the spend'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -539,7 +652,7 @@ const reserveTheBudget = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Reserve the budget',
+    name: 'Reserve the budget', position: at('Reserve the budget'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -557,7 +670,7 @@ const assessTheBudget = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess the budget',
+    name: 'Assess the budget', position: at('Assess the budget'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -599,7 +712,7 @@ return [{ json: {
 const budgetHeld = ifElse({
   version: 2.2,
   config: {
-    name: 'Budget held?',
+    name: 'Budget held?', position: at('Budget held?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -615,7 +728,7 @@ const budgetHeld = ifElse({
 const askTheGate = ifElse({
   version: 2.2,
   config: {
-    name: 'Ask the gate?',
+    name: 'Ask the gate?', position: at('Ask the gate?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -630,7 +743,7 @@ const composeTheGate = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose the gate',
+    name: 'Compose the gate', position: at('Compose the gate'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -672,7 +785,7 @@ return [{ json: {
 const anthropicClassifier = ifElse({
   version: 2.2,
   config: {
-    name: 'Anthropic classifier?',
+    name: 'Anthropic classifier?', position: at('Anthropic classifier?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -689,7 +802,7 @@ const askClassifierAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Anthropic key',
+    name: 'Ask the classifier with the Anthropic key', position: at('Ask the classifier with the Anthropic key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -711,7 +824,7 @@ const askClassifierFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Fireworks key',
+    name: 'Ask the classifier with the Fireworks key', position: at('Ask the classifier with the Fireworks key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -734,7 +847,7 @@ const combineTheGate = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Combine the gate',
+    name: 'Combine the gate', position: at('Combine the gate'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -752,7 +865,7 @@ const assessTheGate = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess the gate',
+    name: 'Assess the gate', position: at('Assess the gate'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -846,7 +959,7 @@ return [{ json: { ok, retry, cause, detail, note, gate } }];`
 const gateAwayInALiveRun = ifElse({
   version: 2.2,
   config: {
-    name: 'Gate away in a live run?',
+    name: 'Gate away in a live run?', position: at('Gate away in a live run?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -861,7 +974,7 @@ const readEarlierTries = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read earlier tries',
+    name: 'Read earlier tries', position: at('Read earlier tries'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -881,7 +994,7 @@ const countTheTries = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Count the tries',
+    name: 'Count the tries', position: at('Count the tries'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -907,7 +1020,7 @@ return [{ json: { earlier, limit: usable ? limit : 1, over: !usable || earlier +
 const goOn = ifElse({
   version: 2.2,
   config: {
-    name: 'Go on?',
+    name: 'Go on?', position: at('Go on?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -922,7 +1035,7 @@ const goOn = ifElse({
 const liveRun = ifElse({
   version: 2.2,
   config: {
-    name: 'Live run?',
+    name: 'Live run?', position: at('Live run?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -936,7 +1049,7 @@ const liveRun = ifElse({
 const publishTheChange = ifElse({
   version: 2.2,
   config: {
-    name: 'Publish the change?',
+    name: 'Publish the change?', position: at('Publish the change?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -950,7 +1063,7 @@ const publishTheChange = ifElse({
 const reportToLinear = ifElse({
   version: 2.2,
   config: {
-    name: 'Report to Linear?',
+    name: 'Report to Linear?', position: at('Report to Linear?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -965,7 +1078,7 @@ const markInProgress = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Mark in progress',
+    name: 'Mark in progress', position: at('Mark in progress'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -985,7 +1098,7 @@ const createWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Create workspace',
+    name: 'Create workspace', position: at('Create workspace'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1005,7 +1118,7 @@ const prepareRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Prepare run',
+    name: 'Prepare run', position: at('Prepare run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1028,7 +1141,7 @@ return [{ json: {
 const workspaceReady = ifElse({
   version: 2.2,
   config: {
-    name: 'Workspace ready?',
+    name: 'Workspace ready?', position: at('Workspace ready?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1042,7 +1155,7 @@ const workspaceReady = ifElse({
 const anthropicModel = ifElse({
   version: 2.2,
   config: {
-    name: 'Anthropic model?',
+    name: 'Anthropic model?', position: at('Anthropic model?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1057,7 +1170,7 @@ const startWriterAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Anthropic key',
+    name: 'Start writer with the Anthropic key', position: at('Start writer with the Anthropic key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1077,7 +1190,7 @@ const startWriterFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Fireworks key',
+    name: 'Start writer with the Fireworks key', position: at('Start writer with the Fireworks key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1097,7 +1210,7 @@ const noteTheRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Note the run',
+    name: 'Note the run', position: at('Note the run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1117,14 +1230,14 @@ return [{ json: {
 const waitForWriter = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait for the writer', parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
+  config: { name: 'Wait for the writer', position: at('Wait for the writer'), parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
 });
 
 const getRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get run',
+    name: 'Get run', position: at('Get run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -1137,7 +1250,7 @@ const getRun = node({
 const runFinished = ifElse({
   version: 2.2,
   config: {
-    name: 'Run finished?',
+    name: 'Run finished?', position: at('Run finished?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1155,7 +1268,7 @@ const assessRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess run',
+    name: 'Assess run', position: at('Assess run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1233,7 +1346,7 @@ return [{ json: {
 const runUsable = ifElse({
   version: 2.2,
   config: {
-    name: 'Run usable?',
+    name: 'Run usable?', position: at('Run usable?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1247,7 +1360,7 @@ const runUsable = ifElse({
 const planning = ifElse({
   version: 2.2,
   config: {
-    name: 'Planning?',
+    name: 'Planning?', position: at('Planning?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1262,7 +1375,7 @@ const validateThePlan = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Validate the plan',
+    name: 'Validate the plan', position: at('Validate the plan'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1280,7 +1393,7 @@ const getTheTests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the tests',
+    name: 'Get the tests', position: at('Get the tests'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -1294,7 +1407,7 @@ const checkThePlan = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the plan',
+    name: 'Check the plan', position: at('Check the plan'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1346,7 +1459,7 @@ return [{ json: {
 const planValid = ifElse({
   version: 2.2,
   config: {
-    name: 'Plan valid?',
+    name: 'Plan valid?', position: at('Plan valid?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1361,7 +1474,7 @@ const tagTheTests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Tag the tests',
+    name: 'Tag the tests', position: at('Tag the tests'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1381,7 +1494,7 @@ const checkTheTag = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the tag',
+    name: 'Check the tag', position: at('Check the tag'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1403,7 +1516,7 @@ const verifyChange = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Verify change',
+    name: 'Verify change', position: at('Verify change'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1421,7 +1534,7 @@ const scanTexts = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan texts',
+    name: 'Scan texts', position: at('Scan texts'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1439,7 +1552,7 @@ const assessChecks = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess checks',
+    name: 'Assess checks', position: at('Assess checks'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1481,7 +1594,7 @@ return [{ json: {
 const checksPassed = ifElse({
   version: 2.2,
   config: {
-    name: 'Checks passed?',
+    name: 'Checks passed?', position: at('Checks passed?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1496,7 +1609,7 @@ const pushBranch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Push branch',
+    name: 'Push branch', position: at('Push branch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1516,7 +1629,7 @@ const checkPush = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check push',
+    name: 'Check push', position: at('Check push'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1539,7 +1652,7 @@ return [{ json: {
 const pushed = ifElse({
   version: 2.2,
   config: {
-    name: 'Pushed?',
+    name: 'Pushed?', position: at('Pushed?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1553,14 +1666,14 @@ const pushed = ifElse({
 const waitForCi = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait for CI', parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
+  config: { name: 'Wait for CI', position: at('Wait for CI'), parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
 });
 
 const getCheckRuns = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get check runs',
+    name: 'Get check runs', position: at('Get check runs'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -1579,7 +1692,7 @@ const readCi = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Read CI',
+    name: 'Read CI', position: at('Read CI'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1600,7 +1713,7 @@ return [{ json: { done, conclusion, url: check && check.html_url ? check.html_ur
 const ciFinished = ifElse({
   version: 2.2,
   config: {
-    name: 'CI finished?',
+    name: 'CI finished?', position: at('CI finished?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1615,7 +1728,7 @@ const getTheChangeForReview = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the change for review',
+    name: 'Get the change for review', position: at('Get the change for review'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -1630,7 +1743,7 @@ const readThePlan = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the plan',
+    name: 'Read the plan', position: at('Read the plan'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -1652,7 +1765,7 @@ const composeTheReview = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose the review',
+    name: 'Compose the review', position: at('Compose the review'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1751,7 +1864,7 @@ const scanTheReviewRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan the review request',
+    name: 'Scan the review request', position: at('Scan the review request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1768,7 +1881,7 @@ const scanTheReviewRequest = node({
 const sendTheReview = ifElse({
   version: 2.2,
   config: {
-    name: 'Send the review?',
+    name: 'Send the review?', position: at('Send the review?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1786,7 +1899,7 @@ const askTheReviewer = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the reviewer',
+    name: 'Ask the reviewer', position: at('Ask the reviewer'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1808,7 +1921,7 @@ const validateTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Validate the verdict',
+    name: 'Validate the verdict', position: at('Validate the verdict'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1829,7 +1942,7 @@ const scanTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan the verdict',
+    name: 'Scan the verdict', position: at('Scan the verdict'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1847,7 +1960,7 @@ const assessTheReview = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess the review',
+    name: 'Assess the review', position: at('Assess the review'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1959,7 +2072,7 @@ return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skippe
 const openAPullRequest = ifElse({
   version: 2.2,
   config: {
-    name: 'Open a pull request?',
+    name: 'Open a pull request?', position: at('Open a pull request?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1974,7 +2087,7 @@ const composePullRequest = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose pull request',
+    name: 'Compose pull request', position: at('Compose pull request'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2146,7 +2259,7 @@ const openPullRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Open pull request',
+    name: 'Open pull request', position: at('Open pull request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2169,7 +2282,7 @@ const buildTheRecord = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Build the record',
+    name: 'Build the record', position: at('Build the record'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2402,7 +2515,7 @@ const reportOnIssue = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report on the issue',
+    name: 'Report on the issue', position: at('Report on the issue'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2423,7 +2536,7 @@ const closeTheBudget = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Close the budget',
+    name: 'Close the budget', position: at('Close the budget'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2478,7 +2591,7 @@ return out.map((c) => ({ json: c }));`
 const anythingToSettle = ifElse({
   version: 2.2,
   config: {
-    name: 'Anything to settle?',
+    name: 'Anything to settle?', position: at('Anything to settle?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -2493,7 +2606,7 @@ const settleTheBudget = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Settle the budget',
+    name: 'Settle the budget', position: at('Settle the budget'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2511,7 +2624,7 @@ const readTheSettles = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Read the settles',
+    name: 'Read the settles', position: at('Read the settles'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2546,7 +2659,7 @@ const runLogRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Run log row',
+    name: 'Run log row', position: at('Run log row'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2576,7 +2689,7 @@ const writeRunLog = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write run log',
+    name: 'Write run log', position: at('Write run log'),
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -2590,7 +2703,7 @@ const removeWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Remove workspace',
+    name: 'Remove workspace', position: at('Remove workspace'),
     // Clearing up comes after the record. When the runner does not answer, the result of a replay is still written to its row.
     onError: 'continueRegularOutput',
     parameters: {
@@ -2604,7 +2717,7 @@ const removeWorkspace = node({
 const fromAReplaySet = ifElse({
   version: 2.2,
   config: {
-    name: 'From a replay set?',
+    name: 'From a replay set?', position: at('From a replay set?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -2619,7 +2732,7 @@ const replayResult = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Replay result',
+    name: 'Replay result', position: at('Replay result'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2656,7 +2769,7 @@ const writeTheResult = node({
   type: 'n8n-nodes-base.evaluation',
   version: 4.8,
   config: {
-    name: 'Write the result',
+    name: 'Write the result', position: at('Write the result'),
     parameters: {
       operation: 'setOutputs',
       source: 'dataTable',
@@ -2670,7 +2783,7 @@ const scoreTheResult = node({
   type: 'n8n-nodes-base.evaluation',
   version: 4.8,
   config: {
-    name: 'Score the result',
+    name: 'Score the result', position: at('Score the result'),
     parameters: {
       operation: 'setMetrics',
       metric: 'customMetrics',
@@ -2732,7 +2845,7 @@ const follow = noteTheRun.to(waitForWriter).to(getRun).to(
   runFinished.onTrue(assessRun.to(afterRun)).onFalse(waitForWriter)
 );
 
-export default workflow('issue-to-pull-request', 'Issue to pull request')
+const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(everyFiveMinutes)
   .to(readConfiguration)
   .to(parseConfiguration)
@@ -2774,3 +2887,8 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .add(record)
   .add(settle)
   .add(report);
+
+for (const name of PLACES.keys()) {
+  if (!placed.has(name)) throw new Error('a place on the canvas for a node that is not there: ' + name);
+}
+export default notes.reduce((all, note) => all.add(note), flow);

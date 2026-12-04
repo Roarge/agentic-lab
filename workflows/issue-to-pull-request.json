@@ -1159,19 +1159,7 @@
   },
   "description": "Takes one ready Linear issue at a time, has a writer work on it in a contained workspace, checks and pushes the change, waits for CI, opens the pull request with evidence, reports on the issue and writes a run log row.",
   "name": "Issue to pull request",
-  "nodeGroups": [
-    {
-      "description": "Runs the repository's own check on a clean copy and scans the texts that will be published.",
-      "id": "1726a2cc-7cd1-48ee-b8e9-9c4aebf22669",
-      "name": "Check",
-      "nodeIds": [
-        "c60ec2ab-042a-486a-b678-f026dced9f67",
-        "4f6402f5-40d3-4a49-97db-f5fb3f81bfd5",
-        "4b60870f-536e-4ed4-a6bc-da54f5e70f64",
-        "f51bb347-a835-4c65-a6b9-d48238abca6c"
-      ]
-    }
-  ],
+  "nodeGroups": [],
   "nodes": [
     {
       "id": "3adaaf83-1c81-4021-84d6-61011450bcf7",
@@ -1187,8 +1175,8 @@
         }
       },
       "position": [
-        0,
-        272
+        80,
+        432
       ],
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.3
@@ -1219,8 +1207,8 @@
         "returnAll": false
       },
       "position": [
-        224,
-        368
+        304,
+        624
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -1234,8 +1222,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        448,
-        368
+        528,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1267,8 +1255,8 @@
         "url": "https://api.linear.app/graphql"
       },
       "position": [
-        672,
-        368
+        1424,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1282,8 +1270,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        896,
-        368
+        2096,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1316,8 +1304,8 @@
         "url": "https://api.linear.app/graphql"
       },
       "position": [
-        1120,
-        368
+        304,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1351,8 +1339,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces"
       },
       "position": [
-        1344,
-        368
+        528,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1366,8 +1354,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        1568,
-        368
+        752,
+        1488
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1396,8 +1384,8 @@
         }
       },
       "position": [
-        1792,
-        368
+        976,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1426,8 +1414,8 @@
         }
       },
       "position": [
-        2016,
-        288
+        1200,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1461,8 +1449,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs"
       },
       "position": [
-        2240,
-        192
+        1424,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1476,8 +1464,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        2464,
-        288
+        1648,
+        1488
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1491,8 +1479,8 @@
         "unit": "seconds"
       },
       "position": [
-        2688,
-        288
+        1872,
+        1488
       ],
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.2
@@ -1515,8 +1503,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/agent-runs/{{ $(\"Note the run\").first().json.run_id }}"
       },
       "position": [
-        2912,
-        224
+        2096,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1545,8 +1533,8 @@
         }
       },
       "position": [
-        3136,
-        288
+        2320,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1560,8 +1548,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        3360,
-        288
+        2544,
+        1488
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1590,8 +1578,8 @@
         }
       },
       "position": [
-        3584,
-        288
+        2768,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1618,8 +1606,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/verify"
       },
       "position": [
-        3808,
-        224
+        80,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1646,8 +1634,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/identity-scan"
       },
       "position": [
-        4032,
-        224
+        304,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1661,8 +1649,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        4256,
-        224
+        528,
+        2160
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1691,8 +1679,8 @@
         }
       },
       "position": [
-        4480,
-        224
+        752,
+        2160
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1726,8 +1714,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/push"
       },
       "position": [
-        4704,
-        144
+        80,
+        2352
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1741,8 +1729,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        4928,
-        144
+        304,
+        2352
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1771,8 +1759,8 @@
         }
       },
       "position": [
-        5152,
-        144
+        528,
+        2352
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1786,8 +1774,8 @@
         "unit": "seconds"
       },
       "position": [
-        5376,
-        80
+        752,
+        2352
       ],
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.2
@@ -1831,8 +1819,8 @@
         "url": "=https://api.github.com/repos/{{ $(\"Pick one issue\").first().json.repository }}/commits/{{ $(\"Check push\").first().json.sha }}/check-runs"
       },
       "position": [
-        5600,
-        0
+        976,
+        2352
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1846,8 +1834,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        5824,
-        0
+        1200,
+        2352
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1876,8 +1864,8 @@
         }
       },
       "position": [
-        6048,
-        80
+        1424,
+        2352
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -1891,8 +1879,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        6272,
-        80
+        4080,
+        2160
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1940,8 +1928,8 @@
         "url": "=https://api.github.com/repos/{{ $(\"Pick one issue\").first().json.repository }}/pulls"
       },
       "position": [
-        6496,
-        80
+        4304,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -1955,8 +1943,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        6720,
-        384
+        80,
+        2832
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -1989,8 +1977,8 @@
         "url": "https://api.linear.app/graphql"
       },
       "position": [
-        6944,
-        384
+        1424,
+        3024
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2004,8 +1992,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        7168,
-        384
+        1648,
+        2832
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2028,8 +2016,8 @@
         "resource": "row"
       },
       "position": [
-        7392,
-        384
+        1872,
+        2832
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -2063,8 +2051,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs"
       },
       "position": [
-        2240,
-        480
+        1424,
+        1680
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2074,8 +2062,8 @@
       "name": "Run now",
       "parameters": {},
       "position": [
-        0,
-        464
+        80,
+        624
       ],
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1
@@ -2098,8 +2086,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Build the record\").first().json.row.workspace_id || \"none\" }}"
       },
       "position": [
-        0,
-        0
+        2096,
+        2832
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2116,8 +2104,8 @@
         "responseMode": "onReceived"
       },
       "position": [
-        0,
-        656
+        80,
+        816
       ],
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2.2
@@ -2146,8 +2134,8 @@
         }
       },
       "position": [
-        1008,
-        560
+        80,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2176,8 +2164,8 @@
         }
       },
       "position": [
-        4592,
-        48
+        976,
+        2160
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2206,8 +2194,8 @@
         }
       },
       "position": [
-        6832,
-        560
+        1200,
+        2832
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2221,8 +2209,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        784,
-        176
+        1648,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2264,8 +2252,8 @@
         "url": "={{ $json.tags_url }}"
       },
       "position": [
-        896,
-        176
+        1872,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2294,8 +2282,8 @@
         }
       },
       "position": [
-        3696,
-        480
+        2992,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2322,8 +2310,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.control }}/validate/plan"
       },
       "position": [
-        3920,
-        560
+        3312,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2346,8 +2334,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff"
       },
       "position": [
-        4144,
-        560
+        3536,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2361,8 +2349,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        4368,
-        560
+        3760,
+        1488
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2391,8 +2379,8 @@
         }
       },
       "position": [
-        4592,
-        560
+        3984,
+        1488
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2426,8 +2414,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/tag"
       },
       "position": [
-        4816,
-        560
+        4208,
+        1488
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2441,8 +2429,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        5040,
-        560
+        4432,
+        1488
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2465,8 +2453,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff?for=review"
       },
       "position": [
-        6272,
-        -200
+        1744,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2508,8 +2496,8 @@
         "returnAll": false
       },
       "position": [
-        6496,
-        -200
+        1968,
+        2160
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -2523,8 +2511,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        6720,
-        -200
+        2192,
+        2160
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2551,8 +2539,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/identity-scan"
       },
       "position": [
-        6944,
-        -200
+        2416,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2581,8 +2569,8 @@
         }
       },
       "position": [
-        7168,
-        -200
+        2640,
+        2160
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2625,8 +2613,8 @@
         "url": "={{ $(\"Compose the review\").first().json.reviewer.url }}"
       },
       "position": [
-        7392,
-        -280
+        2864,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2653,8 +2641,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.control }}/validate/review-verdict"
       },
       "position": [
-        7616,
-        -280
+        3088,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2681,8 +2669,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.runner }}/identity-scan"
       },
       "position": [
-        7840,
-        -280
+        3312,
+        2160
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2696,8 +2684,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        8064,
-        -200
+        3536,
+        2160
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2726,8 +2714,8 @@
         }
       },
       "position": [
-        8288,
-        -200
+        3760,
+        2160
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2756,8 +2744,8 @@
         }
       },
       "position": [
-        1008,
-        860
+        3408,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2771,8 +2759,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        1232,
-        860
+        3632,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2801,8 +2789,8 @@
         }
       },
       "position": [
-        1456,
-        860
+        3856,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2845,8 +2833,8 @@
         "url": "={{ $json.url }}"
       },
       "position": [
-        1680,
-        780
+        4080,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2889,8 +2877,8 @@
         "url": "={{ $json.url }}"
       },
       "position": [
-        1680,
-        940
+        4080,
+        816
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2917,8 +2905,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.control }}/gate/combine"
       },
       "position": [
-        1904,
-        860
+        4304,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2932,8 +2920,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        2128,
-        860
+        4528,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2962,8 +2950,8 @@
         }
       },
       "position": [
-        2352,
-        860
+        4976,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2991,8 +2979,8 @@
         "source": "dataTable"
       },
       "position": [
-        0,
-        848
+        80,
+        1008
       ],
       "type": "n8n-nodes-base.evaluationTrigger",
       "typeVersion": 4.7
@@ -3021,8 +3009,8 @@
         }
       },
       "position": [
-        7616,
-        384
+        2320,
+        2832
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3036,8 +3024,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        7840,
-        384
+        2544,
+        2832
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3108,8 +3096,8 @@
         "source": "dataTable"
       },
       "position": [
-        8064,
-        384
+        2768,
+        2832
       ],
       "type": "n8n-nodes-base.evaluation",
       "typeVersion": 4.8
@@ -3144,8 +3132,8 @@
         "operation": "setMetrics"
       },
       "position": [
-        8288,
-        384
+        2992,
+        2832
       ],
       "type": "n8n-nodes-base.evaluation",
       "typeVersion": 4.8
@@ -3159,8 +3147,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        2416,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3187,8 +3175,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.control }}/ledger/reserve"
       },
       "position": [
-        0,
-        0
+        2640,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3202,8 +3190,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        2864,
+        624
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3232,8 +3220,8 @@
         }
       },
       "position": [
-        0,
-        0
+        3088,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3262,8 +3250,8 @@
         }
       },
       "position": [
-        0,
-        0
+        4752,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3299,8 +3287,8 @@
         "returnAll": true
       },
       "position": [
-        0,
-        0
+        4752,
+        816
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -3314,8 +3302,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        4976,
+        816
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3329,8 +3317,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        304,
+        2832
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3359,8 +3347,8 @@
         }
       },
       "position": [
-        0,
-        0
+        528,
+        2832
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3387,8 +3375,8 @@
         "url": "={{ $(\"Pick one issue\").first().json.control }}/ledger/settle"
       },
       "position": [
-        0,
-        0
+        752,
+        3024
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3402,8 +3390,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        976,
+        2832
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3454,8 +3442,8 @@
         "responseMode": "onReceived"
       },
       "position": [
-        0,
-        0
+        80,
+        240
       ],
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.7
@@ -3484,8 +3472,8 @@
         }
       },
       "position": [
-        0,
-        0
+        752,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3514,8 +3502,8 @@
         }
       },
       "position": [
-        0,
-        0
+        976,
+        240
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3542,8 +3530,8 @@
         "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
       },
       "position": [
-        0,
-        0
+        1200,
+        240
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3566,8 +3554,8 @@
         "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
       },
       "position": [
-        0,
-        0
+        1200,
+        432
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3581,8 +3569,8 @@
         "mode": "runOnceForAllItems"
       },
       "position": [
-        0,
-        0
+        1424,
+        240
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3605,8 +3593,8 @@
         "resource": "row"
       },
       "position": [
-        0,
-        0
+        1648,
+        240
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -3629,8 +3617,8 @@
         "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
       },
       "position": [
-        0,
-        0
+        976,
+        624
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3659,11 +3647,155 @@
         }
       },
       "position": [
-        0,
-        0
+        1200,
+        624
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
+    },
+    {
+      "id": "8974a54e-d688-4315-b210-c271531aa0a3",
+      "name": "Note: Intake and the stop control",
+      "parameters": {
+        "color": 7,
+        "content": "## Intake and the stop control\n\nReads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work.",
+        "height": 1184,
+        "width": 2272
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "43940aa3-cb76-4c25-a6c2-a1474a787ce7",
+      "name": "Note: Budget",
+      "parameters": {
+        "color": 7,
+        "content": "## Budget\n\nHolds the most this issue can cost in the ledger before any model is asked. Nothing starts without the hold, and no budget is raised here.",
+        "height": 1184,
+        "width": 928
+      },
+      "position": [
+        2336,
+        0
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "3e78f927-ba36-4d8d-9b3c-94de43cd1aa6",
+      "name": "Note: Gate",
+      "parameters": {
+        "color": 7,
+        "content": "## Gate\n\nWritten rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started.",
+        "height": 1184,
+        "width": 1824
+      },
+      "position": [
+        3328,
+        0
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "20589a1b-37a1-403e-939f-82ea76af2fa7",
+      "name": "Note: Write",
+      "parameters": {
+        "color": 7,
+        "content": "## Write\n\nMakes a workspace and starts one run of a planner or a writer in a container that reaches its model through a proxy and nothing else. The agent never holds a key, never pushes and does not judge its own work.",
+        "height": 608,
+        "width": 3168
+      },
+      "position": [
+        0,
+        1248
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "433d874f-e0ed-4830-bf16-3a5ce805ab7c",
+      "name": "Note: Plan",
+      "parameters": {
+        "color": 7,
+        "content": "## Plan\n\nA planner's output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. Choosing the model by a routing rule is not built yet.",
+        "height": 608,
+        "width": 1376
+      },
+      "position": [
+        3232,
+        1248
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "d17a4866-1d81-4e47-87c5-bd85d55e7791",
+      "name": "Note: Checks",
+      "parameters": {
+        "color": 7,
+        "content": "## Checks\n\nLint, the type check, the build and the tests run on the change outside the writer's container, and its texts are scanned for a model's name. In a live run the branch is then pushed by the runner and the repository's CI is awaited. A change that fails ends here.",
+        "height": 608,
+        "width": 1600
+      },
+      "position": [
+        0,
+        1920
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "a105b491-e4ae-4117-b804-ea5297be7c44",
+      "name": "Note: Review",
+      "parameters": {
+        "color": 7,
+        "content": "## Review\n\nA second model reads the change against the issue and the plan. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.",
+        "height": 608,
+        "width": 2272
+      },
+      "position": [
+        1664,
+        1920
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "814c6ab7-0ffb-4aba-9358-03445492f2dd",
+      "name": "Note: Pull request",
+      "parameters": {
+        "color": 7,
+        "content": "## Pull request\n\nOpens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.",
+        "height": 608,
+        "width": 560
+      },
+      "position": [
+        4000,
+        1920
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
+    },
+    {
+      "id": "ce0718cb-514f-40d2-a581-11222b31e0b6",
+      "name": "Note: Log and the way back",
+      "parameters": {
+        "color": 7,
+        "content": "## Log and the way back\n\nEvery path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A replay writes its result to its set and says nothing on the issue.",
+        "height": 608,
+        "width": 3168
+      },
+      "position": [
+        0,
+        2592
+      ],
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1
     }
   ],
   "settings": {

@@ -8,6 +8,9 @@ in workflows/ with the same nodes by name, and the code of every Code node
 in the source has to be the code in the export, character for character. A difference means the file and
 the workflow in n8n were not changed together, or the export is old.
 
+No two nodes of an export may stand on the same place on the canvas, and a
+source that draws lanes has one sticky note in its export for each lane.
+
 Every export is also held to the rules of scripts/export-workflow.py: only
 the allow-listed fields, a credential by name alone, no webhook path, and
 nothing shaped like an address, a key or a token.
@@ -27,12 +30,15 @@ SUSPECT = [
     (re.compile(r"/webhook(-test)?/[A-Za-z0-9-]{16,}"), "a webhook path"),
 ]
 CODE_NODE = re.compile(
-    r"name: '([^']+)',\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
+    r"name: '([^']+)',(?: position: at\('[^']+'\),)?\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
     re.S,
 )
 
 
 NODE_NAME = re.compile(r"config: \{\s*name: '([^']+)'")
+# A lane of the canvas, which the source turns into a sticky note named after it.
+LANE_TITLE = re.compile(r"^\s*title: '([^']+)',$", re.M)
+STICKY = "n8n-nodes-base.stickyNote"
 
 
 def template_value(text, where, problems):
@@ -60,6 +66,14 @@ def main():
                     problems.append(f"{path.name}: node {node.get('name')!r} carries more than a credential's name")
             if node.get("type") == "n8n-nodes-base.webhook" and node.get("parameters", {}).get("path") != "set-when-imported":
                 problems.append(f"{path.name}: node {node.get('name')!r} still has its webhook path")
+        places = {}
+        for node in definition.get("nodes", []):
+            if node.get("type") == STICKY:
+                continue
+            places.setdefault(tuple(node.get("position") or ()), []).append(node.get("name"))
+        for place, names in sorted(places.items()):
+            if len(names) > 1:
+                problems.append(f"{path.name}: {len(names)} nodes stand on one place {list(place)}: {', '.join(sorted(map(str, names)))}")
 
     compared = 0
     for source in sorted((ROOT / "workflows" / "src").glob("*.js")):
@@ -69,7 +83,7 @@ def main():
             continue
         nodes = {n["name"]: n for n in json.loads(export.read_text()).get("nodes", [])}
         blocks = CODE_NODE.findall(source.read_text())
-        named = set(NODE_NAME.findall(source.read_text()))
+        named = set(NODE_NAME.findall(source.read_text())) | {"Note: " + title for title in LANE_TITLE.findall(source.read_text())}
         for name in sorted(named - set(nodes)):
             problems.append(f"{source.name}: node {name!r} is not in the export")
         for name in sorted(set(nodes) - named):

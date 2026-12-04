@@ -32,8 +32,8 @@ Designed and not yet built: a policy file in each repository that names the kind
 ## From the tracker to the merged change
 
 1. A person marks an issue ready in Linear. The loop reads Linear on a schedule and takes one issue at a time.
-2. The safety gate puts the issue to written rules and to a small model, and the stricter answer counts. A stopped issue goes back with a comment (D-041).
-3. The budget for the whole attempt is reserved before any model is asked anything (D-045).
+2. The budget for the whole attempt is reserved before any model is asked anything (D-045).
+3. The safety gate puts the issue to written rules and to a small model, and the stricter answer counts. A stopped issue goes back with a comment (D-041).
 4. A planner writes acceptance tests from the issue's criteria. They are checked, committed and tagged, and from then on no writer can change them (D-039).
 5. A writer makes the change in the sandbox.
 6. The change is checked on a clean copy without network, scanned for the name of the model that wrote it, pushed, and checked again by the repository's CI.
@@ -42,6 +42,10 @@ Designed and not yet built: a policy file in each repository that names the kind
 9. A person reviews the pull request.
 
 Every step from 1 to 8 has run, though not yet all of them in one live run: the gate and the budget hold have so far run only in replays, which take the same path and leave nothing on GitHub or in Linear. The first pull request came out of the loop on 4 December 2026, five and a half minutes after the issue was taken, written by `claude-haiku-5-5` for USD 0.0563 (D-036). The workflow is [`workflows/issue-to-pull-request.json`](workflows/issue-to-pull-request.json), exported from n8n with credential names only.
+
+![The canvas of the workflow, one lane for each stage](docs/canvas/issue-to-pull-request.svg)
+
+The picture is drawn from the exported workflow by `scripts/draw-canvas.py`, and CI fails when the two differ. Each lane is a stage, and the note at its top says what the stage decides and what it never does (D-062). [A screenshot of the same canvas in n8n](docs/canvas/issue-to-pull-request-in-n8n-2026-12-04.png) was taken on 4 December 2026.
 
 Not yet built: the merge itself, the way back to the writer when a person asks for changes, a router that chooses the model for each issue, and the states in Linear that show what became of an issue (D-051 to D-054).
 

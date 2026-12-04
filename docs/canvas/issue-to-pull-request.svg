@@ -1,0 +1,429 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 5232 3280" font-family="Helvetica, Arial, sans-serif">
+<title>Issue to pull request: the canvas, drawn from the export</title>
+<rect x="-40" y="-40" width="5232" height="3280" fill="#ffffff"/>
+<rect x="0" y="0" width="2272" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="52" font-size="30" font-weight="bold" fill="#222222">Intake and the stop control</text>
+<text x="28" y="92" font-size="19" fill="#333333">Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work.</text>
+<rect x="2336" y="0" width="928" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="2364" y="52" font-size="30" font-weight="bold" fill="#222222">Budget</text>
+<text x="2364" y="92" font-size="19" fill="#333333">Holds the most this issue can cost in the ledger before any model is asked. Nothing starts</text>
+<text x="2364" y="118" font-size="19" fill="#333333">without the hold, and no budget is raised here.</text>
+<rect x="3328" y="0" width="1824" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="3356" y="52" font-size="30" font-weight="bold" fill="#222222">Gate</text>
+<text x="3356" y="92" font-size="19" fill="#333333">Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on</text>
+<text x="3356" y="118" font-size="19" fill="#333333">is not started.</text>
+<rect x="0" y="1248" width="3168" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="1300" font-size="30" font-weight="bold" fill="#222222">Write</text>
+<text x="28" y="1340" font-size="19" fill="#333333">Makes a workspace and starts one run of a planner or a writer in a container that reaches its model through a proxy and nothing else. The agent never holds a key, never pushes and does not judge its own work.</text>
+<rect x="3232" y="1248" width="1376" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="3260" y="1300" font-size="30" font-weight="bold" fill="#222222">Plan</text>
+<text x="3260" y="1340" font-size="19" fill="#333333">A planner&#x27;s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes</text>
+<text x="3260" y="1366" font-size="19" fill="#333333">no further. Choosing the model by a routing rule is not built yet.</text>
+<rect x="0" y="1920" width="1600" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="1972" font-size="30" font-weight="bold" fill="#222222">Checks</text>
+<text x="28" y="2012" font-size="19" fill="#333333">Lint, the type check, the build and the tests run on the change outside the writer&#x27;s container, and its texts are scanned for a model&#x27;s name. In a live run the branch</text>
+<text x="28" y="2038" font-size="19" fill="#333333">is then pushed by the runner and the repository&#x27;s CI is awaited. A change that fails ends here.</text>
+<rect x="1664" y="1920" width="2272" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="1692" y="1972" font-size="30" font-weight="bold" fill="#222222">Review</text>
+<text x="1692" y="2012" font-size="19" fill="#333333">A second model reads the change against the issue and the plan. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.</text>
+<rect x="4000" y="1920" width="560" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="4028" y="1972" font-size="30" font-weight="bold" fill="#222222">Pull request</text>
+<text x="4028" y="2012" font-size="19" fill="#333333">Opens the pull request as the GitHub App, in a live</text>
+<text x="4028" y="2038" font-size="19" fill="#333333">run only. Nothing here merges. A person does that.</text>
+<rect x="0" y="2592" width="3168" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="2644" font-size="30" font-weight="bold" fill="#222222">Log and the way back</text>
+<text x="28" y="2684" font-size="19" fill="#333333">Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A replay writes its result to its set and says nothing on the issue.</text>
+<path d="M3952,652.8 C4016.0,652.8 4016.0,672.0 4080,672.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3952,691.2 C4016.0,691.2 4016.0,864.0 4080,864.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,1516.8 C1360.0,1516.8 1360.0,1536.0 1424,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,1555.2 C1360.0,1555.2 1360.0,1728.0 1424,1728.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,2860.8 C688.0,2860.8 688.0,3072.0 752,3072.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,2899.2 C800.0,2899.2 800.0,2880.0 976,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M4176,672.0 C4240.0,672.0 4240.0,672.0 4304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4176,864.0 C4240.0,864.0 4240.0,672.0 4304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3504,652.8 C3568.0,652.8 3568.0,672.0 3632,672.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3504,691.2 C3594,691.2 3594,1632.0 3504,1632.0 L80,1632.0 C-10,1632.0 -10,1536.0 80,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M2960,2208.0 C3024.0,2208.0 3024.0,2208.0 3088,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,2208.0 C688.0,2208.0 688.0,2208.0 752,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2640,1536.0 C2704.0,1536.0 2704.0,1536.0 2768,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2960,672.0 C3024.0,672.0 3024.0,672.0 3088,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4624,672.0 C4688.0,672.0 4688.0,672.0 4752,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3632,2208.0 C3696.0,2208.0 3696.0,2208.0 3760,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,652.8 C3296.0,652.8 3296.0,672.0 3408,672.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,691.2 C3274,691.2 3274,2976.0 3184,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M176,2880.0 C240.0,2880.0 240.0,2880.0 304,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,2380.8 C1632.0,2380.8 1632.0,2208.0 1744,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,2419.2 C1610,2419.2 1610,2515.2 1520,2515.2 L752,2515.2 C662,2515.2 662,2400.0 752,2400.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M400,2400.0 C464.0,2400.0 464.0,2400.0 528,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3856,1536.0 C3920.0,1536.0 3920.0,1536.0 3984,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4528,1536.0 C4618,1536.0 4618,2976.0 4528,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M848,2188.8 C912.0,2188.8 912.0,2208.0 976,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,2227.2 C938,2227.2 938,2976.0 848,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M1744,672.0 C1808.0,672.0 1808.0,672.0 1872,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,480.0 C1360.0,480.0 1360.0,288.0 1424,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,2880.0 C464.0,2880.0 464.0,2880.0 528,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4400,672.0 C4464.0,672.0 4464.0,672.0 4528,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4176,2208.0 C4240.0,2208.0 4240.0,2208.0 4304,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3728,672.0 C3792.0,672.0 3792.0,672.0 3856,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2288,2208.0 C2352.0,2208.0 2352.0,2208.0 2416,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M5072,864.0 C5162,864.0 5162,2976.0 5072,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M624,1536.0 C688.0,1536.0 688.0,1536.0 752,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,480.0 C240.0,480.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,672.0 C1584.0,672.0 1584.0,672.0 1648,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1968,672.0 C2032.0,672.0 2032.0,672.0 2096,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2416,2880.0 C2480.0,2880.0 2480.0,2880.0 2544,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,652.8 C912.0,652.8 912.0,288.0 976,288.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,691.2 C912.0,691.2 912.0,672.0 976,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M4848,652.8 C4938,652.8 4938,960.0 4848,960.0 L4752,960.0 C4662,960.0 4662,864.0 4752,864.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M4848,691.2 C4912.0,691.2 4912.0,672.0 4976,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,2400.0 C1136.0,2400.0 1136.0,2400.0 1200,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2192,1536.0 C2256.0,1536.0 2256.0,1536.0 2320,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1840,2208.0 C1904.0,2208.0 1904.0,2208.0 1968,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3632,1536.0 C3696.0,1536.0 3696.0,1536.0 3760,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M5072,652.8 C5162,652.8 5162,1632.0 5072,1632.0 L80,1632.0 C-10,1632.0 -10,1536.0 80,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M5072,691.2 C5162,691.2 5162,2976.0 5072,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M176,1516.8 C240.0,1516.8 240.0,1536.0 304,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,1555.2 C352.0,1555.2 352.0,1536.0 528,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,691.2 C1360.0,691.2 1360.0,672.0 1424,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,1536.0 C464.0,1536.0 464.0,1536.0 528,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1744,1536.0 C1808.0,1536.0 1808.0,1536.0 1872,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,288.0 C1584.0,288.0 1584.0,288.0 1648,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3856,2188.8 C3968.0,2188.8 3968.0,2208.0 4080,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3856,2227.2 C3946,2227.2 3946,2976.0 3856,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M4400,2208.0 C4490,2208.0 4490,2976.0 4400,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M624,672.0 C688.0,672.0 688.0,672.0 752,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2192,672.0 C2304.0,672.0 2304.0,672.0 2416,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,672.0 C2576.0,672.0 2576.0,672.0 2640,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4080,1516.8 C4144.0,1516.8 4144.0,1536.0 4208,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M4080,1555.2 C4170,1555.2 4170,2976.0 4080,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M3088,1516.8 C3200.0,1516.8 3200.0,1536.0 3312,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3088,1555.2 C3178,1555.2 3178,2304.0 3088,2304.0 L80,2304.0 C-10,2304.0 -10,2208.0 80,2208.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M848,1536.0 C912.0,1536.0 912.0,1536.0 976,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,2188.8 C1162,2188.8 1162,2496.0 1072,2496.0 L80,2496.0 C-10,2496.0 -10,2400.0 80,2400.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M1072,2227.2 C1408.0,2227.2 1408.0,2208.0 1744,2208.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,2400.0 C240.0,2400.0 240.0,2400.0 304,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,2380.8 C688.0,2380.8 688.0,2400.0 752,2400.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,2419.2 C714,2419.2 714,2976.0 624,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M1296,2400.0 C1360.0,2400.0 1360.0,2400.0 1424,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,672.0 C464.0,672.0 464.0,672.0 528,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4848,864.0 C4912.0,864.0 4912.0,864.0 4976,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2064,2208.0 C2128.0,2208.0 2128.0,2208.0 2192,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,2880.0 C1136.0,2880.0 1136.0,2880.0 1200,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,672.0 C1136.0,672.0 1136.0,672.0 1200,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2192,2880.0 C2256.0,2880.0 2256.0,2880.0 2320,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,864.0 C240.0,864.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2640,2880.0 C2704.0,2880.0 2704.0,2880.0 2768,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,1056.0 C240.0,1056.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,3072.0 C1584.0,3072.0 1584.0,2880.0 1648,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,2860.8 C1360.0,2860.8 1360.0,3072.0 1424,3072.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,2899.2 C1472.0,2899.2 1472.0,2880.0 1648,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,672.0 C2800.0,672.0 2800.0,672.0 2864,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2416,1516.8 C2480.0,1516.8 2480.0,1536.0 2544,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2416,1555.2 C2506,1555.2 2506,1651.2 2416,1651.2 L1872,1651.2 C1782,1651.2 1782,1536.0 1872,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M1744,2880.0 C1808.0,2880.0 1808.0,2880.0 1872,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,672.0 C240.0,672.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2864,1516.8 C2928.0,1516.8 2928.0,1536.0 2992,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2864,1555.2 C2954,1555.2 2954,2976.0 2864,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M400,2208.0 C464.0,2208.0 464.0,2208.0 528,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,2208.0 C2576.0,2208.0 2576.0,2208.0 2640,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,2208.0 C3472.0,2208.0 3472.0,2208.0 3536,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,2188.8 C2800.0,2188.8 2800.0,2208.0 2864,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,2227.2 C3136.0,2227.2 3136.0,2208.0 3536,2208.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,288.0 C1360.0,288.0 1360.0,288.0 1424,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,3072.0 C912.0,3072.0 912.0,2880.0 976,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,1536.0 C1584.0,1536.0 1584.0,1536.0 1648,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,1728.0 C1584.0,1728.0 1584.0,1536.0 1648,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,268.8 C1136.0,268.8 1136.0,288.0 1200,288.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,307.2 C1136.0,307.2 1136.0,480.0 1200,480.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,288.0 C240.0,288.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M4304,1536.0 C4368.0,1536.0 4368.0,1536.0 4432,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,1536.0 C3472.0,1536.0 3472.0,1536.0 3536,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,2208.0 C3248.0,2208.0 3248.0,2208.0 3312,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,2208.0 C240.0,2208.0 240.0,2208.0 304,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,2400.0 C912.0,2400.0 912.0,2400.0 976,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1968,1536.0 C2032.0,1536.0 2032.0,1536.0 2096,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,1516.8 C1136.0,1516.8 1136.0,1536.0 1200,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,1555.2 C1162,1555.2 1162,2976.0 1072,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M1968,2880.0 C2032.0,2880.0 2032.0,2880.0 2096,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2864,2880.0 C2928.0,2880.0 2928.0,2880.0 2992,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<rect x="3856" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3904.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3904.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Anthropic classifier?</text>
+<rect x="1200" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1248.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Anthropic model?</text>
+<rect x="528" y="2832" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="2887.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="576.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Anything to settle?</text>
+<rect x="4080" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="4128.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="4128.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Ask the classifier with</text>
+<text x="4128.0" y="761" font-size="16" text-anchor="middle" fill="#111111">the Anthropic key</text>
+<rect x="4080" y="816" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="4128.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="4128.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Ask the classifier with</text>
+<text x="4128.0" y="953" font-size="16" text-anchor="middle" fill="#111111">the Fireworks key</text>
+<rect x="3408" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3456.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3456.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Ask the gate?</text>
+<rect x="2864" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2912.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Ask the reviewer</text>
+<rect x="528" y="2160" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="576.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Assess checks</text>
+<rect x="2544" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2592.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2592.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Assess run</text>
+<rect x="2864" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2912.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Assess the budget</text>
+<rect x="4528" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="4576.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="4576.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Assess the gate</text>
+<rect x="3536" y="2160" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3584.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3584.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Assess the review</text>
+<rect x="3088" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3136.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Budget held?</text>
+<rect x="80" y="2832" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="128.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Build the record</text>
+<rect x="1424" y="2352" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="2407.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1472.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">CI finished?</text>
+<rect x="304" y="2352" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="2407.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="352.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Check push</text>
+<rect x="3760" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3808.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3808.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Check the plan</text>
+<rect x="4432" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="4480.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="4480.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Check the tag</text>
+<rect x="752" y="2160" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="2215.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="800.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Checks passed?</text>
+<rect x="1648" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1696.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Choose the issue</text>
+<rect x="1200" y="432" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1248.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Clear the stop switch</text>
+<rect x="304" y="2832" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="352.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Close the budget</text>
+<rect x="4304" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="4352.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="4352.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Combine the gate</text>
+<rect x="4080" y="2160" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="4128.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="4128.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Compose pull request</text>
+<rect x="3632" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3680.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3680.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Compose the gate</text>
+<rect x="2192" y="2160" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2240.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2240.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Compose the review</text>
+<rect x="4976" y="816" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="5024.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="5024.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Count the tries</text>
+<rect x="528" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="576.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Create workspace</text>
+<rect x="80" y="432" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Every five minutes</text>
+<rect x="1424" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1472.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Find ready issues</text>
+<rect x="1872" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1920.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1920.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Find the tests tag</text>
+<rect x="2320" y="2832" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2368.0" y="2887.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2368.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">From a replay set?</text>
+<rect x="752" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="800.0" y="742" font-size="16" text-anchor="middle" fill="#111111">From the stop form?</text>
+<rect x="4752" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="4800.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="4800.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Gate away in a live run?</text>
+<rect x="976" y="2352" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="2407.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1024.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Get check runs</text>
+<rect x="2096" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2144.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2144.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Get run</text>
+<rect x="1744" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1792.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1792.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Get the change for</text>
+<text x="1792.0" y="2297" font-size="16" text-anchor="middle" fill="#111111">review</text>
+<rect x="3536" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="3584.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="3584.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Get the tests</text>
+<rect x="4976" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="5024.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="5024.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Go on?</text>
+<rect x="80" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="128.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Live run?</text>
+<rect x="1200" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1248.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Loop stopped?</text>
+<rect x="304" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="352.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Mark in progress</text>
+<rect x="1648" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1696.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Note the run</text>
+<rect x="1424" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1472.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Note the switch</text>
+<rect x="3760" y="2160" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3808.0" y="2215.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3808.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Open a pull request?</text>
+<rect x="4304" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="4352.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="4352.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Open pull request</text>
+<rect x="528" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="576.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Parse configuration</text>
+<rect x="2096" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2144.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2144.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Pick one issue</text>
+<rect x="2416" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2464.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Plan the spend</text>
+<rect x="3984" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="4032.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="4032.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Plan valid?</text>
+<rect x="2992" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3040.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3040.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Planning?</text>
+<rect x="752" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="800.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Prepare run</text>
+<rect x="976" y="2160" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="2215.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1024.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Publish the change?</text>
+<rect x="80" y="2352" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="2407.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="128.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Push branch</text>
+<rect x="528" y="2352" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="2407.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="576.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Pushed?</text>
+<rect x="1200" y="2352" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="2407.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1248.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Read CI</text>
+<rect x="304" y="624" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="352.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Read configuration</text>
+<rect x="4752" y="816" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="4800.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="4800.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Read earlier tries</text>
+<rect x="1968" y="2160" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2016.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2016.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Read the plan</text>
+<rect x="976" y="2832" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1024.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Read the settles</text>
+<rect x="976" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1024.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Read the stop switch</text>
+<rect x="2096" y="2832" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2144.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2144.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Remove workspace</text>
+<rect x="80" y="816" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Replay request</text>
+<rect x="2544" y="2832" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2592.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2592.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Replay result</text>
+<rect x="80" y="1008" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="1063.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="1126" font-size="16" text-anchor="middle" fill="#111111">Replay set</text>
+<rect x="1424" y="3024" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="3079.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1472.0" y="3142" font-size="16" text-anchor="middle" fill="#111111">Report on the issue</text>
+<rect x="1200" y="2832" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="2887.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1248.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Report to Linear?</text>
+<rect x="2640" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2688.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Reserve the budget</text>
+<rect x="2320" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2368.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2368.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Run finished?</text>
+<rect x="1648" y="2832" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1696.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Run log row</text>
+<rect x="80" y="624" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Run now</text>
+<rect x="2768" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2816.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2816.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Run usable?</text>
+<rect x="304" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="352.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Scan texts</text>
+<rect x="2416" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2464.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Scan the review request</text>
+<rect x="3312" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="3360.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Scan the verdict</text>
+<rect x="2992" y="2832" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="3040.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Score the result</text>
+<rect x="2640" y="2160" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="2215.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2688.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Send the review?</text>
+<rect x="1200" y="240" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1248.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Set the stop switch</text>
+<rect x="752" y="3024" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="3079.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="800.0" y="3142" font-size="16" text-anchor="middle" fill="#111111">Settle the budget</text>
+<rect x="1424" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1472.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Start writer with the</text>
+<text x="1472.0" y="1625" font-size="16" text-anchor="middle" fill="#111111">Anthropic key</text>
+<rect x="1424" y="1680" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="1735.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1472.0" y="1798" font-size="16" text-anchor="middle" fill="#111111">Start writer with the</text>
+<text x="1472.0" y="1817" font-size="16" text-anchor="middle" fill="#111111">Fireworks key</text>
+<rect x="976" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1024.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Stop asked?</text>
+<rect x="80" y="240" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Stop or start the loop</text>
+<rect x="4208" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="4256.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="4256.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Tag the tests</text>
+<rect x="3312" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="3360.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Validate the plan</text>
+<rect x="3088" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="3136.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Validate the verdict</text>
+<rect x="80" y="2160" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="128.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Verify change</text>
+<rect x="752" y="2352" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="2470" font-size="16" text-anchor="middle" fill="#111111">Wait for CI</text>
+<rect x="1872" y="1488" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="1920.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Wait for the writer</text>
+<rect x="976" y="1488" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="1543.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1024.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Workspace ready?</text>
+<rect x="1872" y="2832" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1920.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1920.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Write run log</text>
+<rect x="1648" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1696.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Write the notice</text>
+<rect x="2768" y="2832" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="2816.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Write the result</text>
+</svg>

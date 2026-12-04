@@ -12,6 +12,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `When the loop fails`, an n8n workflow that n8n starts when an execution of the loop or of the weekly checks ends in an error, and that writes a notice with anything shaped like a key taken out (D-061).
 - `workflows/test/`, 140 cases that take the code of the Code nodes from the sources under `workflows/src/` and run it with made-up inputs, for the weekly checks, the stop control and the failure notice. CI runs them.
 - `records/trials/2026-12-04-two-runs-at-once.md`: two replays started in the same second, with the runner at one run and at two (Run log rows 275 to 278, USD 0.54).
+- One lane and one sticky note for each stage on the canvas of `Issue to pull request`, nine in all, and four on the canvas of `Weekly safety checks`. The places are part of the sources, and a node without a place stops the source from loading (D-062).
+- `scripts/draw-canvas.py`, which draws a canvas from its export into `docs/canvas/`, and a screenshot of the loop's canvas in n8n. CI fails when a drawing is not what the export gives, and when two nodes of an export stand on one place.
 - `scripts/loop-switch.py`, which stops and starts the loop or says whether it is stopped, for when n8n does not answer.
 - `docs/runbook.md`: where to look first, and what to do after a stop, a miss in the weekly checks, a failed execution, a crossed budget line and a provider that does not answer.
 - A `safety` section in `config/loop.yaml`, and the gate cases as keys with what is expected of each in the generated configuration.
