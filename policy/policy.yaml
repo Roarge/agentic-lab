@@ -1,6 +1,6 @@
 # Safety policy for work on the n8n-nodes-metno repository.
 #
-# The owner merges every change to this file. The control service reads it at
+# Every change to this file is merged by hand. The control service reads it at
 # start, refuses to start if it does not match schemas/policy.schema.json, and reports
 # the SHA-256 of these bytes with every answer that applied it.
 #
