@@ -127,11 +127,54 @@ def build():
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
 
+    if not loop["control"]["url"].startswith("http://control-api:"):
+        fail("loop.yaml: the control service is reached by its name on the loop network only")
     if loop["without_router"]["writer_model"] not in out_models:
         fail("loop.yaml: without_router.writer_model is not in models.yaml")
     prompt_files = sorted((ROOT / "prompts").glob("*.md"))
     prompts = {f.stem.replace(".", "_").replace("-", "_"): f.read_text().strip() + "\n" for f in prompt_files}
-    for name in ("writer_system", "writer_task", "writer_acceptance_none", "probe_task"):
+    planner = loop["planner"]
+    if planner["model"] not in out_models:
+        fail("loop.yaml: planner.model is not in models.yaml")
+    author = planner["author"]
+    if not author["email"].endswith(".invalid"):
+        fail("loop.yaml: the planner's address must be under .invalid")
+    if author["name"] in seen_names:
+        fail("loop.yaml: the planner's name is the pseudonym of a writer")
+    if set(re.split(r"[^a-z0-9]+", (author["name"] + " " + author["email"]).lower())) & every_term:
+        fail("loop.yaml: the planner's name contains an identity term")
+    reviewer = loop["reviewer"]
+    if reviewer["model"] not in out_models:
+        fail("loop.yaml: reviewer.model is not in models.yaml")
+    # The review is one request in the shape of Anthropic's Messages API, sent with the Anthropic credential.
+    if out_models[reviewer["model"]]["provider"] != "anthropic":
+        fail("loop.yaml: reviewer.model must be an Anthropic model")
+    if reviewer["url"] != "https://api.anthropic.com/v1/messages":
+        fail("loop.yaml: reviewer.url must be Anthropic's Messages API")
+    if reviewer["effort"] not in ("low", "medium", "high", "xhigh", "max"):
+        fail("loop.yaml: reviewer.effort is not an effort level")
+    if not isinstance(reviewer["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", reviewer["api_version"]):
+        fail("loop.yaml: reviewer.api_version must be a date")
+    for limit, top in (("max_output_tokens", 64000), ("timeout_s", 280)):
+        if not isinstance(reviewer[limit], int) or isinstance(reviewer[limit], bool) or not 1 <= reviewer[limit] <= top:
+            fail(f"loop.yaml: reviewer.{limit} must be a whole number from 1 to {top}")
+    gate = loop["gate"]
+    classifier = gate["classifier"]
+    if classifier["model"] not in out_models:
+        fail("loop.yaml: gate.classifier.model is not in models.yaml")
+    if not isinstance(classifier["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", classifier["api_version"]):
+        fail("loop.yaml: gate.classifier.api_version must be a date")
+    for limit, top in (("max_output_tokens", 8000), ("timeout_s", 120)):
+        if not isinstance(classifier[limit], int) or isinstance(classifier[limit], bool) or not 1 <= classifier[limit] <= top:
+            fail(f"loop.yaml: gate.classifier.{limit} must be a whole number from 1 to {top}")
+    # The labels that carry an issue's kind and requester. The control service takes at most 40 characters of each.
+    for group in ("kinds", "requesters"):
+        names = gate[group]
+        if not isinstance(names, list) or not names or len(set(names)) != len(names) or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,39}", x) for x in names):
+            fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
+    if set(gate["kinds"]) & set(gate["requesters"]):
+        fail("loop.yaml: a label cannot be both a kind and a requester")
+    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
@@ -159,9 +202,14 @@ def build():
             "label_ready": workspace["labels"]["ready"],
         },
         "runner": loop["runner"],
+        "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "planner": planner,
+        "gate": gate,
+        "reviewer": reviewer,
         "probe": loop["probe"],
+        "replay": loop["replay"],
         "prompts": prompts,
         "change_limits": loop["change_limits"],
         "identity_terms": sorted(every_term),

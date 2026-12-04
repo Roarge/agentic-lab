@@ -12,6 +12,25 @@ const everyFiveMinutes = trigger({
 
 const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now' } });
 
+// A replay runs one named issue on one named model down the same path and
+// leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
+// and optionally effort and cost_cap_usd. With stage set to gate it asks the
+// named model the gate's question about the issue and goes no further. It is started by hand in n8n and
+// never over the network, so the path answers to n8n's own machine alone.
+const replayRequest = trigger({
+  type: 'n8n-nodes-base.webhook',
+  version: 2.2,
+  config: {
+    name: 'Replay request',
+    parameters: {
+      httpMethod: 'POST',
+      path: 'set-when-imported',
+      responseMode: 'onReceived',
+      options: { ipWhitelist: '127.0.0.1,::1' }
+    }
+  }
+});
+
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -39,15 +58,31 @@ const parseConfiguration = node({
       language: 'javaScript',
       jsCode: `const row = $input.first().json;
 const config = JSON.parse(row.value);
+// Which trigger started this execution decides whether it is a replay.
+let replayRan = false;
+try { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayRan = false; }
+let replay = null;
+if (replayRan) {
+  const b = $('Replay request').first().json.body || {};
+  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write') };
+  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
+  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
+  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
+  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
+}
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
   + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
 return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
-  find_ready: { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
+  replay,
+  find_ready: replay
+    ? { query: one, variables: { id: replay.issue_key } }
+    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
 } }];`
     }
   }
@@ -72,6 +107,60 @@ const findReadyIssues = node({
   }
 });
 
+const chooseTheIssue = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Choose the issue',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
+const res = $input.first().json;
+if (res.errors || !res.data) {
+  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
+}
+const replay = base.replay;
+let issue;
+if (replay) {
+  issue = res.data.issue;
+  // A replay takes an issue of the loop's own team and no other.
+  if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);
+} else {
+  // One attempt at a time.
+  if (res.data.busy.nodes.length > 0) return [];
+  const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
+  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
+  if (ready.length === 0) return [];
+  issue = ready[0];
+}
+return [{ json: {
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)) },
+  // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
+  tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
+} }];`
+    }
+  }
+});
+
+const findTheTestsTag = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find the tests tag',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $json.tags_url }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
 const pickOneIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -82,60 +171,90 @@ const pickOneIssue = node({
       language: 'javaScript',
       jsCode: `const base = $('Parse configuration').first().json;
 const config = base.config;
+const replay = base.replay;
+const issue = $('Choose the issue').first().json.issue;
 const res = $input.first().json;
-if (res.errors || !res.data) {
-  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
+if (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);
+// The newest agreed version of the issue's acceptance tests, if there is one.
+const prefix = 'refs/tags/tests/' + issue.key + '/v';
+let version = 0;
+for (const r of res.body) {
+  const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';
+  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));
 }
-// One attempt at a time.
-if (res.data.busy.nodes.length > 0) return [];
-const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
-if (ready.length === 0) return [];
-const issue = ready[0];
+const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
+// An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
+const stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');
+const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
+// An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
+const noCriteria = stage === 'plan' && criteria.length === 0;
 
-const modelId = config.without_router.writer_model;
+const modelId = stage === 'plan' ? config.planner.model : (replay ? replay.model : config.without_router.writer_model);
 const model = config.models[modelId];
 const run = config.run;
+const effort = stage === 'plan' ? config.planner.effort : (replay && replay.effort ? replay.effort : run.effort);
+const caps = stage === 'plan' ? { ...config.planner.caps } : { ...run.caps };
+// A replay may raise the cost cap for a dearer model, up to the configured ceiling.
+if (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);
+// The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.
+const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
-const branch = config.target.branch_prefix + issue.identifier + '-' + slug;
+const branch = config.target.branch_prefix + issue.key + '-' + slug;
 const values = {
-  issue_key: issue.identifier,
+  issue_key: issue.key,
   issue_title: issue.title,
   branch,
-  acceptance_note: config.prompts.writer_acceptance_none.trim(),
-  max_turns: run.caps.max_turns,
-  wall_clock_minutes: Math.floor(run.caps.wall_clock_s / 60),
-  issue_text: issue.description || '',
+  criteria_list: criteria.join(', '),
+  max_turns: caps.max_turns,
+  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
+  issue_text: issue.text,
 };
-const prompt = config.prompts.writer_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
+const prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
+const policy = stage === 'plan'
+  ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }
+  : config.change_limits;
 const runBody = {
-  role: 'writer',
+  role: stage === 'plan' ? 'planner' : 'writer',
   upstream: model.upstream,
   auth_header: model.auth_header,
   model: model.api_model,
   prices: model.prices,
-  caps: run.caps,
+  caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
-  system_prompt: config.prompts.writer_system,
+  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,
   prompt,
-  git_author: model.pseudonym,
-  effort: run.effort,
+  git_author: author,
+  effort,
   max_output_tokens: run.max_output_tokens,
   disable_experimental_betas: run.disable_experimental_betas,
-  policy: config.change_limits,
+  policy,
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url },
+  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },
+  stage,
+  // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
+  ask_gate: replay === null || stage === 'gate',
+  no_criteria: noCriteria,
   branch,
-  pr_title: issue.title + ' (' + issue.identifier + ')',
+  pr_title: issue.title + ' (' + issue.key + ')',
   model_id: modelId,
   provider: model.provider,
-  pseudonym: model.pseudonym.name,
-  effort: run.effort,
+  pseudonym: author.name,
+  effort,
+  replay: replay !== null,
+  // A writer starts from the agreed tests when there are any, and the planner from the default branch.
+  ref: testsTag || config.target.default_branch,
+  tests_tag: testsTag,
+  tag_next: 'tests/' + issue.key + '/v1',
+  criteria,
   runner: config.runner.url,
+  control: config.control.url,
   repository: config.target.repository,
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
@@ -145,6 +264,286 @@ return [{ json: {
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
+    }
+  }
+});
+
+// The safety gate (D-041). A small model reads the issue, the control service applies the owner's rules to the
+// same issue, and the stricter answer counts. Nothing is started and nothing is marked before it has allowed the issue.
+const askTheGate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Ask the gate?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ask_gate }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const composeTheGate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose the gate',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const issue = $('Choose the issue').first().json.issue;
+const g = config.gate;
+// What an issue is and who asked for it are labels in Linear. None, or two of one sort, is no answer, and the rules then send the issue to a person.
+const one = (names) => { const hit = issue.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };
+const kind = one(g.kinds);
+const requester = one(g.requesters);
+// A replay of the gate names the classifier to try. A live run takes the configured one.
+const modelId = pick.stage === 'gate' ? pick.model_id : g.classifier.model;
+const model = config.models[modelId];
+// The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.
+const marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';
+const values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };
+const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+return [{ json: {
+  provider: model.provider,
+  url: model.upstream + '/v1/messages',
+  api_version: g.classifier.api_version,
+  timeout_ms: g.classifier.timeout_s * 1000,
+  model_id: modelId,
+  // The classifier gets the issue and its instructions. It has no tools and its answer is one small object.
+  request: {
+    model: model.api_model,
+    max_tokens: g.classifier.max_output_tokens,
+    system: config.prompts.gate_system,
+    messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],
+  },
+  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  started_ms: Date.now(),
+} }];`
+    }
+  }
+});
+
+const anthropicClassifier = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anthropic classifier?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.provider }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'anthropic' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// One request to the model's own API, with the key of its provider. A request that fails or times out goes on.
+// `Assess the gate` tells an answer that could not be read from no answer at all.
+const askClassifierAnthropic = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the classifier with the Anthropic key',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $json.url }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'anthropicApi',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $json.api_version }}') }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $json.timeout_ms }}') }
+    }
+  }
+});
+
+const askClassifierFireworks = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the classifier with the Fireworks key',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $json.url }}'),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $json.api_version }}') }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $json.timeout_ms }}') }
+    }
+  }
+});
+
+// The control service applies the rules to the issue itself and takes no rule result from here.
+const combineTheGate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Combine the gate',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/gate/combine'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ issue: $("Compose the gate").first().json.issue, classifier_output: ($json.statusCode === 200 && $json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b && b.type === "text" && typeof b.text === "string").map((b) => b.text).join("") : ""), classifier_refused: Boolean($json.statusCode === 200 && $json.body && $json.body.stop_reason === "refusal") }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const assessTheGate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the gate',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const config = $('Parse configuration').first().json.config;
+const compose = $('Compose the gate').first().json;
+const asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');
+const res = $input.first().json;
+// Without an answer from the control service nothing is allowed.
+const gate = {
+  outcome: 'person',
+  cause: 'gate_error',
+  rules: '',
+  classifier: '',
+  concerns: '',
+  model: compose.model_id,
+  cost_usd: null,
+  input_tokens: null,
+  output_tokens: null,
+  seconds: Math.round((Date.now() - compose.started_ms) / 1000),
+  policy: '',
+};
+// A request that was answered is paid for, whatever became of the answer.
+const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
+const u = b.usage && typeof b.usage === 'object' ? b.usage : null;
+// A count that is missing is none. One that is not a plain number is not priced at all.
+const counts = u ? [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens] : [];
+if (u && counts.every((x) => x === undefined || x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0))) {
+  const n = (x) => (typeof x === 'number' ? x : 0);
+  const m = config.models[compose.model_id];
+  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
+  // A prompt over the model's threshold is priced at its long-prompt rates as a whole. The request asks for no caching, so a cache write is not expected, and one that is reported is charged at the dearer rate.
+  const p = m.long_prompt && input > m.long_prompt.threshold_tokens ? m.long_prompt : m.prices;
+  const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
+  gate.cost_usd = Math.round(usd * 1e9) / 1e9;
+  gate.input_tokens = input;
+  gate.output_tokens = n(u.output_tokens);
+}
+let reasons = [];
+let detail = '';
+const v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const decided = v !== null && ['allow', 'refuse', 'person'].includes(v.outcome);
+if (decided) {
+  const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};
+  gate.outcome = v.outcome;
+  gate.cause = typeof v.cause === 'string' ? v.cause : '';
+  gate.rules = (v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(',').slice(0, 500);
+  // What the classifier said when its answer could be read, and otherwise what was the matter with it.
+  gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
+  gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  gate.policy = String(v.policy_sha256 || '').slice(0, 12);
+  // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
+  reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
+} else {
+  detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');
+}
+if (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();
+// No answer at all is no judgement of the issue: the provider or the control service is away, was asked too often or refused the key.
+// A request refused for what it holds (400, 413, 422) is an answer about the issue, and that issue goes to a person.
+const away = (r) => !r || typeof r.statusCode !== 'number' || (r.statusCode !== 200 && ![400, 413, 422].includes(r.statusCode));
+// When the rules alone stop the issue, the classifier's answer could not have changed that.
+const rulesStop = decided && v.rules && typeof v.rules === 'object' && ['refuse', 'person'].includes(v.rules.outcome);
+const retry = away(res) || (away(asked) && !rulesStop);
+if (retry) {
+  gate.outcome = '';
+  gate.cause = 'unavailable';
+  if (away(asked)) gate.classifier = 'no_answer';
+  reasons = [];
+}
+const ok = !retry && gate.outcome === 'allow';
+const cause = ok ? '' : (retry ? 'gate_unavailable' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome));
+if (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');
+let note = reasons.join(' ');
+if (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';
+return [{ json: { ok, retry, cause, detail, note, gate } }];`
+    }
+  }
+});
+
+const goOn = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Go on?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true && $("Pick one issue").first().json.stage !== "gate" && $("Pick one issue").first().json.no_criteria !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// Each of the next three lets a live run through and turns a replay away from a side effect.
+const liveRun = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Live run?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const publishTheChange = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Publish the change?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportToLinear = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Report to Linear?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -162,7 +561,7 @@ const markInProgress = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.mark_in_progress) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.mark_in_progress) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -181,7 +580,7 @@ const createWorkspace = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.default_branch }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.ref }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
@@ -373,6 +772,8 @@ return [{ json: {
   detail,
   head_sha: run && run.head_sha ? run.head_sha : '',
   summary,
+  // The planner's last message is its plan, which can be longer than a summary may be.
+  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',
   metrics: {
     cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
     requests: usage.requests ? usage.requests.forwarded : null,
@@ -413,6 +814,158 @@ const runUsable = ifElse({
         conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
+    }
+  }
+});
+
+const planning = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Planning?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'plan' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const validateThePlan = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Validate the plan',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/validate/plan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ output: $("Assess run").first().json.final_message, issue_key: $("Pick one issue").first().json.issue.key, criteria: $("Pick one issue").first().json.criteria }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const getTheTests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the tests',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const checkThePlan = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the plan',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const assess = $('Assess run').first().json;
+const res = $('Validate the plan').first().json;
+const got = $input.first().json;
+const b = res.body && typeof res.body === 'object' ? res.body : {};
+const d = got.body && typeof got.body === 'object' ? got.body : {};
+let cause = '';
+let detail = '';
+if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }
+else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }
+else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
+else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
+else {
+  // Every test the plan names has to be in the files that were committed.
+  const added = {};
+  let current = '';
+  for (const line of d.diff.split('\\n')) {
+    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
+    if (m) { current = m[2]; added[current] = []; continue; }
+    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));
+  }
+  const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;
+  const missing = [];
+  for (const c of b.value.criteria) {
+    for (const t of c.tests) {
+      const lines = added[t.file] || [];
+      const found = t.file.endsWith('.feature')
+        ? lines.some((l) => scenario.test(l) && l.replace(scenario, '').trim() === t.name)
+        : lines.some((l) => l.includes(t.name));
+      if (!found) missing.push(t.file + ': ' + t.name);
+    }
+  }
+  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }
+}
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  plan: cause === '' ? JSON.stringify(b.value) : '',
+  tag_body: { tag: pick.tag_next, expect_sha: assess.head_sha },
+} }];`
+    }
+  }
+});
+
+const planValid = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Plan valid?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const tagTheTests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Tag the tests',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/tag'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.tag_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
+    }
+  }
+});
+
+const checkTheTag = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the tag',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const expected = $('Assess run').first().json.head_sha;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+return [{ json: {
+  ok,
+  cause: ok ? '' : 'tag_refused',
+  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),
+  tag: ok ? body.tag : '',
+} }];`
     }
   }
 });
@@ -625,6 +1178,351 @@ const ciFinished = ifElse({
   }
 });
 
+const getTheChangeForReview = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the change for review',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+// The plan of the issue, for the names of its agreed tests. An issue without agreed tests has none, and the lane goes on.
+const readThePlan = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the plan',
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
+        { keyName: 'outcome', condition: 'eq', keyValue: 'planned' },
+        { keyName: 'tests_tag', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_tag || "none" }}') }
+      ] },
+      returnAll: false,
+      limit: 1
+    }
+  }
+});
+
+const composeTheReview = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose the review',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const issue = $('Choose the issue').first().json.issue;
+const got = $('Get the change for review').first().json;
+const planRow = $input.first().json || {};
+const ci = ran('Read CI') ? $('Read CI').last().json : null;
+const reviewer = config.reviewer;
+const change = got.statusCode === 200 && got.body && typeof got.body.diff === 'string' && Array.isArray(got.body.files) && Array.isArray(got.body.commits) ? got.body : null;
+let cause = '';
+let detail = '';
+if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }
+// The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.
+const tests = [];
+if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.plan === 'string' && planRow.plan !== '') {
+  try {
+    for (const c of JSON.parse(planRow.plan).criteria) {
+      for (const t of c.tests) tests.push({ criterion: String(c.criterion), file: String(t.file), name: String(t.name) });
+    }
+  } catch (e) { tests.length = 0; }
+}
+// Without the plan the reviewer would be told that no tests were agreed, which would be false.
+if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
+// With no names to look for, both scans would pass anything.
+if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
+// A change whose CI did not pass is not sent to review, whatever else is the matter.
+const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
+if (!ciPassed) { cause = ''; detail = ''; }
+const wanted = cause === '' && ciPassed;
+const tick = String.fromCharCode(96);
+// The marker is chosen now, after the change was written, so nothing in the change can close a block early.
+const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
+let request = null;
+const scanBody = { terms: config.identity_terms, texts: {} };
+if (wanted) {
+  // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.
+  const values = {
+    issue_key: pick.issue.key,
+    issue_title: pick.issue.title,
+    criteria_list: pick.criteria.join(', '),
+    marker,
+    issue_text: issue.text,
+    commits: change.commits.map((c) => 'Author: ' + c.author_name + '\\nDate: ' + c.date + '\\n\\n' + String(c.message).trim()).join('\\n\\n---\\n\\n'),
+    files: change.files.map((f) => f.status + ' ' + f.path).join('\\n'),
+    diff: change.diff,
+    tests_list: tests.map((t) => '- criterion ' + t.criterion + ': "' + t.name + '" in ' + tick + t.file + tick).join('\\n'),
+  };
+  const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+  values.tests_note = fill((tests.length > 0 ? config.prompts.reviewer_tests_agreed : config.prompts.reviewer_tests_none).trim());
+  const message = fill(config.prompts.reviewer_task);
+  request = {
+    model: config.models[reviewer.model].api_model,
+    max_tokens: reviewer.max_output_tokens,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: reviewer.effort },
+    system: config.prompts.reviewer_system,
+    messages: [{ role: 'user', content: message }],
+  };
+  // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.
+  scanBody.texts = { instructions: request.system, message };
+}
+return [{ json: {
+  wanted,
+  cause,
+  detail,
+  skipped: cause === '' && !ciPassed ? 'ci' : '',
+  request,
+  scan_body: scanBody,
+  check: {
+    criteria: pick.criteria,
+    tests: tests.map((t) => ({ file: t.file, name: t.name })),
+    changed_paths: change ? change.files.map((f) => f.path) : [],
+  },
+  reviewer: { model: reviewer.model, effort: reviewer.effort, url: reviewer.url, api_version: reviewer.api_version, timeout_ms: reviewer.timeout_s * 1000 },
+  started_ms: Date.now(),
+} }];`
+    }
+  }
+});
+
+const scanTheReviewRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the review request',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.scan_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const sendTheReview = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Send the review?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Compose the review").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// One request to the model's own API. It holds what Compose the review put in it and nothing else.
+// Like the other requests of this lane it goes on when it fails or times out, and Assess the review
+// reads the failure, so that the attempt still ends in a pull request for a person and a row.
+const askTheReviewer = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the reviewer',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Compose the review").first().json.reviewer.url }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'anthropicApi',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $("Compose the review").first().json.reviewer.api_version }}') }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Compose the review").first().json.request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $("Compose the review").first().json.reviewer.timeout_ms }}') }
+    }
+  }
+});
+
+const validateTheVerdict = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Validate the verdict',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/validate/review-verdict'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ output: ($json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b.type === "text").map((b) => b.text).join("") : ""), criteria: $("Compose the review").first().json.check.criteria, tests: $("Compose the review").first().json.check.tests, changed_paths: $("Compose the review").first().json.check.changed_paths }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The verdict is model output that people and later attempts will read, so it is scanned like any other text.
+// What is scanned is every string in it, each on lines of its own. Its JSON form would write a line break
+// as a backslash and a letter, and a name straight after one would no longer stand as a word.
+const scanTheVerdict = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the verdict',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const assessTheReview = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the review',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const config = $('Parse configuration').first().json.config;
+const compose = $('Compose the review').first().json;
+const scan = first('Scan the review request');
+const asked = first('Ask the reviewer');
+const validated = first('Validate the verdict');
+const verdictScan = first('Scan the verdict');
+const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);
+// A scan is clean when it found no name and no letter from outside the allowed alphabets.
+const hits = (r) => r.body.findings.concat(r.body.mixed_script);
+let cause = compose.cause;
+let detail = compose.detail;
+const review = {
+  made: false,
+  outcome: '',
+  next_attempt: '',
+  model: '',
+  effort: '',
+  cost_usd: null,
+  input_tokens: null,
+  output_tokens: null,
+  seconds: null,
+  blocking: null,
+  comments: null,
+  downgraded: null,
+  model_outcome: '',
+  overruled: false,
+  findings: [],
+};
+if (compose.wanted) {
+  if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }
+  else if (hits(scan).length > 0) { cause = 'review_request_refused'; detail = JSON.stringify({ names: scan.body.findings.slice(0, 20).map((f) => f.name + ':' + f.line), letters: scan.body.mixed_script.slice(0, 20).map((f) => f.name + ':' + f.line) }); }
+  else if (!asked) { cause = 'review_error'; detail = 'the request was not sent'; }
+  else {
+    const b = asked.body && typeof asked.body === 'object' ? asked.body : {};
+    review.model = compose.reviewer.model;
+    review.effort = compose.reviewer.effort;
+    review.seconds = Math.round((Date.now() - compose.started_ms) / 1000);
+    // A request that was answered is paid for, whatever became of the answer.
+    const u = b.usage && typeof b.usage === 'object' ? b.usage : null;
+    if (u) {
+      const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+      const split = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;
+      const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;
+      // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
+      const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
+      const p = config.models[compose.reviewer.model].prices;
+      const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
+      review.cost_usd = Math.round(usd * 1e9) / 1e9;
+      review.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      review.output_tokens = n(u.output_tokens);
+    }
+    const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
+    // A request that timed out or could not be made has no status, only what n8n said of it.
+    const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');
+    if (asked.statusCode === undefined) { cause = 'review_error'; detail = ('no answer: ' + said).slice(0, 200); }
+    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }
+    else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }
+    else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }
+    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + String(b.stop_reason).slice(0, 40); }
+    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + String(v.error || '').slice(0, 300); }
+    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = JSON.stringify(v.errors || []).slice(0, 600); }
+    else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }
+    // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.
+    else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }
+    else {
+      review.made = true;
+      review.outcome = v.outcome;
+      review.next_attempt = v.effective.next_attempt || '';
+      review.findings = v.effective.findings;
+      review.blocking = review.findings.filter((f) => f.severity === 'blocking').length;
+      review.comments = review.findings.length - review.blocking;
+      review.downgraded = Array.isArray(v.downgraded) ? v.downgraded.length : 0;
+      review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';
+      // The reviewer did not say pass, and the rule made a pass of it: every blocking finding rested on nothing that could be checked.
+      review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
+      if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
+    }
+  }
+}
+const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+const notes = {
+  review_blocking: 'A review of the change against the issue found ' + count(review.blocking || 0, 'blocking finding', 'blocking findings') + '.',
+  review_request_refused: 'No review was made, because the request for it did not pass the check that runs before it is sent.',
+  review_error: 'No review was made, because the request for it failed.',
+  review_declined: 'No review was made, because the reviewer declined the request.',
+  review_cut_short: 'No review was made, because the answer was cut short.',
+  review_invalid: 'No review was made, because the answer did not hold up as a verdict.',
+  review_check_error: 'No review was made, because the answer could not be checked.',
+  review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
+};
+let note = '';
+if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
+else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
+else if (cause) note = notes[cause] || 'No review was made.';
+else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
+return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, review } }];`
+    }
+  }
+});
+
+const openAPullRequest = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Open a pull request?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
 const composePullRequest = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -637,15 +1535,48 @@ const composePullRequest = node({
 const assess = $('Assess run').first().json;
 const checks = $('Assess checks').first().json;
 const push = $('Check push').first().json;
-const ci = $input.first().json;
+const ci = $('Read CI').last().json;
+const reviewed = $('Assess the review').first().json;
+const review = reviewed.review;
 const tick = String.fromCharCode(96);
 const m = assess.metrics;
+// Text a model wrote goes in so that it can mention nobody, link nothing, load nothing and close nothing:
+// no HTML, no mention, no issue or pull request number, no address, no Markdown link or image,
+// and no key of another issue of the team, in any case, which the tracker would link after a word such as closes.
+const team = pick.issue.key.split('-')[0];
+const inert = (t) => String(t)
+  .replace(/[<>]/g, ' ')
+  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
+  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
+  .replace(/#(?=[0-9])/g, '# ')
+  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
+  .replace(/:\\/\\//g, ': //')
+  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
+  .replace(/!\\[/g, '! [')
+  .replace(/\\](?=[(\\[:])/g, '] ')
+  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// The author's summary keeps its lines, so it goes last and inside a quote: every line is quoted, a line that
+// would be a heading or a rule is escaped, and nothing it opens can swallow a section, because none follows it.
+// The three other characters that some readers take for a line break are written as numbers, never as themselves.
+const odd = [133, 8232, 8233].map((c) => String.fromCharCode(c));
+const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).split(/\\r\\n|[\\r\\n\\v\\f]/)
+  .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))
+  .join('\\n');
+// A finding is the reviewer's text, and goes in as one such line.
+const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
+const basis = (r) => {
+  if (!r) return '';
+  if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
+  if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + tick + plain(r.file) + tick + '.';
+  if (r.kind === 'behavioural_defect') return ' Expected: ' + plain(r.expected) + ' Observed: ' + plain(r.observed);
+  if (r.kind === 'policy_rule') return ' Rests on the rule ' + plain(r.rule) + '.';
+  return '';
+};
+const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
+// A pass that overruled the reviewer's own fail is left for a person, like a fail.
+const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const lines = [
   'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
-  '',
-  '## Summary from the author',
-  '',
-  assess.summary || 'The author left no summary.',
   '',
   '## Evidence',
   '',
@@ -655,13 +1586,40 @@ const lines = [
   '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
   '| Protected paths, dependency changes and size limits | no findings |',
   '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
+  '',
+  '## Review',
+  '',
+  reviewed.note || 'No review was made.',
 ];
+// GitHub refuses a body of more than 65,536 characters, and the review with the most to say is the one a person most needs to see.
+// So the findings get the room first, up to a limit, and the summary what is left. Whether GitHub counts characters or bytes
+// is not established here, so the limits are counted in UTF-8 bytes, which holds either way.
+const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
+const size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);
+const shown = [];
+for (const l of findingLines) {
+  if (size(lines) + size(shown) + bytes(l) > 40000) break;
+  shown.push(l);
+}
+if (shown.length > 0) lines.push('', ...shown);
+if (shown.length < findingLines.length) lines.push('', (findingLines.length - shown.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
+// Last, so that the two sections above are always read as they were written here.
+lines.push('', '## Summary from the author', '');
+if (assess.summary) {
+  const all = quoted(assess.summary).split('\\n');
+  const kept = [];
+  for (const l of all) {
+    if (size(lines) + size(kept) + bytes(l) > 58000) break;
+    kept.push(l);
+  }
+  lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.' + (kept.length < all.length ? ' Only its beginning is shown.' : ''), '', ...kept);
+} else lines.push('The author left no summary.');
 return [{ json: { pull_request: {
   title: pick.pr_title,
   head: pick.branch,
   base: pick.default_branch,
   body: lines.join('\\n'),
-  draft: ci.conclusion !== 'success',
+  draft: ci.conclusion !== 'success' || !reviewPassed,
   maintainer_can_modify: false,
 } } }];`
     }
@@ -673,6 +1631,7 @@ const openPullRequest = node({
   version: 4.5,
   config: {
     name: 'Open pull request',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/pulls'),
@@ -704,26 +1663,44 @@ const last = (name) => (ran(name) ? $(name).last().json : null);
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
+const gated = first('Assess the gate');
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
+const planCheck = first('Check the plan');
+const tagCheck = first('Check the tag');
 const checks = first('Assess checks');
 const push = first('Check push');
+const reviewed = first('Assess the review');
 const ci = last('Read CI');
 const prRes = first('Open pull request');
 const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;
 
 let cause = '';
 let detail = '';
-for (const step of [prep, assess, checks, push]) {
+for (const step of [gated, prep, assess, planCheck, tagCheck, checks, push, reviewed]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
-  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
+  // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
+  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
 }
-if (!cause && !prRes) { cause = 'stopped_early'; }
-const outcome = cause ? 'failed' : 'pull_request';
+// The gate allowed it, and there is still nothing to agree tests from.
+if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
+const replay = pick.replay === true;
+const planned = pick.stage === 'plan';
+// A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.
+const gateOnly = pick.stage === 'gate';
+// Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.
+const gateAway = gated !== null && gated.retry === true;
+const gateStopped = gated !== null && !gated.ok && !gateAway;
+if (gateOnly && !gated) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }
+// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
+const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -735,6 +1712,10 @@ const reasons = {
   letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',
   change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',
   no_change: 'nothing was committed',
+  plan_check_error: 'the plan could not be checked',
+  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',
+  plan_tests_missing: 'the plan names a test that is not in the committed files',
+  tag_refused: 'the tag for the acceptance tests could not be pushed',
   verify_error: 'the change could not be checked',
   check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',
   check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',
@@ -743,34 +1724,77 @@ const reasons = {
   scan_error: 'the texts for the pull request could not be checked',
   push_refused: 'the branch could not be pushed',
   pull_request_refused: 'the pull request could not be opened',
+  no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   stopped_early: 'the attempt stopped early',
 };
-let report;
+let report = null;
 if (outcome === 'pull_request') {
-  const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';
+  const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');
+  report = {
+    // The label goes when an attempt ends, whichever way, so that the next issue can start.
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+  };
+} else if (outcome === 'planned') {
+  // The label stays, so the next execution finds the issue again and starts a writer from the tag.
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states['In Review'], body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
-} else {
+} else if (gateAway) {
+  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
+} else if (!replay && gateStopped) {
+  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',
+    },
+  };
+} else if (!replay && pr) {
+  // The change is up as a draft for a person to look at, and the issue leaves the queue.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + ' The issue is back in the backlog and is no longer marked as ready.',
+    },
+  };
+} else if (!replay) {
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined
+        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'
+        : 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish')) + '. The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 }
 const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
+const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
+const gt = gated ? gated.gate : {};
+// The findings as they stood after the rule, as many as fit in one cell.
+const kept = [];
+for (const f of rv.findings) {
+  if (JSON.stringify(kept.concat([f])).length > 30000) break;
+  kept.push(f);
+}
+const findingsText = rv.findings.length > 0 ? JSON.stringify(kept) : '';
 const row = {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
-  source: 'loop',
+  source: replay ? 'replay' : 'loop',
   issue_key: pick.issue.key,
-  stage: 'write',
+  stage: pick.stage,
   attempt: 1,
   model: pick.model_id,
   pseudonym: pick.pseudonym,
@@ -802,6 +1826,33 @@ const row = {
   agent_commits: n(m.agent_commits),
   findings: assess ? assess.findings : '',
   harness: assess ? assess.harness : '',
+  // The version of the acceptance tests a writer worked against, or the one planning made.
+  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,
+  plan: planCheck && planCheck.ok ? planCheck.plan : '',
+  gate_outcome: gt.outcome || '',
+  gate_cause: gt.cause || '',
+  gate_rules: gt.rules || '',
+  gate_model: gt.model || '',
+  gate_classifier: gt.classifier || '',
+  gate_concerns: gt.concerns || '',
+  gate_cost_usd: n(gt.cost_usd),
+  gate_input_tokens: n(gt.input_tokens),
+  gate_output_tokens: n(gt.output_tokens),
+  gate_seconds: n(gt.seconds),
+  gate_policy: gt.policy || '',
+  review_outcome: rv.outcome,
+  review_model: rv.model,
+  review_effort: rv.effort,
+  review_cost_usd: n(rv.cost_usd),
+  review_input_tokens: n(rv.input_tokens),
+  review_output_tokens: n(rv.output_tokens),
+  review_seconds: n(rv.seconds),
+  review_blocking: n(rv.blocking),
+  review_comments: n(rv.comments),
+  review_next_attempt: rv.next_attempt,
+  review_model_outcome: rv.model_outcome || '',
+  review_downgraded: n(rv.downgraded),
+  review_findings: findingsText,
   config_sha: base.config_sha,
   execution_id: String($execution.id),
 };
@@ -873,18 +1924,42 @@ const removeWorkspace = node({
   }
 });
 
-const record = buildTheRecord.to(reportOnIssue).to(runLogRow).to(writeRunLog).to(removeWorkspace);
+const record = buildTheRecord.to(
+  reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
+);
+
+// A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
+const reviewLane = getTheChangeForReview.to(readThePlan).to(composeTheReview).to(scanTheReviewRequest).to(
+  sendTheReview
+    .onTrue(askTheReviewer.to(validateTheVerdict).to(scanTheVerdict).to(assessTheReview))
+    .onFalse(assessTheReview)
+);
+const afterReview = assessTheReview.to(
+  openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord)
+);
+
+// The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
+const gateLane = composeTheGate.to(
+  anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate))
+);
+const afterGate = combineTheGate.to(assessTheGate).to(goOn.onTrue(liveRun).onFalse(buildTheRecord));
 
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
-  ciFinished.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(waitForCi)
+  ciFinished.onTrue(reviewLane).onFalse(waitForCi)
+);
+
+const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
+  planValid.onTrue(tagTheTests.to(checkTheTag).to(buildTheRecord)).onFalse(buildTheRecord)
 );
 
 const afterRun = runUsable
-  .onTrue(verifyChange.to(scanTexts).to(assessChecks).to(
+  .onTrue(planning.onTrue(planLane).onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
     checksPassed
-      .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+      .onTrue(publishTheChange
+        .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+        .onFalse(reviewLane))
       .onFalse(buildTheRecord)
-  ))
+  )))
   .onFalse(buildTheRecord);
 
 const follow = noteTheRun.to(waitForWriter).to(getRun).to(
@@ -896,9 +1971,13 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .to(readConfiguration)
   .to(parseConfiguration)
   .to(findReadyIssues)
+  .to(chooseTheIssue)
+  .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(markInProgress)
-  .to(createWorkspace)
+  .to(askTheGate.onTrue(gateLane).onFalse(liveRun))
+  .add(afterGate)
+  .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
     .onTrue(anthropicModel
@@ -907,4 +1986,7 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
     .onFalse(buildTheRecord))
   .add(runNow)
   .to(readConfiguration)
+  .add(replayRequest)
+  .to(readConfiguration)
+  .add(afterReview)
   .add(record);

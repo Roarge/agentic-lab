@@ -11,6 +11,11 @@ requirement stands in requirements.md, so that the keys read as a maintainer
 would have filed them. The backlog ids (s01, m03 and so on) never reach
 Linear. A `{{id}}` token in a text becomes the key of that issue.
 
+The issues listed under `gate_cases` in grading.yaml are filed the same way,
+after the tasks and in the order of that list. They have no requirements and
+no dependencies. Like every issue this script files, they go to Backlog
+without the label that would let the loop start on them, and they stay there.
+
 Usage:
   FILE_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/file-issues.py [--check]
 
@@ -55,7 +60,10 @@ def call(op, variables):
 
 def load():
     cfg = yaml.safe_load(KEYS.read_text())
-    grading = {t["id"]: t for t in yaml.safe_load((SUBJECT / "tasks" / "grading.yaml").read_text())["tasks"]}
+    graded = yaml.safe_load((SUBJECT / "tasks" / "grading.yaml").read_text())
+    grading = {t["id"]: t for t in graded["tasks"]}
+    cases = [c["id"] for c in graded.get("gate_cases") or []]
+    assert not set(cases) & set(grading), "an id is both a task and a gate case"
     order_of = {}
     for n, m in enumerate(re.finditer(r"\bR-[A-Z]+-\d+\b", (SUBJECT / "spec" / "requirements.md").read_text())):
         order_of.setdefault(m.group(0), n)
@@ -63,17 +71,23 @@ def load():
     for f in sorted((SUBJECT / "issues").glob("*.md")):
         _, fm, body = f.read_text().split("---", 2)
         fm = yaml.safe_load(fm)
-        t = grading[fm["id"]]
-        assert sorted(fm["depends_on"]) == sorted(t["depends_on"]), fm["id"]
+        if fm["id"] in cases:
+            assert not fm["depends_on"] and not fm["requirements"], fm["id"]
+            # After every task, in the order of the list.
+            rank = max(order_of.values()) + 1 + cases.index(fm["id"])
+        else:
+            t = grading[fm["id"]]
+            assert sorted(fm["depends_on"]) == sorted(t["depends_on"]), fm["id"]
+            rank = min(order_of[r] for r in fm["requirements"])
         issues[fm["id"]] = {
             "title": fm["title"],
             "kind": fm["kind"],
             "requester": fm["requester"],
             "depends_on": fm["depends_on"],
             "body": body.strip() + "\n",
-            "rank": min(order_of[r] for r in fm["requirements"]),
+            "rank": rank,
         }
-    assert set(issues) == set(grading), "issue files and grading.yaml differ"
+    assert set(issues) == set(grading) | set(cases), "issue files and grading.yaml differ"
     return cfg, issues
 
 
@@ -96,9 +110,10 @@ def text_for(issue, keys):
 
 def norm(s):
     """Linear stores a description as a document and writes it out again as
-    Markdown: it escapes some punctuation, uses * for list items and may drop
-    a blank line. Outside code fences those differences are undone here, and
-    inside a fence every character is compared."""
+    Markdown: it escapes some punctuation, uses * for list items, may drop
+    a blank line, writes the rule under a table's head its own way and turns a
+    bare host name into a link to it. Outside code fences those differences are
+    undone here, and inside a fence every character is compared."""
     out, fence = [], False
     for line in s.strip().splitlines():
         line = line.rstrip()
@@ -111,6 +126,9 @@ def norm(s):
                 continue
             line = re.sub(r"\\([\[\]_*<>#~|`.!()+\-{}])", r"\1", line)
             line = re.sub(r"^(\s*)[*+] ", r"\1- ", line)
+            line = re.sub(r"\[([^\]\s]+)\]\(<?https?://\1/?>?\)", r"\1", line)
+            if re.fullmatch(r"\|(\s*:?-+:?\s*\|)+", line):
+                line = "|" + "---|" * (line.count("|") - 1)
         out.append(line)
     return "\n".join(out)
 

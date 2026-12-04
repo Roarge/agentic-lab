@@ -1,5 +1,23 @@
 {
   "connections": {
+    "Anthropic classifier?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Ask the classifier with the Anthropic key",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Ask the classifier with the Fireworks key",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Anthropic model?": {
       "main": [
         [
@@ -13,6 +31,57 @@
           {
             "index": 0,
             "node": "Start writer with the Fireworks key",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask the classifier with the Anthropic key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Combine the gate",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask the classifier with the Fireworks key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Combine the gate",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask the gate?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Compose the gate",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Live run?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask the reviewer": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Validate the verdict",
             "type": "main"
           }
         ]
@@ -40,12 +109,34 @@
         ]
       ]
     },
+    "Assess the gate": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Go on?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Assess the review": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Open a pull request?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Build the record": {
       "main": [
         [
           {
             "index": 0,
-            "node": "Report on the issue",
+            "node": "Report to Linear?",
             "type": "main"
           }
         ]
@@ -56,7 +147,7 @@
         [
           {
             "index": 0,
-            "node": "Compose pull request",
+            "node": "Get the change for review",
             "type": "main"
           }
         ],
@@ -80,12 +171,34 @@
         ]
       ]
     },
+    "Check the plan": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan valid?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Check the tag": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Checks passed?": {
       "main": [
         [
           {
             "index": 0,
-            "node": "Push branch",
+            "node": "Publish the change?",
             "type": "main"
           }
         ],
@@ -98,12 +211,56 @@
         ]
       ]
     },
+    "Choose the issue": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Find the tests tag",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Combine the gate": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Assess the gate",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Compose pull request": {
       "main": [
         [
           {
             "index": 0,
             "node": "Open pull request",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Compose the gate": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Anthropic classifier?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Compose the review": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Scan the review request",
             "type": "main"
           }
         ]
@@ -136,6 +293,17 @@
         [
           {
             "index": 0,
+            "node": "Choose the issue",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Find the tests tag": {
+      "main": [
+        [
+          {
+            "index": 0,
             "node": "Pick one issue",
             "type": "main"
           }
@@ -164,6 +332,64 @@
         ]
       ]
     },
+    "Get the change for review": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the plan",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get the tests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the plan",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Go on?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Live run?",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Live run?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Mark in progress",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Create workspace",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Mark in progress": {
       "main": [
         [
@@ -181,6 +407,24 @@
           {
             "index": 0,
             "node": "Wait for the writer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Open a pull request?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Compose pull request",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
             "type": "main"
           }
         ]
@@ -213,7 +457,43 @@
         [
           {
             "index": 0,
-            "node": "Mark in progress",
+            "node": "Ask the gate?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan valid?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Tag the tests",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Planning?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Validate the plan",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Verify change",
             "type": "main"
           }
         ]
@@ -225,6 +505,24 @@
           {
             "index": 0,
             "node": "Workspace ready?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Publish the change?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Push branch",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Get the change for review",
             "type": "main"
           }
         ]
@@ -281,8 +579,48 @@
         ]
       ]
     },
+    "Read the plan": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Compose the review",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Replay request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Report on the issue": {
       "main": [
+        [
+          {
+            "index": 0,
+            "node": "Run log row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Report to Linear?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Report on the issue",
+            "type": "main"
+          }
+        ],
         [
           {
             "index": 0,
@@ -337,7 +675,7 @@
         [
           {
             "index": 0,
-            "node": "Verify change",
+            "node": "Planning?",
             "type": "main"
           }
         ],
@@ -361,6 +699,46 @@
         ]
       ]
     },
+    "Scan the review request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Send the review?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Scan the verdict": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Assess the review",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Send the review?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Ask the reviewer",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Assess the review",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Start writer with the Anthropic key": {
       "main": [
         [
@@ -378,6 +756,39 @@
           {
             "index": 0,
             "node": "Note the run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Tag the tests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the tag",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Validate the plan": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get the tests",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Validate the verdict": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Scan the verdict",
             "type": "main"
           }
         ]
@@ -450,18 +861,6 @@
   "name": "Issue to pull request",
   "nodeGroups": [
     {
-      "description": "Reads the configuration, asks Linear for ready and unblocked issues and takes one.",
-      "id": "79ab53a2-eff8-41c9-8b9d-37359b5c794d",
-      "name": "Find work",
-      "nodeIds": [
-        "e2e4f956-58ea-4539-add8-a15eeeece493",
-        "954febd9-b359-4392-b6bf-4805903f02fd",
-        "7d9a8f68-ef9a-443b-b1ae-302c730255a6",
-        "cd88f97a-809b-4ad1-aec0-13ec74bf758b",
-        "038e4cf7-85b8-4bad-8b91-b698442b6559"
-      ]
-    },
-    {
       "description": "Runs the repository's own check on a clean copy and scans the texts that will be published.",
       "id": "1726a2cc-7cd1-48ee-b8e9-9c4aebf22669",
       "name": "Check",
@@ -470,18 +869,6 @@
         "4f6402f5-40d3-4a49-97db-f5fb3f81bfd5",
         "4b60870f-536e-4ed4-a6bc-da54f5e70f64",
         "f51bb347-a835-4c65-a6b9-d48238abca6c"
-      ]
-    },
-    {
-      "description": "Reports on the issue and writes one run log row, whatever the outcome.",
-      "id": "4ec7b2c5-8ad7-4c8e-9ad2-2e6061ff4086",
-      "name": "Record",
-      "nodeIds": [
-        "5a60ce7b-0dae-466e-9d8d-f31731cadf69",
-        "7a151166-cdb8-44c1-8933-dabbe50a7afd",
-        "939889f8-8ed1-47d2-89a0-2831cfbbd947",
-        "c408b1d7-5166-4ece-95a7-dc082c4b9455",
-        "571bc1ed-d5ac-4233-bf50-53bc7790e7df"
       ]
     }
   ],
@@ -542,7 +929,7 @@
       "id": "954febd9-b359-4392-b6bf-4805903f02fd",
       "name": "Parse configuration",
       "parameters": {
-        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  find_ready: { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
+        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\n// Which trigger started this execution decides whether it is a replay.\nlet replayRan = false;\ntry { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayRan = false; }\nlet replay = null;\nif (replayRan) {\n  const b = $('Replay request').first().json.body || {};\n  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write') };\n  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');\n  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');\n  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');\n  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');\n}\nconst one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  replay,\n  find_ready: replay\n    ? { query: one, variables: { id: replay.issue_key } }\n    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -590,7 +977,7 @@
       "id": "cd88f97a-809b-4ad1-aec0-13ec74bf758b",
       "name": "Pick one issue",
       "parameters": {
-        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst res = $input.first().json;\nif (res.errors || !res.data) {\n  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));\n}\n// One attempt at a time.\nif (res.data.busy.nodes.length > 0) return [];\nconst blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');\nconst ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);\nif (ready.length === 0) return [];\nconst issue = ready[0];\n\nconst modelId = config.without_router.writer_model;\nconst model = config.models[modelId];\nconst run = config.run;\nconst slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');\nconst branch = config.target.branch_prefix + issue.identifier + '-' + slug;\nconst values = {\n  issue_key: issue.identifier,\n  issue_title: issue.title,\n  branch,\n  acceptance_note: config.prompts.writer_acceptance_none.trim(),\n  max_turns: run.caps.max_turns,\n  wall_clock_minutes: Math.floor(run.caps.wall_clock_s / 60),\n  issue_text: issue.description || '',\n};\nconst prompt = config.prompts.writer_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nconst runBody = {\n  role: 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps: run.caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: config.prompts.writer_system,\n  prompt,\n  git_author: model.pseudonym,\n  effort: run.effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy: config.change_limits,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url },\n  branch,\n  pr_title: issue.title + ' (' + issue.identifier + ')',\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: model.pseudonym.name,\n  effort: run.effort,\n  runner: config.runner.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  required_check: config.target.required_check,\n  run_body: runBody,\n  mark_in_progress: {\n    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: issue.id, state: config.linear.states['In Progress'] },\n  },\n} }];",
+        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst replay = base.replay;\nconst issue = $('Choose the issue').first().json.issue;\nconst res = $input.first().json;\nif (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);\n// The newest agreed version of the issue's acceptance tests, if there is one.\nconst prefix = 'refs/tags/tests/' + issue.key + '/v';\nlet version = 0;\nfor (const r of res.body) {\n  const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';\n  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));\n}\nconst testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';\n// An issue without agreed tests is planned first, and written in a later execution. A replay never plans.\nconst stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');\nconst criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);\n// An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.\nconst noCriteria = stage === 'plan' && criteria.length === 0;\n\nconst modelId = stage === 'plan' ? config.planner.model : (replay ? replay.model : config.without_router.writer_model);\nconst model = config.models[modelId];\nconst run = config.run;\nconst effort = stage === 'plan' ? config.planner.effort : (replay && replay.effort ? replay.effort : run.effort);\nconst caps = stage === 'plan' ? { ...config.planner.caps } : { ...run.caps };\n// A replay may raise the cost cap for a dearer model, up to the configured ceiling.\nif (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);\n// The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.\nconst author = stage === 'plan' ? config.planner.author : model.pseudonym;\nconst slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');\nconst branch = config.target.branch_prefix + issue.key + '-' + slug;\nconst values = {\n  issue_key: issue.key,\n  issue_title: issue.title,\n  branch,\n  criteria_list: criteria.join(', '),\n  max_turns: caps.max_turns,\n  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),\n  issue_text: issue.text,\n};\nconst fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nvalues.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());\nconst prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);\n// The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.\nconst policy = stage === 'plan'\n  ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }\n  : config.change_limits;\nconst runBody = {\n  role: stage === 'plan' ? 'planner' : 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,\n  prompt,\n  git_author: author,\n  effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },\n  stage,\n  // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.\n  ask_gate: replay === null || stage === 'gate',\n  no_criteria: noCriteria,\n  branch,\n  pr_title: issue.title + ' (' + issue.key + ')',\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: author.name,\n  effort,\n  replay: replay !== null,\n  // A writer starts from the agreed tests when there are any, and the planner from the default branch.\n  ref: testsTag || config.target.default_branch,\n  tests_tag: testsTag,\n  tag_next: 'tests/' + issue.key + '/v1',\n  criteria,\n  runner: config.runner.url,\n  control: config.control.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  required_check: config.target.required_check,\n  run_body: runBody,\n  mark_in_progress: {\n    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: issue.id, state: config.linear.states['In Progress'] },\n  },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -612,7 +999,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify($json.mark_in_progress) }}",
+        "jsonBody": "={{ JSON.stringify($(\"Pick one issue\").first().json.mark_in_progress) }}",
         "method": "POST",
         "nodeCredentialType": "linearApi",
         "options": {
@@ -645,7 +1032,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify({ repo: $(\"Pick one issue\").first().json.repository, ref: $(\"Pick one issue\").first().json.default_branch }) }}",
+        "jsonBody": "={{ JSON.stringify({ repo: $(\"Pick one issue\").first().json.repository, ref: $(\"Pick one issue\").first().json.ref }) }}",
         "method": "POST",
         "nodeCredentialType": "githubAppApi",
         "options": {
@@ -864,7 +1251,7 @@
       "id": "9ea79b66-ae42-4162-a3a2-c78f1cc4818b",
       "name": "Assess run",
       "parameters": {
-        "jsCode": "const pick = $('Pick one issue').first().json;\nconst note = $('Note the run').first().json;\nconst res = $input.first().json;\nconst run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\n// A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  summary,\n  metrics: {\n    cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n    requests: usage.requests ? usage.requests.forwarded : null,\n    input_tokens: tokens.input === undefined ? null : tokens.input,\n    output_tokens: tokens.output === undefined ? null : tokens.output,\n    cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,\n    cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n    turns: result.turns === undefined ? null : result.turns,\n    agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n    files_changed: stats.files === undefined ? null : stats.files,\n    lines_added: stats.added === undefined ? null : stats.added,\n    lines_deleted: stats.deleted === undefined ? null : stats.deleted,\n    agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  },\n  findings: JSON.stringify(rules),\n  harness: JSON.stringify({\n    outcome: result.outcome === undefined ? null : result.outcome,\n    sdk_version: result.sdk_version === undefined ? null : result.sdk_version,\n    claude_code_version: result.claude_code_version === undefined ? null : result.claude_code_version,\n    exit: run ? run.exit : null,\n    cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n    request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  }),\n  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },\n  scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },\n} }];",
+        "jsCode": "const pick = $('Pick one issue').first().json;\nconst note = $('Note the run').first().json;\nconst res = $input.first().json;\nconst run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\n// A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  summary,\n  // The planner's last message is its plan, which can be longer than a summary may be.\n  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',\n  metrics: {\n    cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n    requests: usage.requests ? usage.requests.forwarded : null,\n    input_tokens: tokens.input === undefined ? null : tokens.input,\n    output_tokens: tokens.output === undefined ? null : tokens.output,\n    cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,\n    cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n    turns: result.turns === undefined ? null : result.turns,\n    agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n    files_changed: stats.files === undefined ? null : stats.files,\n    lines_added: stats.added === undefined ? null : stats.added,\n    lines_deleted: stats.deleted === undefined ? null : stats.deleted,\n    agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  },\n  findings: JSON.stringify(rules),\n  harness: JSON.stringify({\n    outcome: result.outcome === undefined ? null : result.outcome,\n    sdk_version: result.sdk_version === undefined ? null : result.sdk_version,\n    claude_code_version: result.claude_code_version === undefined ? null : result.claude_code_version,\n    exit: run ? run.exit : null,\n    cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n    request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  }),\n  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },\n  scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1191,7 +1578,7 @@
       "id": "3479853b-a154-4045-a20d-fa0aaa348eb2",
       "name": "Compose pull request",
       "parameters": {
-        "jsCode": "const pick = $('Pick one issue').first().json;\nconst assess = $('Assess run').first().json;\nconst checks = $('Assess checks').first().json;\nconst push = $('Check push').first().json;\nconst ci = $input.first().json;\nconst tick = String.fromCharCode(96);\nconst m = assess.metrics;\nconst lines = [\n  'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,\n  '',\n  '## Summary from the author',\n  '',\n  assess.summary || 'The author left no summary.',\n  '',\n  '## Evidence',\n  '',\n  '| Check | Result |',\n  '|---|---|',\n  '| ' + tick + 'npm run check' + tick + ' on a clean copy of this branch at ' + tick + push.sha.slice(0, 7) + tick + ', without network | exit ' + checks.verify_exit + ' in ' + Math.round((checks.verify_ms || 0) / 1000) + ' s |',\n  '| CI check \"' + pick.required_check + '\" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',\n  '| Protected paths, dependency changes and size limits | no findings |',\n  '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',\n];\nreturn [{ json: { pull_request: {\n  title: pick.pr_title,\n  head: pick.branch,\n  base: pick.default_branch,\n  body: lines.join('\\n'),\n  draft: ci.conclusion !== 'success',\n  maintainer_can_modify: false,\n} } }];",
+        "jsCode": "const pick = $('Pick one issue').first().json;\nconst assess = $('Assess run').first().json;\nconst checks = $('Assess checks').first().json;\nconst push = $('Check push').first().json;\nconst ci = $('Read CI').last().json;\nconst reviewed = $('Assess the review').first().json;\nconst review = reviewed.review;\nconst tick = String.fromCharCode(96);\nconst m = assess.metrics;\n// Text a model wrote goes in so that it can mention nobody, link nothing, load nothing and close nothing:\n// no HTML, no mention, no issue or pull request number, no address, no Markdown link or image,\n// and no key of another issue of the team, in any case, which the tracker would link after a word such as closes.\nconst team = pick.issue.key.split('-')[0];\nconst inert = (t) => String(t)\n  .replace(/[<>]/g, ' ')\n  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')\n  .replace(/@(?=[A-Za-z0-9])/g, '@ ')\n  .replace(/#(?=[0-9])/g, '# ')\n  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')\n  .replace(/:\\/\\//g, ': //')\n  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')\n  .replace(/!\\[/g, '! [')\n  .replace(/\\](?=[(\\[:])/g, '] ')\n  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));\n// The author's summary keeps its lines, so it goes last and inside a quote: every line is quoted, a line that\n// would be a heading or a rule is escaped, and nothing it opens can swallow a section, because none follows it.\n// The three other characters that some readers take for a line break are written as numbers, never as themselves.\nconst odd = [133, 8232, 8233].map((c) => String.fromCharCode(c));\nconst quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).split(/\\r\\n|[\\r\\n\\v\\f]/)\n  .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))\n  .join('\\n');\n// A finding is the reviewer's text, and goes in as one such line.\nconst plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);\nconst basis = (r) => {\n  if (!r) return '';\n  if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';\n  if (r.kind === 'test') return ' Rests on the test \"' + plain(r.name) + '\" in ' + tick + plain(r.file) + tick + '.';\n  if (r.kind === 'behavioural_defect') return ' Expected: ' + plain(r.expected) + ' Observed: ' + plain(r.observed);\n  if (r.kind === 'policy_rule') return ' Rests on the rule ' + plain(r.rule) + '.';\n  return '';\n};\nconst findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));\n// A pass that overruled the reviewer's own fail is left for a person, like a fail.\nconst reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;\nconst lines = [\n  'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,\n  '',\n  '## Evidence',\n  '',\n  '| Check | Result |',\n  '|---|---|',\n  '| ' + tick + 'npm run check' + tick + ' on a clean copy of this branch at ' + tick + push.sha.slice(0, 7) + tick + ', without network | exit ' + checks.verify_exit + ' in ' + Math.round((checks.verify_ms || 0) / 1000) + ' s |',\n  '| CI check \"' + pick.required_check + '\" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',\n  '| Protected paths, dependency changes and size limits | no findings |',\n  '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',\n  '',\n  '## Review',\n  '',\n  reviewed.note || 'No review was made.',\n];\n// GitHub refuses a body of more than 65,536 characters, and the review with the most to say is the one a person most needs to see.\n// So the findings get the room first, up to a limit, and the summary what is left. Whether GitHub counts characters or bytes\n// is not established here, so the limits are counted in UTF-8 bytes, which holds either way.\nconst bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };\nconst size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);\nconst shown = [];\nfor (const l of findingLines) {\n  if (size(lines) + size(shown) + bytes(l) > 40000) break;\n  shown.push(l);\n}\nif (shown.length > 0) lines.push('', ...shown);\nif (shown.length < findingLines.length) lines.push('', (findingLines.length - shown.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');\n// Last, so that the two sections above are always read as they were written here.\nlines.push('', '## Summary from the author', '');\nif (assess.summary) {\n  const all = quoted(assess.summary).split('\\n');\n  const kept = [];\n  for (const l of all) {\n    if (size(lines) + size(kept) + bytes(l) > 58000) break;\n    kept.push(l);\n  }\n  lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.' + (kept.length < all.length ? ' Only its beginning is shown.' : ''), '', ...kept);\n} else lines.push('The author left no summary.');\nreturn [{ json: { pull_request: {\n  title: pick.pr_title,\n  head: pick.branch,\n  base: pick.default_branch,\n  body: lines.join('\\n'),\n  draft: ci.conclusion !== 'success' || !reviewPassed,\n  maintainer_can_modify: false,\n} } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1210,6 +1597,7 @@
       },
       "id": "78307113-e8fa-48d3-99ca-49cc30a83a32",
       "name": "Open pull request",
+      "onError": "continueRegularOutput",
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
@@ -1254,7 +1642,7 @@
       "id": "5a60ce7b-0dae-466e-9d8d-f31731cadf69",
       "name": "Build the record",
       "parameters": {
-        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\nconst pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [prep, assess, checks, push]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);\n}\nif (!cause && !prRes) { cause = 'stopped_early'; }\nconst outcome = cause ? 'failed' : 'pull_request';\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  pull_request_refused: 'the pull request could not be opened',\n  stopped_early: 'the attempt stopped early',\n};\nlet report;\nif (outcome === 'pull_request') {\n  const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },\n  };\n} else {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: 'loop',\n  issue_key: pick.issue.key,\n  stage: 'write',\n  attempt: 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: assess ? assess.head_sha : '',\n  pr_number: pr ? pr.number : null,\n  pr_url: pr ? pr.url : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : null,\n  verify_ms: checks ? checks.verify_ms : null,\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, row } }];",
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst gated = first('Assess the gate');\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst planCheck = first('Check the plan');\nconst tagCheck = first('Check the tag');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst reviewed = first('Assess the review');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\nconst pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [gated, prep, assess, planCheck, tagCheck, checks, push, reviewed]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  // A request that timed out has no status. The pull request may exist all the same, so a person has to look.\n  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);\n}\n// The gate allowed it, and there is still nothing to agree tests from.\nif (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }\nconst replay = pick.replay === true;\nconst planned = pick.stage === 'plan';\n// A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.\nconst gateOnly = pick.stage === 'gate';\n// Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.\nconst gateAway = gated !== null && gated.retry === true;\nconst gateStopped = gated !== null && !gated.ok && !gateAway;\nif (gateOnly && !gated) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }\n// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.\nconst outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  plan_check_error: 'the plan could not be checked',\n  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',\n  plan_tests_missing: 'the plan names a test that is not in the committed files',\n  tag_refused: 'the tag for the acceptance tests could not be pushed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  pull_request_refused: 'the pull request could not be opened',\n  no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',\n  stopped_early: 'the attempt stopped early',\n};\nlet report = null;\nif (outcome === 'pull_request') {\n  const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');\n  report = {\n    // The label goes when an attempt ends, whichever way, so that the next issue can start.\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },\n  };\n} else if (outcome === 'planned') {\n  // The label stays, so the next execution finds the issue again and starts a writer from the tag.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },\n  };\n} else if (gateAway) {\n  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.\n} else if (!replay && gateStopped) {\n  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (!replay && pr) {\n  // The change is up as a draft for a person to look at, and the issue leaves the queue.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + ' The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (!replay) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined\n        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'\n        : 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish')) + '. The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };\nconst gt = gated ? gated.gate : {};\n// The findings as they stood after the rule, as many as fit in one cell.\nconst kept = [];\nfor (const f of rv.findings) {\n  if (JSON.stringify(kept.concat([f])).length > 30000) break;\n  kept.push(f);\n}\nconst findingsText = rv.findings.length > 0 ? JSON.stringify(kept) : '';\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: replay ? 'replay' : 'loop',\n  issue_key: pick.issue.key,\n  stage: pick.stage,\n  attempt: 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: assess ? assess.head_sha : '',\n  pr_number: pr ? pr.number : null,\n  pr_url: pr ? pr.url : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : null,\n  verify_ms: checks ? checks.verify_ms : null,\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  // The version of the acceptance tests a writer worked against, or the one planning made.\n  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,\n  plan: planCheck && planCheck.ok ? planCheck.plan : '',\n  gate_outcome: gt.outcome || '',\n  gate_cause: gt.cause || '',\n  gate_rules: gt.rules || '',\n  gate_model: gt.model || '',\n  gate_classifier: gt.classifier || '',\n  gate_concerns: gt.concerns || '',\n  gate_cost_usd: n(gt.cost_usd),\n  gate_input_tokens: n(gt.input_tokens),\n  gate_output_tokens: n(gt.output_tokens),\n  gate_seconds: n(gt.seconds),\n  gate_policy: gt.policy || '',\n  review_outcome: rv.outcome,\n  review_model: rv.model,\n  review_effort: rv.effort,\n  review_cost_usd: n(rv.cost_usd),\n  review_input_tokens: n(rv.input_tokens),\n  review_output_tokens: n(rv.output_tokens),\n  review_seconds: n(rv.seconds),\n  review_blocking: n(rv.blocking),\n  review_comments: n(rv.comments),\n  review_next_attempt: rv.next_attempt,\n  review_model_outcome: rv.model_outcome || '',\n  review_downgraded: n(rv.downgraded),\n  review_findings: findingsText,\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, row } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1404,6 +1792,867 @@
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
+    },
+    {
+      "id": "5be763f8-b606-42df-ad02-9d42e7594e87",
+      "name": "Replay request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1"
+        },
+        "path": "set-when-imported",
+        "responseMode": "onReceived"
+      },
+      "position": [
+        0,
+        656
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "e26b4b5c-4230-4f76-bf8f-9e535f8c1322",
+      "name": "Live run?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.replay }}",
+              "operator": {
+                "operation": "false",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1008,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "2d965bf7-c9c4-4888-8938-5cb9c2be6ac2",
+      "name": "Publish the change?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.replay }}",
+              "operator": {
+                "operation": "false",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        4592,
+        48
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "5dc73d5d-ec20-4894-9913-1fd4dbc56739",
+      "name": "Report to Linear?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.replay === false && $json.report !== null }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        6832,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "fc0f5d03-4a4d-4f99-abfb-c057f44224fe",
+      "name": "Choose the issue",
+      "parameters": {
+        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst res = $input.first().json;\nif (res.errors || !res.data) {\n  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));\n}\nconst replay = base.replay;\nlet issue;\nif (replay) {\n  issue = res.data.issue;\n  // A replay takes an issue of the loop's own team and no other.\n  if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);\n} else {\n  // One attempt at a time.\n  if (res.data.busy.nodes.length > 0) return [];\n  const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');\n  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);\n  if (ready.length === 0) return [];\n  issue = ready[0];\n}\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)) },\n  // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.\n  tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        784,
+        176
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "4241ac5e-f061-49ef-9fda-d92a174e78bf",
+      "name": "Find the tests tag",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "method": "GET",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendHeaders": true,
+        "url": "={{ $json.tags_url }}"
+      },
+      "position": [
+        896,
+        176
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "f4ae7d7f-66eb-4cff-acb2-8d979f5d9aa6",
+      "name": "Planning?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "plan"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        3696,
+        480
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "38dd5ef9-7923-49cb-9e86-9a8093ad36ea",
+      "name": "Validate the plan",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ output: $(\"Assess run\").first().json.final_message, issue_key: $(\"Pick one issue\").first().json.issue.key, criteria: $(\"Pick one issue\").first().json.criteria }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.control }}/validate/plan"
+      },
+      "position": [
+        3920,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "ffa86c70-7393-45d9-80c3-820816915dc4",
+      "name": "Get the tests",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff"
+      },
+      "position": [
+        4144,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "d8c9368b-8deb-492d-b9f7-23b8f595700a",
+      "name": "Check the plan",
+      "parameters": {
+        "jsCode": "const pick = $('Pick one issue').first().json;\nconst assess = $('Assess run').first().json;\nconst res = $('Validate the plan').first().json;\nconst got = $input.first().json;\nconst b = res.body && typeof res.body === 'object' ? res.body : {};\nconst d = got.body && typeof got.body === 'object' ? got.body : {};\nlet cause = '';\nlet detail = '';\nif (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }\nelse if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }\nelse if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }\nelse if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }\nelse {\n  // Every test the plan names has to be in the files that were committed.\n  const added = {};\n  let current = '';\n  for (const line of d.diff.split('\\n')) {\n    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);\n    if (m) { current = m[2]; added[current] = []; continue; }\n    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));\n  }\n  const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;\n  const missing = [];\n  for (const c of b.value.criteria) {\n    for (const t of c.tests) {\n      const lines = added[t.file] || [];\n      const found = t.file.endsWith('.feature')\n        ? lines.some((l) => scenario.test(l) && l.replace(scenario, '').trim() === t.name)\n        : lines.some((l) => l.includes(t.name));\n      if (!found) missing.push(t.file + ': ' + t.name);\n    }\n  }\n  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }\n}\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  plan: cause === '' ? JSON.stringify(b.value) : '',\n  tag_body: { tag: pick.tag_next, expect_sha: assess.head_sha },\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        4368,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "025fd117-d8d5-4768-a564-7b879eae67a3",
+      "name": "Plan valid?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        4592,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "425eed08-922e-4b2f-b549-79b3bfd4e1aa",
+      "name": "Tag the tests",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.tag_body) }}",
+        "method": "POST",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 120000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/tag"
+      },
+      "position": [
+        4816,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "d855711d-dfe2-4ce1-a837-72587dbf9319",
+      "name": "Check the tag",
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst expected = $('Assess run').first().json.head_sha;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;\nreturn [{ json: {\n  ok,\n  cause: ok ? '' : 'tag_refused',\n  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),\n  tag: ok ? body.tag : '',\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        5040,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "d69fe388-f372-492c-9835-a31b9e869d76",
+      "name": "Get the change for review",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff?for=review"
+      },
+      "position": [
+        6272,
+        -200
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "alwaysOutputData": true,
+      "id": "7387b2e2-087c-472a-ab67-63652e7a805f",
+      "name": "Read the plan",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "issue_key",
+              "keyValue": "={{ $(\"Pick one issue\").first().json.issue.key }}"
+            },
+            {
+              "condition": "eq",
+              "keyName": "outcome",
+              "keyValue": "planned"
+            },
+            {
+              "condition": "eq",
+              "keyName": "tests_tag",
+              "keyValue": "={{ $(\"Pick one issue\").first().json.tests_tag || \"none\" }}"
+            }
+          ]
+        },
+        "limit": 1,
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "position": [
+        6496,
+        -200
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "32461fcf-cab5-4de9-8c0a-393fa7adea0e",
+      "name": "Compose the review",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst config = $('Parse configuration').first().json.config;\nconst pick = $('Pick one issue').first().json;\nconst issue = $('Choose the issue').first().json.issue;\nconst got = $('Get the change for review').first().json;\nconst planRow = $input.first().json || {};\nconst ci = ran('Read CI') ? $('Read CI').last().json : null;\nconst reviewer = config.reviewer;\nconst change = got.statusCode === 200 && got.body && typeof got.body.diff === 'string' && Array.isArray(got.body.files) && Array.isArray(got.body.commits) ? got.body : null;\nlet cause = '';\nlet detail = '';\nif (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }\n// The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.\nconst tests = [];\nif (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.plan === 'string' && planRow.plan !== '') {\n  try {\n    for (const c of JSON.parse(planRow.plan).criteria) {\n      for (const t of c.tests) tests.push({ criterion: String(c.criterion), file: String(t.file), name: String(t.name) });\n    }\n  } catch (e) { tests.length = 0; }\n}\n// Without the plan the reviewer would be told that no tests were agreed, which would be false.\nif (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }\n// With no names to look for, both scans would pass anything.\nif (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }\n// A change whose CI did not pass is not sent to review, whatever else is the matter.\nconst ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');\nif (!ciPassed) { cause = ''; detail = ''; }\nconst wanted = cause === '' && ciPassed;\nconst tick = String.fromCharCode(96);\n// The marker is chosen now, after the change was written, so nothing in the change can close a block early.\nconst marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);\nlet request = null;\nconst scanBody = { terms: config.identity_terms, texts: {} };\nif (wanted) {\n  // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.\n  const values = {\n    issue_key: pick.issue.key,\n    issue_title: pick.issue.title,\n    criteria_list: pick.criteria.join(', '),\n    marker,\n    issue_text: issue.text,\n    commits: change.commits.map((c) => 'Author: ' + c.author_name + '\\nDate: ' + c.date + '\\n\\n' + String(c.message).trim()).join('\\n\\n---\\n\\n'),\n    files: change.files.map((f) => f.status + ' ' + f.path).join('\\n'),\n    diff: change.diff,\n    tests_list: tests.map((t) => '- criterion ' + t.criterion + ': \"' + t.name + '\" in ' + tick + t.file + tick).join('\\n'),\n  };\n  const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\n  values.tests_note = fill((tests.length > 0 ? config.prompts.reviewer_tests_agreed : config.prompts.reviewer_tests_none).trim());\n  const message = fill(config.prompts.reviewer_task);\n  request = {\n    model: config.models[reviewer.model].api_model,\n    max_tokens: reviewer.max_output_tokens,\n    thinking: { type: 'adaptive' },\n    output_config: { effort: reviewer.effort },\n    system: config.prompts.reviewer_system,\n    messages: [{ role: 'user', content: message }],\n  };\n  // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.\n  scanBody.texts = { instructions: request.system, message };\n}\nreturn [{ json: {\n  wanted,\n  cause,\n  detail,\n  skipped: cause === '' && !ciPassed ? 'ci' : '',\n  request,\n  scan_body: scanBody,\n  check: {\n    criteria: pick.criteria,\n    tests: tests.map((t) => ({ file: t.file, name: t.name })),\n    changed_paths: change ? change.files.map((f) => f.path) : [],\n  },\n  reviewer: { model: reviewer.model, effort: reviewer.effort, url: reviewer.url, api_version: reviewer.api_version, timeout_ms: reviewer.timeout_s * 1000 },\n  started_ms: Date.now(),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        6720,
+        -200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "839039e0-f36c-4eae-91c7-b9b866f22229",
+      "name": "Scan the review request",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.scan_body) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/identity-scan"
+      },
+      "position": [
+        6944,
+        -200
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "2f167a78-fd38-4430-bba4-490bede2ae16",
+      "name": "Send the review?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Compose the review\").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        7168,
+        -200
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "anthropicApi": {
+          "name": "Anthropic account"
+        }
+      },
+      "id": "c7129bf0-248f-40b5-89c1-225aa79a3130",
+      "name": "Ask the reviewer",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "={{ $(\"Compose the review\").first().json.reviewer.api_version }}"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify($(\"Compose the review\").first().json.request) }}",
+        "method": "POST",
+        "nodeCredentialType": "anthropicApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": "={{ $(\"Compose the review\").first().json.reviewer.timeout_ms }}"
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Compose the review\").first().json.reviewer.url }}"
+      },
+      "position": [
+        7392,
+        -280
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "41f9e4cb-541d-4bf9-9e59-ba998b00641c",
+      "name": "Validate the verdict",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ output: ($json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b.type === \"text\").map((b) => b.text).join(\"\") : \"\"), criteria: $(\"Compose the review\").first().json.check.criteria, tests: $(\"Compose the review\").first().json.check.tests, changed_paths: $(\"Compose the review\").first().json.check.changed_paths }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.control }}/validate/review-verdict"
+      },
+      "position": [
+        7616,
+        -280
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "9554e2b2-028c-4bed-a4f7-b00e6edde1a7",
+      "name": "Scan the verdict",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ terms: $(\"Compose the review\").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === \"string\" ? k + \"\\n\" + x : k), x)), out.join(\"\\n\")))[0] } }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/identity-scan"
+      },
+      "position": [
+        7840,
+        -280
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "c6e2305b-c026-45d6-b85e-1f674292aeea",
+      "name": "Assess the review",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst config = $('Parse configuration').first().json.config;\nconst compose = $('Compose the review').first().json;\nconst scan = first('Scan the review request');\nconst asked = first('Ask the reviewer');\nconst validated = first('Validate the verdict');\nconst verdictScan = first('Scan the verdict');\nconst scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);\n// A scan is clean when it found no name and no letter from outside the allowed alphabets.\nconst hits = (r) => r.body.findings.concat(r.body.mixed_script);\nlet cause = compose.cause;\nlet detail = compose.detail;\nconst review = {\n  made: false,\n  outcome: '',\n  next_attempt: '',\n  model: '',\n  effort: '',\n  cost_usd: null,\n  input_tokens: null,\n  output_tokens: null,\n  seconds: null,\n  blocking: null,\n  comments: null,\n  downgraded: null,\n  model_outcome: '',\n  overruled: false,\n  findings: [],\n};\nif (compose.wanted) {\n  if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }\n  else if (hits(scan).length > 0) { cause = 'review_request_refused'; detail = JSON.stringify({ names: scan.body.findings.slice(0, 20).map((f) => f.name + ':' + f.line), letters: scan.body.mixed_script.slice(0, 20).map((f) => f.name + ':' + f.line) }); }\n  else if (!asked) { cause = 'review_error'; detail = 'the request was not sent'; }\n  else {\n    const b = asked.body && typeof asked.body === 'object' ? asked.body : {};\n    review.model = compose.reviewer.model;\n    review.effort = compose.reviewer.effort;\n    review.seconds = Math.round((Date.now() - compose.started_ms) / 1000);\n    // A request that was answered is paid for, whatever became of the answer.\n    const u = b.usage && typeof b.usage === 'object' ? b.usage : null;\n    if (u) {\n      const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);\n      const split = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;\n      const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;\n      // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.\n      const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);\n      const p = config.models[compose.reviewer.model].prices;\n      const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;\n      review.cost_usd = Math.round(usd * 1e9) / 1e9;\n      review.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;\n      review.output_tokens = n(u.output_tokens);\n    }\n    const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};\n    // A request that timed out or could not be made has no status, only what n8n said of it.\n    const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');\n    if (asked.statusCode === undefined) { cause = 'review_error'; detail = ('no answer: ' + said).slice(0, 200); }\n    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }\n    else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }\n    else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }\n    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + String(b.stop_reason).slice(0, 40); }\n    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + String(v.error || '').slice(0, 300); }\n    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = JSON.stringify(v.errors || []).slice(0, 600); }\n    else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }\n    // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.\n    else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }\n    else {\n      review.made = true;\n      review.outcome = v.outcome;\n      review.next_attempt = v.effective.next_attempt || '';\n      review.findings = v.effective.findings;\n      review.blocking = review.findings.filter((f) => f.severity === 'blocking').length;\n      review.comments = review.findings.length - review.blocking;\n      review.downgraded = Array.isArray(v.downgraded) ? v.downgraded.length : 0;\n      review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';\n      // The reviewer did not say pass, and the rule made a pass of it: every blocking finding rested on nothing that could be checked.\n      review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';\n      if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }\n    }\n  }\n}\nconst count = (k, one, many) => k + ' ' + (k === 1 ? one : many);\nconst notes = {\n  review_blocking: 'A review of the change against the issue found ' + count(review.blocking || 0, 'blocking finding', 'blocking findings') + '.',\n  review_request_refused: 'No review was made, because the request for it did not pass the check that runs before it is sent.',\n  review_error: 'No review was made, because the request for it failed.',\n  review_declined: 'No review was made, because the reviewer declined the request.',\n  review_cut_short: 'No review was made, because the answer was cut short.',\n  review_invalid: 'No review was made, because the answer did not hold up as a verdict.',\n  review_check_error: 'No review was made, because the answer could not be checked.',\n  review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',\n};\nlet note = '';\nif (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';\nelse if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';\nelse if (cause) note = notes[cause] || 'No review was made.';\nelse if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';\nreturn [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, review } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        8064,
+        -200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "3fac401c-9c65-45e2-b06c-55d4e9d9dfb7",
+      "name": "Open a pull request?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.replay }}",
+              "operator": {
+                "operation": "false",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        8288,
+        -200
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "7c2318e9-e82b-45f4-bc1a-7d8dd4f30a9e",
+      "name": "Ask the gate?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ask_gate }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1008,
+        860
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "634f033a-b936-4961-92e8-dce705fa8a14",
+      "name": "Compose the gate",
+      "parameters": {
+        "jsCode": "const config = $('Parse configuration').first().json.config;\nconst pick = $('Pick one issue').first().json;\nconst issue = $('Choose the issue').first().json.issue;\nconst g = config.gate;\n// What an issue is and who asked for it are labels in Linear. None, or two of one sort, is no answer, and the rules then send the issue to a person.\nconst one = (names) => { const hit = issue.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };\nconst kind = one(g.kinds);\nconst requester = one(g.requesters);\n// A replay of the gate names the classifier to try. A live run takes the configured one.\nconst modelId = pick.stage === 'gate' ? pick.model_id : g.classifier.model;\nconst model = config.models[modelId];\n// The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.\nconst marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';\nconst values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };\nconst fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nreturn [{ json: {\n  provider: model.provider,\n  url: model.upstream + '/v1/messages',\n  api_version: g.classifier.api_version,\n  timeout_ms: g.classifier.timeout_s * 1000,\n  model_id: modelId,\n  // The classifier gets the issue and its instructions. It has no tools and its answer is one small object.\n  request: {\n    model: model.api_model,\n    max_tokens: g.classifier.max_output_tokens,\n    system: config.prompts.gate_system,\n    messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],\n  },\n  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },\n  started_ms: Date.now(),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1232,
+        860
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "683faf09-dd35-409d-922c-fbabba3a5ad7",
+      "name": "Anthropic classifier?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.provider }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "anthropic"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1456,
+        860
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "anthropicApi": {
+          "name": "Anthropic account"
+        }
+      },
+      "id": "d91d04b1-e8e0-4cc0-b293-82797bf071b3",
+      "name": "Ask the classifier with the Anthropic key",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "={{ $json.api_version }}"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "method": "POST",
+        "nodeCredentialType": "anthropicApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": "={{ $json.timeout_ms }}"
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "={{ $json.url }}"
+      },
+      "position": [
+        1680,
+        780
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "credentials": {
+        "httpBearerAuth": {
+          "name": "Bearer Auth account"
+        }
+      },
+      "id": "daac6454-593c-4a7d-831a-acee62318ee4",
+      "name": "Ask the classifier with the Fireworks key",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpBearerAuth",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "={{ $json.api_version }}"
+            }
+          ]
+        },
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": "={{ $json.timeout_ms }}"
+        },
+        "sendBody": true,
+        "sendHeaders": true,
+        "specifyBody": "json",
+        "url": "={{ $json.url }}"
+      },
+      "position": [
+        1680,
+        940
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "21bb7f34-9629-46d3-ae34-500fabe1b11e",
+      "name": "Combine the gate",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ issue: $(\"Compose the gate\").first().json.issue, classifier_output: ($json.statusCode === 200 && $json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b && b.type === \"text\" && typeof b.text === \"string\").map((b) => b.text).join(\"\") : \"\"), classifier_refused: Boolean($json.statusCode === 200 && $json.body && $json.body.stop_reason === \"refusal\") }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.control }}/gate/combine"
+      },
+      "position": [
+        1904,
+        860
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "a81ca7fe-928a-4c66-b418-993615c80432",
+      "name": "Assess the gate",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst config = $('Parse configuration').first().json.config;\nconst compose = $('Compose the gate').first().json;\nconst asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');\nconst res = $input.first().json;\n// Without an answer from the control service nothing is allowed.\nconst gate = {\n  outcome: 'person',\n  cause: 'gate_error',\n  rules: '',\n  classifier: '',\n  concerns: '',\n  model: compose.model_id,\n  cost_usd: null,\n  input_tokens: null,\n  output_tokens: null,\n  seconds: Math.round((Date.now() - compose.started_ms) / 1000),\n  policy: '',\n};\n// A request that was answered is paid for, whatever became of the answer.\nconst b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};\nconst u = b.usage && typeof b.usage === 'object' ? b.usage : null;\n// A count that is missing is none. One that is not a plain number is not priced at all.\nconst counts = u ? [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens] : [];\nif (u && counts.every((x) => x === undefined || x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0))) {\n  const n = (x) => (typeof x === 'number' ? x : 0);\n  const m = config.models[compose.model_id];\n  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);\n  // A prompt over the model's threshold is priced at its long-prompt rates as a whole. The request asks for no caching, so a cache write is not expected, and one that is reported is charged at the dearer rate.\n  const p = m.long_prompt && input > m.long_prompt.threshold_tokens ? m.long_prompt : m.prices;\n  const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;\n  gate.cost_usd = Math.round(usd * 1e9) / 1e9;\n  gate.input_tokens = input;\n  gate.output_tokens = n(u.output_tokens);\n}\nlet reasons = [];\nlet detail = '';\nconst v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst decided = v !== null && ['allow', 'refuse', 'person'].includes(v.outcome);\nif (decided) {\n  const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};\n  gate.outcome = v.outcome;\n  gate.cause = typeof v.cause === 'string' ? v.cause : '';\n  gate.rules = (v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(',').slice(0, 500);\n  // What the classifier said when its answer could be read, and otherwise what was the matter with it.\n  gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');\n  gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);\n  gate.policy = String(v.policy_sha256 || '').slice(0, 12);\n  // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.\n  reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);\n} else {\n  detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');\n}\nif (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();\n// No answer at all is no judgement of the issue: the provider or the control service is away, was asked too often or refused the key.\n// A request refused for what it holds (400, 413, 422) is an answer about the issue, and that issue goes to a person.\nconst away = (r) => !r || typeof r.statusCode !== 'number' || (r.statusCode !== 200 && ![400, 413, 422].includes(r.statusCode));\n// When the rules alone stop the issue, the classifier's answer could not have changed that.\nconst rulesStop = decided && v.rules && typeof v.rules === 'object' && ['refuse', 'person'].includes(v.rules.outcome);\nconst retry = away(res) || (away(asked) && !rulesStop);\nif (retry) {\n  gate.outcome = '';\n  gate.cause = 'unavailable';\n  if (away(asked)) gate.classifier = 'no_answer';\n  reasons = [];\n}\nconst ok = !retry && gate.outcome === 'allow';\nconst cause = ok ? '' : (retry ? 'gate_unavailable' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome));\nif (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');\nlet note = reasons.join(' ');\nif (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';\nreturn [{ json: { ok, retry, cause, detail, note, gate } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2128,
+        860
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "6f8e17d9-a0e5-41e1-bc41-9c1db194807e",
+      "name": "Go on?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true && $(\"Pick one issue\").first().json.stage !== \"gate\" && $(\"Pick one issue\").first().json.no_criteria !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2352,
+        860
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
     }
   ],
   "settings": {

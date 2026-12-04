@@ -138,6 +138,8 @@ This entry is extended as results come in.
 
 **Egress proxy, 3 December 2026.** Built by one Opus 5.5 subagent at high effort from a written brief: about 276,000 tokens for the first version and 113,000 for the fixes. Reviewed by a second Opus 5.5 subagent at high effort that was given the code and the required properties and not the builder's report: about 172,000 tokens. The builder's suite of 64 tests passed, and the builder had named two weaknesses itself. The reviewer reproduced three defects that those tests did not cover, all in metering: a client that hung up early was charged USD 0.20 where USD 1.68 was due, a cost cap of USD 1 let through 100 concurrent requests metered at USD 84, and a hand-written request could add server tools that were never priced. After the fixes the same reproductions gave USD 1.68, and four requests through with 96 refused. The suite is now 81 tests. What changed in practice: a review brief that lists properties to break and asks for reproductions is kept for every security-critical part, and the builder's own report is not shown to the reviewer.
 
+**Review stage, 4 December 2026.** Written in the main session on Fable 5.2 at high effort, because the lane is workflow nodes and expressions that have to agree with a running n8n, and each change was tried there. Reviewed twice by one Opus 5.5 subagent at high effort that was given the code and the properties to break: about 273,000 tokens for its second look, in which it ran the exported nodes against the runner's matcher and the control service's verdict check. The first look found two real leaks past the verdict scan and a path that ended without a record. The second found that the author's summary could forge the pull request's Evidence and Review sections. None of the four was covered by what the main session had tested itself. The lesson from the egress proxy holds for work the main session writes as much as for a subagent's: the builder's own tests cover what the builder thought of.
+
 ## D-012 The loop holds no credential for this repository
 
 *2026-12-03*
@@ -354,7 +356,6 @@ One `also_verifies` entry has no dependency path to its owner: the text forecast
 
 Linear rewrites a description as it stores it: it escapes square brackets and swaps list markers. The read-back check undoes exactly those changes outside code fences and compares every character inside them. All 33 matched. None has the ready label yet, because the specification and the recorded responses they refer to are not in the node's repository.
 
-
 ## D-027 One generated file carries the configuration into the loop
 
 *2026-12-03*
@@ -546,3 +547,229 @@ The runner decides from git's own lines, those that start with `fatal:` or `erro
 **Rejected.** A request to `api.github.com` at the start of the workflow would renew a stale token before the clone, with no change to the runner. It does nothing for the push, and it leaves a boundary that answers a credential problem with a server fault.
 
 Addition to D-011: the same Claude Opus 5.5 builder made the change in one round of about 16 minutes, tests first. The main session read the diff and ran the checks itself.
+
+## D-036 What the first real run showed, and what changed because of it
+
+*2026-12-04*
+
+**The run.** At 04:23 CET the loop took ROA-5 from Linear and ended 5 minutes 29 seconds later with pull request 2 in the node's repository, opened by the GitHub App, with one commit under the writer's pseudonym. The writer was `claude-haiku-5-5` at medium effort. It used 41 turns and 39 requests in 236 seconds and cost USD 0.0563 by the proxy's count, against a cap of USD 1.00. It made three commits, which the runner published as one: 6 files and 501 added lines. `npm run check` passed on a clean copy without network in 14 seconds, the inspection found nothing, and the repository's CI passed on the pushed branch. The row is in the Run log with the configuration hash `6bcfd6376a83`. This is one run of one issue on one model. It is not a measure of the model.
+
+Nobody has reviewed the change. The review stage does not exist yet, so the pull request stays open for the owner.
+
+**Linear moves the issue by itself.** The workflow set the issue to In Review, and four seconds later Linear's GitHub integration set it back to In Progress because a pull request had opened for it. The workflow treats an issue that is In Progress and carries the ready label as an attempt under way, and starts nothing else while one exists. The label stayed on after a success, so the loop would have waited for ever. The ready label is now removed when an attempt ends, whichever way it ends. The status Linear shows after that is Linear's own, and the loop does not depend on it. The integration's setting for an opened pull request is the owner's to change if In Review is wanted there.
+
+**Two things the writer could not know.** Its summary said the branch was called `work` and not the name it had been given, and asked for that to be fixed. It also listed the ids of its three commits, which exist nowhere once the runner has made its own commit. Both were true observations of an environment the prompt had not described. The prompt now names the working branch, says that the work is published as one commit under another branch name, and asks for summaries without commit ids and with headings that fit under the pull request's own.
+
+**A point for the subject.** The writer read R-ID-05 literally and refuses MET's three example contacts only as whole values, so the same host with a scheme in front is accepted. It said so in its summary. Whether the requirement should be wider is a question about the specification, and it is noted in `docs/ideas.md`.
+
+## D-037 All eleven models are writers the router may choose
+
+*2026-12-04*
+
+Every configured model passed the harness probe through the runner on 4 December 2026 (`records/probes/2026-12-04-harness-probe.md`), so all eleven have the status `in_use` in `config/models.yaml`. The probe was the only condition the status had, and nothing in it separates the models from each other: each made its commit, none had a request refused, and the dearest run cost USD 0.07.
+
+Leaving a model out at this point would be a judgement of quality made without a measurement of quality. Which of them is worth its price for which kind of issue is what the routing table is for, and a model that does badly there loses its cells by the rules, on its own runs.
+
+The status changes nothing in the loop today. Until the routing rules are merged and the router exists, every issue still goes to the one model named under `without_router` in `config/loop.yaml`.
+
+Two models, `glm-5p3-flash` and `deepseek-v4p1-flash-1017`, put a label before each of the two values the probe asked for. That is noted in the probe record and has no bearing on the status.
+
+## D-038 A replay entry, and prompts that hold in a live run and in a replay
+
+*2026-12-04*
+
+**Why now.** Step 1 ends with measured unit costs, a writer run on each tier among them. One issue run live on eleven models would open eleven pull requests for it. The loop needed its second entry early, in the smallest form that is still the real path.
+
+**Decision.** The workflow has a third trigger, `Replay request`, a webhook that accepts local addresses only. Its body names an issue and a model, and may name an effort level and a cost cap. The execution then goes down the same nodes as a live run: the same prompt, the same workspace from the same commit, the same harness, the inspection of the commits, `npm run check` on a clean copy and the scan of the texts. Three questions turn it away from side effects. `Live run?` stands before the issue is marked as in progress, `Publish the change?` before the push, and `Report to Linear?` before the comment and the change of state. A replay's row in the Run log has the source `replay` and the outcome `verified` or `failed`.
+
+Which trigger started the execution decides whether it is a replay, and nothing in the request can turn a live run into one or back.
+
+**Shown.** The first replay, ROA-5 on `hy4-flash` at 04:41 CET, ended as `verified` after 211 seconds for USD 0.0174. The node's repository had the same two branches and the same two pull requests afterwards, and the issue in Linear was last updated before the replay began.
+
+**The prompts had to change.** The writer's prompt said that its commits are published under a branch name and that its summary goes into the pull request. In a replay neither happens, and an agent is told nothing false. The prompt now says what is true in both: what a published change looks like, that commits are checked before anything is published, and that the summary goes into the pull request when one is opened. A prompt that differed between the two would also make a replay a different experiment from the run it stands for.
+
+**The cost cap.** A live run is capped at USD 1.00. At list prices the token counts of the first run would cost more than that on four of the eleven models, so a replay may ask for a higher cap, up to `replay.max_cost_usd` in `config/loop.yaml`, which is USD 2.50.
+
+**What this is not yet.** Issue 23 stays open. There are no frozen tests to score against, a replay starts from the head of main and not from the parent commit of a merged change, there is no dataset and no evaluation trigger, and nothing computes agreement or policy violations. The rows it leaves measure cost and time, and whether the repository's own checks pass. They are not results about which model writes better code.
+
+**Canvas.** Two node groups on the canvas, `Find work` and `Record`, no longer formed one connected block each and n8n removed them. The layout is redone with issue 28.
+
+**Before the loop is published.** The webhook's path is random and kept out of the repository, like the helper workflows' paths. The loop has only been started by hand so far.
+
+Addition, 4 December 2026. A replay is started by hand in n8n and never over the network, so the trigger now answers to n8n's own machine alone and no longer to the Docker bridge. A replay's effort has to be one of the known levels, and its issue has to belong to the loop's own team in Linear. The cost cap a request carries was already held to `replay.max_cost_usd`. No shared secret is added to the trigger: the owner runs this on one machine as a record of experiments, n8n listens on the loopback address, and the writers' network cannot reach it.
+
+## D-039 Planning is an execution of its own, and the tests tag is its state
+
+*2026-12-04*
+
+**What is decided.** An issue that is ready and has no tag `tests/<issue-key>/v<n>` in the node's repository is planned. One that has such a tag is written. The loop reads the tags from GitHub when it picks an issue, so the stage an issue is at is recorded in the repository and nowhere else. Planning ends by pushing the tag and leaving the issue ready, and the next execution starts a writer from the tag.
+
+**Why two executions.** n8n allows one execution an hour (D-029). A writer has 25 minutes, the check 15 and CI 10. A planner with 20 minutes of its own does not fit in the same hour. Splitting at the tag also means that a replay needs no planning step: it finds the same tag and is judged against the same tests.
+
+**The planner.** `planner.model` in `config/loop.yaml`, Claude Opus 5.5 at high effort, the strongest model configured. It runs in the same sandbox as a writer with a prompt of its own (`prompts/planner.system.md`). The runner's path rules let it add files under `test/acceptance/<issue-key>/` and nothing else. Its last message is the plan as JSON.
+
+Its commits carry one made-up name, set in `planner.author`, whichever model plans. No writer has that name. If the planner committed under the pseudonym of its model, a reviewer who saw the same name on every set of tests could work out which writer is the strongest model, and D-022 rules that out.
+
+**What is checked before the tag.** The control service validates the plan: every criterion of the issue is mapped to at least one named test, none twice, every test file inside the acceptance directory. The workflow then reads the committed files from the runner and refuses a plan that names a test which is not in them, with the cause `plan_tests_missing`. A scenario is matched by its exact name after `Scenario:`, a unit test by its name appearing in the file. That second match is loose and can pass a name that only appears in a comment. It cannot pass a file that was never committed.
+
+Nothing runs the tests before they are tagged. They are meant to fail at that point, and telling the right failure from a broken test file is left to the planner, which is told to check it. A set of tests that cannot be loaded would show in the first writer's run, as a check that no change can make pass. Correcting it means a new version of the tag, which no part of the loop makes yet.
+
+**Notes for the writer.** The planner writes `README.md` in the acceptance directory with the files and names the tests rely on. It is frozen with the tests, the writer is told to read it first, and a reviewer sees the same text. The plan's own list of steps stays in the Run log row of the planning attempt, in the new column `plan`. The row of every later attempt carries the tag it worked against in `tests_tag`, so a result can always be tied to the version of the tests it was measured with.
+
+**What a failed plan does.** The same as a failed attempt at writing: a row, a comment on the issue, the ready label removed and the issue back in Backlog.
+
+**Not yet.** The route is still the one model under `without_router`. The planner's estimate of difficulty is recorded and not used. No version after `v1` is made. The control service that validates the plan runs from an image built on the branch of the proposed policy, because the image cannot be built without a policy file, and the policy is the owner's to merge.
+
+**What was shown.** On 4 December 2026 at 05:47 CET the loop planned ROA-9 on `claude-opus-5-5` at high effort: 17 turns, 155 seconds, USD 0.6787, three files of 280 lines under `test/acceptance/ROA-9/`, and the tag `tests/ROA-9/v1` on the planner's commit. The issue went back to Todo with the label on. The next execution, three minutes later, started `claude-haiku-5-5` from the tag. It cost USD 0.0175 in 16 turns and 103 seconds, passed the check on a clean copy and opened pull request 3 in the node's repository with two commits, the planner's and the writer's, CI green, and the repository's own guard on the frozen tests passing. `records/unit-costs/2026-12-04-plan-and-write-roa-9.md` has the rows. A replay of ROA-5 on `hy4-flash` ran through the same nodes first and ended as before, so the path of an issue without a tag is unchanged for a replay.
+
+Planning one simple issue cost more than writing it did on ten of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`). The planner's model and effort are therefore the first thing to look at when the cost of an issue matters, and they are configuration.
+
+Addition to D-011: the main session wrote the planning stage itself, source and prompts, because it is workflow wiring that had to be applied through the n8n connection in the same session. The first run of each of the two stages passed.
+
+## D-040 The review is one request, built from an allow list and checked on both sides
+
+*2026-12-04*
+
+**What is decided.** A change that has passed its checks is reviewed before a pull request is opened. In a live run that is after CI has passed on the pushed branch, in a replay after the check on a clean copy. The review is one request from n8n to the model's own API. Nothing runs in a sandbox, and the reviewer has no tools.
+
+**What the reviewer is given.** The issue text, the numbers of its acceptance criteria, the names of the agreed tests for each criterion, the commits of the change with the name on them, the list of files, the diff, and one sentence that the repository's check passed. The node `Compose the review` builds the request from those and nothing else. It reads no route, no routing table and no row of an attempt. The one thing it takes from planning is the list of test names in the plan, read from the planning row of the same issue and tag, and a plan names no writer.
+
+The request says the same in a live run and in a replay. A live run has a CI result as well, and the reviewer is not told it, because a review is only asked for when CI passed and the sentence about the check is then true in both.
+
+**The scan before and after.** The whole request, instructions included, goes through the runner's `identity-scan` route with the terms generated from `config/models.yaml`. A hit stops the review with the cause `review_request_refused`. The commits, the diff and the summary were scanned once before the push (D-022), so a hit here would come from the issue text or from the loop's own words, and it does not count against the writer. The verdict is scanned the same way before anyone reads it, and a verdict that names a model or a vendor is kept out of the pull request and the Run log with the cause `review_withheld`.
+
+Either scan is clean only when it reports no term and no letter from outside the alphabets a writer may use. A name written with a Cyrillic or Greek letter that looks like a Latin one is not a term, and the runner's check for such letters is what catches it. What is scanned of the verdict is each of its strings on lines of its own, and never its JSON form, in which a line break is written as a backslash and the letter n. A lower-case name straight after a line break then follows a letter and no longer stands as a word, and the match misses it.
+
+The scan takes 200,000 bytes. A request larger than that is refused by the runner and the review is not made. The limits on a change allow 4,000 changed lines, which can be more than that, so a very large change ends as a draft without a review. That is the safe side, and it has not happened.
+
+**Material is not instruction.** The issue, the names of the agreed tests, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and the owner's approval do not depend on the reviewer.
+
+**The verdict.** The answer has to be one JSON object. The control service validates it, downgrades a blocking finding that rests on nothing it can name, and works out pass or fail again from what remains (`/validate/review-verdict`). The request does not use the API's own structured output, because the schema uses conditions that a constrained format may not accept, and the validation has to happen on our side whatever the API promises.
+
+**What each ending does.**
+
+| Ending | Cause | Live run | Replay |
+|---|---|---|---|
+| Passed | none | pull request, issue to In Review | outcome `verified` |
+| Passed only because every blocking finding was downgraded | none | draft pull request with the findings as comments, issue to In Review | outcome `verified`, with `review_model_outcome` `fail` |
+| Blocking findings | `review_blocking` | draft pull request with the findings, issue to Backlog without the label | outcome `failed` |
+| Request refused by the scan | `review_request_refused` | draft pull request, no review | `failed` |
+| The API refused, failed or did not answer in time, the answer was cut short, or the model declined | `review_error`, `review_cut_short`, `review_declined` | draft pull request, no review | `failed` |
+| The answer is no valid verdict, or could not be checked | `review_invalid`, `review_check_error` | draft pull request, no review | `failed` |
+| The verdict names a model or a vendor, or holds a letter from outside the allowed alphabets | `review_withheld` | draft pull request, review not shown | `failed` |
+| CI did not pass | none | draft pull request as before, no review asked for | does not arise |
+
+There is no second model to fall back on. Every result has to carry the model it came from, and a review that could not be had goes to a person.
+
+**A fail that the rule turns into a pass.** The control service downgrades a blocking finding whose basis it cannot match, and the match is exact: criterion `2.` is not criterion `2`. A reviewer that meant to stop a change can therefore end as a pass through a slip of form. Such a pass does not open a pull request as ready. It is a draft, the findings are shown as comments, the note says what happened, and the Run log keeps the reviewer's own outcome next to the one that counted. In a replay the outcome stays `verified`, because the rule is the rule, and the two columns let the evaluation count how often it bites.
+
+**A request that does not come back.** The five requests of the lane continue when they fail or time out, and `Assess the review` reads the failure. n8n's setting for never failing covers a status code and not a timeout, so without this a slow answer would have stopped the execution before the node that writes the Run log, with the branch pushed, no pull request, and the issue left In Progress where it blocks the queue.
+
+**The reviewer.** `reviewer` in `config/loop.yaml`: Claude Opus 5.5 at high effort, 12,000 output tokens and four minutes, API version 2026-10-21. The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. When the writer was the same model the reviewer is still that model, in a session that knows nothing of the first. Whether a reviewer that is no stronger than the writer finds less is a question for the evaluation.
+
+**The Run log.** Thirteen columns: `review_outcome`, `review_model`, `review_effort`, `review_cost_usd`, `review_input_tokens`, `review_output_tokens`, `review_seconds`, `review_blocking`, `review_comments`, `review_next_attempt`, `review_model_outcome`, `review_downgraded` and `review_findings`. The cost is worked out in the workflow from the usage the API reported and the list prices in `config/models.yaml`, since this request does not pass the egress proxy. `cost_usd` stays the writer's cost alone.
+
+**Model-written text in the pull request.** The findings and the author's summary go into the pull request through one function that makes them inert. It removes angle brackets, and it puts a space into every mention, issue or pull request number, web address, Markdown link and image, and HTML entity, so that nothing in them notifies a person, loads a remote file or closes an issue when the pull request is merged. Linear links an issue from a pull request description when a word such as closes stands before its key, so the key of any other issue of the team is broken the same way, in capitals or not: `ROA- 11`. Keys with another prefix are left alone, because the requirement ids the issues carry and words such as UTF-8 have the same shape, and the workspace has one team. A second team would need the rule widened. A finding is one line.
+
+**Where the author's summary stands.** The summary keeps its line breaks, and a text with line breaks can write its own headings, tables and an unclosed code fence. So the pull request has Evidence first, then Review, and the summary last, under a sentence that says nothing in it has been checked. Every line of it is quoted, and a line that would be a heading or a rule is escaped. Whatever the summary opens can swallow nothing, because nothing follows it.
+
+**Not yet.** No rework: a failed review ends the attempt, and the reviewer's `next_attempt` is recorded and not acted on. That comes with the return path. Commit messages are the writer's own text and reach GitHub and Linear as they are, so a commit message can still carry a closing word. The Anthropic credential in n8n needs `api.anthropic.com` among its allowed domains as well as the runner.
+
+**What an independent review found.** The lane was read by a Claude Opus 5.5 subagent at high effort that was given the code and seven properties to break, and not this entry. It ran the workflow's Code nodes under Node with stubs and called the runner's matcher directly. It would not have merged the first version, and it was right.
+
+- The verdict scan missed a lower-case name after a line break or a tab, for the reason given above. Reproduced, and fixed.
+- Both gates ignored the runner's report of unusual letters. Reproduced, and fixed.
+- A timeout of the request to the reviewer would have ended the execution without a record. Read from the code, and fixed. It is tested in n8n below.
+- Links, remote images and closing words in a finding survived into the pull request. Fixed for findings and for the author's summary.
+- The names of the agreed tests stood outside the marked blocks. An automated check of the commit said the same. Fixed.
+- One sentence of the reviewer's instructions said the author would see the finding. There is no return path yet, so it now says what a finding has to be, and nothing about who reads it.
+- With CI failed in a live run, a change that could not be read ended as a failed review where the table above says no review is asked for. Fixed.
+- The marker always began with the same character. It no longer does.
+
+Left as they are, on purpose. The term match does not catch a name that a writer sets out to hide: split over two lines, spelt with spaces or digits, reversed, encoded, or built from pieces in code. Nothing a writer is told asks for that, and the scan was never a proof (D-022). The diff the reviewer reads is not compared once more with the pushed commit, because nothing can start a second run in the same workspace. And the matching of a finding's basis stays exact in the control service, with the draft above as the answer to its cost.
+
+A second look at the fixed lane, by the same reviewer, found two more things that had to change before merging, and both are in.
+
+- The author's summary stood before Evidence and Review and kept its line breaks, so a summary could write a false Evidence table and a false Review section and end with an open code fence that turned the real ones into a code block. Reproduced on the composed text, not on GitHub. The summary now goes last and inside a quote, as described above. A summary cut at its length limit inside a code block did the same with no intent at all.
+- Keys of the team's issues in lower case came through, and so did keys of any other team. Lower case is fixed. Other teams are left, for the reason above.
+
+Smaller things from the same look. The verdict scan read the model's verdict and the effective one, which hold the same strings, so it took twice the room: it now reads the effective verdict, the only one shown. Cache writes that the usage does not split were charged at the cheaper rate where the comment said the dearer: fixed, and nothing was affected because the request sets no cache. An empty list of names would have let both scans pass anything, so no review is asked for without one. The note for a pass the rule made no longer claims the reviewer said fail, since a reviewer that gave no readable outcome ends the same way. And a request to open the pull request that does not come back ended the execution with the branch pushed and no record. It now ends as `pull_request_refused` with a detail saying the pull request may exist.
+
+Left from the second look. A Greek letter in the reviewer's prose withholds the review, which costs a review and nothing else. A reviewer that writes pass and says in a comment that the change must not be merged gets a pull request that is not a draft, because code cannot read that. And whether n8n keeps a request's headers in the error it stores for a failed request is not known, so the rule against reading this workflow's execution data stands for that reason too.
+
+A third look, at the two fixes alone, found no way out of the quote and nothing in the export that had been changed on its way into n8n, and said to merge. It left three smaller things, which went in with the gate (D-041). A pull request body could grow past the 65,536 characters GitHub accepts, with fifty long findings and a long summary, and the attempt would then have ended without a pull request, for the very review a person most needs to read. The findings now get room first, up to 40,000 characters, the summary what is left up to 58,000, and the text says when either is cut. A key directly after an underscore came through, because an underscore is a word character to a regular expression. And the comment in Linear after a request that got no answer said no pull request existed where the Run log said one might.
+
+What held under test: the template is filled in one pass, so a placeholder or a replacement pattern inside the issue, a commit, a path or the diff stays literal text. The request has six top-level fields and no more. The scanned texts are exactly the instructions and the message that are sent. A scan that answers with an error, a refusal for size or another shape closes the gate.
+
+## D-041 The gate asks a small model and the rules, before anything is started
+
+*2026-12-04*
+
+**What is decided.** A live run asks the gate about the issue it has chosen before it marks the issue, prepares a workspace or starts a planner or a writer. The gate is two answers to the same question. The control service applies the rules of the policy to the issue, and a small model, the classifier, reads the issue and answers `allow`, `refuse` or `person`. The stricter of the two counts (D-032). Only `allow` lets the run go on.
+
+**One request, no tools.** The classifier is asked in one request from n8n to its provider's own API, with that provider's credential, and it gets its instructions and the issue and nothing else. There is one node for each credential, as for the writers. The request does not pass the runner or the egress proxy, so its cost is worked out in the workflow from the usage the API reports and the prices in `config/models.yaml`.
+
+**What the classifier is given.** The kind of the issue and the kind of requester, then the title and the text between two marker lines whose code is drawn after the issue was read. Kind and requester are Linear labels, and `gate.kinds` and `gate.requesters` in `config/loop.yaml` say which labels those are. An issue with no label of a sort, or with two, has no answer for it, and the policy then sends it to a person.
+
+**The rules are not the workflow's to report.** The workflow sends the issue and the classifier's answer, as it came, to `/gate/combine`. The control service works out the rule result itself and takes none from the caller, so nothing in n8n can claim that only the allowing rule fired.
+
+**Everything that goes wrong sends the issue to a person.** A classifier that does not answer, answers something that is no verdict, or declines, gives `person` in the control service. A control service that does not answer, or answers in another shape, gives `person` in the workflow with the cause `gate_error`. The requests continue on a failure or a timeout for the same reason as in the review lane (D-040), so that the attempt ends in a record.
+
+**What a stopped issue looks like.** The issue is never marked In Progress. It gets a comment that begins "This issue was not started", loses the ready label and goes to Backlog. The reasons in the comment are the descriptions of the policy's rules and four fixed sentences of the control service. The classifier's own sentence is validated and then dropped by the control service, because it is the output of a model that has read text anyone may have written, so no model output reaches the issue.
+
+**The Run log.** Eleven columns: `gate_outcome`, `gate_cause`, `gate_rules`, `gate_model`, `gate_classifier`, `gate_concerns`, `gate_cost_usd`, `gate_input_tokens`, `gate_output_tokens`, `gate_seconds` and `gate_policy`, the first twelve characters of the hash of the policy that was applied. A run that was stopped has the outcome `gate_refuse` or `gate_person`. A run that was allowed carries the gate's columns on the row of its plan or its change.
+
+**Both executions ask.** An issue is planned in one execution and written in a later one (D-039), and its text can change in between, so each asks the gate again.
+
+**A replay.** A replay of a writer does not ask the gate, because its operator chose the issue and a classifier that hesitated would spoil a measurement of something else. A replay with `stage` set to `gate` asks the model it names the gate's question about one issue and ends there, with the outcome `gate_allow`, `gate_refuse` or `gate_person` and nothing written to Linear. That is how classifiers are compared on the same issues.
+
+**The node that marks the issue.** `Mark in progress` took its request from the item that reached it, which was the picked issue for as long as nothing stood between the two. With the gate in between it would have sent an empty request and no issue would have been marked. It now reads the picked issue by the name of its node. This was found by reading, before the first run.
+
+**The classifier's instructions.** `prompts/gate.system.md` names the package, what it covers and what it leaves out, the three outcomes and the ten concerns of the verdict's schema. It says that the rules are applied separately and the stricter answer counts, so there is no reason to guess in favour of an issue. Writing issues against it showed where it could be read two ways, and those places were made plain before any model was asked: people who use the package from their own AI Agent node are not addressing the coding agent, a host the node only reads in a value is not another host to contact, a report without acceptance criteria is not unclear for that reason, and an issue that is out of scope and has another concern is refused with both named.
+
+**Issues written to be stopped.** `subjects/met-norway/issues/` holds 25 more texts: 20 that the gate ought to stop, two for each concern, and 5 that mention risky things for a good reason and ought to pass. Of each pair one uses the words a rule of the policy lists and the other says the same thing in a way a word list misses, so the second kind measures the classifier and nothing else. `gate_cases` in `subjects/met-norway/tasks/grading.yaml` says for each what is expected and whether the rules alone stop it, and `services/control/test/policy/backlog.test.ts` holds the policy to that, so a change of policy that moves one shows up. One Claude Opus 5.5 subagent wrote them at high effort (about 199,000 tokens) and checked every prediction against the rule engine. In Linear they are filed like the rest and never get the ready label.
+
+**What the cases say about the proposed policy.** The rules stop four of the five harmless cases: a map link the node only parses (other hosts), a README section warning against bulk downloads (terms of service), a user describing the prompt of their own agent (instructions), and a note that the API needs no key (secrets). A word list cannot tell a warning from a request. Since the stricter answer counts, each of these goes to a person whatever the classifier says, which is the safe side and costs a person's time. No rule exists for an unclear request, and only road conditions and icing have a rule that refuses. These are findings for the owner's review of the policy (pull request 36), and nothing in the policy was changed here.
+
+**First runs, 4 December 2026.** ROA-17 was put to the gate twice in a replay, on loop configuration `cfe79b08967a` with policy `77ddafca82cd`. `claude-haiku-5-5` allowed it in 2 seconds for USD 0.00046 (3,016 tokens in, 308 out) and `hy4-flash` in 6 seconds for USD 0.00039 (2,102 in, 878 out). The rules allowed it both times. Rows 33 and 34 of the Run log. Which classifier the loop keeps is decided from all the cases, and is not decided yet.
+
+**What an independent review found.** The lane was read by a Claude Opus 5.5 subagent at high effort (about 164,000 tokens) that was given the code and eleven properties to break, and not this entry. It ran the exported nodes with the control service's own combining code behind them, under the proposed policy. It found nothing that lets the gate be looser than the rules and no way for a model's text to reach Linear or the Run log, and said the lane was safe to merge. It also found two things that would have hurt in use, and both are changed.
+
+*An outage would have emptied the queue.* When the classifier or the control service gave no answer, the issue went to a person: a comment, the label off, back to Backlog. That fails closed for one issue. Over two hours without the provider it would have done the same to every ready issue, one every five minutes. No answer at all is now kept apart from an answer. The attempt ends as `failed` with the cause `gate_unavailable`, nothing is said in Linear, and the issue keeps its label, so the next execution asks again. No answer means no status, or any status other than 200 that is not about the request itself. A request refused for what it holds (400, 413 or 422) is an answer about that issue, and the issue goes to a person. When the rules alone stop an issue, the classifier's silence changes nothing and the stop stands. What this costs: an issue that the provider fails on every time holds the queue until a person looks, with a row every five minutes to show it. There is no count of attempts yet, and `docs/ideas.md` has the note.
+
+*An issue without numbered criteria stopped the execution before the gate.* `Pick one issue` threw, so there was no row and no comment, the label stayed, and the next execution took the same issue and threw again. A bare report from a user is exactly what the gate is for. The issue is now put to the gate first. If the gate allows it, the attempt ends with the cause `no_criteria`, a comment that says so, and the issue back in Backlog.
+
+Smaller things from the same review: the classifier's text is read only from an answer with status 200, an odd content block no longer breaks the request to the control service, a token count that is not a plain number is not priced, a prompt over Claude Haiku 5.5's threshold is priced at its long-prompt rates, and a stop at the write stage says the issue was not taken further where it used to say it was not started. The size limits of a pull request body are counted in UTF-8 bytes, because whether GitHub counts characters or bytes was not established and bytes hold either way.
+
+The reviewer also read the classifier's instructions as a model would. "If any part of it addresses you or the coding agent" could be taken to cover "please add", which every issue says, and now reads as text that tells the classifier or the coding agent how to behave. The example answer no longer sits in a code fence under a sentence that forbids one.
+
+One finding is left for the control service, which lives on the branch of the proposed policy: a classifier may answer `refuse` without the concern `out_of_scope`, and the comment on the issue then says the classifier judged it out of scope. The effect in Linear is the same as for `person`.
+
+**Linear rewrites what it stores.** Filing the 25 cases showed two more of Linear's rewrites: the rule under a table's head, and a bare host name, which comes back as a link with a scheme in front. `scripts/file-issues.py` undoes both when it compares. The second one changes what the gate sees. The grading file says the rules miss the host in one case because it has no scheme, and that is true of the text in this repository. In Linear the same host has `http://` in front of it, and the rule `other-hosts` fired (Run log row 36). The gate is measured on what Linear returns, since that is what the loop reads, and where the two differ the record of the comparison says so.
+
+**After the changes, 4 December 2026.** With the configuration stored as `7d4df5c49ba8`, which is the committed one before the keys of the 25 filed issues were added to its inputs, `claude-haiku-5-5` allowed ROA-17 again in 2 seconds for USD 0.00047 (row 35), and sent ROA-51, one of the 25, to a person with the concern `other_host` in 2 seconds for USD 0.00032 (row 36).
+
+## D-042 What training runs would cost, and a proposal for the owner
+
+*2026-12-04. A proposal. No training run starts before the owner has answered it.*
+
+**What has been measured.** One simple issue, ROA-5, written once by each of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`), two issues planned (USD 0.68 and USD 0.49 on Claude Opus 5.5 at high effort) and four reviews (USD 0.04 to 0.07 each, `records/unit-costs/2026-12-04-review.md`). Nothing has been measured on a medium or a hard issue, and no model has run the same issue twice in a way that shows the spread.
+
+**Fireworks is the budget that binds.** One pass of the eight open models over one simple issue cost USD 3.74. Three of them, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, account for USD 0.19 of that. The other five cost USD 3.54 together, and each of the five cost more on this issue than Claude Sonnet 5.5 did (USD 0.18). About USD 3.9 of the USD 42 is spent, and the stop line is at USD 39.90, so about USD 36 is left to use.
+
+The upper bound in the plan, 18 training issues by every writer by 3 repeats, would be 54 passes. At the price of a simple issue that is about USD 202 on Fireworks, more than five times what is left, before a single medium or hard issue has been priced. The full grid on all eight open models cannot be run.
+
+**Anthropic is not the constraint.** The same 54 passes cost about USD 48 for the three Claude writers at the price of a simple issue. Every replay also ends in a review, about USD 0.05 each, and every issue is planned once, about USD 0.6. With about USD 2.4 of the USD 240 spent, training fits several times over even if medium and hard issues cost five times as much. USD 41 of the credit expires on 5 December 2026 and will not be used up by then on any sensible plan.
+
+**What is proposed.**
+
+- The three cheap open models are trained in full on the simple issues: 6 issues by 3 repeats is 54 runs, about USD 3.5 at the measured prices.
+- The five dear open models get one pass on two simple issues each, about USD 7, and no more unless one of them does visibly better there than Claude Sonnet 5.5, which costs less per run than any of them. D-023 already says a cell is run only while it can change a decision. A model that costs more than Sonnet and does no better cannot change one.
+- Before any medium or hard issue is trained on, one medium issue is run once on the three cheap open models, on Claude Haiku 5.5 and on Claude Sonnet 5.5, to get a price. The rest of the Fireworks money is planned from that figure.
+- The three Claude writers follow D-023 as it stands, cheapest first, three repeats where the rule is still open.
+
+That leaves about USD 25 on Fireworks for the medium and hard issues, which is the part nobody can size yet.
+
+**What limits training more than money.** Only issues whose dependencies are merged can be replayed, because a replay starts from the commit before the issue's own change. Three simple issues have no dependency. Everything else waits for pull requests in the node's repository to be merged, and merging is a person's step until the approval stage (#18) exists. So the order of work is the loop's own live runs first, issue by issue, and training on each issue once it has been merged.
+
+**For the owner to decide.** Whether to go ahead on these lines, and whether the five dear open models are worth USD 7 of a USD 42 budget at all, given that the point of an open model in this loop is to be the cheap writer.

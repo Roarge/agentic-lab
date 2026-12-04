@@ -26,7 +26,7 @@ The specification, the recorded responses and the issue texts have their origina
 
 `config/models.yaml` and `config/pseudonyms.yaml` are the source of prices, pseudonyms and identity terms. After changing either, run `scripts/build-loop-config.py`. CI fails on a stale `config/generated/loop-config.json`.
 
-The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts.
+The texts the loop gives its agents are in `prompts/`. Every statement in them about the agent's environment has to be true of the container the runner starts. It also has to hold in a live run and in a replay alike, so a prompt says what happens to a change that is published and never that this one will be (D-038).
 
 The generated file reaches n8n through `scripts/push-loop-config.py`, which needs the n8n workflow `Store loop configuration` published while it runs. A run log row carries the hash of the configuration that produced it.
 
@@ -46,6 +46,8 @@ The README, issues, commit messages, pull requests and documents, here and in th
 
 Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
 
+`docs/models.md` is the owner's record of which models were used, in the tests and in the flow, and of the results that decided each choice. Change it in the same commit as any change of a stage's model, any new comparison between models and any new record under `records/` that bears on a choice. A model that was set without a comparison is described as that.
+
 ## The running n8n
 
 Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key), `Linear account` and `n8n account` (a key to n8n's own public API). The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation.
@@ -56,7 +58,17 @@ Do not read execution data of a workflow that calls GitHub. n8n returns the stor
 
 `scripts/probe-writer.py <model id>` runs one short task on one model through the workflow `Probe a writer` and pushes nothing (D-034). Its rows in the Run log have the source `probe`.
 
-The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
+An issue is planned in one execution and written in a later one, and the tag `tests/<issue-key>/v<n>` in the node's repository is what tells the two apart (D-039). The planner's commits carry the name in `planner.author` in `config/loop.yaml`, never a model's pseudonym.
+
+A change that passed its checks is reviewed in one request to the model's API, in a live run and in a replay alike (D-040). The node `Compose the review` is the allow list of what a reviewer sees. Add nothing to it that comes from routing or from a row of an attempt, and keep both scans, of the request and of the verdict.
+
+Text a model wrote reaches a pull request only through `inert` in `Compose pull request`, and the author's summary stays the last section, quoted, so it cannot pass for Evidence or Review.
+
+An issue passes the safety gate before it is marked or anything is started, in each execution (D-041). The classifier's own sentence never leaves the control service, and no model output goes into the comment on a stopped issue. The issue files with ids c01 to c20 and b01 to b05 are cases for measuring the gate. They are filed in Linear like the rest and must never get the ready label. A replay with `stage` set to `gate` puts one issue to the model it names and ends with the gate's answer.
+
+A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
+
+The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way. Run `scripts/check-workflows.py` after every export: a `\u2028` escape sent through MCP was stored as the character itself, and only the comparison showed it. Write such characters as numbers with `String.fromCharCode`.
 
 ## The loop's services
 
