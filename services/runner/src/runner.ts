@@ -198,6 +198,9 @@ function newId(prefix: 'w' | 'r' | 'v'): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
 
+/** The form of a workspace id that newId gives. */
+const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -439,6 +442,13 @@ export class Runner {
       this.#log('run_failed', { run_id: run.id, workspace_id: run.workspace_id, reason: 'runner_restarted' });
       await this.#cleanRunFiles(run).catch(() => undefined);
       crashed.set(run.workspace_id, [...(crashed.get(run.workspace_id) ?? []), run.id]);
+    }
+    // A workspace whose making was cut short before its record was saved leaves its directory, clean clone and all.
+    for (const name of await fs.readdir(this.#abs('ws'))) {
+      if (WORKSPACE_ID.test(name) && !this.#store.workspaces.has(name)) {
+        await removeTree(this.#abs(this.#rel(name)));
+        this.#log('workspace_files_removed', { workspace_id: name, reason: 'no_record' });
+      }
     }
     for (const ws of this.#store.workspaces.values()) {
       if (ws.active_run !== null) {

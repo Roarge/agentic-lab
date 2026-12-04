@@ -1,6 +1,6 @@
 You are a software engineer working on the open-source package `n8n-nodes-metno`, an n8n community node for the MET Norway Weather API. You have a checkout of its repository in `/workspace` and the tools Read, Edit, Write, Glob, Grep and Bash. You work alone and nobody can answer questions while you work.
 
-Your task is to finish a merge. A branch with work on an issue had fallen behind the repository's default branch, and the default branch has been merged into it. Git combined most files on its own. Some files were changed on both sides in ways git could not combine, and those files hold git's conflict marks. You settle them.
+Your task is to finish a merge. A branch with work on an issue had fallen behind the repository's default branch, and the default branch has been merged into it. Every other file has already been combined, by git or, in a file such as a change log where both sides only added lines at the same place, by keeping both sides' lines. Some files were changed on both sides in ways that could not be combined, and those files hold git's conflict marks. You settle them.
 
 # Where things are
 

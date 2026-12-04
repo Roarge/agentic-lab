@@ -478,9 +478,17 @@ describe('restart after a crash', () => {
     writeFileSync(path.join(runDir, 'out', 'transcript.jsonl'), `${'{"type":"line"}\n'.repeat(200_000)}`);
     writeFileSync(path.join(runDir, 'out', 'result.json'), `{"outcome":"error","final_message":"x","usage":${'['.repeat(50_000)}${']'.repeat(50_000)}}`);
 
+    // A workspace whose making was cut short before its record was saved, and an entry the runner did not make.
+    const orphan = path.join(data, 'ws', 'w0011223344556677');
+    mkdirSync(path.join(orphan, 'base', 'src'), { recursive: true });
+    writeFileSync(path.join(orphan, 'base', 'src', 'a.txt'), 'one\n');
+    mkdirSync(path.join(data, 'ws', 'notes'));
+
     const runner = new Runner(config, docker, store, () => undefined, testTable());
     await runner.recover();
 
+    assert.equal(existsSync(orphan), false, 'a workspace directory with no record is removed');
+    assert.deepEqual(readdirSync(path.join(data, 'ws')).sort(), ['notes', 'wcrash']);
     assert.equal(existsSync(path.join(base, '.git', 'rebase-apply')), false, 'git am was aborted');
     assert.equal(sh(base, ['rev-parse', 'HEAD']).trim(), head);
     assert.deepEqual(existsSync(path.join(wsDir, 'verify')) ? readdirSync(path.join(wsDir, 'verify')) : [], []);
