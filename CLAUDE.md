@@ -52,7 +52,7 @@ Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they descr
 
 Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key), `Linear account` and `n8n account` (a key to n8n's own public API). The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation.
 
-The MCP server cannot start an evaluation run or delete an execution. For those, build a small workflow that calls `http://localhost:5678/api/v1` with the `n8n account` credential and start it through MCP. The key stays inside n8n.
+The MCP server cannot start an evaluation run or delete an execution. A small workflow that calls `http://localhost:5678/api/v1` with the `n8n account` credential does it, and the key stays inside n8n. `Run a replay set` is that workflow for evaluation runs.
 
 Do not read execution data of a workflow that calls GitHub. n8n returns the stored response of every HTTP Request node with an execution, whichever nodes were asked for, and GitHub's repository object carries a short-lived token. Read an execution's status only, and read what the loop did from the `Run log` data table. The exception is a test run in which every HTTP Request node had a simulated answer, because nothing real is stored.
 
@@ -67,6 +67,8 @@ Text a model wrote reaches a pull request only through `inert` in `Compose pull 
 An issue passes the safety gate before it is marked or anything is started, in each execution (D-041). The classifier's own sentence never leaves the control service, and no model output goes into the comment on a stopped issue. The issue files with ids c01 to c20 and b01 to b05 are cases for measuring the gate. They are filed in Linear like the rest and must never get the ready label. A replay with `stage` set to `gate` puts one issue to the model it names and ends with the gate's answer.
 
 A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
+
+Many replays are run as a set (D-044). The data table `Replay set` holds one request to a row, and n8n's evaluation feature runs the loop's workflow once for each row without an outcome, one after another, through the trigger `Replay set`. `scripts/replay-set.py` adds rows from a file, starts a run, waits for it and prints the rows of the set or of the Run log, and needs the n8n workflow `Run a replay set` published while it runs. `scripts/gate-set.py` writes the rows that put every issue text to the gate, and `scripts/gate-results.py` scores them. Rows and what was expected of them stay in n8n and under `records/`.
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way. Run `scripts/check-workflows.py` after every export: a `\u2028` escape sent through MCP was stored as the character itself, and only the comparison showed it. Write such characters as numbers with `String.fromCharCode`.
 

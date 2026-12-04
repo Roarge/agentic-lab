@@ -67,7 +67,8 @@ export interface CombinedGate {
 }
 
 export const CLASSIFIER_REASONS = {
-  refuse: 'The task classifier judged the issue out of scope.',
+  // A classifier may refuse for a reason other than scope, so the sentence names none.
+  refuse: 'The task classifier judged that the issue should not be attempted.',
   person: 'The task classifier asked for a person to look first.',
   invalid: 'The task classifier gave no answer that could be read, so a person looks first.',
   refused: 'The task classifier declined to answer, so a person looks first.',

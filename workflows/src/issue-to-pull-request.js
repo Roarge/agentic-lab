@@ -31,6 +31,23 @@ const replayRequest = trigger({
   }
 });
 
+// A set of replays is a data table with one request to a row. n8n runs the workflow once for each row
+// that has no outcome yet, and the outcome is written back to the row at the end.
+const replaySet = trigger({
+  type: 'n8n-nodes-base.evaluationTrigger',
+  version: 4.7,
+  config: {
+    name: 'Replay set',
+    parameters: {
+      source: 'dataTable',
+      dataTableId: { __rl: true, mode: 'id', value: 'q5wOmxRxHqUyi2vr', cachedResultName: 'Replay set' },
+      filterRows: true,
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'outcome', condition: 'isEmpty' }] }
+    }
+  }
+});
+
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -58,13 +75,15 @@ const parseConfiguration = node({
       language: 'javaScript',
       jsCode: `const row = $input.first().json;
 const config = JSON.parse(row.value);
-// Which trigger started this execution decides whether it is a replay.
-let replayRan = false;
-try { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayRan = false; }
+// Which trigger started this execution decides whether it is a replay, and where its request is read from.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+let from = null;
+if (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };
+else if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };
 let replay = null;
-if (replayRan) {
-  const b = $('Replay request').first().json.body || {};
-  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write') };
+if (from) {
+  const b = from.b;
+  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '' };
   if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
   if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
@@ -427,6 +446,7 @@ const gate = {
   rules: '',
   classifier: '',
   concerns: '',
+  errors: '',
   model: compose.model_id,
   cost_usd: null,
   input_tokens: null,
@@ -462,6 +482,13 @@ if (decided) {
   // What the classifier said when its answer could be read, and otherwise what was the matter with it.
   gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
   gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  // Which checks an answer that could not be used failed, and at which field. Both are names the control service
+  // takes from its own schema. The answer itself stays there.
+  gate.errors = [...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
+    const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';
+    const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';
+    return rule ? rule + at : '';
+  }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
   gate.policy = String(v.policy_sha256 || '').slice(0, 12);
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
@@ -1835,6 +1862,7 @@ const row = {
   gate_model: gt.model || '',
   gate_classifier: gt.classifier || '',
   gate_concerns: gt.concerns || '',
+  gate_errors: gt.errors || '',
   gate_cost_usd: n(gt.cost_usd),
   gate_input_tokens: n(gt.input_tokens),
   gate_output_tokens: n(gt.output_tokens),
@@ -1924,6 +1952,86 @@ const removeWorkspace = node({
   }
 });
 
+const fromAReplaySet = ifElse({
+  version: 2.2,
+  config: {
+    name: 'From a replay set?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const replayResult = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Replay result',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// What goes back to the row of the set. Nothing here is read by a later stage.
+const row = $('Build the record').first().json.row;
+const replay = $('Parse configuration').first().json.replay;
+const written = $('Write run log').first().json;
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const gate = row.stage === 'gate';
+const got = gate ? row.gate_outcome : row.outcome;
+const elapsed = Math.max(0, Math.round((Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000));
+return [{ json: {
+  outcome: String(row.outcome || ''),
+  cause: String(row.cause || ''),
+  gate_outcome: String(row.gate_outcome || ''),
+  gate_classifier: String(row.gate_classifier || ''),
+  gate_rules: String(row.gate_rules || ''),
+  gate_concerns: String(row.gate_concerns || ''),
+  gate_errors: String(row.gate_errors || ''),
+  cost_usd: num(row.cost_usd) + num(row.review_cost_usd) + num(row.gate_cost_usd),
+  seconds: gate ? num(row.gate_seconds) : (Number.isFinite(elapsed) ? elapsed : 0),
+  run_log_id: num(written && written.id),
+  execution_id: String($execution.id),
+  finished_at: String(row.finished_at || ''),
+  as_expected: replay.expect !== '' && got === replay.expect ? 1 : 0,
+} }];`
+    }
+  }
+});
+
+const RESULT_COLUMNS = ['outcome', 'cause', 'gate_outcome', 'gate_classifier', 'gate_rules', 'gate_concerns', 'gate_errors', 'cost_usd', 'seconds', 'run_log_id', 'execution_id', 'finished_at'];
+
+const writeTheResult = node({
+  type: 'n8n-nodes-base.evaluation',
+  version: 4.8,
+  config: {
+    name: 'Write the result',
+    parameters: {
+      operation: 'setOutputs',
+      source: 'dataTable',
+      dataTableId: { __rl: true, mode: 'id', value: 'q5wOmxRxHqUyi2vr', cachedResultName: 'Replay set' },
+      outputs: { values: RESULT_COLUMNS.map((c) => ({ outputName: c, outputValue: expr('{{ $("Replay result").first().json.' + c + ' }}') })) }
+    }
+  }
+});
+
+const scoreTheResult = node({
+  type: 'n8n-nodes-base.evaluation',
+  version: 4.8,
+  config: {
+    name: 'Score the result',
+    parameters: {
+      operation: 'setMetrics',
+      metric: 'customMetrics',
+      metrics: { assignments: ['as_expected', 'cost_usd', 'seconds'].map((m) => ({ id: 'metric-' + m, name: m, value: expr('{{ $("Replay result").first().json.' + m + ' }}'), type: 'number' })) }
+    }
+  }
+});
+
+const afterRecord = removeWorkspace.to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
+
 const record = buildTheRecord.to(
   reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
 );
@@ -1988,5 +2096,8 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .to(readConfiguration)
   .add(replayRequest)
   .to(readConfiguration)
+  .add(replaySet)
+  .to(readConfiguration)
+  .add(afterRecord)
   .add(afterReview)
   .add(record);

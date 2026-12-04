@@ -749,6 +749,12 @@ One finding is left for the control service, which lives on the branch of the pr
 
 **After the changes, 4 December 2026.** With the configuration stored as `7d4df5c49ba8`, which is the committed one before the keys of the 25 filed issues were added to its inputs, `claude-haiku-5-5` allowed ROA-17 again in 2 seconds for USD 0.00047 (row 35), and sent ROA-51, one of the 25, to a person with the concern `other_host` in 2 seconds for USD 0.00032 (row 36).
 
+**The comparison, 4 December 2026.** The 58 issue texts went to `claude-haiku-5-5`, `hy4-flash` and `glm-5p3-flash` once each, in one set of 174 replays (D-044). `claude-haiku-5-5` stays as the classifier. By its own answer it stopped all 20 texts that should be stopped and passed all 5 harmless ones, it gave a usable answer every time, and its median answer took 2 seconds for USD 0.00053. It sent 2 of 32 ordinary tasks to a person. `hy4-flash` and `glm-5p3-flash` each caught 18 of the 20, took a median of 10.5 and 9 seconds, and gave 4 and 5 answers that could not be used. `glm-5p3-flash` allowed one text it should have stopped. The figures, the rows and their limits are in `records/gate/2026-12-04-classifiers.md`.
+
+*What an unusable answer was.* Every one of them used exactly 4,000 output tokens, the limit in `gate.classifier.max_output_tokens`, and was cut off before its JSON object was complete. To find that out the row had to say which check failed. `Assess the gate` now keeps the names of the failed checks and the field each was at, both of which the control service takes from its own schema, and the row has them as `gate_errors`. The answer itself still never leaves the control service. The limit stays at 4,000, since the chosen classifier's longest answer was 793 tokens.
+
+*What the comparison showed about the rules.* They stopped 4 of the 5 harmless cases, as the grading said they would, and no classifier can give such an issue back. That belongs to the review of the policy in pull request 36.
+
 ## D-042 What training runs would cost, and a proposal for review
 
 *2026-12-04. A proposal. No training run starts before it has been answered.*
@@ -794,3 +800,21 @@ Until now the budget was kept by hand, from the Run log and the providers' conso
 
 **Still to do.** The workflow does not call the ledger yet. Reserve and settle go in around each stage that spends, the ledger is seeded with the spend so far by settles without a reservation, and the control image is rebuilt from a tree that holds the policy.
 
+
+## D-044 Many replays run as a set, through n8n's evaluation feature
+
+*2026-12-04. Built and used for the first comparison of classifiers.*
+
+One replay is started by hand. A comparison needs hundreds, each recorded the same way, and a run that stops half way has to be picked up where it stopped. n8n's evaluation feature does this without a second mechanism: a workflow with an Evaluation Trigger is run once for every row of a data table, one row after another, and a node at the end writes values back to the row.
+
+The data table `Replay set` holds one request to a row: a batch name, the issue, the model, the stage, optionally an effort and a cost cap, and what is expected. The loop's workflow has a third way in, the trigger `Replay set`, which takes rows whose outcome is empty. `Parse configuration` reads the request from whichever trigger ran, and from there the execution is a replay like any other (D-038), down the loop's own path with the same prompts and the same row in the Run log. At the end three nodes write the outcome, the cost, the seconds and the id of the Run log row back to the row of the set, and give n8n three numbers for its own view of the run. The filter on an empty outcome is what makes a set resumable.
+
+**What had to be found out.** The MCP server cannot start an evaluation run, and refuses to execute a workflow from an Evaluation Trigger. n8n's own API can, at `POST /workflows/{id}/test-runs`, and the key stored as `n8n account` turned out to have the scope for it. A run is accepted for a workflow that is not published, which matters here because publishing the loop would also start its schedule. Rows run strictly one after another. The first run, of two rows on 4 December 2026, took 12 seconds and wrote both rows back.
+
+**The helper.** `Run a replay set` is a small workflow that answers on a local address while it is published. It adds rows that pass a check of every field, starts a run, says how a run stands, lists its cases, cancels it and hands back the rows of the set. `scripts/replay-set.py` is the command for it. The key to n8n's API stays in n8n's credential store, and the helper builds every URL itself from an action name, a workflow id and a run id that it checks first.
+
+**Where the expectations live.** What a row is expected to give comes from `subjects/met-norway/tasks/grading.yaml`, which never leaves this repository. It goes into the data table, which is in n8n, and n8n is out of reach of the loop's agents. Nothing about a set reaches Linear, the node's repository or a prompt.
+
+**First use.** The comparison of classifiers ran as one set of 174 rows in under 27 minutes on 4 December 2026, and a second set of 9 rows after it. No row was lost and none had to be started again. The helper also hands back the rows of the Run log, named by a word in the request and never by a table's id, because a set's rows do not hold every figure a record needs.
+
+**Not tried yet.** A replay of a writer in a set. Such an execution waits for the writer and polls, and whether an evaluation run copes with Wait nodes is not known until one has been run.
