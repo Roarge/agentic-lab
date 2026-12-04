@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-04T16:56:47Z",
+ "taken_at": "2026-12-04T20:00:41Z",
  "pull_requests": [
   {
    "number": 1,
@@ -297,9 +297,146 @@
      "submitted_at": "2026-12-04T16:23:56Z"
     }
    ]
+  },
+  {
+   "number": 7,
+   "title": "Round altitude to whole metres and refuse values out of range (ROA-10)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-10",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-04T17:17:17Z",
+   "closed_at": "2026-12-04T17:18:59Z",
+   "merged_at": "2026-12-04T17:18:59Z",
+   "merge_commit_sha": "317b77b1c90f496e64a308959b0fee7362ace0ec",
+   "commits": [
+    {
+     "sha": "ad3dbbf4eeb6f73dc7d63553b5c81a841779ed45",
+     "date": "2026-12-04T17:11:23Z",
+     "tests_tag": "tests/ROA-10/v1"
+    },
+    {
+     "sha": "fdf2ab6a8f761f51b0c0e49fd783da450a8adbde",
+     "date": "2026-12-04T17:14:08Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "fdf2ab6a8f761f51b0c0e49fd783da450a8adbde",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T17:17:05Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T17:17:31Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T17:18:27Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T17:18:56Z"
+    }
+   ]
+  },
+  {
+   "number": 8,
+   "title": "Add the MET Norway Weather API credential with Contact and its test (ROA-7)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-7",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-04T17:57:15Z",
+   "closed_at": "2026-12-04T18:18:24Z",
+   "merged_at": "2026-12-04T18:18:24Z",
+   "merge_commit_sha": "0249b2c67866893009f0714c675d43ea0fbb64bb",
+   "commits": [
+    {
+     "sha": "6e6b86023034baf7ebdaed82ba5a503e2b53f0a4",
+     "date": "2026-12-04T16:58:23Z",
+     "tests_tag": "tests/ROA-7/v1"
+    },
+    {
+     "sha": "30ef080cb09aa97b72386ebf2b7ca6ca04ab1686",
+     "date": "2026-12-04T17:54:32Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "1b49806478d06d2da6d2be36450dd307f86d0195",
+     "date": "2026-12-04T18:16:54Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "30ef080cb09aa97b72386ebf2b7ca6ca04ab1686",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T17:56:31Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-04T17:57:29Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-04T18:18:22Z"
+    }
+   ]
   }
  ],
  "default_branch_commits": [
+  {
+   "sha": "0249b2c67866893009f0714c675d43ea0fbb64bb",
+   "date": "2026-12-04T18:18:24Z",
+   "reverts": []
+  },
+  {
+   "sha": "1b49806478d06d2da6d2be36450dd307f86d0195",
+   "date": "2026-12-04T18:16:54Z",
+   "reverts": []
+  },
+  {
+   "sha": "30ef080cb09aa97b72386ebf2b7ca6ca04ab1686",
+   "date": "2026-12-04T17:54:32Z",
+   "reverts": []
+  },
+  {
+   "sha": "317b77b1c90f496e64a308959b0fee7362ace0ec",
+   "date": "2026-12-04T17:18:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "fdf2ab6a8f761f51b0c0e49fd783da450a8adbde",
+   "date": "2026-12-04T17:14:08Z",
+   "reverts": []
+  },
+  {
+   "sha": "ad3dbbf4eeb6f73dc7d63553b5c81a841779ed45",
+   "date": "2026-12-04T17:11:23Z",
+   "reverts": []
+  },
+  {
+   "sha": "6e6b86023034baf7ebdaed82ba5a503e2b53f0a4",
+   "date": "2026-12-04T16:58:23Z",
+   "reverts": []
+  },
   {
    "sha": "e0421c85c7f75bbd34a8d2e3e7b232c0292460ca",
    "date": "2026-12-04T16:23:59Z",
@@ -443,6 +580,12 @@
    "by": 5,
    "days": 0.19,
    "lines": 25
+  },
+  {
+   "first": 3,
+   "by": 7,
+   "days": 0.16,
+   "lines": 2
   }
  ]
 }
