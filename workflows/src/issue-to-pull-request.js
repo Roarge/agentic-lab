@@ -670,8 +670,21 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
   const rowItems = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
   const rowsRead = rowItems !== null && !rowItems.some((r) => r.error !== undefined);
   const rows = rowsRead ? rowItems.filter((r) => r.stage === 'update') : [];
-  // A hand-back that Linear did not take is tried again. Any other row of the stage counts, a failed update included.
-  const seen = (number, head) => rows.some((r) => r.cause !== 'hand_back_failed' && Number(r.pr_number) === number && r.base_sha === head && r.merge_default_sha === defaultSha);
+  const forPair = (r, number, head) => Number(r.pr_number) === number && r.base_sha === head && r.merge_default_sha === defaultSha;
+  // A hand-back is written in two rows: the first before Linear is asked, with the parts it asks for, and the second with
+  // what Linear did. Every other row of the stage is an update, and after one nothing is handed back for the same two heads.
+  const isBack = (r) => r.outcome === 'handing_back' || r.outcome === 'handed_back' || (typeof r.cause === 'string' && r.cause.startsWith('hand_back_'));
+  const updated = (number, head) => rows.some((r) => !isBack(r) && forPair(r, number, head));
+  const PARTS = ['comment', 'label', 'todo'];
+  const MOST_TRIES = 3;
+  const partsOf = (r) => { try { const v = JSON.parse(String(r.hand_back_parts || '')); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => PARTS.includes(x)) : []);
+  const DECLARE = { comment: '$body: String!', label: '$label: String!', todo: '$state: String!' };
+  const FIELD = {
+    comment: 'commentCreate(input: { issueId: $id, body: $body }) { success }',
+    label: 'issueAddLabel(id: $id, labelId: $label) { success }',
+    todo: 'issueUpdate(id: $id, input: { stateId: $state }) { success }',
+  };
   for (let i = 0; i < looked.length && hand === null; i++) {
     const p = looked[i];
     const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
@@ -681,11 +694,32 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
     if (b.mergeable === null || b.mergeable === undefined) { notKnown.push(p.number); continue; }
     if (b.mergeable !== false) continue;
     const head = b.head && sha(b.head.sha) ? b.head.sha : '';
-    if (!head || !defaultSha || !rowsRead || !issues || seen(p.number, head)) continue;
+    if (!head || !defaultSha || !rowsRead || !issues || updated(p.number, head)) continue;
+    const backs = rows.filter((r) => isBack(r) && forPair(r, p.number, head));
+    if (backs.some((r) => r.outcome === 'handed_back' || r.cause === 'hand_back_stopped')) continue;
+    // A hand-back that Linear took only in part is tried again for the parts not done, three tries at most for two heads.
+    const firsts = backs.filter((r) => r.outcome === 'handing_back');
+    if (firsts.length >= MOST_TRIES) continue;
+    const seconds = backs.filter((r) => r.outcome !== 'handing_back');
+    const done = PARTS.filter((part) => seconds.some((r) => list(partsOf(r).done).includes(part)));
+    // The comment is made at most once for two heads. Once asked for, it is asked again only when Linear said it was not made.
+    const commentAsked = firsts.some((f) => list(partsOf(f).asked).includes('comment')
+      && !seconds.some((s) => String(s.execution_id) === String(f.execution_id) && list(partsOf(s).refused).includes('comment')));
+    const asked = PARTS.filter((part) => !done.includes(part) && !(part === 'comment' && commentAsked));
+    if (asked.length === 0) continue;
     const issue = issues.find((x) => x && x.identifier === p.key);
-    // Only an issue that waits on its pull request goes back. One a person has moved is left where it is.
-    if (!issue || issue.identifier !== p.key || !issue.state || issue.state.id !== config.linear.states['In Review']) continue;
+    // Only an issue that waits on its pull request goes back, or one this hand-back moved to Todo already. One a person has
+    // moved is left where it is.
+    const states = config.linear.states;
+    const waits = !!issue && issue.identifier === p.key && !!issue.state
+      && (issue.state.id === states['In Review'] || (firsts.length > 0 && done.includes('todo') && issue.state.id === states['Todo']));
+    if (!waits) continue;
     const tick = String.fromCharCode(96);
+    const values = {
+      comment: ['body', 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.'],
+      label: ['label', config.linear.label_ready],
+      todo: ['state', states['Todo']],
+    };
     hand = {
       key: p.key,
       number: p.number,
@@ -693,14 +727,14 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
       branch: p.head_ref,
       head_sha: head,
       default_sha: defaultSha,
+      attempt: firsts.length + 1,
+      asked,
+      done_before: done,
+      comment_asked_before: commentAsked,
+      // Only the parts asked for, and only their variables, since Linear refuses a variable that is not used.
       mutation: {
-        query: 'mutation HandBack($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueAddLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-        variables: {
-          id: issue.id,
-          state: config.linear.states['Todo'],
-          label: config.linear.label_ready,
-          body: 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.',
-        },
+        query: 'mutation HandBack($id: String!, ' + asked.map((part) => DECLARE[part]).join(', ') + ') { ' + asked.map((part) => FIELD[part]).join(' ') + ' }',
+        variables: Object.fromEntries([['id', issue.id]].concat(asked.map((part) => values[part]))),
       },
     };
   }
@@ -774,10 +808,11 @@ return [{ json: {
   source: 'loop',
   issue_key: h.key,
   stage: 'update',
-  attempt: 1,
+  attempt: h.attempt,
   outcome: 'handing_back',
   cause: '',
   detail: 'GitHub says the pull request no longer merges',
+  hand_back_parts: JSON.stringify({ asked: h.asked }),
   branch: h.branch,
   base_sha: h.head_sha,
   pr_number: h.number,
@@ -837,19 +872,34 @@ const noteWhatLinearDid = node({
       language: 'javaScript',
       jsCode: `const base = $('Parse configuration').first().json;
 const h = $('Choose a hand-back').first().json.hand_back;
+const PARTS = ['comment', 'label', 'todo'];
+const FIELD = { comment: 'commentCreate', label: 'issueAddLabel', todo: 'issueUpdate' };
+const MOST_TRIES = 3;
 const res = $input.first().json || {};
 const data = res.data && typeof res.data === 'object' ? res.data : null;
-const ok = !res.errors && data !== null && ['commentCreate', 'issueAddLabel', 'issueUpdate'].every((k) => data[k] && data[k].success === true);
+// A part is done when Linear says so, and refused when its answer holds the part and says it was not done. A part that
+// is not in an answer, or an answer that cannot be read, is neither.
+const yes = (part) => data !== null && !!data[FIELD[part]] && data[FIELD[part]].success === true;
+const refused = h.asked.filter((part) => data !== null && FIELD[part] in data && !yes(part));
+const done = PARTS.filter((part) => h.done_before.includes(part) || (h.asked.includes(part) && yes(part)));
+// The comment is never asked for twice unless Linear said it was not made, so one asked for and not refused counts.
+const commentSettled = done.includes('comment') || h.comment_asked_before === true || (h.asked.includes('comment') && !refused.includes('comment'));
+const complete = done.includes('label') && done.includes('todo') && commentSettled;
+const answer = res.errors ? JSON.stringify(res.errors) : (data === null ? 'no answer' : 'not every part was done');
 return [{ json: {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
   source: 'loop',
   issue_key: h.key,
   stage: 'update',
-  attempt: 1,
-  outcome: ok ? 'handed_back' : 'failed',
-  cause: ok ? '' : 'hand_back_failed',
-  detail: ok ? 'GitHub says the pull request no longer merges' : ('linear: ' + (res.errors ? JSON.stringify(res.errors) : 'no answer')).slice(0, 300),
+  attempt: h.attempt,
+  outcome: complete ? 'handed_back' : 'failed',
+  // After the last try the loop stops asking for these two heads, and a person finishes the hand-back.
+  cause: complete ? '' : (h.attempt >= MOST_TRIES ? 'hand_back_stopped' : 'hand_back_failed'),
+  detail: complete
+    ? 'GitHub says the pull request no longer merges' + (done.includes('comment') ? '' : '. Linear did not confirm the comment, which is not asked for twice')
+    : ('linear: ' + answer).slice(0, 300),
+  hand_back_parts: JSON.stringify({ asked: h.asked, done, refused }),
   branch: h.branch,
   base_sha: h.head_sha,
   pr_number: h.number,

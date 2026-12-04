@@ -84,7 +84,7 @@ def own_cost(rows):
 def is_hand_back(r):
     """A row of a hand-back of an issue to the queue: the first, written before Linear is asked, or the second, with
     what Linear did."""
-    return r["stage"] == "update" and (r["outcome"] in ("handing_back", "handed_back") or r["cause"] == "hand_back_failed")
+    return r["stage"] == "update" and (r["outcome"] in ("handing_back", "handed_back") or str(r["cause"] or "").startswith("hand_back_"))
 
 
 def passed_checks(r):

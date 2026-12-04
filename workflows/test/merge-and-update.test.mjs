@@ -255,8 +255,66 @@ ok('a part that Linear did not do is a failed hand-back', row.outcome === 'faile
 row = said({});
 ok('no answer from Linear is a failed hand-back', row.cause === 'hand_back_failed' && row.detail === 'linear: no answer');
 ok('a second row that the Run log did not take stops the execution too', takes(() => run(code('Check what was written'), {}, {})) !== true && takes(() => run(code('Check what was written'), {}, { id: 413 })) === true);
-look = choose({ rows: [{ ...handedBack, outcome: 'handing_back' }] });
-ok('a hand-back whose first row is written is not made again for the same two heads, whatever Linear answered', look.hand_back === null);
+
+// ---- a hand-back that Linear took in part
+const pair = { source: 'loop', stage: 'update', pr_number: 12, base_sha: HEAD, merge_default_sha: MAIN };
+const ALL = ['comment', 'label', 'todo'];
+const firstRow = (attempt, asked, exec) => ({ ...pair, outcome: 'handing_back', cause: '', attempt, execution_id: String(exec), hand_back_parts: JSON.stringify({ asked }) });
+const secondRow = (attempt, asked, done, refused, exec, outcome = 'failed', cause = 'hand_back_failed') => ({ ...pair, outcome, cause, attempt, execution_id: String(exec), hand_back_parts: JSON.stringify({ asked, done, refused }) });
+const fieldsOf = (q) => ['commentCreate', 'issueAddLabel', 'issueUpdate'].filter((f) => q.includes(f + '('));
+const varsOf = (q) => (/^mutation HandBack\(([^)]*)\)/.exec(q) || [, ''])[1].split(',').map((s) => s.trim().split(':')[0]).filter(Boolean);
+look = choose();
+ok('the first hand-back asks for all three parts, as attempt 1', look.hand_back.attempt === 1 && look.hand_back.asked.join() === ALL.join() && fieldsOf(look.hand_back.mutation.query).length === 3);
+const partB = [firstRow(1, ALL, 601), secondRow(1, ALL, ['comment', 'label'], ['todo'], 601)];
+look = choose({ rows: partB });
+ok('Linear made the comment and added the label, and refused the move: only the move is asked again, as attempt 2',
+  look.hand_back !== null && look.hand_back.attempt === 2 && look.hand_back.asked.join() === 'todo' && fieldsOf(look.hand_back.mutation.query).join() === 'issueUpdate'
+  && varsOf(look.hand_back.mutation.query).join() === '$id,$state' && Object.keys(look.hand_back.mutation.variables).join() === 'id,state', JSON.stringify(look.hand_back && look.hand_back.mutation));
+look = choose({ rows: [firstRow(1, ALL, 602)] });
+ok('a first row with no second: the comment may be there, so it is not asked for again, and the other two are', look.hand_back.asked.join() === 'label,todo' && !look.hand_back.mutation.query.includes('commentCreate'));
+look = choose({ rows: [firstRow(1, ALL, 603), secondRow(1, ALL, [], [], 603)] });
+ok('Linear gave no answer the loop could read: the same', look.hand_back.asked.join() === 'label,todo');
+look = choose({ rows: [firstRow(1, ALL, 604), secondRow(1, ALL, ['label', 'todo'], ['comment'], 604)], issues: [inReview(12, states['Todo']), inReview(13)] });
+ok('a comment Linear said it did not make is asked for again, once the move to Todo it did make is known', look.hand_back.asked.join() === 'comment' && fieldsOf(look.hand_back.mutation.query).join() === 'commentCreate'
+  && Object.keys(look.hand_back.mutation.variables).join() === 'id,body');
+look = choose({ rows: [firstRow(1, ALL, 605), secondRow(1, ALL, ['comment', 'todo'], ['label'], 605)], issues: [inReview(12, states['Todo']), inReview(13)] });
+ok('the label, after a move to Todo that was made', look.hand_back.asked.join() === 'label');
+look = choose({ rows: [firstRow(1, ALL, 606), secondRow(1, ALL, ['comment', 'label'], ['todo'], 606)], issues: [inReview(12, states['Backlog']), inReview(13)] });
+ok('an issue a person moved since is left where it is', look.hand_back === null);
+look = choose({ rows: [firstRow(1, ALL, 607), secondRow(1, ALL, ['comment', 'label'], ['todo'], 607)], issues: [inReview(12, states['Todo']), inReview(13)] });
+ok('an issue in Todo that the hand-back did not move there is left where it is', look.hand_back === null);
+look = choose({ rows: [firstRow(1, ALL, 611), firstRow(2, ['label', 'todo'], 612), firstRow(3, ['label', 'todo'], 613)] });
+ok('after three tries for the same two heads nothing more is asked', look.hand_back === null);
+look = choose({ rows: [firstRow(1, ALL, 621), secondRow(1, ALL, ['comment'], [], 621, 'failed', 'hand_back_stopped')] });
+ok('nor after a row that says the loop stopped trying', look.hand_back === null);
+look = choose({ rows: [firstRow(1, ALL, 631), secondRow(1, ALL, ALL, [], 631, 'handed_back', '')] });
+ok('nor after a row that says all of it was done', look.hand_back === null);
+row = note(choose({ rows: partB }).hand_back);
+ok('the first row of a try says which try it is and what it asks for', row.attempt === 2 && row.outcome === 'handing_back' && JSON.parse(row.hand_back_parts).asked.join() === 'todo');
+const saidOn = (hand, answer) => run(code('Note what Linear did'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand } }, answer, { executionId: 778 })[0].json;
+const answerB = { data: { commentCreate: { success: true }, issueAddLabel: { success: true }, issueUpdate: null }, errors: [{ message: 'Entity not found: WorkflowState', path: ['issueUpdate'] }] };
+row = saidOn(choose().hand_back, answerB);
+ok('the second row keeps which parts Linear did and which it refused', row.outcome === 'failed' && row.cause === 'hand_back_failed' && row.attempt === 1
+  && JSON.stringify(JSON.parse(row.hand_back_parts)) === JSON.stringify({ asked: ALL, done: ['comment', 'label'], refused: ['todo'] }), row.hand_back_parts);
+row = saidOn(choose({ rows: partB }).hand_back, { data: { issueUpdate: { success: true } } });
+ok('the try that does the last part ends the hand-back, with all three done', row.outcome === 'handed_back' && row.cause === '' && JSON.parse(row.hand_back_parts).done.join() === ALL.join());
+row = saidOn(choose({ rows: [firstRow(1, ALL, 641)] }).hand_back, { data: { issueAddLabel: { success: true }, issueUpdate: { success: true } } });
+ok('a comment that was asked for once and not known is not asked again, and the hand-back ends without it', row.outcome === 'handed_back' && /comment/.test(row.detail));
+row = saidOn(choose({ rows: [firstRow(1, ALL, 651), secondRow(1, ALL, ['comment'], [], 651), firstRow(2, ['label', 'todo'], 652), secondRow(2, ['label', 'todo'], ['comment'], [], 652)] }).hand_back, { data: null, errors: [{ message: 'x' }] });
+ok('the third try that leaves a part undone stops the hand-back, with a cause of its own', row.attempt === 3 && row.outcome === 'failed' && row.cause === 'hand_back_stopped');
+// Linear takes the comment and the label at every tick and refuses the move.
+const ticks = [];
+let rowsSoFar = [];
+for (let i = 0; i < 6; i++) {
+  const h = choose({ rows: rowsSoFar.length ? rowsSoFar : [{}] }).hand_back;
+  if (h === null) { ticks.push('none'); continue; }
+  const first1 = run(code('Note the hand-back'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: h } }, {}, { executionId: 700 + i })[0].json;
+  const answerNow = { data: Object.fromEntries(h.asked.map((part) => [{ comment: 'commentCreate', label: 'issueAddLabel', todo: 'issueUpdate' }[part], part === 'todo' ? null : { success: true }])), errors: [{ message: 'x', path: ['issueUpdate'] }] };
+  const second1 = run(code('Note what Linear did'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: h } }, answerNow, { executionId: 700 + i })[0].json;
+  rowsSoFar = rowsSoFar.concat([first1, second1]);
+  ticks.push(h.asked.join('+') + ':' + second1.cause);
+}
+ok('at most one comment for a pair of heads, three tries at most, and a row that says the loop stopped', ticks.join() === 'comment+label+todo:hand_back_failed,todo:hand_back_failed,todo:hand_back_stopped,none,none,none', ticks.join());
 
 // ---- the row of an update comes before its report
 ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
