@@ -19,6 +19,8 @@ export class GitError extends Error {
     readonly reason?: 'timeout' | 'output',
     /** The signal that ended git, when the runner did not send it. */
     readonly signal?: string,
+    /** What git wrote to its standard error, the last 800 bytes of it at most. */
+    readonly stderr = '',
   ) {
     super(message);
   }
@@ -178,7 +180,7 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
           const b64 = Buffer.from(`x-access-token:${options.auth.token.reveal()}`).toString('base64');
           detail = options.auth.token.redact(detail, b64);
         }
-        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal));
+        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal, detail));
       },
     );
     if (options.input !== undefined) child.stdin?.end(options.input);
@@ -259,7 +261,7 @@ export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'ma
     child.on('close', (code, signal) => {
       if (thrown !== undefined) return finish(thrown.err);
       if (reason !== undefined) return finish(new GitError(`git ${commandOf(args)} failed`, code, reason));
-      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined));
+      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined, stderr.trim()));
       try {
         if (carry.length > 0) onField(carry);
       } catch (err) {

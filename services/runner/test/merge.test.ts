@@ -5,14 +5,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import { loadConfig } from '../src/config.js';
-import { ATTRIBUTE_RESET, gitProgram } from '../src/git.js';
+import { ATTRIBUTE_RESET, GitError, gitProgram } from '../src/git.js';
+import type { LogValue } from '../src/log.js';
 import {
   appendBoth,
   checkFailed,
@@ -371,8 +372,19 @@ async function withGit<T>(body: string, work: () => Promise<T>): Promise<T> {
  * whatever the version of git on the machine.
  */
 function withFailingDiffTree<T>(how: string, work: () => Promise<T>): Promise<T> {
+  return withFailing('diff-tree', how, work);
+}
+
+/** As withFailingDiffTree, for the git command named. */
+function withFailing<T>(command: string, how: string, work: () => Promise<T>): Promise<T> {
   const args = 'skip=\ncmd=\nfor a in "$@"; do\n  if [ -n "$skip" ]; then skip=; continue; fi\n  case "$a" in\n    -c) skip=1 ;;\n    -*) ;;\n    *) cmd=$a; break ;;\n  esac\ndone\n';
-  return withGit(`${args}if [ "$cmd" = diff-tree ]; then\n  ${how}\nfi\nexec git "$@"\n`, work);
+  return withGit(`${args}if [ "$cmd" = ${command} ]; then\n  ${how}\nfi\nexec git "$@"\n`, work);
+}
+
+/** A log that keeps what it is given. */
+function keptLog(): { log: (event: string, fields?: Record<string, LogValue>) => void; events: { event: string; fields: Record<string, LogValue> }[] } {
+  const events: { event: string; fields: Record<string, LogValue> }[] = [];
+  return { log: (event, fields = {}) => events.push({ event, fields }), events };
 }
 
 /** Runs work with git, and gives each git command it ran as a line: the C library's tunables, then the arguments. */
@@ -855,6 +867,78 @@ describe('the merge of the default branch', () => {
     }
   });
 
+  it('answers a fault of the clone itself, not of its content, as an error of the runner, and logs what git wrote', async () => {
+    const faults: { name: string; spoil: (b: Built) => void; wrote: RegExp }[] = [
+      {
+        name: 'a lock a killed git left',
+        spoil: (b) => {
+          const refs = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'refs/runner']));
+          mkdirSync(refs, { recursive: true });
+          writeFileSync(path.join(refs, 'conflict.lock'), '');
+        },
+        wrote: /cannot lock ref/,
+      },
+      {
+        name: 'an object damaged on disk',
+        spoil: (b) => {
+          const blob = b.p.git(['rev-parse', `${b.def}:f.txt`]);
+          const file = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', `objects/${blob.slice(0, 2)}/${blob.slice(2)}`]));
+          chmodSync(file, 0o644);
+          truncateSync(file, 5);
+        },
+        wrote: /too long|corrupt|unable to/,
+      },
+      {
+        name: 'object directories git may not open',
+        spoil: (b) => {
+          const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+          for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o000);
+        },
+        wrote: /Permission denied/,
+      },
+    ];
+    for (const fault of faults) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+      fault.spoil(b);
+      const { log, events } = keptLog();
+      let err: unknown;
+      try {
+        err = await mergeDefault(input(b, { log })).then(
+          (o) => o,
+          (e: unknown) => e,
+        );
+      } finally {
+        // The modes back, so that the test's own clean-up can remove the clone.
+        for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o755);
+      }
+      assert.ok(err instanceof GitError && !(err instanceof MergeRefused), `${fault.name}: ${JSON.stringify(err)}`);
+      assert.equal(events.length, 1, fault.name);
+      assert.equal(events[0]?.event, 'merge_git_error', fault.name);
+      assert.match(String(events[0]?.fields['stderr']), fault.wrote, fault.name);
+    }
+    // A full disk and a full quota, as git says them, by a stand-in for git.
+    for (const said of ["fatal: sha1 file '.git/objects/pack/tmp_pack_x' write error. Out of diskspace", 'error: unable to write file: No space left on device', 'fatal: unable to write new index file: Disk quota exceeded']) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      const { log, events } = keptLog();
+      const err = await withFailing('merge-tree', `echo "${said}" >&2\n  exit 128`, () => mergeDefault(input(b, { log }))).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      assert.ok(err instanceof GitError, said);
+      assert.deepEqual(events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_error', said]]);
+    }
+    // What content causes is still refused, and logged too.
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const { log, events } = keptLog();
+    const err = await withFailingDiffTree(GIT_FAILURES[0].how, () => mergeDefault(input(b, { log }))).then(
+      (o) => o,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof MergeRefused && err.code === 'merge_git_failed', JSON.stringify(err));
+    assert.deepEqual(events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
+  });
+
   it('bounds what git holds beside what it reads in every git command of a merge and of the check of a settling run', async () => {
     const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
     let out: MergeOutcome | undefined;
@@ -1247,6 +1331,30 @@ describe('paths that are not strict UTF-8', () => {
         [['merge_git_failed', `the check of the settled files could not be made: git diff-tree ${ending}`]],
       );
     }
+  });
+
+  it('answers a fault of the clone itself in the check of a settling change as an error of the runner, and logs what git wrote', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    const full = keptLog();
+    const err = await withFailingDiffTree("echo 'fatal: unable to write new index file: No space left on device' >&2\n  exit 128", () =>
+      settleFindings(b.p.dir, from, to, settle, 1 << 20, { log: full.log }),
+    ).then(
+      (o) => o,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, JSON.stringify(err));
+    assert.deepEqual(full.events.map((e) => e.event), ['merge_git_error']);
+    // What content causes is a finding, and logged too.
+    const deep = keptLog();
+    const findings = await withFailingDiffTree(GIT_FAILURES[0].how, () => settleFindings(b.p.dir, from, to, settle, 1 << 20, { log: deep.log }));
+    assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
+    assert.deepEqual(deep.events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
   });
 
   it('checks a settling change that adds a tree 2,100 directories deep where this git reads it, and gives merge_git_failed where it does not', async () => {

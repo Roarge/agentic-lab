@@ -18,6 +18,7 @@ import { compileGlobs } from './glob.js';
 import { ATTRIBUTE_RESET, git, gitBuffer, GitError, type GitOptions, gitStatus, timeLeft } from './git.js';
 import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
 import { CappedFindings, type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
+import type { Logger } from './log.js';
 import { pathLimitProblem, pathProblem } from './patch.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
@@ -564,6 +565,8 @@ export interface MergeInput {
   maxLines?: number;
   /** For tests: the most paths a side may have changed, MAX_CHANGED_PATHS unless given. */
   maxChangedPaths?: number;
+  /** Where what git wrote is logged when a git command of the merge failed. */
+  log?: Logger;
 }
 
 export type MergeOutcome =
@@ -895,8 +898,10 @@ class Merger {
   /** The merge, in its turn: the wait for it counts against the merge's one time limit. */
   run(): Promise<MergeOutcome> {
     return inTurn(this.#deadline, this.#clock, () => this.#merge()).catch((err: unknown) => {
-      const failed = gitFailure(err);
-      throw limitRefusal(err) ?? (failed === undefined ? err : new MergeRefused('merge_git_failed', [], failed));
+      const limit = limitRefusal(err);
+      if (limit !== undefined) throw limit;
+      const failed = gitFailure(err, this.#o.log, 'merge');
+      throw failed === undefined ? err : new MergeRefused('merge_git_failed', [], failed);
     });
   }
 
@@ -1176,18 +1181,34 @@ async function inTurn<T>(deadline: number, clock: () => number, work: () => Prom
 }
 
 /**
- * What failed, when err is a git command that ran and failed on what it read,
- * such as git 2.43 on a tree more than 2,048 directories deep. A failure that
- * content cannot cause stays an error: git that could not be started, git
- * killed with SIGKILL, as the kernel does when memory runs out, and a full
- * disk. The answer names the command and its status, and never a path.
+ * What git writes when the clone itself fails it, and not what the clone
+ * holds: a lock a killed git left, a file or a directory git may not open or
+ * write, an object damaged on disk, and a full disk or quota. Objects a fetch
+ * delivered were checked whole as they came, so one that cannot be read was
+ * damaged afterwards. git gives the system's own words for an errno, such as
+ * Permission denied, and its own for the rest.
  */
-function gitFailure(err: unknown): string | undefined {
-  if (!(err instanceof GitError) || err.reason !== undefined || /No space left on device/.test(err.message)) return undefined;
-  const command = /^git (\S+) failed/.exec(err.message)?.[1] ?? '';
-  if (err.code !== null) return `git ${command} ended with status ${String(err.code)}`;
-  if (err.signal !== undefined && err.signal !== 'SIGKILL') return `git ${command} was ended by ${err.signal}`;
-  return undefined;
+const CLONE_FAULT =
+  /\.lock': File exists|cannot lock ref|Permission denied|insufficient permission|Operation not permitted|Read-only file system|No space left on device|Disk quota exceeded|Out of diskspace|File too large|Input\/output error|is corrupt|too long, exceeds|unable to unpack|inflate:|unable to read [0-9a-f]{40}|bad packed object|cannot be accessed|Not a valid (object|commit) name|bad object/;
+
+/**
+ * Sorts a git command of the merge or of the check of a settling run that
+ * ran and failed. One that failed on what the repository holds, such as git
+ * 2.43 on a tree more than 2,048 directories deep, gives what failed, which
+ * names the command and how it ended and never a path, for merge_git_failed.
+ * One the clone itself failed, by CLONE_FAULT, one that could not be started,
+ * and one killed with SIGKILL, as the kernel does when memory runs out, give
+ * undefined and stay errors of the runner, and so does anything that is not
+ * a failed git command. What git wrote is logged for both kinds. A failure
+ * that matches neither is taken as the content's.
+ */
+function gitFailure(err: unknown, log: Logger | undefined, during: 'merge' | 'check'): string | undefined {
+  if (!(err instanceof GitError) || err.reason !== undefined) return undefined;
+  const command = `git ${/^git (\S+) failed/.exec(err.message)?.[1] ?? ''}`;
+  const ending = err.code !== null ? `ended with status ${String(err.code)}` : err.signal !== undefined ? `was ended by ${err.signal}` : 'could not be run';
+  const content = !CLONE_FAULT.test(err.stderr) && (err.code !== null || (err.signal !== undefined && err.signal !== 'SIGKILL'));
+  log?.(content ? 'merge_git_failed' : 'merge_git_error', { during, command, ending, stderr: err.stderr });
+  return content ? `${command} ${ending}` : undefined;
 }
 
 function limitRefusal(err: unknown): MergeRefused | undefined {
@@ -1232,7 +1253,9 @@ export interface SettleInput {
  * seconds unless given, and each listing a cap on its length, maxListing.
  * Past either the change is refused with a finding of its own,
  * merge_time_limit or merge_output_too_large, as nothing could be checked,
- * and so is a change on which a git command fails, with merge_git_failed.
+ * and so is a change on which a git command fails on what it read, with
+ * merge_git_failed. A fault of the clone itself is thrown, as gitFailure sorts
+ * them, and what git wrote is logged to log for either.
  * The lines of each path's files are counted before they are read for marks,
  * and past maxLines in all, MAX_SETTLE_LINES unless given, the change is
  * refused with merge_too_many_lines alone. The event loop has a turn between
@@ -1244,7 +1267,7 @@ export async function settleFindings(
   toTree: string,
   settle: SettleInput,
   readLimit: number,
-  options: { timeoutMs?: number; maxListing?: number; maxLines?: number } = {},
+  options: { timeoutMs?: number; maxListing?: number; maxLines?: number; log?: Logger } = {},
 ): Promise<Finding[]> {
   const timeoutMs = options.timeoutMs ?? MERGE_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
@@ -1254,7 +1277,7 @@ export async function settleFindings(
   } catch (err) {
     if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
     if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
-    const failed = gitFailure(err);
+    const failed = gitFailure(err, options.log, 'check');
     if (failed !== undefined) return [{ rule: 'merge_git_failed', path: '', detail: `the check of the settled files could not be made: ${failed}` }];
     throw err;
   }

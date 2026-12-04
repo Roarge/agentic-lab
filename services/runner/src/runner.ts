@@ -640,6 +640,7 @@ export class Runner {
         maxFileBytes: this.#config.maxFileBytes,
         maxReadBytes: this.#config.mergeReadBytes,
         now: new Date(),
+        log: this.#log,
       });
     } catch (err) {
       if (err instanceof MergeRefused) throw new RunnerError(409, `the merge cannot be made: ${err.message}`, err.code, err.paths);
@@ -1656,6 +1657,7 @@ export class Runner {
         maxFileBytes: this.#config.maxFileBytes,
         now: new Date(),
         limits: { applyBytes: this.#config.applyMaxBytes, cloneBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs },
+        log: this.#log,
       });
       if (outcome.kind !== 'applied') {
         // The workspace head stays where it was, so the next run starts from it.

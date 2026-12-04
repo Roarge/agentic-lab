@@ -21,6 +21,7 @@ import {
   treeFindings,
 } from './inspect.js';
 import { measureTrees } from './fsutil.js';
+import type { Logger } from './log.js';
 import { type SettleInput, settleFindings } from './merge.js';
 import { declaredBinaryBytes, hasDeltaHunk, impliedBytes, MAX_BINARY_BYTES, mimeProblem, pathLimitProblem, patchPaths, renameOrCopy } from './patch.js';
 import type { Policy } from './validate.js';
@@ -99,6 +100,8 @@ export interface ApplyInput {
   restoreSha?: string;
   /** Set for a run that settles a merge: the runner's commit then has these two parents, and the settle rules apply. */
   settle?: SettleInput;
+  /** Where the check of a settling run logs what git wrote when a git command of it failed. */
+  log?: Logger;
   mbox: Buffer;
   author: { name: string; email: string };
   policy: Policy;
@@ -267,7 +270,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
     // before any commit is made, and the workspace stays in conflict. A run
     // that changed nothing left every mark, and is refused the same way.
     if (input.settle !== undefined) {
-      const unsettled = await settleFindings(repo, startTree, tree, input.settle, input.maxFileBytes);
+      const unsettled = await settleFindings(repo, startTree, tree, input.settle, input.maxFileBytes, input.log === undefined ? {} : { log: input.log });
       if (unsettled.length > 0) {
         await restore(repo, back, scratch);
         return refused(unsettled, 'the change settles the merge only in part, or changes a path that was not in conflict', [], input);
