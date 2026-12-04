@@ -638,6 +638,41 @@ describe('a run on a workspace whose merge is in conflict', () => {
     assert.equal(s.runner.workspace(wsId).merge?.status, 'settled');
   });
 
+  it('refuses a line that reads as a mark of seven or more, wherever it hides, and allows one that a version of the file held', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    assert.equal(s.runner.workspace(wsId).merge?.marker_size, 8);
+    const readme = [
+      'Package\n',
+      // The underline of seven is in every version of the file, so it stays.
+      '=======\n',
+      '\n',
+      'Usage: from the ref, and from main.\n',
+      // After a byte order mark, after a zero-width space, after a carriage return on its own, and seven long.
+      '\uFEFF<<<<<<<< ref\n',
+      '\u200B========\n',
+      'note\r>>>>>>>> main\n',
+      '<<<<<<< seven\n',
+      '======= seven, ending in a carriage return and a line feed\r\n',
+    ].join('');
+    const hidden = await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'README.md': readme }));
+    assert.deepEqual(
+      s.runner
+        .run(hidden)
+        .findings.filter((f) => f.rule === 'merge_mark_left')
+        .map((f) => [f.path, f.line]),
+      [
+        ['README.md', 5],
+        ['README.md', 6],
+        ['README.md', 8],
+        ['README.md', 9],
+        ['README.md', 10],
+      ],
+    );
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'conflict');
+  });
+
   it('refuses a file in conflict that the writer deleted, and a run that changed nothing', async () => {
     const s = await setup();
     const r = conflictRemote();

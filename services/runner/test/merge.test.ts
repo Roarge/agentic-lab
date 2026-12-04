@@ -26,7 +26,9 @@ import {
   MergeRefused,
   parseMergeTree,
   refusalOfType,
+  settledMarkLines,
   settleFindings,
+  shownLines,
   splitLines,
 } from '../src/merge.js';
 import { byteTree, commitOf, type Files, plumb, type Plumb } from './plumbing.js';
@@ -63,6 +65,33 @@ describe('lines and conflict marks', () => {
     assert.equal(markerSizeFor([B('|||||||||||||\n')]), 14);
     // Only a run of one character at the start of a line counts.
     assert.equal(markerSizeFor([B('a =========== b\n'), B(' >>>>>>>>>>>\n'), B('<=<=<=<=<=<=<=<=\n')]), DEFAULT_MARKER_SIZE);
+  });
+
+  it('read a line of a settled file as a mark from seven of one mark character on, as an editor shows it, unless a version held it', () => {
+    const versions = [B('Title\r\n=======\r\n'), B('<<<<<<<< kept from the ref\n')];
+    const file = B(
+      [
+        'Title\n',
+        // In a version, which ends its lines with a carriage return and a line feed.
+        '=======\n',
+        '<<<<<<<< kept from the ref\n',
+        '====== six\n',
+        '>>>>>>> seven\n',
+        // A carriage return on its own ends a line, so this is two.
+        'a\r|||||||\n',
+        // A byte order mark, a zero-width space, a word joiner and a soft hyphen show as nothing.
+        '\uFEFF<<<<<<<\n',
+        '\u200B\u2060\u00AD=======\n',
+        // Not at the start of what is shown, and a letter that shows.
+        'x<<<<<<<\n',
+        '\u00E9>>>>>>>\n',
+        // The same as a version's line but for a character that shows as nothing.
+        '\u200B=======\n',
+        '<<<<<<<',
+      ].join(''),
+    );
+    assert.deepEqual(settledMarkLines(file, versions), [5, 7, 8, 9, 12, 13]);
+    assert.deepEqual(shownLines(B('a\rb\r\nc\nd')).map(String), ['a\r', 'b\r\n', 'c\n', 'd']);
   });
 
   it('read a line as a mark when it starts with at least the mark length of one mark character', () => {
@@ -701,29 +730,32 @@ describe('paths that are not strict UTF-8', () => {
     const gits = byteTree(p, [[FF, marked], ['README.md', 'r\n']]);
     // The rule's result written at the bytes of a lossy decoding of the path, beside git's file with its marks.
     const lossy = byteTree(p, [[FF, marked], [REPLACEMENT, settled], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, gits, lossy, new Map([['\uFFFD.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path is not a file in conflict in git's merge/);
+    assert.match((await mergedTreeProblem(p.dir, gits, lossy, new Map([['\uFFFD.md', { data: B(settled), versions }]]))) ?? '', /^a settled path is not a file in conflict in git's merge/);
     // A path outside the settled ones that differs from git's merge.
     const other = byteTree(p, [[FF, marked], ['README.md', 'changed\n']]);
-    assert.match((await mergedTreeProblem(p.dir, gits, other, new Map(), 7)) ?? '', /^a path that was not settled differs from git's merge: README.md$/);
+    assert.match((await mergedTreeProblem(p.dir, gits, other, new Map())) ?? '', /^a path that was not settled differs from git's merge: README.md$/);
     // The settled file with what the runner did not write, or with a mark in it.
     const named = byteTree(p, [['f.md', marked], ['README.md', 'r\n']]);
     const wrong = byteTree(p, [['f.md', 'a\nmain\n'], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, named, wrong, new Map([['f.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path does not hold what the runner wrote: f.md$/);
+    assert.match((await mergedTreeProblem(p.dir, named, wrong, new Map([['f.md', { data: B(settled), versions }]]))) ?? '', /^a settled path does not hold what the runner wrote: f.md$/);
     const withMark = 'a\n<<<<<<< r\nref\n';
     const kept = byteTree(p, [['f.md', withMark], ['README.md', 'r\n']]);
-    assert.match((await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]), 7)) ?? '', /^a settled path holds a mark: f.md$/);
+    assert.match((await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]))) ?? '', /^a settled path holds a mark: f.md$/);
     const right = byteTree(p, [['f.md', settled], ['README.md', 'r\n']]);
-    assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]]), 7), undefined);
+    assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]])), undefined);
   });
 
   it('reads a settling change by the bytes of its paths, so a path whose name decodes like the one in conflict stays outside it', async () => {
     const p = plumb(path.join(temp(), 'clone'));
     const marked = '<<<<<<< r\nline from the ref\n=======\nline from main\n>>>>>>> d\n';
     const x = byteTree(p, [[X80, marked], [FE, 'untouched\n']]);
+    const base = commitOf(p, byteTree(p, [[X80, 'line\n'], [FE, 'untouched\n']]), [], 'Base');
+    const ref = commitOf(p, byteTree(p, [[X80, 'line from the ref\n'], [FE, 'untouched\n']]), [base], 'On the ref');
+    const def = commitOf(p, byteTree(p, [[X80, 'line from main\n'], [FE, 'untouched\n']]), [base], 'On main');
     // The writer leaves the file in conflict as it is, rewrites a file that was not in conflict and adds one,
     // and all three names decode to the same text with U+FFFD in place of the byte.
     const w = byteTree(p, [[X80, marked], [FE, 'rewritten\n'], [FF, 'added\n']]);
-    const findings = await settleFindings(p.dir, x, w, { conflicts: [X80.toString('utf8')], markerSize: 7, parents: ['0'.repeat(40), '1'.repeat(40)] }, 1024 * 1024);
+    const findings = await settleFindings(p.dir, x, w, { conflicts: [X80.toString('utf8')], markerSize: 7, parents: [ref, def] }, 1024 * 1024);
     assert.deepEqual(
       findings.map((f) => [f.rule, f.path]),
       [

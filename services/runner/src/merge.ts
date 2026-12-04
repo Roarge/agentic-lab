@@ -171,16 +171,63 @@ export function markLines(data: Buffer, size: number): number[] {
 }
 
 /**
- * The one-based numbers of the lines that start with at least size of one of
- * <, |, = and > and are not a line of any of the versions given. A line is
- * compared without its line feed.
+ * The shortest run of one of <, |, = and > at the start of a line that reads
+ * as a conflict mark in a file a merge settled. git's marks are never shorter.
  */
-export function marksOutside(data: Buffer, versions: readonly Buffer[], size: number): number[] {
-  const body = (l: Buffer): Buffer => (l[l.length - 1] === 0x0a ? l.subarray(0, -1) : l);
-  const known = new Set(versions.flatMap((v) => splitLines(v).map((l) => byteKey(body(l)))));
+export const SETTLED_MARK_RUN = 7;
+
+/**
+ * A file's lines as an editor shows them: a line ends after a line feed, and
+ * after a carriage return that no line feed follows. Each keeps its ending.
+ */
+export function shownLines(data: Buffer): Buffer[] {
+  const lines: Buffer[] = [];
+  let start = 0;
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i];
+    if (c === 0x0a || (c === 0x0d && data[i + 1] !== 0x0a)) {
+      lines.push(data.subarray(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < data.length) lines.push(data.subarray(start));
+  return lines;
+}
+
+const LENIENT = new TextDecoder('utf-8', { ignoreBOM: true });
+const HIDDEN_LEAD = /^\p{Default_Ignorable_Code_Point}+/u;
+
+/**
+ * The run of one of <, |, = and > that a line starts with as it is shown, after
+ * a byte order mark and any other default-ignorable characters before it,
+ * which an editor shows as nothing.
+ */
+function shownMarkRun(text: Buffer): number {
+  const first = text[0];
+  if (first === undefined) return 0;
+  // Every default-ignorable character is outside ASCII.
+  if (first < 0x80) return leadingMarkRun(text);
+  const shown = LENIENT.decode(text).replace(HIDDEN_LEAD, '');
+  const c = shown[0];
+  if (c === undefined || !'<|=>'.includes(c)) return 0;
+  let n = 1;
+  while (shown[n] === c) n++;
+  return n;
+}
+
+/**
+ * The one-based numbers of the lines of a settled file that read as conflict
+ * marks: lines that start with SETTLED_MARK_RUN or more of one of <, |, = and
+ * >, as shownMarkRun reads them, and that are not a line of any of the
+ * versions given. Lines are those of shownLines, compared without their
+ * endings.
+ */
+export function settledMarkLines(data: Buffer, versions: readonly Buffer[]): number[] {
+  const known = new Set(versions.flatMap((v) => shownLines(v).map((l) => byteKey(lineBody(l)))));
   const found: number[] = [];
-  splitLines(data).forEach((line, i) => {
-    if (leadingMarkRun(line) >= size && !known.has(byteKey(body(line)))) found.push(i + 1);
+  shownLines(data).forEach((line, i) => {
+    const text = lineBody(line);
+    if (shownMarkRun(text) >= SETTLED_MARK_RUN && !known.has(byteKey(text))) found.push(i + 1);
   });
   return found;
 }
@@ -403,7 +450,7 @@ export interface SettledFile {
  * line that starts as a mark of markerSize does and is not a line of a
  * version. Returns what does not hold, or undefined.
  */
-export async function mergedTreeProblem(repo: string, gitTree: string, tree: string, settled: ReadonlyMap<string, SettledFile>, markerSize: number, timeoutMs?: number): Promise<string | undefined> {
+export async function mergedTreeProblem(repo: string, gitTree: string, tree: string, settled: ReadonlyMap<string, SettledFile>, timeoutMs?: number): Promise<string | undefined> {
   const [theirs, ours] = await Promise.all([treeByBytes(repo, gitTree, timeoutMs), treeByBytes(repo, tree, timeoutMs)]);
   const settledKeys = new Map([...settled].map(([p, f]) => [byteKey(pathBytes(p)), f]));
   for (const key of new Set([...theirs.keys(), ...ours.keys()])) {
@@ -425,7 +472,7 @@ export async function mergedTreeProblem(repo: string, gitTree: string, tree: str
     if (a === undefined || b === undefined || a.type !== 'blob' || b.type !== 'blob' || !REGULAR.has(b.mode) || a.mode !== b.mode) return `a settled path is not a file in conflict in git's merge: ${shown}`;
     const data = blobs.get(b.oid)?.data ?? null;
     if (data === null || !data.equals(file.data)) return `a settled path does not hold what the runner wrote: ${shown}`;
-    if (marksOutside(data, file.versions, markerSize).length > 0) return `a settled path holds a mark: ${shown}`;
+    if (settledMarkLines(data, file.versions).length > 0) return `a settled path holds a mark: ${shown}`;
   }
   return undefined;
 }
@@ -701,7 +748,7 @@ class Merger {
     // settled may differ from git's own result, each with the rule's content
     // and no mark, and a merge commit leaves no path in conflict.
     const settledFiles = new Map([...appended].map(([p, data]) => [p, { data, versions: [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)] }]));
-    const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, markerSize, this.#timeout).catch((err: unknown) => {
+    const problem = await mergedTreeProblem(o.repo, merged.tree, tree, settledFiles, this.#timeout).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     if (problem !== undefined) throw new Error(`the merged tree fails the runner's check: ${problem}`);
@@ -766,7 +813,9 @@ export interface SettleInput {
  * produced, against the tree with the marks it started from. A writer may
  * change the paths in conflict and no other (merge_path_not_in_conflict).
  * Each path in conflict must still be a regular file (merge_conflict_not_a_file)
- * and may hold no line that is a mark (merge_mark_left, with its line).
+ * and may hold no line that reads as a mark (merge_mark_left, with its line),
+ * as settledMarkLines finds them, against the file's versions in the merge
+ * base and on the two sides.
  */
 export async function settleFindings(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number): Promise<Finding[]> {
   const opts = { cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1' }, maxBuffer: 256 * 1024 * 1024 };
@@ -776,9 +825,17 @@ export async function settleFindings(repo: string, fromTree: string, toTree: str
   const findings: Finding[] = changed.filter((b) => !conflicts.has(byteKey(b))).map((b) => ({ rule: 'merge_path_not_in_conflict', path: pathText(b) }));
   const entries = await treeByBytes(repo, toTree);
   const wanted = settle.conflicts.map((p) => entries.get(byteKey(pathBytes(p))));
+  // The merge base had to be one commit for the merge to be made. Should it
+  // be anything else now, only the two sides' versions count.
+  const bases = await git(['merge-base', '--all', settle.parents[0], settle.parents[1]], opts).then(
+    (out) => out.split('\n').filter((l) => l !== ''),
+    () => [],
+  );
+  const sides = await Promise.all([...(bases.length === 1 ? bases : []), ...settle.parents].map((c) => treeByBytes(repo, c)));
+  const versionsOf = settle.conflicts.map((p) => sides.flatMap((side) => side.get(byteKey(pathBytes(p)))?.oid ?? []));
   const blobs = await readBlobs(
     repo,
-    wanted.flatMap((e) => (e === undefined ? [] : [e.oid])),
+    [...wanted.flatMap((e) => (e === undefined ? [] : [e.oid])), ...versionsOf.flat()],
     readLimit,
   );
   settle.conflicts.forEach((p, i) => {
@@ -792,7 +849,8 @@ export async function settleFindings(repo: string, fromTree: string, toTree: str
       findings.push({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
       return;
     }
-    for (const line of markLines(data, settle.markerSize)) findings.push({ rule: 'merge_mark_left', path: p, line });
+    const versions = (versionsOf[i] ?? []).flatMap((oid) => blobs.get(oid)?.data ?? []);
+    for (const line of settledMarkLines(data, versions)) findings.push({ rule: 'merge_mark_left', path: p, line });
   });
   return findings;
 }

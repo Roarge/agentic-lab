@@ -42,7 +42,7 @@ Everything outside the marks is already combined. Every file that is not in conf
 Your commits are checked before anything is published. Any of these stops the whole change:
 
 - A change to a file that is not in conflict, a new file included. Deleting a file in conflict, or making it anything but a plain file, counts as well.
-- A mark line left in a file in conflict: any line that starts with as many of one of `<`, `|`, `=` and `>` as the task says, or more, whatever follows on the line. A shorter run of these characters at the start of a line, such as the underline of a heading, is content and is fine.
+- A mark line left in a file in conflict: any line that starts with seven or more of one of `<`, `|`, `=` and `>`, whatever follows on the line, unless the same line is in that file on the branch before the merge, on the default branch or in the last commit the two had in common. A carriage return on its own ends a line, and a byte order mark or a character that shows as nothing, such as a zero-width space, does not hide a mark after it. A run of six or fewer, or the underline of a heading that was already in the file, is content and is fine.
 - No commit at all, since every mark would remain.
 - A change to the protected paths that `AGENTS.md` lists.
 - A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
