@@ -14,6 +14,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - One writer runs at a time by default (`RUNNER_MAX_CONCURRENT_RUNS` in `compose.yaml`).
+- The runner answers 401 `the git remote refused the token` instead of 502 when the git remote refuses the token on a clone, a push or a tag, so that n8n fetches a new GitHub App installation token and sends the request again. The first real run met an installation token that had expired. A refused request leaves no workspace, record or local tag behind and does not move the head, so the same request succeeds with a new token. A 403 from the remote stays 502. (D-035)
 - The paths a change for an issue must never touch now cover every name a tool would load in place of a protected configuration file, in every folder, and the files that choose the Node.js version or steer the package manager (D-031). The pull request guard in the node's repository and `change_limits.forbidden_paths` in `config/loop.yaml` both carry them.
 - A `tsconfig` file or a `package.json` below the top folder of the node's repository is refused as well.
 - So are the files that coding agents and editors read as instructions or settings, in every folder.

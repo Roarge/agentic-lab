@@ -1,6 +1,8 @@
 // A stand-in for GitHub in the runner's integration test: git's own
 // http-backend behind a small HTTP server that requires the test token as
-// GitHub does, as Basic credentials for x-access-token. It runs in a
+// GitHub does, as Basic credentials for x-access-token. A second token,
+// also known only by its hash, is taken as valid and not allowed, and
+// answered 403 as GitHub answers an app without access. It runs in a
 // container from the harness image, which has git and node. The token is
 // known to it only by its SHA-256, so it is in no container's environment.
 // Each request is logged with its method, path and whether it was
@@ -14,21 +16,31 @@ import http from 'node:http';
 const ROOT = process.env['GIT_ROOT'] ?? '/srv/git';
 const LOG = process.env['LOG_FILE'] ?? '/srv/git/requests.jsonl';
 const EXPECTED = process.env['TOKEN_SHA256'] ?? '';
+const FORBIDDEN = process.env['FORBIDDEN_SHA256'] ?? '';
 
-function authorised(header: string | undefined): boolean {
+/** The SHA-256 of the x-access-token password in a Basic header, or null. */
+function tokenHash(header: string | undefined): string | null {
   const m = /^Basic (\S+)$/.exec(header ?? '');
-  if (m?.[1] === undefined) return false;
+  if (m?.[1] === undefined) return null;
   const decoded = Buffer.from(m[1], 'base64').toString('utf8');
   const colon = decoded.indexOf(':');
-  if (colon === -1 || decoded.slice(0, colon) !== 'x-access-token') return false;
-  return createHash('sha256').update(decoded.slice(colon + 1)).digest('hex') === EXPECTED;
+  if (colon === -1 || decoded.slice(0, colon) !== 'x-access-token') return null;
+  return createHash('sha256').update(decoded.slice(colon + 1)).digest('hex');
 }
 
 http
   .createServer((req, res) => {
-    const ok = authorised(req.headers.authorization);
+    const hash = tokenHash(req.headers.authorization);
+    const ok = hash !== null && hash === EXPECTED;
+    const forbidden = hash !== null && FORBIDDEN !== '' && hash === FORBIDDEN;
     const url = new URL(req.url ?? '/', 'http://git');
-    appendFileSync(LOG, `${JSON.stringify({ method: req.method, path: url.pathname, service: url.searchParams.get('service'), authorised: ok })}\n`);
+    appendFileSync(LOG, `${JSON.stringify({ method: req.method, path: url.pathname, service: url.searchParams.get('service'), authorised: ok, forbidden })}\n`);
+    if (forbidden) {
+      req.resume();
+      res.writeHead(403);
+      res.end();
+      return;
+    }
     if (!ok) {
       req.resume();
       res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' });

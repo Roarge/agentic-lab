@@ -26,7 +26,7 @@ All bodies are JSON and are validated strictly. Unknown fields are refused with 
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /workspaces` | `{repo: "owner/name", ref}`, token in `Authorization` (any scheme) | 201 `{workspace_id, base_sha, deps}` |
+| `POST /workspaces` | `{repo: "owner/name", ref}`, token in `Authorization` (any scheme) | 201 `{workspace_id, base_sha, deps}`. 401 `the git remote refused the token` when the remote refuses the token (see below), and nothing is left behind, so the same request with a new token can follow. 502 for any other clone failure |
 | `GET /workspaces/{id}` | | The workspace record, without the identity terms |
 | `DELETE /workspaces/{id}` | | Removes the workspace. Refused while a run is in progress |
 | `POST /workspaces/{id}/agent-runs` | See below. Key in `x-api-key` or `Authorization: Bearer` | 202 `{run_id}` |
@@ -35,8 +35,8 @@ All bodies are JSON and are validated strictly. Unknown fields are refused with 
 | `GET /workspaces/{id}/diff?base=<sha>` | | `{base, head, files, diff}` of the clean clone's head against `base` (default the workspace base) |
 | `GET /workspaces/{id}/diff?for=review` | | Exactly `{diff, files, commits}`, each commit with `message`, `author_name` and `date`. No id, model, cost or run |
 | `POST /workspaces/{id}/verify` | `{command: [...], timeout_s}` | `{exit_code, timed_out, cause?, duration_ms, head_sha, output, output_truncated}`. `cause` is `disk_limit` when the copy passed the disk cap |
-| `POST /workspaces/{id}/push` | `{branch, expect_sha, force?}`, token in `Authorization` | `{branch, sha, created, forced}`. 409 `the workspace head is not the expected commit` when the head is not `expect_sha` |
-| `POST /workspaces/{id}/tag` | `{tag, expect_sha}`, token in `Authorization` | `{tag, sha}`. 409 as for a push |
+| `POST /workspaces/{id}/push` | `{branch, expect_sha, force?}`, token in `Authorization` | `{branch, sha, created, forced}`. 409 `the workspace head is not the expected commit` when the head is not `expect_sha`. 401 `the git remote refused the token` when the remote refuses the token, with the workspace head and its branch records unchanged, so the same request with a new token can follow. 502 for any other remote failure, a 403 from the remote included |
+| `POST /workspaces/{id}/tag` | `{tag, expect_sha}`, token in `Authorization` | `{tag, sha}`. 409 and 401 as for a push, and the local tag is removed again after a failed push. 502 for any other remote failure |
 | `POST /identity-scan` | `{terms, texts: {name: string}}`, at most 20 texts and 200,000 bytes | `{findings: [{name, line, term_index}], mixed_script: [{name, line}]}`. `mixed_script` keeps its name and lists the lines with an `unusual_letter` (see below) |
 | `POST /stop-all` | | Stops and removes every container and network with this runner's label, marks its runs failed, and waits up to 6 seconds for their workspaces to be freed |
 | `GET /healthz` | | `{status, active_runs, queued_runs, slots_free}` |
@@ -69,6 +69,8 @@ The run body:
 `long_prompt`, `drop_system_blocks` and `max_structural_tokens` are optional and go to the proxy's arm call unchanged. The runner applies the proxy's own limits to them (up to 16 texts of 1 to 500 characters, and 1000 to 20000000), so that a bad value is refused here. `drop_system_blocks` takes out a `system` text block that equals one of the texts, such as the line the Agent SDK puts before every system prompt. `max_output_tokens` is 1 to 128000 and `disable_experimental_betas` is required, as in the harness.
 
 `allowed_betas` must track the SDK version in the harness image, because the SDK decides which `anthropic-beta` flags it sends (`harness/README.md` lists them for the pinned version). A request with a flag outside the list is refused by the proxy, the agent sees an error, and the refusal shows in the run's `usage` under `requests.refused` and `requests.refused_names`. `upstream` must be https and its host must be in `RUNNER_ALLOWED_UPSTREAM_HOSTS`. `identity_terms` is required and may be an empty list.
+
+A refused token is told apart from other failures by git's own output, read only from lines git itself writes (`fatal:` or `error:`, never a `remote:` line): `could not read Username for '<url>': terminal prompts disabled` (or `Password`), which is what a 401 leads to with prompts off and a token sent as a header, `Authentication failed for '<url>'`, and `unable to access '<url>': The requested URL returned error: 401`. These are the lines of git 2.39 and 2.43. A 403 (`returned error: 403`), a missing repository and a server fault match none of them and stay 502, since a new token would not help and n8n must not send the request again and again. n8n fetches a new installation token and resends a request only when the answer is 401.
 
 Globs in the policy are relative to the repository root. `*` and `?` stay within one path segment, and `**` stands for any number of whole segments. `src/**` matches everything under `src` and not a file named `src`.
 

@@ -28,7 +28,7 @@ import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
 import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
-import { abortAm, cloneReachable, dropUnreachable, git, resetAttributes, SHA } from './git.js';
+import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
 import { capFindings, commitsBetween, type Finding } from './inspect.js';
 import type { Logger } from './log.js';
@@ -58,6 +58,18 @@ class DiskLimitError extends Error {
   constructor() {
     super('disk_limit: the writable directories passed the disk cap');
   }
+}
+
+/**
+ * The answer when the git remote refused the token. n8n fetches a new
+ * installation token and sends the same request again on a 401, so every
+ * route that answers it leaves things as they were before the request.
+ */
+export const AUTH_REFUSED = 'the git remote refused the token';
+
+/** A remote git failure as the caller sees it: 401 for a refused token, 502 for anything else. */
+function remoteFailure(err: unknown, what: string): RunnerError {
+  return isAuthRefusal(err) ? new RunnerError(401, AUTH_REFUSED) : new RunnerError(502, `${what}: ${short(err)}`);
 }
 
 /** An error with an HTTP status, for refusals the caller should see. */
@@ -358,7 +370,7 @@ export class Runner {
           timeoutMs: 600_000,
         });
       } catch (err) {
-        throw new RunnerError(502, `clone failed: ${short(err)}`);
+        throw remoteFailure(err, 'clone failed');
       }
       const sha = await this.#resolveRef(base, req.ref);
       if (sha === undefined) throw new RunnerError(404, 'the ref was not found in the repository');
@@ -394,7 +406,11 @@ export class Runner {
       return { workspace_id: id, base_sha: sha, deps: ws.deps };
     } catch (err) {
       await removeTree(dir);
-      this.#log('workspace_failed', { duration_ms: Date.now() - started, error: err instanceof RunnerError ? err.message : 'internal' });
+      this.#log('workspace_failed', {
+        duration_ms: Date.now() - started,
+        error: err instanceof RunnerError ? err.message : 'internal',
+        ...(err instanceof RunnerError && err.status === 401 ? { auth_refused: true } : {}),
+      });
       throw err;
     }
   }
@@ -715,7 +731,10 @@ export class Runner {
         return { branch: req.branch, sha, created, forced };
       } catch (err) {
         if (err instanceof RunnerError) throw err;
-        throw new RunnerError(502, `push failed: ${short(err)}`);
+        // Nothing was recorded before the push, so the same request can follow.
+        const failure = remoteFailure(err, 'push failed');
+        this.#log('push_failed', { workspace_id: id, status: failure.status, ...(failure.status === 401 ? { auth_refused: true } : {}) });
+        throw failure;
       }
     });
   }
@@ -744,7 +763,11 @@ export class Runner {
         return { tag, sha };
       } catch (err) {
         if (err instanceof RunnerError) throw err;
-        throw new RunnerError(502, `tag push failed: ${short(err)}`);
+        // The local tag goes too, so the clean clone is as it was before the request.
+        await git(['tag', '-d', tag], { cwd: repo }).catch(() => undefined);
+        const failure = remoteFailure(err, 'tag push failed');
+        this.#log('tag_failed', { workspace_id: id, status: failure.status, ...(failure.status === 401 ? { auth_refused: true } : {}) });
+        throw failure;
       }
     });
   }

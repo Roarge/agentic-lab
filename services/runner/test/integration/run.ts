@@ -46,6 +46,10 @@ const RUN_PREFIX = `${PREFIX}-r`;
 
 // Throwaway credentials, made up for this run. Neither works anywhere.
 const TOKEN = `test-token-${randomBytes(16).toString('hex')}`;
+/** A token the test remote takes as valid and not allowed, answered 403. */
+const FORBIDDEN_TOKEN = `forbidden-token-${randomBytes(16).toString('hex')}`;
+/** A token the test remote refuses, as GitHub refuses an expired one. */
+const STALE = { authorization: `Bearer stale-token-${randomBytes(16).toString('hex')}` };
 const KEY = `test-model-key-${randomBytes(16).toString('hex')}`;
 const AUTHOR = { name: 'Test Author', email: 'author@example.invalid' };
 const TERMS = ['zorblax', 'quill-coder'];
@@ -279,7 +283,7 @@ function startSideServices(certDir: string): { gitVolume: string } {
   created.containers.add(GIT);
   docker([
     'run', '-d', '--name', GIT, '--network', OUT_NETWORK, '-v', `${gitVolume}:/srv/git`, '-v', `${scriptVol}:/scripts:ro`,
-    '-e', `TOKEN_SHA256=${tokenHash}`, '--entrypoint', 'node', `${IMG}/harness`, '/scripts/git-server.mjs',
+    '-e', `TOKEN_SHA256=${tokenHash}`, '-e', `FORBIDDEN_SHA256=${createHash('sha256').update(FORBIDDEN_TOKEN).digest('hex')}`, '--entrypoint', 'node', `${IMG}/harness`, '/scripts/git-server.mjs',
   ]);
   waitForLog(GIT, '"listening"');
 
@@ -495,6 +499,8 @@ function containsSecret(haystack: Buffer | string): string[] {
   const hits: string[] = [];
   const forms: [string, string][] = [
     ['token', TOKEN],
+    ['forbidden token', FORBIDDEN_TOKEN],
+    ['stale token', STALE.authorization.slice('Bearer '.length)],
     ['token base64', Buffer.from(`x-access-token:${TOKEN}`).toString('base64')],
     ['key', KEY],
   ];
@@ -559,8 +565,15 @@ async function main(): Promise<void> {
   log('workspace A: clone, a writer run, verify, push and tag');
   const noToken = await api('POST', '/workspaces', { repo: 'owner/greeting-utils', ref: 'main' });
   check(noToken.status === 401, 'a workspace without a token is refused');
-  const badToken = await api('POST', '/workspaces', { repo: 'owner/greeting-utils', ref: 'main' }, { authorization: 'Bearer wrong-token-value' });
-  check(badToken.status === 502 && !badToken.text.includes('wrong-token-value'), 'a wrong token fails the clone and is not echoed', badToken.text);
+  const badToken = await api('POST', '/workspaces', { repo: 'owner/greeting-utils', ref: 'main' }, STALE);
+  check(
+    badToken.status === 401 && badToken.json['error'] === 'the git remote refused the token' && !badToken.text.includes(STALE.authorization.slice(7)),
+    'a token the remote refuses fails the clone with 401 and a fixed message, and is not echoed',
+    badToken.text,
+  );
+  const forbiddenToken = await api('POST', '/workspaces', { repo: 'owner/greeting-utils', ref: 'main' }, { authorization: `Bearer ${FORBIDDEN_TOKEN}` });
+  check(forbiddenToken.status === 502 && !forbiddenToken.text.includes(FORBIDDEN_TOKEN), 'a token the remote takes but forbids (403) fails the clone with 502', forbiddenToken.status);
+  // The same request again, now with a good token, as n8n sends it after a 401.
   const A = await newWorkspace();
   check(/^[0-9a-f]{40}$/.test(A.base), 'POST /workspaces returns the base commit', A.json);
   check(isRecord(A.json['deps']) && A.json['deps']['status'] === 'ready', 'the dependency cache is built from the lockfile', A.json['deps']);
@@ -629,6 +642,16 @@ async function main(): Promise<void> {
     'push and tag refuse an expect_sha that is not the workspace head, and a push without one, and nothing reaches the remote',
     { push: pushStale.status, tag: tagStale.status, missing: pushNoExpect.status, remote: afterStale },
   );
+  const beforeStale = await api('GET', `/workspaces/${A.id}`);
+  const pushStaleToken = await api('POST', `/workspaces/${A.id}/push`, { branch: 'issue/greeting', expect_sha: await headOf(A.id) }, STALE);
+  const afterStaleToken = await api('GET', `/workspaces/${A.id}`);
+  const remoteAfterStaleToken = dockerOr(['exec', GIT, 'git', '--git-dir', '/srv/git/owner/greeting-utils.git', 'for-each-ref', '--format=%(refname)', 'refs/heads/issue/greeting']).trim();
+  check(
+    pushStaleToken.status === 401 && pushStaleToken.json['error'] === 'the git remote refused the token' && afterStaleToken.text === beforeStale.text && remoteAfterStaleToken === '',
+    'a push with a token the remote refuses answers 401 and changes neither the workspace record nor the remote',
+    { status: pushStaleToken.status, same: afterStaleToken.text === beforeStale.text, remote: remoteAfterStaleToken },
+  );
+  // The same push again with a good token, and the same expect_sha.
   const push = await api('POST', `/workspaces/${A.id}/push`, { branch: 'issue/greeting', expect_sha: await headOf(A.id) }, gh);
   check(push.status === 200 && /^[0-9a-f]{40}$/.test(String(push.json['sha'])), 'push sends the branch and returns the SHA', push.json);
   const remoteHead = dockerOr(['exec', GIT, 'git', '--git-dir', '/srv/git/owner/greeting-utils.git', 'rev-parse', 'refs/heads/issue/greeting']).trim();
@@ -639,6 +662,14 @@ async function main(): Promise<void> {
   const remoteAuthor = dockerOr(['exec', GIT, 'git', '--git-dir', '/srv/git/owner/greeting-utils.git', 'log', '-1', '--format=%an|%ae|%cn|%ce', 'refs/heads/issue/greeting']).trim();
   check(remoteAuthor === `${AUTHOR.name}|${AUTHOR.email}|${AUTHOR.name}|${AUTHOR.email}`, 'the pushed commit has the run author as author and committer', remoteAuthor);
 
+  const beforeStaleTag = await api('GET', `/workspaces/${A.id}`);
+  const tagStaleToken = await api('POST', `/workspaces/${A.id}/tag`, { tag: 'tests/greeting/v1', expect_sha: await headOf(A.id) }, STALE);
+  const afterStaleTag = await api('GET', `/workspaces/${A.id}`);
+  check(
+    tagStaleToken.status === 401 && afterStaleTag.text === beforeStaleTag.text,
+    'a tag with a token the remote refuses answers 401 and changes nothing, and the same request with a good token then succeeds (next check)',
+    tagStaleToken.status,
+  );
   const tag = await api('POST', `/workspaces/${A.id}/tag`, { tag: 'tests/greeting/v1', expect_sha: await headOf(A.id) }, gh);
   check(tag.status === 200 && tag.json['sha'] === push.json['sha'], 'tag creates and pushes a lightweight tag at the branch head', tag.json);
   const tagType = dockerOr(['exec', GIT, 'git', '--git-dir', '/srv/git/owner/greeting-utils.git', 'cat-file', '-t', 'refs/tags/tests/greeting/v1']).trim();

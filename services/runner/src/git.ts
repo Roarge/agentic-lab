@@ -174,3 +174,26 @@ export async function dropUnreachable(repo: string): Promise<void> {
   await git(['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all'], { cwd: repo });
   await git(['prune', '--expire=now'], { cwd: repo });
 }
+
+/**
+ * git's own lines for a remote that refused the credential, as git 2.39 and
+ * 2.43 print them. With prompts off, a 401 makes git ask for a user name and
+ * fail with the first. The other two are what git prints when it had a
+ * credential to send and the remote refused it, and when it gives up on a
+ * 401 at once. Only lines that git writes itself count, those that start
+ * with fatal: or error:, never a remote: line, whose text the remote
+ * chooses. A 403, a missing repository and a server fault match none.
+ */
+const AUTH_REFUSAL = [
+  /^(fatal|error): could not read (Username|Password) for '[^'\n]*': terminal prompts disabled$/m,
+  /^(fatal|error): Authentication failed for '[^'\n]*'$/m,
+  /^(fatal|error): unable to access '[^'\n]*': The requested URL returned error: 401$/m,
+];
+
+/** True when a git command failed because the remote refused the token. */
+export function isAuthRefusal(err: unknown): boolean {
+  if (!(err instanceof GitError)) return false;
+  // The message starts with "git <command> failed: " and then git's stderr.
+  const stderr = err.message.replace(/^git \S* failed: /, '');
+  return AUTH_REFUSAL.some((re) => re.test(stderr));
+}

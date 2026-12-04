@@ -529,3 +529,20 @@ Addition to D-011, the same day: the runner was built and fixed by one Claude Op
 
 **What a probe does not show.** One short task says nothing about how well a model writes code for an issue. Probe rows are kept apart by their source and never enter a routing figure.
 
+## D-035 A token the git remote refuses is answered with 401
+
+*2026-12-04*
+
+**What happened.** The first real run of the loop, on ROA-5 at 03:44 CET, stopped at its first step. The runner answered 502 to the request for a workspace, with git's line `could not read Username for 'https://github.com': terminal prompts disabled`. The rest of the attempt went as designed: a Run log row with the cause `workspace_failed`, a comment on the issue, the ready label removed and the issue back in Backlog. No model was called and nothing was spent.
+
+**Why.** n8n's GitHub App credential keeps an installation token, which GitHub gives an hour of life. n8n fetches a new one in two cases only: when none is stored, and when the request it authenticated comes back as 401 (read in n8n 3.4.3, `n8n-core`, `request-helpers/authentication.js`, which also acts on a 401 that is returned and not thrown). The stored token was hours old. n8n sent it to the runner, GitHub refused it at the clone, and the runner's 502 told n8n nothing about the token. Requests that go straight to `api.github.com` renew the token by themselves, because GitHub answers them with 401. A request through the runner never could.
+
+**Decision.** When the git remote refuses the token at a clone, a push or a tag, the runner answers 401 with the fixed text `the git remote refused the token`. n8n then fetches a new installation token and sends the same request once more. Every route that answers 401 leaves things as they were, so the second request is safe: a refused clone leaves no workspace, record or folder, and a refused push or tag leaves the workspace head, its lock and the clean clone untouched. The push matters as much as the clone, since it comes up to 40 minutes later and a token that was fresh enough for the clone can have run out by then.
+
+The runner decides from git's own lines, those that start with `fatal:` or `error:`, and never from a `remote:` line, whose text the remote chooses. Three forms count: the prompt for a user name or password that git cannot show, `Authentication failed`, and `The requested URL returned error: 401`. A 403 stays 502. The token was valid and a new one would not help.
+
+**What is not shown yet.** The forms were tested against a local git server on git 2.39 and 2.43, and not against GitHub's answer to an expired installation token. The repeat of the run on ROA-5 is that test. If a later git words these lines differently the runner falls back to 502, which is the old behaviour and not a loop.
+
+**Rejected.** A request to `api.github.com` at the start of the workflow would renew a stale token before the clone, with no change to the runner. It does nothing for the push, and it leaves a boundary that answers a credential problem with a server fault.
+
+Addition to D-011: the same Claude Opus 5.5 builder made the change in one round of about 16 minutes, tests first. The main session read the diff and ran the checks itself.
