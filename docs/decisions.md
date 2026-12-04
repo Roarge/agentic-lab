@@ -595,3 +595,31 @@ Which trigger started the execution decides whether it is a replay, and nothing 
 
 **Before the loop is published.** The webhook's path is random and kept out of the repository, like the helper workflows' paths. The loop has only been started by hand so far.
 
+## D-039 Planning is an execution of its own, and the tests tag is its state
+
+*2026-12-04*
+
+**What is decided.** An issue that is ready and has no tag `tests/<issue-key>/v<n>` in the node's repository is planned. One that has such a tag is written. The loop reads the tags from GitHub when it picks an issue, so the stage an issue is at is recorded in the repository and nowhere else. Planning ends by pushing the tag and leaving the issue ready, and the next execution starts a writer from the tag.
+
+**Why two executions.** n8n allows one execution an hour (D-029). A writer has 25 minutes, the check 15 and CI 10. A planner with 20 minutes of its own does not fit in the same hour. Splitting at the tag also means that a replay needs no planning step: it finds the same tag and is judged against the same tests.
+
+**The planner.** `planner.model` in `config/loop.yaml`, Claude Opus 5.5 at high effort, the strongest model configured. It runs in the same sandbox as a writer with a prompt of its own (`prompts/planner.system.md`). The runner's path rules let it add files under `test/acceptance/<issue-key>/` and nothing else. Its last message is the plan as JSON.
+
+Its commits carry one made-up name, set in `planner.author`, whichever model plans. No writer has that name. If the planner committed under the pseudonym of its model, a reviewer who saw the same name on every set of tests could work out which writer is the strongest model, and D-022 rules that out.
+
+**What is checked before the tag.** The control service validates the plan: every criterion of the issue is mapped to at least one named test, none twice, every test file inside the acceptance directory. The workflow then reads the committed files from the runner and refuses a plan that names a test which is not in them, with the cause `plan_tests_missing`. A scenario is matched by its exact name after `Scenario:`, a unit test by its name appearing in the file. That second match is loose and can pass a name that only appears in a comment. It cannot pass a file that was never committed.
+
+Nothing runs the tests before they are tagged. They are meant to fail at that point, and telling the right failure from a broken test file is left to the planner, which is told to check it. A set of tests that cannot be loaded would show in the first writer's run, as a check that no change can make pass. Correcting it means a new version of the tag, which no part of the loop makes yet.
+
+**Notes for the writer.** The planner writes `README.md` in the acceptance directory with the files and names the tests rely on. It is frozen with the tests, the writer is told to read it first, and a reviewer sees the same text. The plan's own list of steps stays in the Run log row of the planning attempt, in the new column `plan`. The row of every later attempt carries the tag it worked against in `tests_tag`, so a result can always be tied to the version of the tests it was measured with.
+
+**What a failed plan does.** The same as a failed attempt at writing: a row, a comment on the issue, the ready label removed and the issue back in Backlog.
+
+**Not yet.** The route is still the one model under `without_router`. The planner's estimate of difficulty is recorded and not used. No version after `v1` is made. The control service that validates the plan runs from an image built on the branch of the proposed policy, because the image cannot be built without a policy file, and the policy is the owner's to merge.
+
+**What was shown.** On 4 December 2026 at 05:47 CET the loop planned ROA-9 on `claude-opus-5-5` at high effort: 17 turns, 155 seconds, USD 0.6787, three files of 280 lines under `test/acceptance/ROA-9/`, and the tag `tests/ROA-9/v1` on the planner's commit. The issue went back to Todo with the label on. The next execution, three minutes later, started `claude-haiku-5-5` from the tag. It cost USD 0.0175 in 16 turns and 103 seconds, passed the check on a clean copy and opened pull request 3 in the node's repository with two commits, the planner's and the writer's, CI green, and the repository's own guard on the frozen tests passing. `records/unit-costs/2026-12-04-plan-and-write-roa-9.md` has the rows. A replay of ROA-5 on `hy4-flash` ran through the same nodes first and ended as before, so the path of an issue without a tag is unchanged for a replay.
+
+Planning one simple issue cost more than writing it did on ten of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`). The planner's model and effort are therefore the first thing to look at when the cost of an issue matters, and they are configuration.
+
+Addition to D-011: the main session wrote the planning stage itself, source and prompts, because it is workflow wiring that had to be applied through the n8n connection in the same session. The first run of each of the two stages passed.
+

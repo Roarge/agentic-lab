@@ -127,11 +127,23 @@ def build():
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
 
+    if not loop["control"]["url"].startswith("http://control-api:"):
+        fail("loop.yaml: the control service is reached by its name on the loop network only")
     if loop["without_router"]["writer_model"] not in out_models:
         fail("loop.yaml: without_router.writer_model is not in models.yaml")
     prompt_files = sorted((ROOT / "prompts").glob("*.md"))
     prompts = {f.stem.replace(".", "_").replace("-", "_"): f.read_text().strip() + "\n" for f in prompt_files}
-    for name in ("writer_system", "writer_task", "writer_acceptance_none", "probe_task"):
+    planner = loop["planner"]
+    if planner["model"] not in out_models:
+        fail("loop.yaml: planner.model is not in models.yaml")
+    author = planner["author"]
+    if not author["email"].endswith(".invalid"):
+        fail("loop.yaml: the planner's address must be under .invalid")
+    if author["name"] in seen_names:
+        fail("loop.yaml: the planner's name is the pseudonym of a writer")
+    if set(re.split(r"[^a-z0-9]+", (author["name"] + " " + author["email"]).lower())) & every_term:
+        fail("loop.yaml: the planner's name contains an identity term")
+    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "planner_system", "planner_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
@@ -159,8 +171,10 @@ def build():
             "label_ready": workspace["labels"]["ready"],
         },
         "runner": loop["runner"],
+        "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "planner": planner,
         "probe": loop["probe"],
         "replay": loop["replay"],
         "prompts": prompts,

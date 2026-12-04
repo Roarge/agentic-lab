@@ -13,6 +13,9 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The first pull request made by the loop: ROA-5 on `claude-haiku-5-5`, 4 December 2026, USD 0.0563, with CI green on the pushed branch (D-036). It is open and unreviewed.
 - A replay entry in the loop's workflow, `Replay request`, which runs one named issue on one named model down the same path and leaves nothing on GitHub or in Linear (D-038).
 - `records/unit-costs/2026-12-04-writer-roa-5.md`: what one writer run on ROA-5 cost on each of the eleven models on 4 December 2026, from USD 0.017 on `hy4-flash` to USD 1.18 on `kimi-k3`, for USD 0.89 on Anthropic and USD 3.74 on Fireworks in all. Every change passed the repository's check. The figures say nothing about quality.
+- A planning stage in the loop's workflow: an issue without agreed acceptance tests gets them written, checked against its criteria and tagged `tests/<issue-key>/v1` before any writer starts (D-039). `prompts/planner.system.md`, `prompts/planner.task.md` and `prompts/writer.acceptance-frozen.md` are its texts.
+- Two columns in the Run log, `tests_tag` and `plan`.
+- `records/unit-costs/2026-12-04-plan-and-write-roa-9.md`: the first issue through both stages, ROA-9 on 4 December 2026, planned on `claude-opus-5-5` for USD 0.68 and written on `claude-haiku-5-5` for USD 0.018, ending as pull request 3 in the node's repository with CI green.
 
 ### Changed
 

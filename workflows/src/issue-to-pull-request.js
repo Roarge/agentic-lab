@@ -103,11 +103,11 @@ const findReadyIssues = node({
   }
 });
 
-const pickOneIssue = node({
+const chooseTheIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Pick one issue',
+    name: 'Choose the issue',
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -130,28 +130,88 @@ if (replay) {
   if (ready.length === 0) return [];
   issue = ready[0];
 }
+return [{ json: {
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '' },
+  // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
+  tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
+} }];`
+    }
+  }
+});
 
-const modelId = replay ? replay.model : config.without_router.writer_model;
+const findTheTestsTag = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find the tests tag',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $json.tags_url }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const pickOneIssue = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Pick one issue',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
+const replay = base.replay;
+const issue = $('Choose the issue').first().json.issue;
+const res = $input.first().json;
+if (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);
+// The newest agreed version of the issue's acceptance tests, if there is one.
+const prefix = 'refs/tags/tests/' + issue.key + '/v';
+let version = 0;
+for (const r of res.body) {
+  const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';
+  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));
+}
+const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
+// An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
+const stage = replay || testsTag ? 'write' : 'plan';
+const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
+if (stage === 'plan' && criteria.length === 0) throw new Error('the issue has no numbered acceptance criteria: ' + issue.key);
+
+const modelId = stage === 'plan' ? config.planner.model : (replay ? replay.model : config.without_router.writer_model);
 const model = config.models[modelId];
 const run = config.run;
-const effort = replay && replay.effort ? replay.effort : run.effort;
+const effort = stage === 'plan' ? config.planner.effort : (replay && replay.effort ? replay.effort : run.effort);
+const caps = stage === 'plan' ? { ...config.planner.caps } : { ...run.caps };
 // A replay may raise the cost cap for a dearer model, up to the configured ceiling.
-const caps = { ...run.caps };
-if (replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);
+if (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);
+// The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.
+const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
-const branch = config.target.branch_prefix + issue.identifier + '-' + slug;
+const branch = config.target.branch_prefix + issue.key + '-' + slug;
 const values = {
-  issue_key: issue.identifier,
+  issue_key: issue.key,
   issue_title: issue.title,
   branch,
-  acceptance_note: config.prompts.writer_acceptance_none.trim(),
-  max_turns: run.caps.max_turns,
-  wall_clock_minutes: Math.floor(run.caps.wall_clock_s / 60),
-  issue_text: issue.description || '',
+  criteria_list: criteria.join(', '),
+  max_turns: caps.max_turns,
+  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
+  issue_text: issue.text,
 };
-const prompt = config.prompts.writer_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
+const prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
+const policy = stage === 'plan'
+  ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }
+  : config.change_limits;
 const runBody = {
-  role: 'writer',
+  role: stage === 'plan' ? 'planner' : 'writer',
   upstream: model.upstream,
   auth_header: model.auth_header,
   model: model.api_model,
@@ -159,26 +219,33 @@ const runBody = {
   caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
-  system_prompt: config.prompts.writer_system,
+  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,
   prompt,
-  git_author: model.pseudonym,
+  git_author: author,
   effort,
   max_output_tokens: run.max_output_tokens,
   disable_experimental_betas: run.disable_experimental_betas,
-  policy: config.change_limits,
+  policy,
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url },
+  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },
+  stage,
   branch,
-  pr_title: issue.title + ' (' + issue.identifier + ')',
+  pr_title: issue.title + ' (' + issue.key + ')',
   model_id: modelId,
   provider: model.provider,
-  pseudonym: model.pseudonym.name,
+  pseudonym: author.name,
   effort,
   replay: replay !== null,
+  // A writer starts from the agreed tests when there are any, and the planner from the default branch.
+  ref: testsTag || config.target.default_branch,
+  tests_tag: testsTag,
+  tag_next: 'tests/' + issue.key + '/v1',
+  criteria,
   runner: config.runner.url,
+  control: config.control.url,
   repository: config.target.repository,
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
@@ -267,7 +334,7 @@ const createWorkspace = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.default_branch }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.ref }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
@@ -459,6 +526,8 @@ return [{ json: {
   detail,
   head_sha: run && run.head_sha ? run.head_sha : '',
   summary,
+  // The planner's last message is its plan, which can be longer than a summary may be.
+  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',
   metrics: {
     cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
     requests: usage.requests ? usage.requests.forwarded : null,
@@ -499,6 +568,158 @@ const runUsable = ifElse({
         conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
+    }
+  }
+});
+
+const planning = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Planning?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'plan' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const validateThePlan = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Validate the plan',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/validate/plan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ output: $("Assess run").first().json.final_message, issue_key: $("Pick one issue").first().json.issue.key, criteria: $("Pick one issue").first().json.criteria }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const getTheTests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the tests',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+const checkThePlan = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the plan',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const pick = $('Pick one issue').first().json;
+const assess = $('Assess run').first().json;
+const res = $('Validate the plan').first().json;
+const got = $input.first().json;
+const b = res.body && typeof res.body === 'object' ? res.body : {};
+const d = got.body && typeof got.body === 'object' ? got.body : {};
+let cause = '';
+let detail = '';
+if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }
+else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }
+else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
+else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
+else {
+  // Every test the plan names has to be in the files that were committed.
+  const added = {};
+  let current = '';
+  for (const line of d.diff.split('\\n')) {
+    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
+    if (m) { current = m[2]; added[current] = []; continue; }
+    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));
+  }
+  const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;
+  const missing = [];
+  for (const c of b.value.criteria) {
+    for (const t of c.tests) {
+      const lines = added[t.file] || [];
+      const found = t.file.endsWith('.feature')
+        ? lines.some((l) => scenario.test(l) && l.replace(scenario, '').trim() === t.name)
+        : lines.some((l) => l.includes(t.name));
+      if (!found) missing.push(t.file + ': ' + t.name);
+    }
+  }
+  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }
+}
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  plan: cause === '' ? JSON.stringify(b.value) : '',
+  tag_body: { tag: pick.tag_next, expect_sha: assess.head_sha },
+} }];`
+    }
+  }
+});
+
+const planValid = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Plan valid?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const tagTheTests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Tag the tests',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/tag'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.tag_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
+    }
+  }
+});
+
+const checkTheTag = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the tag',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const expected = $('Assess run').first().json.head_sha;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+return [{ json: {
+  ok,
+  cause: ok ? '' : 'tag_refused',
+  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),
+  tag: ok ? body.tag : '',
+} }];`
     }
   }
 });
@@ -793,6 +1014,8 @@ const pick = $('Pick one issue').first().json;
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
+const planCheck = first('Check the plan');
+const tagCheck = first('Check the tag');
 const checks = first('Assess checks');
 const push = first('Check push');
 const ci = last('Read CI');
@@ -801,7 +1024,7 @@ const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.bod
 
 let cause = '';
 let detail = '';
-for (const step of [prep, assess, checks, push]) {
+for (const step of [prep, assess, planCheck, tagCheck, checks, push]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 if (!cause && prRes && !pr) {
@@ -809,10 +1032,12 @@ if (!cause && prRes && !pr) {
   detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
 }
 const replay = pick.replay === true;
-if (!cause && replay && !(checks && checks.ok)) { cause = 'stopped_early'; }
-if (!cause && !replay && !prRes) { cause = 'stopped_early'; }
-// A replay ends when the change has passed the checks on a clean copy. Nothing is pushed.
-const outcome = cause ? 'failed' : (replay ? 'verified' : 'pull_request');
+const planned = pick.stage === 'plan';
+if (!cause && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
+if (!cause && !planned && replay && !(checks && checks.ok)) { cause = 'stopped_early'; }
+if (!cause && !planned && !replay && !prRes) { cause = 'stopped_early'; }
+// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy, and nothing is pushed.
+const outcome = cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request'));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -824,6 +1049,10 @@ const reasons = {
   letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',
   change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',
   no_change: 'nothing was committed',
+  plan_check_error: 'the plan could not be checked',
+  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',
+  plan_tests_missing: 'the plan names a test that is not in the committed files',
+  tag_refused: 'the tag for the acceptance tests could not be pushed',
   verify_error: 'the change could not be checked',
   check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',
   check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',
@@ -841,6 +1070,12 @@ if (outcome === 'pull_request') {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+  };
+} else if (outcome === 'planned') {
+  // The label stays, so the next execution finds the issue again and starts a writer from the tag.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
 } else if (!replay) {
   report = {
@@ -860,7 +1095,7 @@ const row = {
   finished_at: new Date().toISOString(),
   source: replay ? 'replay' : 'loop',
   issue_key: pick.issue.key,
-  stage: 'write',
+  stage: pick.stage,
   attempt: 1,
   model: pick.model_id,
   pseudonym: pick.pseudonym,
@@ -892,6 +1127,9 @@ const row = {
   agent_commits: n(m.agent_commits),
   findings: assess ? assess.findings : '',
   harness: assess ? assess.harness : '',
+  // The version of the acceptance tests a writer worked against, or the one planning made.
+  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,
+  plan: planCheck && planCheck.ok ? planCheck.plan : '',
   config_sha: base.config_sha,
   execution_id: String($execution.id),
 };
@@ -971,14 +1209,18 @@ const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
   ciFinished.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(waitForCi)
 );
 
+const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
+  planValid.onTrue(tagTheTests.to(checkTheTag).to(buildTheRecord)).onFalse(buildTheRecord)
+);
+
 const afterRun = runUsable
-  .onTrue(verifyChange.to(scanTexts).to(assessChecks).to(
+  .onTrue(planning.onTrue(planLane).onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
     checksPassed
       .onTrue(publishTheChange
         .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
         .onFalse(buildTheRecord))
       .onFalse(buildTheRecord)
-  ))
+  )))
   .onFalse(buildTheRecord);
 
 const follow = noteTheRun.to(waitForWriter).to(getRun).to(
@@ -990,6 +1232,8 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .to(readConfiguration)
   .to(parseConfiguration)
   .to(findReadyIssues)
+  .to(chooseTheIssue)
+  .to(findTheTestsTag)
   .to(pickOneIssue)
   .to(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
   .add(createWorkspace)

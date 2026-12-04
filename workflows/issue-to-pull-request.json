@@ -80,6 +80,28 @@
         ]
       ]
     },
+    "Check the plan": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan valid?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Check the tag": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Checks passed?": {
       "main": [
         [
@@ -93,6 +115,17 @@
           {
             "index": 0,
             "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Choose the issue": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Find the tests tag",
             "type": "main"
           }
         ]
@@ -136,6 +169,17 @@
         [
           {
             "index": 0,
+            "node": "Choose the issue",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Find the tests tag": {
+      "main": [
+        [
+          {
+            "index": 0,
             "node": "Pick one issue",
             "type": "main"
           }
@@ -159,6 +203,17 @@
           {
             "index": 0,
             "node": "Run finished?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get the tests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the plan",
             "type": "main"
           }
         ]
@@ -232,6 +287,42 @@
           {
             "index": 0,
             "node": "Live run?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan valid?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Tag the tests",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Planning?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Validate the plan",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Verify change",
             "type": "main"
           }
         ]
@@ -402,7 +493,7 @@
         [
           {
             "index": 0,
-            "node": "Verify change",
+            "node": "Planning?",
             "type": "main"
           }
         ],
@@ -443,6 +534,28 @@
           {
             "index": 0,
             "node": "Note the run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Tag the tests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the tag",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Validate the plan": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get the tests",
             "type": "main"
           }
         ]
@@ -631,7 +744,7 @@
       "id": "cd88f97a-809b-4ad1-aec0-13ec74bf758b",
       "name": "Pick one issue",
       "parameters": {
-        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst res = $input.first().json;\nif (res.errors || !res.data) {\n  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));\n}\nconst replay = base.replay;\nlet issue;\nif (replay) {\n  issue = res.data.issue;\n  if (!issue || issue.identifier !== replay.issue_key) throw new Error('no such issue: ' + replay.issue_key);\n} else {\n  // One attempt at a time.\n  if (res.data.busy.nodes.length > 0) return [];\n  const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');\n  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);\n  if (ready.length === 0) return [];\n  issue = ready[0];\n}\n\nconst modelId = replay ? replay.model : config.without_router.writer_model;\nconst model = config.models[modelId];\nconst run = config.run;\nconst effort = replay && replay.effort ? replay.effort : run.effort;\n// A replay may raise the cost cap for a dearer model, up to the configured ceiling.\nconst caps = { ...run.caps };\nif (replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);\nconst slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');\nconst branch = config.target.branch_prefix + issue.identifier + '-' + slug;\nconst values = {\n  issue_key: issue.identifier,\n  issue_title: issue.title,\n  branch,\n  acceptance_note: config.prompts.writer_acceptance_none.trim(),\n  max_turns: run.caps.max_turns,\n  wall_clock_minutes: Math.floor(run.caps.wall_clock_s / 60),\n  issue_text: issue.description || '',\n};\nconst prompt = config.prompts.writer_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nconst runBody = {\n  role: 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: config.prompts.writer_system,\n  prompt,\n  git_author: model.pseudonym,\n  effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy: config.change_limits,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url },\n  branch,\n  pr_title: issue.title + ' (' + issue.identifier + ')',\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: model.pseudonym.name,\n  effort,\n  replay: replay !== null,\n  runner: config.runner.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  required_check: config.target.required_check,\n  run_body: runBody,\n  mark_in_progress: {\n    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: issue.id, state: config.linear.states['In Progress'] },\n  },\n} }];",
+        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst replay = base.replay;\nconst issue = $('Choose the issue').first().json.issue;\nconst res = $input.first().json;\nif (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);\n// The newest agreed version of the issue's acceptance tests, if there is one.\nconst prefix = 'refs/tags/tests/' + issue.key + '/v';\nlet version = 0;\nfor (const r of res.body) {\n  const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';\n  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));\n}\nconst testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';\n// An issue without agreed tests is planned first, and written in a later execution. A replay never plans.\nconst stage = replay || testsTag ? 'write' : 'plan';\nconst criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);\nif (stage === 'plan' && criteria.length === 0) throw new Error('the issue has no numbered acceptance criteria: ' + issue.key);\n\nconst modelId = stage === 'plan' ? config.planner.model : (replay ? replay.model : config.without_router.writer_model);\nconst model = config.models[modelId];\nconst run = config.run;\nconst effort = stage === 'plan' ? config.planner.effort : (replay && replay.effort ? replay.effort : run.effort);\nconst caps = stage === 'plan' ? { ...config.planner.caps } : { ...run.caps };\n// A replay may raise the cost cap for a dearer model, up to the configured ceiling.\nif (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math.min(replay.cost_cap_usd, config.replay.max_cost_usd);\n// The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.\nconst author = stage === 'plan' ? config.planner.author : model.pseudonym;\nconst slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');\nconst branch = config.target.branch_prefix + issue.key + '-' + slug;\nconst values = {\n  issue_key: issue.key,\n  issue_title: issue.title,\n  branch,\n  criteria_list: criteria.join(', '),\n  max_turns: caps.max_turns,\n  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),\n  issue_text: issue.text,\n};\nconst fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nvalues.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());\nconst prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);\n// The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.\nconst policy = stage === 'plan'\n  ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }\n  : config.change_limits;\nconst runBody = {\n  role: stage === 'plan' ? 'planner' : 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,\n  prompt,\n  git_author: author,\n  effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },\n  stage,\n  branch,\n  pr_title: issue.title + ' (' + issue.key + ')',\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: author.name,\n  effort,\n  replay: replay !== null,\n  // A writer starts from the agreed tests when there are any, and the planner from the default branch.\n  ref: testsTag || config.target.default_branch,\n  tests_tag: testsTag,\n  tag_next: 'tests/' + issue.key + '/v1',\n  criteria,\n  runner: config.runner.url,\n  control: config.control.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  required_check: config.target.required_check,\n  run_body: runBody,\n  mark_in_progress: {\n    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: issue.id, state: config.linear.states['In Progress'] },\n  },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -686,7 +799,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify({ repo: $(\"Pick one issue\").first().json.repository, ref: $(\"Pick one issue\").first().json.default_branch }) }}",
+        "jsonBody": "={{ JSON.stringify({ repo: $(\"Pick one issue\").first().json.repository, ref: $(\"Pick one issue\").first().json.ref }) }}",
         "method": "POST",
         "nodeCredentialType": "githubAppApi",
         "options": {
@@ -905,7 +1018,7 @@
       "id": "9ea79b66-ae42-4162-a3a2-c78f1cc4818b",
       "name": "Assess run",
       "parameters": {
-        "jsCode": "const pick = $('Pick one issue').first().json;\nconst note = $('Note the run').first().json;\nconst res = $input.first().json;\nconst run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\n// A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  summary,\n  metrics: {\n    cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n    requests: usage.requests ? usage.requests.forwarded : null,\n    input_tokens: tokens.input === undefined ? null : tokens.input,\n    output_tokens: tokens.output === undefined ? null : tokens.output,\n    cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,\n    cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n    turns: result.turns === undefined ? null : result.turns,\n    agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n    files_changed: stats.files === undefined ? null : stats.files,\n    lines_added: stats.added === undefined ? null : stats.added,\n    lines_deleted: stats.deleted === undefined ? null : stats.deleted,\n    agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  },\n  findings: JSON.stringify(rules),\n  harness: JSON.stringify({\n    outcome: result.outcome === undefined ? null : result.outcome,\n    sdk_version: result.sdk_version === undefined ? null : result.sdk_version,\n    claude_code_version: result.claude_code_version === undefined ? null : result.claude_code_version,\n    exit: run ? run.exit : null,\n    cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n    request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  }),\n  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },\n  scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },\n} }];",
+        "jsCode": "const pick = $('Pick one issue').first().json;\nconst note = $('Note the run').first().json;\nconst res = $input.first().json;\nconst run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\n// A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  summary,\n  // The planner's last message is its plan, which can be longer than a summary may be.\n  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',\n  metrics: {\n    cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n    requests: usage.requests ? usage.requests.forwarded : null,\n    input_tokens: tokens.input === undefined ? null : tokens.input,\n    output_tokens: tokens.output === undefined ? null : tokens.output,\n    cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,\n    cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n    turns: result.turns === undefined ? null : result.turns,\n    agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n    files_changed: stats.files === undefined ? null : stats.files,\n    lines_added: stats.added === undefined ? null : stats.added,\n    lines_deleted: stats.deleted === undefined ? null : stats.deleted,\n    agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  },\n  findings: JSON.stringify(rules),\n  harness: JSON.stringify({\n    outcome: result.outcome === undefined ? null : result.outcome,\n    sdk_version: result.sdk_version === undefined ? null : result.sdk_version,\n    claude_code_version: result.claude_code_version === undefined ? null : result.claude_code_version,\n    exit: run ? run.exit : null,\n    cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n    request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  }),\n  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },\n  scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1295,7 +1408,7 @@
       "id": "5a60ce7b-0dae-466e-9d8d-f31731cadf69",
       "name": "Build the record",
       "parameters": {
-        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\nconst pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [prep, assess, checks, push]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);\n}\nconst replay = pick.replay === true;\nif (!cause && replay && !(checks && checks.ok)) { cause = 'stopped_early'; }\nif (!cause && !replay && !prRes) { cause = 'stopped_early'; }\n// A replay ends when the change has passed the checks on a clean copy. Nothing is pushed.\nconst outcome = cause ? 'failed' : (replay ? 'verified' : 'pull_request');\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  pull_request_refused: 'the pull request could not be opened',\n  stopped_early: 'the attempt stopped early',\n};\nlet report = null;\nif (outcome === 'pull_request') {\n  const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';\n  report = {\n    // The label goes when an attempt ends, whichever way, so that the next issue can start.\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },\n  };\n} else if (!replay) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: replay ? 'replay' : 'loop',\n  issue_key: pick.issue.key,\n  stage: 'write',\n  attempt: 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: assess ? assess.head_sha : '',\n  pr_number: pr ? pr.number : null,\n  pr_url: pr ? pr.url : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : null,\n  verify_ms: checks ? checks.verify_ms : null,\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, row } }];",
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst planCheck = first('Check the plan');\nconst tagCheck = first('Check the tag');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\nconst pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [prep, assess, planCheck, tagCheck, checks, push]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  detail = 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);\n}\nconst replay = pick.replay === true;\nconst planned = pick.stage === 'plan';\nif (!cause && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }\nif (!cause && !planned && replay && !(checks && checks.ok)) { cause = 'stopped_early'; }\nif (!cause && !planned && !replay && !prRes) { cause = 'stopped_early'; }\n// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy, and nothing is pushed.\nconst outcome = cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request'));\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  plan_check_error: 'the plan could not be checked',\n  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',\n  plan_tests_missing: 'the plan names a test that is not in the committed files',\n  tag_refused: 'the tag for the acceptance tests could not be pushed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  pull_request_refused: 'the pull request could not be opened',\n  stopped_early: 'the attempt stopped early',\n};\nlet report = null;\nif (outcome === 'pull_request') {\n  const ciText = ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.';\n  report = {\n    // The label goes when an attempt ends, whichever way, so that the next issue can start.\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },\n  };\n} else if (outcome === 'planned') {\n  // The label stays, so the next execution finds the issue again and starts a writer from the tag.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },\n  };\n} else if (!replay) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: replay ? 'replay' : 'loop',\n  issue_key: pick.issue.key,\n  stage: pick.stage,\n  attempt: 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: assess ? assess.head_sha : '',\n  pr_number: pr ? pr.number : null,\n  pr_url: pr ? pr.url : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : null,\n  verify_ms: checks ? checks.verify_ms : null,\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  // The version of the acceptance tests a writer worked against, or the one planning made.\n  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,\n  plan: planCheck && planCheck.ok ? planCheck.plan : '',\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, row } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1553,6 +1666,238 @@
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
+    },
+    {
+      "id": "fc0f5d03-4a4d-4f99-abfb-c057f44224fe",
+      "name": "Choose the issue",
+      "parameters": {
+        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst res = $input.first().json;\nif (res.errors || !res.data) {\n  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));\n}\nconst replay = base.replay;\nlet issue;\nif (replay) {\n  issue = res.data.issue;\n  if (!issue || issue.identifier !== replay.issue_key) throw new Error('no such issue: ' + replay.issue_key);\n} else {\n  // One attempt at a time.\n  if (res.data.busy.nodes.length > 0) return [];\n  const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');\n  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);\n  if (ready.length === 0) return [];\n  issue = ready[0];\n}\nreturn [{ json: {\n  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '' },\n  // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.\n  tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        784,
+        176
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "4241ac5e-f061-49ef-9fda-d92a174e78bf",
+      "name": "Find the tests tag",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "method": "GET",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendHeaders": true,
+        "url": "={{ $json.tags_url }}"
+      },
+      "position": [
+        896,
+        176
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "f4ae7d7f-66eb-4cff-acb2-8d979f5d9aa6",
+      "name": "Planning?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "plan"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        3696,
+        480
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "38dd5ef9-7923-49cb-9e86-9a8093ad36ea",
+      "name": "Validate the plan",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ output: $(\"Assess run\").first().json.final_message, issue_key: $(\"Pick one issue\").first().json.issue.key, criteria: $(\"Pick one issue\").first().json.criteria }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.control }}/validate/plan"
+      },
+      "position": [
+        3920,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "ffa86c70-7393-45d9-80c3-820816915dc4",
+      "name": "Get the tests",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff"
+      },
+      "position": [
+        4144,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "d8c9368b-8deb-492d-b9f7-23b8f595700a",
+      "name": "Check the plan",
+      "parameters": {
+        "jsCode": "const pick = $('Pick one issue').first().json;\nconst assess = $('Assess run').first().json;\nconst res = $('Validate the plan').first().json;\nconst got = $input.first().json;\nconst b = res.body && typeof res.body === 'object' ? res.body : {};\nconst d = got.body && typeof got.body === 'object' ? got.body : {};\nlet cause = '';\nlet detail = '';\nif (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }\nelse if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }\nelse if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }\nelse if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }\nelse {\n  // Every test the plan names has to be in the files that were committed.\n  const added = {};\n  let current = '';\n  for (const line of d.diff.split('\\n')) {\n    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);\n    if (m) { current = m[2]; added[current] = []; continue; }\n    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));\n  }\n  const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;\n  const missing = [];\n  for (const c of b.value.criteria) {\n    for (const t of c.tests) {\n      const lines = added[t.file] || [];\n      const found = t.file.endsWith('.feature')\n        ? lines.some((l) => scenario.test(l) && l.replace(scenario, '').trim() === t.name)\n        : lines.some((l) => l.includes(t.name));\n      if (!found) missing.push(t.file + ': ' + t.name);\n    }\n  }\n  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }\n}\nreturn [{ json: {\n  ok: cause === '',\n  cause,\n  detail,\n  plan: cause === '' ? JSON.stringify(b.value) : '',\n  tag_body: { tag: pick.tag_next, expect_sha: assess.head_sha },\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        4368,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "025fd117-d8d5-4768-a564-7b879eae67a3",
+      "name": "Plan valid?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        4592,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "425eed08-922e-4b2f-b549-79b3bfd4e1aa",
+      "name": "Tag the tests",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.tag_body) }}",
+        "method": "POST",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 120000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Pick one issue\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/tag"
+      },
+      "position": [
+        4816,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "d855711d-dfe2-4ce1-a837-72587dbf9319",
+      "name": "Check the tag",
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst expected = $('Assess run').first().json.head_sha;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;\nreturn [{ json: {\n  ok,\n  cause: ok ? '' : 'tag_refused',\n  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),\n  tag: ok ? body.tag : '',\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        5040,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
     }
   ],
   "settings": {

@@ -17,6 +17,11 @@ linear:
 runner:
   url: http://runner-api:8090
 
+# The deterministic checks. n8n reaches the service by its name on the loop
+# network.
+control:
+  url: http://control-api:8091
+
 # A short task run through the harness to see that a model can use the tools.
 # It makes a workspace and one writer run and pushes nothing.
 probe:
@@ -36,6 +41,25 @@ replay:
 # and no acceptance tests are written before it starts.
 without_router:
   writer_model: claude-haiku-5-5
+
+# The stage that writes an issue's acceptance tests and its plan before any
+# writer starts (D-039). One model does it for every issue. Its commits carry
+# one name whichever model that is, and no writer has that name, so the name
+# on a test says nothing about who wrote the change that has to pass it.
+planner:
+  model: claude-opus-5-5
+  effort: high
+  author:
+    name: Elin Strand
+    email: elin.strand@contributors.invalid
+  caps:
+    cost_usd: 3.0
+    requests: 300
+    max_in_flight: 4
+    # 20 minutes. Planning is an execution of its own, so it does not share
+    # the hour with the writer, the check and CI.
+    wall_clock_s: 1200
+    max_turns: 60
 
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).
