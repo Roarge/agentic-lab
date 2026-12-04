@@ -628,4 +628,16 @@ const countedFields = [...counted.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
 ok('the runbook has a person copy the row the error gives, whole, and every field it says the count reads is in it', mendSection.includes('`The row to enter:`') && mendSection.includes('Enter each of its fields as it is')
   && !mendSection.includes('as the error names them') && countedFields.length === 6 && countedFields.every((f) => f in toEnter) && countedFields.includes('base_sha'), countedFields.join());
 
+// ---------------------------------------------------------------- a writer run that no row records
+
+const broken = RUNBOOK.slice(RUNBOOK.indexOf('## An execution ended in an error'), RUNBOOK.indexOf('The errors below are the loop\'s own'));
+const stuckStep = broken.slice(broken.indexOf('2. An issue in progress.'), broken.indexOf('3. A workspace or a run'));
+ok('the runbook tells a writer run that started from one that did not, by the execution and by the runner\'s log', stuckStep.includes('`Note the run`') && stuckStep.includes('`run_queued`')
+  && stuckStep.includes('`workspace_created`'));
+ok('and has a run that started either recorded, with the fields the count reads and where each is found, or the issue\'s attempts ended', ['source', 'stage', 'issue_key', 'tests_tag', 'base_sha', 'run_id', 'branch', 'attempt']
+  .every((f) => stuckStep.includes('`' + f + '`')) && stuckStep.includes('`run_lost`') && /Backlog without the label/.test(stuckStep) && !/^2\. An issue in progress\.[^\n]*Move it back to Todo by hand, or take the label off/.test(stuckStep), stuckStep.slice(0, 300));
+const handRow = { id: 95, source: 'loop', stage: 'write', issue_key: 'ROA-11', attempt: 1, outcome: 'failed', cause: 'run_lost', branch: first.branch, tests_tag: TAG, base_sha: commitOf(TAG), run_id: 'r77',
+  workspace_id: 'w1', started_at: '2026-12-04T09:00:00.000Z' };
+ok('a run recorded that way counts, and its branch is not taken again', pickWith({ rows: [plannedRow(), handRow] }).attempt === 2 && pickWith({ rows: [plannedRow(), handRow] }).branch !== first.branch);
+
 end();
