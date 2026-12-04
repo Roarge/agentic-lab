@@ -75,8 +75,8 @@ export const MERGE_MAX_FILE_BYTES = 512 * 1024;
 export const SETTLE_MAX_FILE_BYTES = 2 * MERGE_MAX_FILE_BYTES;
 /**
  * The most lines the runner reads in one merge, over the three versions of
- * every file git left in conflict, counted by lineCount, which counts every
- * byte that can end a line under either reading. A file the rule settles
+ * every file git left in conflict, counted by lineCount, which counts each
+ * line an editor may show and so never fewer than git reads. A file the rule settles
  * has fewer lines than its two sides together, so it adds no more than that.
  * Two files of the largest size the merge reads, MERGE_MAX_FILE_BYTES, in
  * lines of one byte fit, with their three versions.
@@ -191,15 +191,25 @@ const EMPTY = Buffer.alloc(0);
 // 600 MB. splitLines and shownLines, which do, are kept for the tests.
 
 /**
- * An upper bound on the lines of a file as git reads them and as an editor
- * shows them: one for each line feed, carriage return, form feed, vertical
- * tab and byte that ends U+0085, U+2028 or U+2029 in UTF-8, and one more.
+ * The lines of a file as an editor may show them, eachShownLine's endings
+ * counted and one more, which is never fewer than the lines git reads, since
+ * every line feed ends one. A byte that ends U+0085, U+2028 or U+2029 counts
+ * only after the bytes that start it, so a letter such as é, whose last byte
+ * is the same, does not.
  */
 export function lineCount(data: Buffer): number {
   let n = 1;
   for (let i = 0; i < data.length; i++) {
     const c = data[i] ?? 0;
-    if (c <= 0x0d ? c >= 0x0a : c === 0x85 || c === 0xa8 || c === 0xa9) n++;
+    if (c > 0x0d && c < 0x85) continue;
+    if (c === 0x0a || c === 0x0b || c === 0x0c) n++;
+    else if (c === 0x0d) {
+      if (data[i + 1] !== 0x0a) n++;
+    } else if (c === 0x85) {
+      if (data[i - 1] === 0xc2) n++;
+    } else if (c === 0xa8 || c === 0xa9) {
+      if (data[i - 1] === 0x80 && data[i - 2] === 0xe2) n++;
+    }
   }
   return n;
 }

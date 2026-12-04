@@ -1041,9 +1041,13 @@ describe('the merge of the default branch', () => {
     const err = await refusedAs(b, 'merge_too_many_lines', { maxLines: 98 });
     assert.deepEqual(err.paths, ['a.txt', 'b.txt', 'c.txt']);
     assert.equal((await mergeDefault(input(b, { maxLines: 99 }))).outcome, 'conflict');
-    // Every byte that can end a line under either reading counts.
+    // Each line ending an editor may show counts once, a line feed after a carriage return included, and so each line git reads.
     assert.equal(lineCount(B('')), 1);
-    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 10);
+    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 9);
+    assert.equal(lineCount(B('a\r\nb\r\n')), 3);
+    // Letters whose last byte in UTF-8 is that of an ending, and those bytes alone, are no line ending.
+    assert.equal(lineCount(B('Åéè'.repeat(1000))), 1);
+    assert.equal(lineCount(Buffer.from([0x61, 0x85, 0x62, 0xa8, 0x80, 0xa9])), 1);
   });
 
   it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
