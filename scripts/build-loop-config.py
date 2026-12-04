@@ -102,6 +102,21 @@ PLAIN_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
 PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
+# YAML 1.1, which PyYAML reads, takes these three for line breaks, and YAML
+# 1.2, which the control service reads, takes them for characters of a line.
+# The two would read a file that holds one differently.
+YAML_11_BREAKS = re.compile("[\u0085\u2028\u2029]")
+
+
+def loop_text(text):
+    """The text of loop.yaml, refused before anything parses it when it holds
+    a character the two YAML readers take differently."""
+    found = YAML_11_BREAKS.search(text)
+    if found:
+        fail(f"loop.yaml: holds U+{ord(found.group()):04X}, which YAML 1.1 reads as a line break and YAML 1.2 does not")
+    return text
+
+
 def plain_yaml(text):
     """The node tree of loop.yaml, refusing what the control service refuses
     anywhere in the file: a YAML alias and a key repeated in one mapping.
@@ -183,6 +198,7 @@ def check_budget_text(text, providers):
     0.0000000019999999999999999999999999999, up to a whole nano-dollar the
     service does not reach. No figure is longer than 40 characters, so 100
     digits hold every product here exactly, as the service's integers do."""
+    text = loop_text(text)
     with localcontext() as context:
         context.prec = 100
         return _check_budget_text(text, providers)
@@ -326,7 +342,8 @@ def build():
         if clash:
             fail(f"pseudonym {entry['pseudonym']['name']} contains an identity term")
 
-    loop = yaml.safe_load(LOOP.read_text())
+    loop_source = loop_text(LOOP.read_text(encoding="utf-8"))
+    loop = yaml.safe_load(loop_source)
     linear_file = ROOT / loop["linear"]["workspace_file"]
     workspace = yaml.safe_load(linear_file.read_text())["workspace"]
     for limit in ("max_files", "max_changed_lines"):
@@ -334,7 +351,7 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
-    check_budget_text(LOOP.read_text(), providers)
+    check_budget_text(loop_source, providers)
 
     if not loop["control"]["url"].startswith("http://control-api:"):
         fail("loop.yaml: the control service is reached by its name on the loop network only")

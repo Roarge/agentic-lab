@@ -235,6 +235,13 @@ export function loadBudget(file: string): Budget {
   } catch {
     throw new BudgetError('the budget file is not valid UTF-8');
   }
+  // YAML 1.1, which scripts/build-loop-config.py reads with, takes these three for line breaks, and YAML 1.2 takes
+  // them for characters of a line. The script refuses them anywhere in the file, and so does the service.
+  const odd = /[\u0085\u2028\u2029]/.exec(text);
+  if (odd !== null) {
+    const name = `U+${odd[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    throw new BudgetError(`the budget file holds ${name}, which YAML 1.1 reads as a line break and YAML 1.2 does not`);
+  }
   const doc = parseDocument(text, { schema: 'core', uniqueKeys: true, stringKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) throw new BudgetError(`the budget file is not valid YAML: ${doc.errors[0]?.code ?? 'error'}`);
   if (doc.warnings.length > 0) throw new BudgetError(`the budget file has a YAML warning: ${doc.warnings[0]?.code ?? 'warning'}`);

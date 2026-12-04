@@ -5,7 +5,9 @@ safety section must not come out in a form the weekly checks cannot run on.
   python -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
+import tempfile
 import unittest
+from unittest import mock
 from decimal import Decimal
 from pathlib import Path
 
@@ -144,6 +146,33 @@ class BudgetCheck(unittest.TestCase):
         # One nano-dollar more on the total puts both of its lines above the month's.
         budget = build.check_budget_text(text(usd="240.000000002", monthly="240"), PROVIDERS)
         self.assertEqual(budget["providers"]["anthropic"], {"usd": Decimal("240.000000002"), "monthly_usd": Decimal("240")})
+
+
+    def test_refuses_a_character_yaml_1_1_reads_as_a_line_break(self):
+        # PyYAML reads U+0085, U+2028 and U+2029 as line breaks, and the
+        # service's YAML 1.2 parser reads them as characters of a line.
+        for char in ("\x85", "\u2028", "\u2029"):
+            name = f"U+{ord(char):04X}"
+            for where, source in (
+                ("between two keys", text().replace("\n  notice_fraction", char + "  notice_fraction", 1)),
+                ("in a comment", "# the loop" + char + " and its budget\n" + text()),
+                ("after a value", text().replace("usd: 240\n", "usd: 240" + char + "\n", 1)),
+                ("outside the budget", text(extra="note: a" + char + "b\n")),
+            ):
+                with self.subTest(char=name, where=where):
+                    self.refused(source, f"loop.yaml: holds {name}, which YAML 1.1 reads as a line break and YAML 1.2 does not")
+
+    def test_refuses_such_a_character_in_loop_yaml_before_anything_parses_it(self):
+        real = (HERE.parent / "config" / "loop.yaml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            for char in ("\x85", "\u2028", "\u2029"):
+                changed = Path(tmp) / "loop.yaml"
+                # In a comment, where PyYAML would end the comment and read the rest as YAML.
+                changed.write_text(real.replace("\n# ", "\n# " + char, 1), encoding="utf-8")
+                with self.subTest(char=f"U+{ord(char):04X}"), mock.patch.object(build, "LOOP", changed):
+                    with self.assertRaises(SystemExit) as caught:
+                        build.build()
+                    self.assertIn(f"loop.yaml: holds U+{ord(char):04X}, which YAML 1.1 reads as a line break and YAML 1.2 does not", str(caught.exception.code))
 
 
 class BudgetAgreesWithTheService(unittest.TestCase):

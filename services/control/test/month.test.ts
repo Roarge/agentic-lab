@@ -208,6 +208,29 @@ describe('the budget as scripts/build-loop-config.py reads it', () => {
       assert.equal(loadBudget(f).providers.get(A)?.monthNano, 60_000_000_000n);
     });
   });
+
+  it('refuses a character that YAML 1.1 reads as a line break, anywhere in the file', () => {
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const plain = text('0.95', '0.5', '60');
+      for (const char of ['\u0085', '\u2028', '\u2029']) {
+        const name = `U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+        const message = new RegExp(`^BudgetError: the budget file holds ${name.replace('+', '\\+')}, which YAML 1\\.1 reads as a line break and YAML 1\\.2 does not$`);
+        const sources: [where: string, source: string][] = [
+          // PyYAML reads two keys here, and this parser one value that runs on.
+          ['between two keys', plain.replace('\n  notice_fraction', `${char}  notice_fraction`)],
+          // This parser reads a comment to its end, and PyYAML reads the rest as YAML.
+          ['in a comment', `# the loop${char} and its budget\n${plain}`],
+          ['after a value', plain.replace('usd: 240\n', `usd: 240${char}\n`)],
+          ['outside the budget', `${plain}note: a${char}b\n`],
+        ];
+        for (const [where, source] of sources) {
+          writeFileSync(f, source);
+          assert.throws(() => loadBudget(f), message, `${name} ${where}`);
+        }
+      }
+    });
+  });
 });
 
 // ------------------------------------------------------------ the month's line
