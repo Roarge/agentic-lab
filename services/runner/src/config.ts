@@ -1,6 +1,8 @@
 // Configuration from the environment. Nothing here is secret: credentials
 // arrive in the headers of the requests that need them.
 
+import { DEFAULT_MERGE_READ_BYTES } from './merge.js';
+
 export interface Config {
   /** An IP address, or a name only the loop network resolves. Checked in bind.ts. */
   bind: string;
@@ -58,6 +60,8 @@ export interface Config {
   /** How much of a finished run's transcript is kept. */
   keptTranscriptBytes: number;
   maxFileBytes: number;
+  /** The most the versions git may read to merge the default branch may add up to. */
+  mergeReadBytes: number;
   agentMemoryBytes: number;
   agentPidsLimit: number;
   exportTimeoutMs: number;
@@ -181,6 +185,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     },
     keptTranscriptBytes: integer(env, 'RUNNER_KEPT_TRANSCRIPT_MB', 16, 1, 128) * 1024 * 1024,
     maxFileBytes: integer(env, 'RUNNER_MAX_FILE_BYTES', 1024 * 1024, 1024, 1024 * 1024 * 1024),
+    mergeReadBytes: integer(env, 'RUNNER_MERGE_READ_MB', DEFAULT_MERGE_READ_BYTES / (1024 * 1024), 1, 1024 * 1024) * 1024 * 1024,
     agentMemoryBytes: integer(env, 'RUNNER_AGENT_MEMORY_MB', 2048, 256, 65536) * 1024 * 1024,
     agentPidsLimit: integer(env, 'RUNNER_AGENT_PIDS_LIMIT', 512, 64, 65536),
     exportTimeoutMs: integer(env, 'RUNNER_EXPORT_TIMEOUT_S', 300, 10, 3600) * 1000,

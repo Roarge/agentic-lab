@@ -687,20 +687,41 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input({ p, base, ref, def }, { maxFileBytes: 200 }))).outcome, 'merged');
   });
 
-  it('refuses a side that adds or deletes more than 7000 paths, which would all enter rename detection, while the other side changed the tree', async () => {
+  it('refuses a side that both adds and deletes more than 7000 paths together, which would all enter rename detection, and merges a side that only adds', async () => {
     const p = plumb(path.join(temp(), 'clone'));
     const one = p.blob('same\n');
     const a = p.blob('a\n');
-    const commits = (n: number): Built => {
+    const gone = p.blob('gone\n');
+    // The ref adds n paths, and deletes gone.txt when deletes is set. The default branch changes a.txt.
+    const commits = (n: number, deletes: boolean): Built => {
       const added = p.git(['mktree'], `${Array.from({ length: n }, (_, i) => `100644 blob ${one}\tf${String(i).padStart(5, '0')}.txt`).join('\n')}\n`);
-      const base = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n`), [], 'Base');
-      const ref = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n040000 tree ${added}\tnew\n`), [base], 'On the ref');
-      const def = commitOf(p, p.git(['mktree'], `100644 blob ${p.blob('a main\n')}\ta.txt\n`), [base], 'On main');
+      const base = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n100644 blob ${gone}\tgone.txt\n`), [], 'Base');
+      const ref = commitOf(p, p.git(['mktree'], `100644 blob ${a}\ta.txt\n${deletes ? '' : `100644 blob ${gone}\tgone.txt\n`}040000 tree ${added}\tnew\n`), [base], 'On the ref');
+      const def = commitOf(p, p.git(['mktree'], `100644 blob ${p.blob('a main\n')}\ta.txt\n100644 blob ${gone}\tgone.txt\n`), [base], 'On main');
       p.git(['checkout', '-q', '-f', '--detach', ref]);
       return { p, base, ref, def };
     };
-    await refusedAs(commits(7001), 'merge_rename_limit');
-    assert.equal((await mergeDefault(input(commits(7000)))).outcome, 'merged');
+    await refusedAs(commits(7000, true), 'merge_rename_limit');
+    assert.equal((await mergeDefault(input(commits(6999, true)))).outcome, 'merged');
+    // A side that adds without deleting gives git's search for renames nothing to start from.
+    assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
+  });
+
+  it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
+    const body = 'body line\n'.repeat(9);
+    // Two files that both sides changed, each its own way: git reads the base's, the ref's and the default branch's version of each.
+    const sides = (ref: string, main: string): Files => ({ 'f.txt': `a${ref}\n${body}z${main}\n`, 'g.txt': `b${ref}\n${body}y${main}\n` });
+    const shared = build(sides('', ''), sides(' ref', ''), sides('', ' main'));
+    const sum = ['f.txt', 'g.txt'].reduce((n, f) => n + [sides('', ''), sides(' ref', ''), sides('', ' main')].reduce((m, v) => m + Buffer.byteLength(v[f] as string), 0), 0);
+    const err = await refusedAs(shared, 'merge_too_much_to_read', { maxReadBytes: sum - 1 });
+    assert.deepEqual(err.paths, []);
+    assert.equal((await mergeDefault(input(shared, { maxReadBytes: sum }))).outcome, 'merged');
+    // The ref renames q.txt to p.txt with a change, the default branch changes another file: git compares p.txt with q.txt.
+    const q = `${body}q\n`;
+    const pText = `${body}p\n`;
+    const renamed = build({ 'q.txt': q, 'k.txt': 'k\n' }, { 'p.txt': pText, 'k.txt': 'k\n' }, { 'q.txt': q, 'k.txt': 'k main\n' });
+    await refusedAs(renamed, 'merge_too_much_to_read', { maxReadBytes: q.length + pText.length - 1 });
+    assert.equal((await mergeDefault(input(renamed, { maxReadBytes: q.length + pText.length }))).outcome, 'merged');
   });
 
   it('refuses more than 1000 paths changed on both sides before git merges them, though none would be in conflict', async () => {

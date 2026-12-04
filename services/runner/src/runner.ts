@@ -622,6 +622,7 @@ export class Runner {
         appendOnly: m.append_only,
         closed: m.closed,
         maxFileBytes: this.#config.maxFileBytes,
+        maxReadBytes: this.#config.mergeReadBytes,
         now: new Date(),
       });
     } catch (err) {
