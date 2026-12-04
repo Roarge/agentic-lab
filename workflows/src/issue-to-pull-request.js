@@ -2986,38 +2986,58 @@ return [{ json: {
 // read the issue as it is now. A merge without a conflict is checked and pushed and asks no model beyond the gate. A conflict is settled by one writer, under a hold made for it once
 // the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
 // forward, and the pull request keeps its title and description.
-const isUpdate = (name) => ifElse({
-  version: 2.2,
-  config: {
-    name, position: at(name),
-    parameters: {
-      conditions: {
-        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'update' }],
-        combinator: 'and'
-      }
-    }
+// The condition of each node that asks whether this execution is an update. Every node is written out with its name,
+// since scripts/check-workflows.py finds a node by the name in its config.
+const isUpdateCondition = () => ({
+  conditions: {
+    options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+    conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'update' }],
+    combinator: 'and'
   }
 });
-const bringUpToDate = isUpdate('Bring up to date?');
-const settlingAMerge = isUpdate('Settling a merge?');
-const anUpdate = isUpdate('An update?');
+const bringUpToDate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Bring up to date?', position: at('Bring up to date?'),
+    parameters: isUpdateCondition()
+  }
+});
+const settlingAMerge = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settling a merge?', position: at('Settling a merge?'),
+    parameters: isUpdateCondition()
+  }
+});
+const anUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'An update?', position: at('An update?'),
+    parameters: isUpdateCondition()
+  }
+});
 
-const mergeWas = (name, outcome) => ifElse({
-  version: 2.2,
-  config: {
-    name, position: at(name),
-    parameters: {
-      conditions: {
-        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Prepare run").first().json.merge !== null && $("Prepare run").first().json.merge.outcome === "' + outcome + '" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
-        combinator: 'and'
-      }
-    }
+const mergeWasCondition = (outcome) => ({
+  conditions: {
+    options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+    conditions: [{ leftValue: expr('{{ $("Prepare run").first().json.merge !== null && $("Prepare run").first().json.merge.outcome === "' + outcome + '" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+    combinator: 'and'
   }
 });
-const mergedCleanly = mergeWas('Merged?', 'merged');
-const inConflict = mergeWas('In conflict?', 'conflict');
+const mergedCleanly = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Merged?', position: at('Merged?'),
+    parameters: mergeWasCondition('merged')
+  }
+});
+const inConflict = ifElse({
+  version: 2.2,
+  config: {
+    name: 'In conflict?', position: at('In conflict?'),
+    parameters: mergeWasCondition('conflict')
+  }
+});
 
 // What settling the conflict can cost: one writer's run at its cost cap, under a reservation of its own, and one review.
 // Worked out as Plan the spend works out the same two parts of a written change.
@@ -3669,7 +3689,13 @@ const ciFinished = ifElse({
 });
 
 // After an update's push, CI is awaited as after a written change's, and then the update ends. Nothing more is reviewed.
-const ciOfAnUpdate = isUpdate('CI of an update?');
+const ciOfAnUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'CI of an update?', position: at('CI of an update?'),
+    parameters: isUpdateCondition()
+  }
+});
 
 const getTheChangeForReview = node({
   type: 'n8n-nodes-base.httpRequest',
@@ -4391,7 +4417,7 @@ const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !
 const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
 // The files a failed merge concerns, from git, shown as code on one line each, ten at most.
 const concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);
-const shownPath = (p) => tick + String(p).replace(/[\u0000-\u001f\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick;
+const shownPath = (p) => tick + String(p).replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick;
 const files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');
 const main = tick + config.target.default_branch + tick;
 const why = (c) => {
