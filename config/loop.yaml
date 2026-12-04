@@ -27,7 +27,7 @@ control:
 # control service refuses a reservation that would take a provider past
 # stop_fraction of its budget, and marks the notice line at notice_fraction of
 # it, counted on money spent. monthly_usd is a budget for each calendar month,
-# counted in UTC, at most the total, and a reservation is refused as well when
+# counted in UTC, whose lines lie below the total's, and a reservation is refused as well when
 # it would take the month's spend and the open holds past stop_fraction of it
 # (D-056). The control image bakes this file in, so a change here takes a
 # rebuild of that image.

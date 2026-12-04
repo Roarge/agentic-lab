@@ -30,7 +30,7 @@ SUSPECT = [
     (re.compile(r"/webhook(-test)?/[A-Za-z0-9-]{16,}"), "a webhook path"),
 ]
 CODE_NODE = re.compile(
-    r"name: '([^']+)',(?: position: at\('[^']+'\),)?\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
+    r"name: '([^']+)',(?: position: (?:at\('[^']+'\)|\[-?\d+, -?\d+\]),)?\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
     re.S,
 )
 

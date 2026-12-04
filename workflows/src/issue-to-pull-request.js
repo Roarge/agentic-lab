@@ -23,8 +23,14 @@ const BANDS = [
     },
     {
       title: 'Budget',
-      text: 'Holds the most this issue can cost in the ledger before any model is asked. Nothing starts without the hold, and no budget is raised here.',
-      rows: [[], [], ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?']]
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. A month that is spent is told of once.',
+      rows: [
+        [],
+        [],
+        ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
+        ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?'],
+        [null, null, null, 'Write the month notice']
+      ]
     },
     {
       title: 'Gate',
@@ -624,16 +630,20 @@ if (pick.stage === 'write') {
   // A review request is refused above reviewer.max_request_bytes, so that is the most a review can read.
   add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
 }
-// A ref names this execution and one provider, with the time it started, so that no two executions share one.
+// A ref names this execution and what is held under it, with the time the execution started, so that no two executions share
+// one. The run has a ref of its own: the runner asks the ledger about the ref a run names and caps the run at all that is held
+// under it, so nothing but the run may be held there (D-064). The gate and the review share one ref for each provider.
 const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
-const providers = [...new Set(parts.map((x) => x.provider))].sort();
-const holds = providers.map((provider) => {
-  const mine = parts.filter((x) => x.provider === provider);
+const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
+const groups = [...new Set(parts.map(groupOf))].sort();
+const holds = groups.map((group) => {
+  const mine = parts.filter((x) => groupOf(x) === group);
   // A note for whoever reads the ledger, in the letters the ledger takes.
   const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
   return {
-    ref: 'e' + $execution.id + '-' + stamp + '-' + provider,
-    provider,
+    ref: 'e' + $execution.id + '-' + stamp + '-' + group,
+    kind: group === 'run' ? 'run' : 'requests',
+    provider: mine[0].provider,
     usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
     parts: mine,
     model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(note) ? note : 'other',
@@ -641,8 +651,7 @@ const holds = providers.map((provider) => {
     source: pick.replay === true ? 'replay' : 'loop',
   };
 });
-// With nothing to hold there is nothing to go on with. An amount of 0 is refused by the ledger, which ends the attempt.
-if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', provider: '', usd: 0, parts: [], model: 'other', issue_key: pick.issue.key, source: 'loop' });
+if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', kind: 'requests', provider: '', usd: 0, parts: [], model: 'other', issue_key: pick.issue.key, source: 'loop' });
 return holds.map((h) => ({ json: h }));`
     }
   }
@@ -660,7 +669,8 @@ const reserveTheBudget = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}'),
+      // A hold for a run says so, and the runner starts a run under no other kind of hold. A key without a value is left out of the body.
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source, kind: $json.kind === "run" ? "run" : undefined }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
     }
   }
@@ -681,6 +691,8 @@ const held = [];
 const lost = [];
 const refused = [];
 const away = [];
+const months = [];
+let totals = 0;
 holds.forEach((h, i) => {
   const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
   const b = a.body && typeof a.body === 'object' ? a.body : {};
@@ -688,7 +700,11 @@ holds.forEach((h, i) => {
     held.push(h);
   } else if (a.statusCode === 409 && b.allowed === false) {
     const free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';
-    refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free');
+    // The ledger says which line it kept: the provider's total, or its line for the calendar month in UTC.
+    const month = b.line === 'month' && b.ledger && b.ledger.month && new RegExp('^[0-9]{4}-[0-9]{2}$').test(String(b.ledger.month.month)) ? String(b.ledger.month.month) : '';
+    refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : ''));
+    if (b.line === 'month') months.push({ provider: h.provider, month, asked_usd: h.usd, free_usd: free });
+    else totals += 1;
   } else {
     away.push((h.provider || 'no provider') + ': ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
     // An answer that never came, or a fault inside the ledger, may hide a reservation that was made. It is closed at the end like one that was held.
@@ -699,7 +715,9 @@ const ok = holds.length > 0 && held.length === holds.length;
 return [{ json: {
   ok,
   // Past the stop line is one thing, a ledger that cannot be asked another. Neither says anything about the issue.
-  cause: ok ? '' : (refused.length > 0 ? 'budget_stop' : 'budget_unavailable'),
+  // A month's line that is reached lifts by itself when the month turns, so it has a cause of its own. A total does not lift.
+  cause: ok ? '' : (refused.length > 0 ? (totals === 0 ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
+  months: ok ? [] : months,
   detail: ok ? '' : refused.concat(away).join(', ').slice(0, 300),
   held,
   lost,
@@ -719,6 +737,99 @@ const budgetHeld = ifElse({
         conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
+    }
+  }
+});
+
+// A month's line that is reached says nothing about the issue, which stays ready, and it lifts by itself when the month
+// turns. A person is told once for each provider and month, and not on every try (D-061).
+const monthSpent = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Month spent?', position: at('Month spent?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ Array.isArray($json.months) && $json.months.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheMonthNotices = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the month notices', position: at('Read the month notices'),
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'event', condition: 'eq', keyValue: 'month_budget_spent' }] },
+      returnAll: true
+    }
+  }
+});
+
+const describeTheMonth = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Describe the month', position: at('Describe the month'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One notice for each provider and month. A month already told of is not told of again, and a table that could not be
+// read counts as nothing told, since one notice too many is the smaller harm.
+const budget = $('Assess the budget').first().json;
+const now = new Date();
+const told = $input.all().map((i) => i.json).filter((n) => n && n.event === 'month_budget_spent' && typeof n.text === 'string').map((n) => n.text);
+const fresh = [];
+for (const m of Array.isArray(budget.months) ? budget.months : []) {
+  // The month is the ledger's own word for it, and the clock's month in UTC where the ledger did not give one.
+  const month = m.month || now.toISOString().slice(0, 7);
+  const mark = 'for ' + month + ' at ' + m.provider + ' ';
+  if (told.some((t) => t.includes(mark)) || fresh.some((f) => f.mark === mark)) continue;
+  fresh.push({ mark, provider: m.provider, month, asked_usd: m.asked_usd, free_usd: m.free_usd });
+}
+if (fresh.length === 0) return [{ json: { none: true } }];
+const text = fresh.map((f) => 'The budget ' + f.mark + 'is spent to its stop line: USD ' + f.asked_usd + ' was asked for one attempt and ' + (typeof f.free_usd === 'number' ? 'USD ' + f.free_usd : f.free_usd) + ' is free this month.').join(' ')
+  + ' The loop starts nothing that needs ' + [...new Set(fresh.map((f) => f.provider))].join(' or ') + ' until the month turns in UTC or the line is raised in the configuration. It asks again every five minutes and writes a row each time, so stop it if that is not wanted.';
+return [{ json: { at: now.toISOString(), event: 'month_budget_spent', text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+
+const newThisMonth = ifElse({
+  version: 2.2,
+  config: {
+    name: 'New this month?', position: at('New this month?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.event === "month_budget_spent" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A notice that cannot be written does not hold up the record of the attempt.
+const writeTheMonthNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the month notice', position: at('Write the month notice'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
     }
   }
 });
@@ -1125,14 +1236,21 @@ const prepareRun = node({
       jsCode: `const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const ok = res.statusCode === 201 && typeof body.workspace_id === 'string';
+const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
+// The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
+// holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
+const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
+const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
+delete caps.cost_usd;
+const ok = made && hold !== undefined;
 return [{ json: {
   ok,
-  cause: ok ? '' : 'workspace_failed',
-  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
-  workspace_id: ok ? body.workspace_id : '',
-  base_sha: ok ? body.base_sha : '',
+  cause: ok ? '' : (made ? 'run_not_reserved' : 'workspace_failed'),
+  detail: ok ? '' : (made ? 'no reservation was planned for the run' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  workspace_id: made ? body.workspace_id : '',
+  base_sha: made ? body.base_sha : '',
   provider: pick.provider,
+  start_body: ok ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
 } }];`
     }
   }
@@ -1180,7 +1298,7 @@ const startWriterAnthropic = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1200,7 +1318,7 @@ const startWriterFireworks = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1221,6 +1339,8 @@ return [{ json: {
   started,
   run_id: started ? body.run_id : 'none',
   start_status: res.statusCode,
+  // The runner names its reason when it starts nothing because of the reservation, the ledger or its table of models.
+  start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
   start_error: started ? '' : String(body.error || '').slice(0, 300),
 } }];`
     }
@@ -1284,9 +1404,10 @@ const tokens = (usage.totals && usage.totals.tokens) || {};
 const stats = (run && run.stats) || {};
 let cause = '';
 let detail = '';
-if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }
+if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + (note.start_code ? note.start_code + ' ' : '') + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
-else if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }
+// A run the runner ended before its proxy was armed names why, in a word from its own list.
+else if (run.status !== 'done') { cause = 'run_failed'; detail = ((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || '')).slice(0, 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 // A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
@@ -2342,6 +2463,7 @@ const tick = String.fromCharCode(96);
 const reasons = {
   workspace_failed: 'the repository could not be prepared',
   run_not_started: 'the work could not be started',
+  run_not_reserved: 'no budget was held for the work',
   run_lost: 'the work could not be followed to its end',
   run_failed: 'the work stopped before it was finished',
   identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',
@@ -2565,7 +2687,10 @@ const spent = (part) => {
     if (!start) return 0;
     // A start that got no answer may have begun. One the runner turned away spent nothing.
     if (typeof start.statusCode !== 'number') return part.usd;
-    if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) ? 0 : part.usd;
+    // The runner names its reason when it starts nothing: it did not accept the reservation, or could not ask the ledger about it.
+    const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';
+    const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable';
+    if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) || notStarted ? 0 : part.usd;
     // The runner took the run on, and its cost is what the proxy metered, as long as the proxy says it metered every
     // request. A run that sent no request cost nothing.
     const metered = row.requests_unmetered === 0;
@@ -2863,7 +2988,9 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .to(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)
-  .to(budgetHeld.onTrue(askTheGate).onFalse(buildTheRecord))
+  .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
+    .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord)).onFalse(buildTheRecord)))
+    .onFalse(buildTheRecord)))
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(afterGate)
   .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))

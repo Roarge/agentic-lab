@@ -6,8 +6,9 @@
 <text x="28" y="92" font-size="19" fill="#333333">Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work.</text>
 <rect x="2336" y="0" width="928" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="2364" y="52" font-size="30" font-weight="bold" fill="#222222">Budget</text>
-<text x="2364" y="92" font-size="19" fill="#333333">Holds the most this issue can cost in the ledger before any model is asked. Nothing starts</text>
-<text x="2364" y="118" font-size="19" fill="#333333">without the hold, and no budget is raised here.</text>
+<text x="2364" y="92" font-size="19" fill="#333333">Holds the most this issue can cost in the ledger before any model is asked, the run under a</text>
+<text x="2364" y="118" font-size="19" fill="#333333">hold of its own. Nothing starts without the hold, and no budget is raised here. A month that</text>
+<text x="2364" y="144" font-size="19" fill="#333333">is spent is told of once.</text>
 <rect x="3328" y="0" width="1824" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="3356" y="52" font-size="30" font-weight="bold" fill="#222222">Gate</text>
 <text x="3356" y="92" font-size="19" fill="#333333">Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on</text>
@@ -50,7 +51,7 @@
 <path d="M4624,672.0 C4688.0,672.0 4688.0,672.0 4752,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3632,2208.0 C3696.0,2208.0 3696.0,2208.0 3760,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3184,652.8 C3296.0,652.8 3296.0,672.0 3408,672.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
-<path d="M3184,691.2 C3274,691.2 3274,2976.0 3184,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M3184,691.2 C3274,691.2 3274,960.0 3184,960.0 L2416,960.0 C2326,960.0 2326,864.0 2416,864.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M176,2880.0 C240.0,2880.0 240.0,2880.0 304,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1520,2380.8 C1632.0,2380.8 1632.0,2208.0 1744,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M1520,2419.2 C1610,2419.2 1610,2515.2 1520,2515.2 L752,2515.2 C662,2515.2 662,2400.0 752,2400.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
@@ -68,6 +69,7 @@
 <path d="M2288,2208.0 C2352.0,2208.0 2352.0,2208.0 2416,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M5072,864.0 C5162,864.0 5162,2976.0 5072,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M624,1536.0 C688.0,1536.0 688.0,1536.0 752,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2960,864.0 C3024.0,864.0 3024.0,864.0 3088,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M176,480.0 C240.0,480.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1520,672.0 C1584.0,672.0 1584.0,672.0 1648,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1968,672.0 C2032.0,672.0 2032.0,672.0 2096,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -86,6 +88,10 @@
 <path d="M176,1555.2 C352.0,1555.2 352.0,1536.0 528,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M1296,691.2 C1360.0,691.2 1360.0,672.0 1424,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M400,1536.0 C464.0,1536.0 464.0,1536.0 528,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,844.8 C2576.0,844.8 2576.0,864.0 2640,864.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,883.2 C2602,883.2 2602,2976.0 2512,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M3184,844.8 C3274,844.8 3274,1152.0 3184,1152.0 L3088,1152.0 C2998,1152.0 2998,1056.0 3088,1056.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M3184,883.2 C3274,883.2 3274,2976.0 3184,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M1744,1536.0 C1808.0,1536.0 1808.0,1536.0 1872,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1520,288.0 C1584.0,288.0 1584.0,288.0 1648,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3856,2188.8 C3968.0,2188.8 3968.0,2208.0 4080,2208.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
@@ -107,6 +113,7 @@
 <path d="M1296,2400.0 C1360.0,2400.0 1360.0,2400.0 1424,2400.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M400,672.0 C464.0,672.0 464.0,672.0 528,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4848,864.0 C4912.0,864.0 4912.0,864.0 4976,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,864.0 C2800.0,864.0 2800.0,864.0 2864,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M2064,2208.0 C2128.0,2208.0 2128.0,2208.0 2192,2208.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,2880.0 C1136.0,2880.0 1136.0,2880.0 1200,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,672.0 C1136.0,672.0 1136.0,672.0 1200,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -145,6 +152,7 @@
 <path d="M1072,1516.8 C1136.0,1516.8 1136.0,1536.0 1200,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,1555.2 C1162,1555.2 1162,2976.0 1072,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M1968,2880.0 C2032.0,2880.0 2032.0,2880.0 2096,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,1056.0 C3274,1056.0 3274,2976.0 3184,2976.0 L80,2976.0 C-10,2976.0 -10,2880.0 80,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M2864,2880.0 C2928.0,2880.0 2928.0,2880.0 2992,2880.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <rect x="3856" y="624" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
 <text x="3904.0" y="679.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
@@ -232,6 +240,9 @@
 <rect x="528" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="576.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="576.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Create workspace</text>
+<rect x="2864" y="816" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2912.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Describe the month</text>
 <rect x="80" y="432" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
 <text x="128.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
 <text x="128.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Every five minutes</text>
@@ -275,6 +286,12 @@
 <rect x="304" y="1488" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="352.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="352.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Mark in progress</text>
+<rect x="2416" y="816" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="871.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2464.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Month spent?</text>
+<rect x="3088" y="816" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="871.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3136.0" y="934" font-size="16" text-anchor="middle" fill="#111111">New this month?</text>
 <rect x="1648" y="1488" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="1696.0" y="1543.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="1696.0" y="1606" font-size="16" text-anchor="middle" fill="#111111">Note the run</text>
@@ -323,6 +340,9 @@
 <rect x="4752" y="816" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="4800.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="4800.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Read earlier tries</text>
+<rect x="2640" y="816" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2688.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Read the month notices</text>
 <rect x="1968" y="2160" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="2016.0" y="2215.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="2016.0" y="2278" font-size="16" text-anchor="middle" fill="#111111">Read the plan</text>
@@ -421,6 +441,9 @@
 <rect x="1872" y="2832" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="1920.0" y="2887.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="1920.0" y="2950" font-size="16" text-anchor="middle" fill="#111111">Write run log</text>
+<rect x="3088" y="1008" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="1063.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="3136.0" y="1126" font-size="16" text-anchor="middle" fill="#111111">Write the month notice</text>
 <rect x="1648" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="1696.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="1696.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Write the notice</text>

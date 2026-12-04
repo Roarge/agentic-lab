@@ -18,12 +18,52 @@
         ]
       ]
     },
+    "Assess the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Budget held?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Budget held?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Create workspace",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Build the record": {
       "main": [
         [
           {
             "index": 0,
-            "node": "Run log row",
+            "node": "Close the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Close the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Something to settle?",
             "type": "main"
           }
         ]
@@ -67,7 +107,7 @@
         [
           {
             "index": 0,
-            "node": "Create workspace",
+            "node": "Reserve the budget",
             "type": "main"
           }
         ],
@@ -146,6 +186,17 @@
         ]
       ]
     },
+    "Reserve the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Assess the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Run finished?": {
       "main": [
         [
@@ -170,6 +221,35 @@
           {
             "index": 0,
             "node": "Write run log",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Settle the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Run log row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Something to settle?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Settle the budget",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Run log row",
             "type": "main"
           }
         ]
@@ -296,7 +376,7 @@
       "id": "412f3843-7b7e-4072-a6e2-7ee5895bd96d",
       "name": "Prepare probe",
       "parameters": {
-        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\nconst asked = $('Receive request').first().json.body || {};\nconst modelId = typeof asked.model === 'string' ? asked.model : '';\nconst model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;\nif (!model) {\n  return [{ json: { known: false, model_id: modelId.slice(0, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];\n}\nconst run = config.run;\nconst caps = config.probe.caps;\nconst values = { max_turns: caps.max_turns, wall_clock_minutes: Math.floor(caps.wall_clock_s / 60) };\nconst prompt = config.prompts.probe_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nconst runBody = {\n  role: 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: config.prompts.writer_system,\n  prompt,\n  git_author: model.pseudonym,\n  effort: run.effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy: config.change_limits,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  known: true,\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: model.pseudonym.name,\n  effort: run.effort,\n  runner: config.runner.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  run_body: runBody,\n  started_at: new Date().toISOString(),\n  config_sha: row.inputs_sha256,\n} }];",
+        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\nconst asked = $('Receive request').first().json.body || {};\nconst modelId = typeof asked.model === 'string' ? asked.model : '';\nconst model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;\nif (!model) {\n  return [{ json: { known: false, model_id: modelId.slice(0, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];\n}\nconst run = config.run;\nconst caps = config.probe.caps;\nconst values = { max_turns: caps.max_turns, wall_clock_minutes: Math.floor(caps.wall_clock_s / 60) };\nconst prompt = config.prompts.probe_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nconst runBody = {\n  role: 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: config.prompts.writer_system,\n  prompt,\n  git_author: model.pseudonym,\n  effort: run.effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy: config.change_limits,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\n// The probe's cost cap is held in the ledger first, under a ref of its own that says it is for a run. The runner takes the\n// cap from that hold, so the body that starts the run names the ref and carries no cap for the cost (D-064).\nconst startedAt = new Date().toISOString();\nconst usd = Math.ceil(Number(caps.cost_usd) * 1e6) / 1e6;\nif (!(usd > 0)) throw new Error('the configuration has no cost cap for a probe');\nconst hold = {\n  ref: 'p' + $execution.id + '-' + startedAt.replace(/[^0-9T]/g, '').slice(0, 15) + '-run',\n  kind: 'run',\n  provider: model.provider,\n  usd,\n  model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(modelId) ? modelId.slice(0, 100) : 'other',\n  issue_key: '',\n  source: 'probe',\n};\nconst startCaps = { ...caps };\ndelete startCaps.cost_usd;\nreturn [{ json: {\n  known: true,\n  control: config.control.url,\n  hold,\n  start_body: { ...runBody, caps: startCaps, reservation_ref: hold.ref },\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: model.pseudonym.name,\n  effort: run.effort,\n  runner: config.runner.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  started_at: startedAt,\n  config_sha: row.inputs_sha256,\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -457,7 +537,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.run_body) }}",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.start_body) }}",
         "method": "POST",
         "nodeCredentialType": "anthropicApi",
         "options": {
@@ -484,7 +564,7 @@
       "id": "1e19c748-5098-4ac0-af6e-2bc6d050e9fb",
       "name": "Note the run",
       "parameters": {
-        "jsCode": "const res = $input.first().json;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst started = res.statusCode === 202 && typeof body.run_id === 'string';\nreturn [{ json: {\n  started,\n  run_id: started ? body.run_id : 'none',\n  start_status: res.statusCode,\n  start_error: started ? '' : String(body.error || '').slice(0, 300),\n} }];",
+        "jsCode": "const res = $input.first().json;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst started = res.statusCode === 202 && typeof body.run_id === 'string';\nreturn [{ json: {\n  started,\n  run_id: started ? body.run_id : 'none',\n  start_status: res.statusCode,\n  // The runner names its reason when it starts nothing because of the reservation or the ledger.\n  start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',\n  start_error: started ? '' : String(body.error || '').slice(0, 300),\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -590,7 +670,7 @@
       "id": "65c48c2a-0ac5-4df1-8ee8-a5f0c733001f",
       "name": "Build the record",
       "parameters": {
-        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst probe = $('Prepare probe').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst got = last('Get run');\nconst diffRes = first('Get diff');\nconst run = got && got.statusCode === 200 && got.body && typeof got.body === 'object' ? got.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst requests = usage.requests || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!probe.known) { cause = 'model_unknown'; }\nelse if (prep && !prep.ok) { cause = prep.cause; detail = prep.detail; }\nelse if (!note || !note.started) { cause = 'run_not_started'; detail = note ? 'status ' + note.start_status + ' ' + note.start_error : ''; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + (got ? got.statusCode : 'none'); }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst n = (v) => (v === undefined ? null : v);\nconst harness = JSON.stringify({\n  outcome: n(result.outcome),\n  sdk_version: n(result.sdk_version),\n  claude_code_version: n(result.claude_code_version),\n  exit: run ? run.exit : null,\n  cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n  request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  refused: n(requests.refused),\n  refused_names: n(requests.refused_names),\n});\nconst row = {\n  started_at: probe.started_at,\n  finished_at: new Date().toISOString(),\n  source: 'probe',\n  issue_key: '',\n  stage: 'probe',\n  attempt: 1,\n  model: probe.model_id,\n  pseudonym: probe.pseudonym || '',\n  effort: probe.effort || '',\n  outcome: cause ? 'failed' : 'committed',\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: '',\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  pr_number: null,\n  pr_url: '',\n  ci_conclusion: '',\n  verify_exit: null,\n  verify_ms: null,\n  cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n  requests: n(requests.forwarded),\n  input_tokens: n(tokens.input),\n  output_tokens: n(tokens.output),\n  cache_read_tokens: n(tokens.cache_read),\n  cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n  turns: n(result.turns),\n  agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n  files_changed: n(stats.files),\n  lines_added: n(stats.added),\n  lines_deleted: n(stats.deleted),\n  agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  findings: JSON.stringify(rules),\n  harness,\n  config_sha: probe.config_sha,\n  execution_id: String($execution.id),\n};\nconst diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? diffRes.body.diff.slice(0, 4000) : '';\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 2000) : '';\nreturn [{ json: { row, answer: { ...row, diff, summary } } }];",
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst probe = $('Prepare probe').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst got = last('Get run');\nconst diffRes = first('Get diff');\nconst run = got && got.statusCode === 200 && got.body && typeof got.body === 'object' ? got.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst requests = usage.requests || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nconst budget = first('Assess the budget');\nif (!probe.known) { cause = 'model_unknown'; }\nelse if (budget && !budget.ok) { cause = budget.cause; detail = budget.detail; }\nelse if (prep && !prep.ok) { cause = prep.cause; detail = prep.detail; }\nelse if (!note || !note.started) { cause = 'run_not_started'; detail = note ? ('status ' + note.start_status + ' ' + note.start_code + ' ' + note.start_error).replace(/  +/g, ' ') : ''; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + (got ? got.statusCode : 'none'); }\n// A run the runner ended before its proxy was armed names why, in a word from its own list.\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = ((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || '')).slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst n = (v) => (v === undefined ? null : v);\nconst harness = JSON.stringify({\n  outcome: n(result.outcome),\n  sdk_version: n(result.sdk_version),\n  claude_code_version: n(result.claude_code_version),\n  exit: run ? run.exit : null,\n  cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n  request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  refused: n(requests.refused),\n  refused_names: n(requests.refused_names),\n});\nconst row = {\n  started_at: probe.started_at,\n  finished_at: new Date().toISOString(),\n  source: 'probe',\n  issue_key: '',\n  stage: 'probe',\n  attempt: 1,\n  model: probe.model_id,\n  pseudonym: probe.pseudonym || '',\n  effort: probe.effort || '',\n  outcome: cause ? 'failed' : 'committed',\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: '',\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  pr_number: null,\n  pr_url: '',\n  ci_conclusion: '',\n  verify_exit: null,\n  verify_ms: null,\n  cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n  requests: n(requests.forwarded),\n  requests_unmetered: (() => {\n    const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (typeof requests[k] === 'number' && Number.isFinite(requests[k]) && requests[k] >= 0 ? requests[k] : null));\n    return counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);\n  })(),\n  input_tokens: n(tokens.input),\n  output_tokens: n(tokens.output),\n  cache_read_tokens: n(tokens.cache_read),\n  cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n  turns: n(result.turns),\n  agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n  files_changed: n(stats.files),\n  lines_added: n(stats.added),\n  lines_deleted: n(stats.deleted),\n  agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  findings: JSON.stringify(rules),\n  harness,\n  config_sha: probe.config_sha,\n  execution_id: String($execution.id),\n};\nconst diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? diffRes.body.diff.slice(0, 4000) : '';\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 2000) : '';\nreturn [{ json: { row, answer: { ...row, diff, summary } } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -605,7 +685,7 @@
       "id": "0e5be5ba-6216-4685-b9f8-8cb14b657f60",
       "name": "Run log row",
       "parameters": {
-        "jsCode": "return [{ json: $input.first().json.row }];",
+        "jsCode": "// The row, with what the ledger held for the probe and what it counted at the end.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst row = { ...$('Build the record').first().json.row };\nconst probe = $('Prepare probe').first().json;\nconst budget = first('Assess the budget');\nconst closing = first('Close the budget');\nconst a = first('Settle the budget');\nconst b = a && a.body && typeof a.body === 'object' ? a.body : {};\nconst settled = Boolean(a) && a.statusCode === 200 && b.settled === true && b.ref === closing.ref && typeof b.spent_usd === 'number' && Number.isFinite(b.spent_usd);\nrow.budget_reserved_usd = budget && budget.ok ? probe.hold.usd : null;\nrow.budget_settled_usd = settled ? b.spent_usd : null;\nrow.budget_notice = settled && b.notice_crossed_now === true ? closing.provider : '';\n// A hold that was not settled stays open in the ledger, and somebody has to settle it by hand.\nrow.budget_open = closing && closing.none === false && !settled ? closing.ref + ' ' + (a && typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer') : '';\nreturn [{ json: row }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -689,7 +769,7 @@
         "authentication": "genericCredentialType",
         "contentType": "json",
         "genericAuthType": "httpBearerAuth",
-        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.run_body) }}",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.start_body) }}",
         "method": "POST",
         "options": {
           "response": {
@@ -707,6 +787,152 @@
       "position": [
         1792,
         192
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "7a87398b-9d5b-4fe2-b1d3-23f599cfcc55",
+      "name": "Reserve the budget",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.hold) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare probe\").first().json.control }}/ledger/reserve"
+      },
+      "position": [
+        896,
+        560
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "3f157b58-dabe-4727-b190-bd2f159745b8",
+      "name": "Assess the budget",
+      "parameters": {
+        "jsCode": "const hold = $('Prepare probe').first().json.hold;\nconst a = $input.first().json || {};\nconst b = a.body && typeof a.body === 'object' ? a.body : {};\nconst ok = a.statusCode === 200 && b.allowed === true && b.ref === hold.ref && b.provider === hold.provider;\nconst refused = a.statusCode === 409 && b.allowed === false;\nconst free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';\nreturn [{ json: {\n  ok,\n  // The ledger says which line it kept: the provider's total, or its line for the calendar month.\n  cause: ok ? '' : (refused ? (b.line === 'month' ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),\n  detail: ok ? '' : (refused ? hold.provider + ': ' + hold.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : '') : (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer')),\n  // An answer that never came, or a fault inside the ledger, may hide a hold that was made. It is closed at the end like one that was confirmed.\n  lost: !ok && !refused && (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1120,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "ad089b83-6ed6-4fd5-b5db-b388e244696c",
+      "name": "Budget held?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1344,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "1e91cb54-c31c-45d0-993b-0ec55e261fb9",
+      "name": "Close the budget",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst probe = $('Prepare probe').first().json;\nconst budget = first('Assess the budget');\nconst row = $('Build the record').first().json.row;\n// No hold was asked for, or the ledger refused it: nothing to close.\nif (!probe.known || !budget || (!budget.ok && !budget.lost)) return [{ json: { none: true } }];\nconst hold = probe.hold;\nconst paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;\nconst start = first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key');\nlet usd = 0;\nif (budget.ok && start) {\n  const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';\n  const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable' || [400, 401, 403, 404, 409, 413, 422, 429].includes(start.statusCode);\n  const metered = row.requests_unmetered === 0;\n  // A start that got no answer may have begun, and so may one that failed on the runner's side.\n  if (typeof start.statusCode !== 'number') usd = hold.usd;\n  else if (start.statusCode < 200 || start.statusCode > 299) usd = notStarted ? 0 : hold.usd;\n  else if (metered && paid(row.cost_usd)) usd = row.cost_usd;\n  else if (metered && row.cost_usd === 0 && row.requests === 0) usd = 0;\n  else usd = Math.max(hold.usd, paid(row.cost_usd) ? row.cost_usd : 0);\n}\nreturn [{ json: { none: false, ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, issue_key: '', source: 'probe' } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        3136,
+        560
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "1625ce0c-2ffc-45a3-92e1-3983cde5cb65",
+      "name": "Something to settle?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.none === false }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        3360,
+        560
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "6a1dcb3c-d354-489f-9106-b692d9b350c9",
+      "name": "Settle the budget",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare probe\").first().json.control }}/ledger/settle"
+      },
+      "position": [
+        3584,
+        560
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5

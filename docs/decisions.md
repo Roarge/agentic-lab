@@ -958,6 +958,8 @@ Closed areas are named, and each has path patterns and the topics the gate refus
 
 **Under `Person`** the pull request needs an approving review from an owner of the code it changes. Owners are read from the `CODEOWNERS` file on the default branch. GitHub does not enforce this on a private repository on the free plan (D-001), so the workflow does: it lists the reviews, keeps the approvals whose author owns every changed file between them, and merges only then. A review that asks for changes, or comments left on the lines of the diff, go back to the writer as the task of another attempt on the same branch. That attempt counts as rework and against the limit on attempts.
 
+**Confirmed on 4 December 2026.** The rule stands as written: no kind starts with model-only review, and the number stays at 20. Pull requests 2, 3 and 4 in the node's repository wait for a person, and their decisions are the first to count for their kind.
+
 **Open.** An owner that is a team needs the App to read the organisation's members. Owners that are named users work without it, and that is what is built first. Whether a person may also press merge themselves, and how the log then tells the two apart, is settled when the stage is built.
 
 ## D-052 The router may push back, and a person may overrule it
@@ -1026,7 +1028,7 @@ A plan passes when the first three hold and the share in the fourth is at or abo
 
 ## D-056 A budget per month, kept by the ledger and enforced where a run spends
 
-*2026-12-04. Item 9 of the change request. Designed, not yet built.*
+*2026-12-04. Item 9 of the change request. Built on 4 December 2026. D-064 says how, and where it departs from what is written here.*
 
 **The line.** Each provider gets a budget for the calendar month, counted in UTC, below its total: USD 60 on Anthropic and USD 10 on Fireworks to begin with, as `budget.providers.<name>.monthly_usd`. A reservation is refused when the month's spend and holds would pass the month's stop line, exactly as the totals are kept today (D-043). The totals stay as they are.
 
@@ -1163,7 +1165,11 @@ The workflow `Issue to pull request` has 93 nodes, and before this 21 of them st
 - Where git merges the two without a conflict, the runner makes the merge commit itself and no model is asked anything. The checks run on the result as on any change.
 - Where it does not, a writer gets the merged files with git's conflict marks in them and is asked to settle them. It may change the files that were in conflict and no others, never anything under the acceptance tests, and a file that still holds a conflict mark is refused. The usual limits and scans apply to what it changed.
 
-Either way the runner then makes one commit with two parents, the old head of the branch and the head of the default branch. The state with conflict marks is never part of anything pushed. The branch moves forward and is never pushed over, so the pull request keeps its number and its history, and the tests tag stays an ancestor of the change. After the push the repository's CI is awaited and the change is reviewed again, since what a person is asked to approve has changed.
+- Between the two sits a rule that needs no model. A repository can name files that only ever grow by whole lines, such as a change log, in its policy file. Where both sides did nothing but add lines at the same place in such a file, the runner keeps both sets of lines, the default branch's first. Any other kind of conflict in the file, or a conflict in a file that is not named, goes to a writer.
+
+Either way the runner then makes one commit with two parents, the old head of the branch and the head of the default branch. The state with conflict marks is never part of anything pushed. The branch moves forward and is never pushed over, so the pull request keeps its number and its history, and the tests tag stays an ancestor of the change. After the push the repository's CI is awaited. The change is reviewed again by a model only where a writer settled something, since a merge that git or the rule above made holds nothing a model wrote.
+
+**Fewer conflicts to begin with.** Three things lower the number before any of this is needed: the merge at the start of a write (below), the check running soon after every merge so that open pull requests are brought up to date while the difference is small, and the repository no longer making every change edit the same lines (further below). A limit on how many pull requests the loop may have open at once would lower it further and would also make the loop wait for a person. It is left as a setting that is off.
 
 **The same merge at the start of a write.** A writer that starts from a tests tag gets the default branch merged in first, by the same step. A change written after another was merged is then written on top of it.
 
@@ -1174,3 +1180,26 @@ Either way the runner then makes one commit with two parents, the old head of th
 **Order.** This comes after the month's budget (D-056), whose changes to the runner are under review, and before the rest of part 4.
 
 **Open.** Whether GitHub names the files in conflict through its API has not been checked, and the runner's own merge can name them in any case. Linear's GitHub integration moved ROA-5 to Done by itself two seconds after the merge, which settles one question left open in D-053: the integration is on, and for a merge its move is the one wanted.
+
+## D-064 The month's budget as built: a run has a reservation of its own
+
+*2026-12-04. Item 9 of the change request, the building of D-056. Reviewed twice by an independent subagent (`records/controls/`).*
+
+**One departure from D-056.** D-056 has the runner take a run's cost cap from "the amount that was reserved". The workflow held everything an execution could spend at one provider under one ref: the gate, the run and the review. A runner that caps a run at all that is held under the ref it is given would then have let a writer with a cap of USD 1.00 spend what was held for the review as well, close to USD 2.90 with an Anthropic writer. So a run is held under a ref of its own, which says in the ledger that it is for a run, and the runner starts a run under no other kind of reservation. The gate and the review keep one ref for each provider.
+
+**In the ledger.** Each provider has `monthly_usd` in `config/loop.yaml`, USD 60 on Anthropic and USD 10 on Fireworks, with a stop line and a notice line drawn as the total's are. A month's budget has to draw a line below the total's, or it would never be the one that refuses. A reservation is refused when the month's spend and every open hold would pass the month's stop line, and the refusal says which line it kept, the total's or the month's. Spend counts in the month its journal line was written in, in UTC. Holds that are open count against the month in which a new reservation is asked for, whichever month they were made in, since their settle will land in this month or a later one. The opening figures of the journal count in December 2026.
+
+**The clock.** A month's figures follow the clock, and a clock that is wrong for a while could move spend into a month that has room. The ledger therefore keeps the latest time in its journal. A line counts in the month of the later of the clock and that time, so the month never goes back. While the clock is more than an hour behind the journal's latest time no new reservation is made, and settles, releases and reads go on. No command lifts that. It lifts when the clock has caught up, and that is on purpose: the other way to lift it would be a way to move spend between months. A journal line whose time is not a real instant is refused like any line that cannot be read.
+
+**In the runner.** A run names its reservation and sends no cost cap. The runner asks the control service about the ref and refuses the start unless the reservation is held, for the provider of the run's upstream host, made for a run and not used by a run before. The cap it gives the proxy is what is held, rounded down to the micro-dollar. A run can wait in the runner's queue, so the runner asks again once the run has its turn, immediately before the proxy is armed, and arms with the smaller of the two answers. A reservation that was released or settled meanwhile, a ledger that does not answer and a loop that was stopped all end the run there, with nothing armed and nothing spent.
+
+**What a cap means.** A cap in dollars counts for something only with true prices, and the prices came with the request. The runner's image now holds the generated table of models. A run is armed, for each price, with the larger of the request's figure and the table's, and a model the table does not have at the run's upstream host is refused. The same table is what the runner checks its map of hosts to providers against when it starts. So the runner's image is built again whenever `scripts/build-loop-config.py` changes the generated file, and `scripts/build-images.sh` refuses to build from a stale one.
+
+**In the workflow.** `Plan the spend` holds the run apart, `Reserve the budget` marks that hold as a run's, and `Prepare run` builds the body that starts the run from it. A start the runner refuses for its reservation, for the ledger or for its table spent nothing and is settled at nothing. A reservation the month's line refused ends the attempt with the cause `budget_month`, the issue stays ready, and the first refusal for a provider and month writes one notice, `month_budget_spent`. `Probe a writer` holds and settles its cost cap in the same way, which closes the gap a probe was in: it used to start a run that no ledger knew of.
+
+**The control service's routes** are matched on the request target exactly as it was sent. A target with a dot segment, a doubled slash, an escape or a query where none belongs reaches no route. Before this, `/ledger/reservations/../../stop` reached the stop.
+
+**Left open.** The proxy checks its cap before each request, so a run can end above the cap by the requests then on their way, and that part is never held. A run may have four requests on their way at once (`max_in_flight`), so the most it can be is four requests of the largest size. None of the 304 rows of the Run log on 4 December 2026 reached its cost cap, so no run has yet been in the position to pass it. It is not fixed here, because holding a margin of four of the largest requests would multiply the hold of a dear model. The loop does not pause by itself when a provider is down (D-061).
+
+**Not shown by a test in Docker before this was deployed.** The unit suites build nothing. The image test stages and one replay and one probe after deployment are what showed the parts working together, and they are recorded with the control.
+

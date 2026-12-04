@@ -83,13 +83,17 @@ Never press Retry on the failed execution in n8n. It would spend under a reserva
 
 ## A budget line was crossed, or a budget is spent
 
-The ledger has two lines for each provider. The notice line is at half the budget. The stop line is where reservations are refused.
+The ledger has two lines for each provider's total budget. The notice line is at half the budget. The stop line is where reservations are refused. Each provider also has a budget for the calendar month, counted in UTC, with a stop line of its own below the total (D-056).
 
 When the notice line is crossed, `scripts/ledger.py show` says so, and the Run log row of the execution that crossed it has `budget_notice` filled in. Report it first, then acknowledge it with `scripts/ledger.py ack <provider>`, so that an acknowledged line always means somebody was told.
 
-When a reservation is refused, the attempt ends with a cause that starts with `budget_`, nothing is started and the issue stays ready. `budget_stop` means the money is spent to the stop line. `budget_unavailable` means the control service did not give an answer that could be trusted, and the execution treated that as a refusal. The budgets are in `config/loop.yaml` and are baked into the control service's image, so raising one is a change to that file, a new image and a person's decision. It is not something to do from this runbook.
+When a reservation is refused, the attempt ends with a cause that starts with `budget_`, nothing is started and the issue stays ready. `budget_stop` means the money is spent to the stop line of the total. `budget_month` means the month's line was reached while the total still has room. `budget_unavailable` means the control service did not give an answer that could be trusted, and the execution treated that as a refusal. The budgets are in `config/loop.yaml` and are baked into the control service's image, so raising one is a change to that file, a new image and a person's decision. It is not something to do from this runbook.
 
 The loop keeps trying the same ready issue every five minutes while a budget is spent, and each try writes a row. Stop the loop until the budget question is settled.
+
+Notice event `month_budget_spent` is written the first time a month's line refuses a reservation, once for each provider and month. It names the provider, the month, what one attempt asked for and what is free. Nothing has to be done: the line lifts when the month turns in UTC, and the issue is still ready. Until then the loop goes on asking every five minutes, so stop it if the rows are not wanted, and start it in the new month. `scripts/ledger.py show` gives the month's figures beside the totals. A month's line is raised the same way as a total: a change to `config/loop.yaml`, a new image of the control service and a person's decision.
+
+A run is held under a reservation of its own, apart from the gate and the review, and the runner takes the run's cost cap from that reservation. So `scripts/ledger.py open` can show two reservations for one execution, and one that ends in `-run` belongs to a writer or a planner. Settle each at the amount held if its execution broke off. A probe holds and settles its own cap in the same way since 4 December 2026, and its cost no longer has to be entered by hand.
 
 ## A provider does not answer
 
@@ -116,4 +120,4 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 ## Not built yet
 
-These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, a notice when the month's budget is spent, and notices sent by mail. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
+These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
