@@ -31,6 +31,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The test stage of the control image now holds `subjects/met-norway/tasks/grading.yaml`, which the tests of the policy against the backlog read. Without it the stage failed on any tree that holds the policy. The runtime stage is unchanged.
 - A live run opens its pull request as a draft unless CI and the review both passed, and the pull request has a Review section with the findings (D-040).
 - In a pull request the author's summary comes last, quoted line by line, after Evidence and Review, so nothing in it can pass for either or hide them (D-040).
 - A request to open a pull request that gets no answer ends the attempt with a record and no longer stops the execution (D-040).

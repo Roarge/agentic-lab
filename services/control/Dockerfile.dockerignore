@@ -13,6 +13,7 @@
 !schemas/route.schema.json
 !schemas/review-verdict.schema.json
 !subjects/met-norway/issues/
+!subjects/met-norway/tasks/grading.yaml
 !services/control/
 services/control/dist/
 **/node_modules/
