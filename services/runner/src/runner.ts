@@ -1275,21 +1275,30 @@ export class Runner {
         await removal();
       } catch (err) {
         remain.push(rel);
-        reasons.add(err instanceof Error && /took longer/.test(err.message) ? 'time_limit' : 'failed');
+        const message = err instanceof Error ? err.message : '';
+        // not_ended: the removal gave up on a tool that had not ended after it was killed.
+        reasons.add(/had not ended/.test(message) ? 'not_ended' : /took longer/.test(message) ? 'time_limit' : 'failed');
       }
     };
     await attempt(path.posix.join(runRel, 'export'), () => this.#remove(path.join(runDir, 'export')));
     await attempt(path.posix.join(runRel, 'task'), () => this.#remove(path.join(runDir, 'task')));
     const outDir = path.join(runDir, 'out');
-    await attempt(path.posix.join(runRel, 'out'), async () => {
-      const cut = await keepRunOutput(outDir, this.#config.keptTranscriptBytes, (entry) => removeTreeUnder(entry, outDir, { timeoutMs: this.#config.removeTimeoutMs }));
+    const outRel = path.posix.join(runRel, 'out');
+    // The output directory is kept, so each entry that could not be removed is reported by itself, and the rest are still removed.
+    await attempt(outRel, async () => {
+      const cut = await keepRunOutput(outDir, this.#config.keptTranscriptBytes, (entry) =>
+        attempt(path.posix.join(outRel, path.basename(entry)), () => removeTreeUnder(entry, outDir, { timeoutMs: this.#config.removeTimeoutMs })),
+      );
       run.transcript_truncated = cut.truncated;
       run.transcript_kept_bytes = cut.kept_bytes;
     });
     for (const rel of more) await attempt(rel, () => this.#remove(this.#abs(rel)));
-    if (remain.length > 0) {
-      run.files_remain = remain;
-      this.#log('run_files_remain', { run_id: run.id, workspace_id: run.workspace_id, paths: remain, reason: [...reasons].join(',') });
+    // Only a path that is still there once every attempt has ended is reported.
+    const left: string[] = [];
+    for (const rel of remain) if ((await fs.lstat(this.#abs(rel)).catch(() => null)) !== null) left.push(rel);
+    if (left.length > 0) {
+      run.files_remain = left;
+      this.#log('run_files_remain', { run_id: run.id, workspace_id: run.workspace_id, paths: left, reason: [...reasons].join(',') });
     }
     await this.#store.saveRun(run);
   }

@@ -394,6 +394,27 @@ describe('readBlobs', () => {
     assert.equal(err.reason, 'timeout');
     assert.ok(Date.now() - started < 30_000);
   });
+
+  it('gives its two git commands what is left of one deadline, read from the clock it is given', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const id = sh(repo.dir, ['rev-parse', `${repo.base}:README.md`]).trim();
+    // A clock that moves a second each time it is read.
+    let t = 0;
+    const ticking = (): number => (t += 1000);
+    assert.equal((await readBlobs(repo.dir, [id], 1024, { deadline: 60_000, clock: ticking })).get(id)?.data?.toString(), '# pkg\n');
+    // A deadline that the first command is within and the second is past.
+    t = 0;
+    const err = await readBlobs(repo.dir, [id], 1024, { deadline: 1500, clock: ticking }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, String(err));
+    assert.equal(err.reason, 'timeout');
+    assert.equal(t, 2000);
+  });
 });
 
 describe('capFindings', () => {

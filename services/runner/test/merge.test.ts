@@ -4,19 +4,26 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
+import { deflateSync } from 'node:zlib';
 
+import { loadConfig } from '../src/config.js';
 import { ATTRIBUTE_RESET } from '../src/git.js';
 import {
   appendBoth,
   checkFailed,
   CONFLICT_REF,
   DEFAULT_MARKER_SIZE,
+  DEFAULT_MERGE_READ_BYTES,
+  lineCount,
   markerSizeFor,
   markLines,
+  MAX_CHANGED_PATHS,
+  MAX_CHANGES_OUTPUT,
   MAX_CONFLICTS,
   MAX_MARKER_SIZE,
   MERGE_MAX_FILE_BYTES,
@@ -310,6 +317,27 @@ interface Built {
 }
 
 /** A clone with a merge base, the ref's head and the default branch's head, checked out at the ref's head. */
+/** A tree with one file under depth directories, written as loose objects without a git process for each level. */
+function deepTree(p: Plumb, depth: number): string {
+  const objects = path.resolve(p.dir, p.git(['rev-parse', '--git-path', 'objects']));
+  const write = (type: string, body: Buffer): Buffer => {
+    const raw = Buffer.concat([Buffer.from(`${type} ${String(body.length)}\0`), body]);
+    const id = createHash('sha1').update(raw).digest();
+    const hex = id.toString('hex');
+    mkdirSync(path.join(objects, hex.slice(0, 2)), { recursive: true });
+    writeFileSync(path.join(objects, hex.slice(0, 2), hex.slice(2)), deflateSync(raw));
+    return id;
+  };
+  let id = write('tree', Buffer.concat([Buffer.from('100644 f\0'), write('blob', Buffer.from('deep\n'))]));
+  for (let i = 0; i < depth; i++) id = write('tree', Buffer.concat([Buffer.from('40000 a\0'), id]));
+  return id.toString('hex');
+}
+
+/** The tree of a commit with a directory d added that holds a tree depth directories deep. */
+function withDeep(p: Plumb, commit: string, depth: number): string {
+  return p.git(['mktree'], `${p.git(['ls-tree', `${commit}^{tree}`])}\n040000 tree ${deepTree(p, depth)}\td\n`);
+}
+
 function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
   const p = plumb(path.join(temp(), 'clone'));
   const base = p.commit(baseFiles, [], 'Base');
@@ -769,6 +797,43 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
   });
 
+  it('refuses a merge that git fails on, such as one with a tree deeper than git reads, with a code of its own', async () => {
+    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+    const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
+    const err = await mergeDefault(input({ ...b, def })).then(
+      (o) => o,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof MergeRefused, JSON.stringify(err));
+    assert.equal(err.code, 'merge_git_failed');
+    assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ended with status 128`);
+    assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+    // A tree within git's depth merges.
+    const shallow = commitOf(b.p, withDeep(b.p, b.def, 100), [b.base], 'Not so deep');
+    assert.equal((await mergeDefault(input({ ...b, def: shallow }))).outcome, 'conflict');
+  });
+
+  it('counts the paths each side changed before it reads them, and refuses a side that changed more than the cap', async () => {
+    const added: Files = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`new/${String(i)}.txt`, `${String(i)}\n`]));
+    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'a\n', ...added }, { 'a.txt': 'b\n' });
+    await refusedAs(b, 'merge_too_many_changed_paths', { maxChangedPaths: 10 });
+    assert.equal((await mergeDefault(input(b, { maxChangedPaths: 11 }))).outcome, 'merged');
+    // The default branch's side counts the same way.
+    const d = build({ 'a.txt': 'a\n' }, { 'a.txt': 'b\n' }, { 'a.txt': 'a\n', ...added });
+    await refusedAs(d, 'merge_too_many_changed_paths', { maxChangedPaths: 10 });
+    // At most 12,000 paths and 2 MiB of git's listing a side, which together bound the two lists the merge holds.
+    assert.equal(MAX_CHANGED_PATHS, 12_000);
+    assert.equal(MAX_CHANGES_OUTPUT, 2 * 1024 * 1024);
+  });
+
+  it('reads at most 16 MiB of versions unless RUNNER_MERGE_READ_MB says otherwise, and at most 512 KiB of one file', () => {
+    const env = { RUNNER_BIND: '127.0.0.1', RUNNER_DATA_DIR: temp(), RUNNER_DATA_VOLUME: 'unused', RUNNER_OUT_NETWORK: 'unused', RUNNER_HARNESS_IMAGE: 'unused', RUNNER_EGRESS_IMAGE: 'unused', RUNNER_NPM_IMAGE: 'unused' };
+    assert.equal(loadConfig(env).mergeReadBytes, 16 * 1024 * 1024);
+    assert.equal(DEFAULT_MERGE_READ_BYTES, 16 * 1024 * 1024);
+    assert.equal(loadConfig({ ...env, RUNNER_MERGE_READ_MB: '64' }).mergeReadBytes, 64 * 1024 * 1024);
+    assert.equal(MERGE_MAX_FILE_BYTES, 512 * 1024);
+  });
+
   it(`holds each file git would read to ${String(MERGE_MAX_FILE_BYTES)} bytes, whatever the file limit is set to`, async () => {
     // Lines of one byte, the most lines a file of its size can hold, which is what git's memory grows with.
     const file = (size: number, tag: string): string => `${tag}\n${'\n'.repeat(size - tag.length - 3)}z\n`;
@@ -784,6 +849,29 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(shared(MERGE_MAX_FILE_BYTES), raised))).outcome, 'merged');
     // A lower file limit still wins.
     assert.deepEqual((await refusedAs(shared(MERGE_MAX_FILE_BYTES), 'merge_file_too_large', { maxFileBytes: 1000 })).paths, ['f.txt']);
+  });
+
+  it('finds every line of a large file that reads as a mark, many of them alike', () => {
+    const n = 200_000;
+    const file = Buffer.from('=======\n'.repeat(n));
+    const found = settledMarkLines(file, [B('x\n')], 8);
+    assert.equal(found.length, n);
+    assert.equal(found[0], 1);
+    assert.equal(found[n - 1], n);
+    assert.deepEqual(settledMarkLines(file, [B('=======\n')], 8), []);
+  });
+
+  it('counts the lines of every version of every file in conflict before it reads any, and refuses more than it reads in one merge', async () => {
+    // Three files in conflict, each version 10 lines, counted as 11 each: 99 in all.
+    const ten = (tag: string): string => Array.from({ length: 10 }, (_, i) => `${tag}${String(i)}\n`).join('');
+    const side = (tag: string): Files => ({ 'a.txt': ten(`a${tag}`), 'b.txt': ten(`b${tag}`), 'c.txt': ten(`c${tag}`) });
+    const b = build(side('o'), side('r'), side('d'));
+    const err = await refusedAs(b, 'merge_too_many_lines', { maxLines: 98 });
+    assert.deepEqual(err.paths, ['a.txt', 'b.txt', 'c.txt']);
+    assert.equal((await mergeDefault(input(b, { maxLines: 99 }))).outcome, 'conflict');
+    // Every byte that can end a line under either reading counts.
+    assert.equal(lineCount(B('')), 1);
+    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 10);
   });
 
   it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
@@ -1004,6 +1092,27 @@ describe('paths that are not strict UTF-8', () => {
     assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]]), 7), undefined);
   });
 
+  it('counts the lines of the settled files and their versions before it reads any, and refuses a change with more than it reads in one check', async () => {
+    const ten = (tag: string): string => Array.from({ length: 10 }, (_, i) => `${tag}${String(i)}\n`).join('');
+    const b = build({ 'a.txt': ten('o') }, { 'a.txt': ten('r') }, { 'a.txt': ten('d') });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const settled = b.p.commit({ 'a.txt': ten('s') }, [b.ref, b.def], 'Settled');
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]).trim();
+    const to = b.p.git(['rev-parse', `${settled}^{tree}`]).trim();
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    // The settled file and three versions, 11 each.
+    assert.deepEqual(await settleFindings(b.p.dir, from, to, settle, 1 << 20, { maxLines: 44 }), []);
+    const f = await settleFindings(b.p.dir, from, to, settle, 1 << 20, { maxLines: 43 });
+    assert.deepEqual(f.map((x) => [x.rule, x.path]), [['merge_too_many_lines', '']]);
+    // A file of marks gives as many findings as the runner keeps of a rule, the last with the count of the rest.
+    const marked = b.p.commit({ 'a.txt': '=======\n'.repeat(150) }, [b.ref, b.def], 'Marked');
+    const marks = await settleFindings(b.p.dir, from, b.p.git(['rev-parse', `${marked}^{tree}`]).trim(), settle, 1 << 20);
+    assert.equal(marks.length, 100);
+    assert.deepEqual([marks[99]?.rule, marks[99]?.line, marks[99]?.more], ['merge_mark_left', 100, 50]);
+  });
+
   it('checks a settling change with a cap on each listing, and gives a finding for a listing longer than the cap', async () => {
     const b = build({ [LONG]: 'a\n', 'b.txt': 'b\n' }, { [LONG]: 'ref\n', 'b.txt': 'b\n' }, { [LONG]: 'main\n', 'b.txt': 'b\n' });
     const out = await mergeDefault(input(b));
@@ -1034,6 +1143,44 @@ describe('paths that are not strict UTF-8', () => {
     const findings = await settleFindings(b.p.dir, from, `ab${'c'.repeat(38)}`, settle, 1 << 20, { timeoutMs: 300 });
     assert.deepEqual(findings.map((f) => f.rule), ['merge_time_limit']);
     assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('gives a finding of its own when git fails on a settling change, such as one that adds a tree deeper than git reads', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const findings = await settleFindings(b.p.dir, from, withDeep(b.p, out.conflict_commit, 2100), settle, 1 << 20);
+    assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
+    assert.match(findings[0]?.detail ?? '', /git diff-tree ended with status 128$/);
+  });
+
+  it('runs one merge or check at a time, and a request that waits for its turn spends its own time limit', { timeout: 60_000 }, async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    // A check that blocks git on a named pipe holds its turn until its limit of two seconds passes.
+    const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+    mkdirSync(path.join(objects, 'ab'), { recursive: true });
+    execFileSync('mkfifo', [path.join(objects, 'ab', 'c'.repeat(38))]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    let checkEnded = 0;
+    const blocked = settleFindings(b.p.dir, from, `ab${'c'.repeat(38)}`, settle, 1 << 20, { timeoutMs: 2000 }).then((f) => {
+      checkEnded = Date.now();
+      return f;
+    });
+    // A merge of another repository asked for meanwhile with 300 ms runs out of time waiting.
+    const other = build({ 'g.txt': 'a\n' }, { 'g.txt': 'ref\n' }, { 'g.txt': 'main\n' });
+    await refusedAs(other, 'merge_time_limit', { timeoutMs: 300 });
+    assert.equal(checkEnded, 0);
+    // One with time enough runs once the check has ended.
+    assert.equal((await mergeDefault(input(other))).outcome, 'conflict');
+    assert.ok(checkEnded > 0, 'the merge ran before the check had ended');
+    assert.deepEqual((await blocked).map((f) => f.rule), ['merge_time_limit']);
   });
 
   it('reads a settling change by the bytes of its paths, so a path whose name decodes like the one in conflict stays outside it', async () => {

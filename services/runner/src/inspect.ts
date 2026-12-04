@@ -238,20 +238,21 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
  * Reads blobs by id in one git process. Blobs larger than maxBytes are listed
  * with their size and no data. With timeoutMs, each of the two git commands
  * may take that long, and with deadline, a time in milliseconds since the
- * epoch, both together must end before it. A command that takes longer
- * fails with a GitError whose reason is timeout.
+ * epoch as clock reads it, both together must end before it: each has what
+ * is left when it starts. A command that takes longer fails with a GitError
+ * whose reason is timeout.
  */
 export async function readBlobs(
   repo: string,
   ids: string[],
   maxBytes: number,
-  options: { timeoutMs?: number; deadline?: number } = {},
+  options: { timeoutMs?: number; deadline?: number; clock?: () => number } = {},
 ): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
   const deadline = options.deadline;
-  const limit = (): { timeoutMs?: number } => (deadline !== undefined ? { timeoutMs: Math.min(timeLeft(deadline), options.timeoutMs ?? Infinity) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
+  const limit = (): { timeoutMs?: number } => (deadline !== undefined ? { timeoutMs: Math.min(timeLeft(deadline, options.clock), options.timeoutMs ?? Infinity) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
   const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit() }))
     .split('\n')
     .filter((l) => l !== '');
@@ -371,7 +372,7 @@ export async function treeFindings(repo: string, tree: string, from?: string): P
 }
 
 /** Findings kept as they come, MAX_FINDINGS_PER_RULE of each rule, with what capFindings would give for the whole list. */
-class CappedFindings {
+export class CappedFindings {
   readonly #kept: Finding[] = [];
   readonly #counts = new Map<string, number>();
   readonly #last = new Map<string, number>();

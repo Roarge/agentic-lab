@@ -17,9 +17,16 @@ export class GitError extends Error {
     readonly code: number | null,
     /** timeout when git ran past timeoutMs, output when it wrote more than maxBuffer. Both kill it. */
     readonly reason?: 'timeout' | 'output',
+    /** The signal that ended git, when the runner did not send it. */
+    readonly signal?: string,
   ) {
     super(message);
   }
+}
+
+/** The git command among the arguments, after any -c settings, for messages. */
+function commandOf(args: readonly string[]): string {
+  return args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? '';
 }
 
 export interface GitOptions {
@@ -127,6 +134,7 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
         }
         const code = typeof err.code === 'number' ? err.code : null;
         const reason = err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output' : err.killed ? 'timeout' : undefined;
+        const signal = reason === undefined && typeof err.signal === 'string' ? err.signal : undefined;
         if (code !== null && reason === undefined && accept.includes(code)) {
           resolve({ code, stdout });
           return;
@@ -138,7 +146,7 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
           const b64 = Buffer.from(`x-access-token:${options.auth.token.reveal()}`).toString('base64');
           detail = options.auth.token.redact(detail, b64);
         }
-        reject(new GitError(`git ${args[0] ?? ''} failed${detail === '' ? '' : `: ${detail}`}`, code, reason));
+        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal));
       },
     );
     if (options.input !== undefined) child.stdin?.end(options.input);
@@ -216,10 +224,10 @@ export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'ma
     child.on('error', (err) => {
       finish(err);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
       if (thrown !== undefined) return finish(thrown.err);
-      if (reason !== undefined) return finish(new GitError(`git ${args[0] ?? ''} failed`, code, reason));
-      if (code !== 0) return finish(new GitError(`git ${args[0] ?? ''} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code));
+      if (reason !== undefined) return finish(new GitError(`git ${commandOf(args)} failed`, code, reason));
+      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined));
       try {
         if (carry.length > 0) onField(carry);
       } catch (err) {
