@@ -887,3 +887,229 @@ A second subagent on Claude Opus 5.5 then got the changed code and ten propertie
 **Why counts and not a description.** A sentence that says what the change does would have to come from a model, and then the first thing a reader meets would be a claim nobody checked. The issue's title says what the change is for, and the files say where it is.
 
 **How it was checked.** Sixteen cases against the node's own code outside n8n, among them a change with a failed CI, one with a blocking finding, one whose author used all its turns, a diff that cannot be read and a file name written to break out of its quotes. No pull request has been opened with this text yet.
+
+## D-048 The loop becomes a system a team can run on its own repositories
+
+*2026-12-04. A change request, received on 4 December 2026. Where it differs from the plan, it wins. D-049 to D-062 hold the decisions on its separate parts.*
+
+**What changes.** The plan said that the loop was a demonstration and not a production system. That sentence is gone. The loop is now built so that a team can point it at a repository of its own, decide which work it takes and who approves it, see what it costs each month, and leave it running. The node for MET Norway stays the first repository it works in, and a second repository follows the joining procedure once (D-050).
+
+**What does not change.** The budgets of USD 240 on Anthropic and USD 42 on Fireworks stand, and so does everything that was not delegated: publishing to npm, making a repository public, going past a budget, and starting training runs before the proposal in D-042 has an answer. Nothing the loop's agents can read says that their runs are measured. Every figure still comes from a run that happened, with the model id and the date.
+
+**How this repository is written from now on.** A reader who wants to judge a loop of this kind asks much the same questions in much the same order, and the descriptive text answers them in that order: the problem it solves for an engineering team, what the agent may do and what is closed to it, how the loop meets the engineering workflow from the tracker to the merged change, the controls and where a person reviews or decides, how usefulness is measured, how safety is measured, how widely it is used, and what failed and what was learnt from it. The README is built on these eight, with a short answer to each and a link to the decision, the record or the results page behind it. The same order applies to new and revised text under `docs/`, to the results page and to the closing paragraph of a record. A part that is designed and not yet run is described as that. None of this reaches the node's repository or anything else the loop's agents read.
+
+**The order of work.** The four steps of the first plan are replaced from here on.
+
+1. The README in the frame above, the revised plan and this group of decisions.
+2. What needs no new spend on models: the results page with the measures of D-058, the first figure for the safety checks and the proposal for planted faults (D-059), and the record of reviewed controls (D-060). The stop control and the notices of D-061 come with the safety checks, because a miss has to stop the loop and say so.
+3. Routing and spend: the planner under the routing rule (D-054), the period on one fixed model (D-055), the month's budget (D-056) and the admission of a new model (D-057).
+4. Scope and people: the policy file in the repository (D-049), the joining procedure and the second repository (D-050), review levels (D-051), the router's push-back (D-052), the states in Linear (D-053), and the figures per repository and month.
+5. The rest of running unattended (D-061) and the canvas (D-062). Drafting raw requests into issues stays last.
+
+**What moves.** Of the first plan's remaining work, the routing table and training mode (issues 15 and 24) become part 3. The review rounds, the approval and the return path (issues 16, 18 and 26) become part 4, because they now depend on the review level and on code owners. The results command (issue 25) and the canary tasks (issue 27) move forward into part 2. The README (issue 29) moves from the end to the start and is revised as figures arrive. The run of the whole calibration set, which closed the old step 2, is no longer what the routing table waits for: the period on one fixed model and the replays of merged issues supply its first runs, and the training runs of D-042 still wait for an answer.
+
+**What it means for the budget.** No limit is raised. Part 2 costs about USD 0.02 for one pass of the 25 gate cases, from the measured USD 0.0007589 for one gate request on `claude-haiku-5-5` (Run log row 222, 4 December 2026). The planted faults are proposed before anything is spent on them (D-059). Part 3 is where the spend is: the fixed period, the replays for one new model and the trial of several runs at once, each estimated in its own decision from the unit costs already measured. A budget per month is added below the two totals and does not replace them (D-056).
+
+**One dependency that was not there before.** Four of the new measures count merged changes, and no change by the loop has been merged yet. Pull requests 2, 3 and 4 in the node's repository are open and have not been reviewed by a person. Until a person approves a pull request, cost per merged change, the changes reverted within 14 days and the replay set of merged issues all have nothing to count.
+
+## D-049 The policy file lives in the repository it governs
+
+*2026-12-04. Item 1 of the change request. Designed, not yet built.*
+
+**Where it is.** `.github/agent-policy.yaml` on the default branch of the repository the loop works in. `.github/**` is already closed to writers by the runner's path check before a push and by the guard job after it, and a file there can be given a code owner. The workflow reads the file from the default branch at the commit an execution starts from, and never from a branch a writer made. Its hash goes into every Run log row beside the hash of the loop's own rules.
+
+**What it says.** The kinds of task the loop takes in that repository, and the areas closed to it. Three kinds to begin with:
+
+- a bug fix, taken only when the tests agreed before writing include one that fails on the parent commit
+- a dependency update
+- a small feature, taken only when the issue holds written acceptance criteria
+
+Closed areas are named, and each has path patterns and the topics the gate refuses: credential handling, migrations and release configuration. An issue of no listed kind, or one that reaches into a closed area, is stopped at the gate and said to be outside what the repository allows.
+
+**Two layers.** The rules that protect the loop itself stay on the loop's side: the instruction and configuration files no writer may change, the limits on the size of a change, the check for model and vendor names. That is the policy of pull request 36, which is unchanged by this decision and becomes the floor. A repository's file can close more and can never open what the floor closes. The control service checks the file against a schema kept here and answers with the two combined.
+
+**Who changes it.** People, through a pull request in that repository that an owner of the file approves. The loop never proposes a change to it.
+
+**What a writer can see.** The file sits in the repository, so a writer can read it. It holds nothing about measurement and nothing that is secret. The texts the gate is tested with stay in this repository.
+
+**Open.** A dependency update needs a new lockfile, and the sandbox has no route to a package registry (D-004). The kind is in the schema and the gate will refuse it until the runner has a step of its own that rebuilds the lockfile outside the writer's container. The n8n credential type in the node's repository holds a contact address and no secret, so what "credential handling" closes there is settled against the backlog when that repository's file is written.
+
+## D-050 A repository joins with a policy file and one CI job
+
+*2026-12-04. Item 2 of the change request. Designed, not yet built. The second repository has not been named.*
+
+**The repository's side.** Two files: the policy of D-049, and a workflow file with one job. The job checks what only the repository's own CI can check with authority: that the agreed acceptance tests are the ones in the tag, that none was deleted or skipped, that no closed path changed and that the lockfile is as it was. It is copied from a template here and holds no reference to this repository.
+
+**The loop's side.** Everything else. An entry in the loop's configuration names the repository, its default branch, the command that checks a change, the name of the check a pull request must pass and where its issues are in the tracker. The GitHub App is installed on the repository by a person. Prompts, pseudonyms, limits, the router and the log are shared by every repository. A repository's own instruction files are not loaded by the harness (D-008), so joining does not depend on them.
+
+**What has to change in the loop first.** The configuration names one target today. `Pick one issue` has to find the repository from the issue, and the runner, the review and the log have to carry it. The node's repository also holds more than the two files (a check script, a folder of test support, a README for the acceptance tests), and each of those is either moved to the loop's side or shown to be the repository's own business.
+
+**The procedure** is written in `docs/joining.md` when it is built, and followed once on the second repository, with what went wrong recorded beside it.
+
+## D-051 The review level is chosen with the ready mark, and model-only review is earned
+
+*2026-12-04. Items 3 and 5 of the change request. Designed, not yet built.*
+
+**The choice.** Whoever marks an issue ready also says how its change is approved, with one of two labels in a group named Review: `Person` or `Model`. Without either, a person approves.
+
+**Model-only review is open to a kind of task that has earned it.** A kind earns it in a repository when its last 20 decided pull requests from the loop were all approved by a person as they stood. The number is `review.model_only.approvals_in_a_row` in the configuration. The kind loses it at the first rework: a pull request that a person sent back, one that was closed without merging, or a merged change that was reverted or patched within 14 days (D-058). The count then starts again from nothing. The control service works this out from the log by rule, and no model has a say in it. An issue that asks for `Model` in a kind that has not earned it is treated as `Person`, and the issue is told so.
+
+**Under `Model`** the workflow merges once CI is green, the review is a plain pass with no finding made a comment by the rule, the change stays inside the size limits and touches no closed area. Nothing in the sandbox can merge. The merge is made with the workflow's credential after these checks, so a writer still never merges its own work.
+
+**Under `Person`** the pull request needs an approving review from an owner of the code it changes. Owners are read from the `CODEOWNERS` file on the default branch. GitHub does not enforce this on a private repository on the free plan (D-001), so the workflow does: it lists the reviews, keeps the approvals whose author owns every changed file between them, and merges only then. A review that asks for changes, or comments left on the lines of the diff, go back to the writer as the task of another attempt on the same branch. That attempt counts as rework and against the limit on attempts.
+
+**Open.** An owner that is a team needs the App to read the organisation's members. Owners that are named users work without it, and that is what is built first. Whether a person may also press merge themselves, and how the log then tells the two apart, is settled when the stage is built.
+
+## D-052 The router may push back, and a person may overrule it
+
+*2026-12-04. Item 4 of the change request. Designed, not yet built.*
+
+**When.** At two points. Before any code is written, when the planning and routing stage judges the issue too complex for a model alone, or finds that it cannot be planned without an answer from a person. And after a change is written, when its size or the areas it touches go past what the route was chosen for.
+
+**What it does first.** It says so on the issue, with its reason, and the issue is held for a person (D-053). The reason is one of a fixed list of kinds, followed by the stage's own sentences. Those sentences are a model's text, so they pass the treatment every other model text gets before it is shown and the check for model and vendor names. Nothing is started for a held issue.
+
+**The person decides.** Three ways are open: answer the question in the issue and mark it ready again, take the work away from the loop, or overrule the router with the label `Go ahead`. An overruled issue is planned and written as if the router had not objected, a person approves its change whatever review level was asked for, and every row it produces is marked as overruled.
+
+**The log of overrules** is a table of its own: when, in which repository and issue, who applied the label, what kind of objection the router made and its sentences, and whether the issue or the change was overruled. Later the same row gains the pull request, the decision on it, and whether the change was reverted or patched within 14 days of its merge. The results page gives those outcomes separately from other changes (D-058), which is what makes the table useful in a post-mortem.
+
+**Open.** Who applied a label is taken from the issue's history in Linear. That the history names the person for a label change has to be confirmed against the API when this is built. The log holds that person's name as the tracker shows it, and whether the name is printed on the results page or only counted is still to be decided.
+
+## D-053 Linear shows what became of every issue the loop took
+
+*2026-12-04. Item 6 of the change request. Designed, not yet built.*
+
+The team's states are Backlog, Todo, In Progress, In Review, Done, Canceled and Duplicate, read on 4 December 2026. No state is added.
+
+| What happened | State | Also on the issue |
+|---|---|---|
+| Taken | In Progress | |
+| Pull request opened | In Review | a comment with the link |
+| Held for a person | unchanged | the label `Held for a person`, and a comment with the reason |
+| Merged | Done | a comment with the link to the merge |
+| Pull request closed without a merge | Backlog, no longer ready | the label `Closed unmerged`, and a comment |
+| Failed | Backlog, no longer ready | the label `Failed`, and a comment with the cause in plain words |
+
+A closed pull request does not cancel the issue, because the person who closed it may still want the work done. The causes are a fixed list and each has a sentence written for people. The comment says nothing a model wrote, apart from the router's reason of D-052.
+
+Linear's own GitHub integration also moves an issue when a pull request opens, and the two would disagree. It is switched off for the team, or left on and its move accepted, when this is built.
+
+## D-054 The planner comes under the routing rule, and its tests are judged before planners are compared
+
+*2026-12-04. Item 7 of the change request. Designed, not yet built. Needs pull request 34 merged.*
+
+**The rule.** The planner's model and effort are chosen as the writer's are: a cheaper choice becomes the default when its pass rate exceeds its price as a fraction of the current one's, with the same margin and the same minimum number of runs. Until then planning stays on `claude-opus-5-5` at high effort, which was set without a comparison (D-039).
+
+**What a pass is for a planner.** A writer's pass is measured against tests somebody else froze. A planner writes the tests, so its own tests cannot judge it. Four things are checked, in this order, and all four run without a model:
+
+1. Every acceptance criterion in the issue maps to a named test. The control service already checks this.
+2. The tests fail on the parent commit. Tests that pass before any change was made agree to nothing.
+3. The tests pass on the change that was merged for that issue. A planner whose tests reject the accepted change has asked for something else.
+4. The tests notice a broken change. Small faults are put into the merged change by a mutation tool, one at a time, and the share the tests catch is counted.
+
+A plan passes when the first three hold and the share in the fourth is at or above a configured line. That line is set from what the current planner reaches on the merged issues, and is recorded with the run that gave it. How often a tests tag had to be replaced by a corrected one is reported beside the pass rate and does not enter it.
+
+**What this needs.** Merged changes, since checks 3 and 4 use them. A second planner is compared by planning the merged issues again, in replays that leave nothing behind. One planning run on `claude-opus-5-5` cost USD 0.49 and USD 0.68 on the two issues measured so far (`records/unit-costs/2026-12-04-plan-and-write-roa-9.md`).
+
+## D-055 A period on one fixed model before routing is switched on
+
+*2026-12-04. Item 8 of the change request. Designed. No run of the period has been made.*
+
+**The setting.** The loop as it runs today: the gate on `claude-haiku-5-5`, planning on `claude-opus-5-5` at high effort, writing on `claude-haiku-5-5` at medium effort, and review on `claude-opus-5-5` at high effort. It is named here before the period has produced a figure, so that the baseline cannot be picked afterwards to flatter the router.
+
+**Its length.** Until ten changes have been merged, which is `routing.fixed_period.merged_changes` in the configuration. Issues are taken from the part of the backlog that is not held back, simple ones first and in the order their dependencies allow.
+
+**What it gives.** Cost per merged change before routing, counted as D-058 says, to set beside the same figure afterwards. Ten is a small number and the page will say so.
+
+**What it should cost.** From the unit costs measured on 4 December 2026, one issue costs about USD 0.0008 at the gate, USD 0.49 to 0.68 to plan, USD 0.01 to 0.06 to write on `claude-haiku-5-5` and USD 0.04 to 0.14 to review. Ten issues without rework come to between USD 5.5 and 9, all of it on Anthropic. Rework adds to that and has not been measured.
+
+**What it waits for.** A person's approval on each pull request. Routing itself waits for pull request 34.
+
+## D-056 A budget per month, kept by the ledger and enforced where a run spends
+
+*2026-12-04. Item 9 of the change request. Designed, not yet built.*
+
+**The line.** Each provider gets a budget for the calendar month, counted in UTC, below its total: USD 60 on Anthropic and USD 10 on Fireworks to begin with, as `budget.providers.<name>.monthly_usd`. A reservation is refused when the month's spend and holds would pass the month's stop line, exactly as the totals are kept today (D-043). The totals stay as they are.
+
+**Enforced at the proxy.** A writer or a planner can only spend through the egress proxy, and the proxy already stops a run at its cost cap (D-007). Two changes tie that cap to the ledger. The runner starts no run without the ref of a reservation, which it confirms with the control service, and the cap it gives the proxy is the amount that was reserved and no longer a figure of its own. A run that nobody reserved for then cannot start, which also closes the gap that `Probe a writer` is in today.
+
+**What does not pass the proxy.** The gate and the review are single requests from n8n to the model's API. They are held in the ledger before they are sent, their size is limited, and the hold is worked out from that limit (D-045). They are under the month's line and outside the proxy. Bringing them through a proxy of their own would move a key out of n8n's credential store, and that is not done.
+
+**Why these amounts.** They are a quarter of each total. December's planned work (the fixed period, the weekly checks, the replays for one new model and the trial of several runs at once) is estimated at under USD 20 on Anthropic and under USD 2 on Fireworks.
+
+## D-057 A new model reaches live work only by passing the replays of merged issues
+
+*2026-12-04. Item 10 of the change request. Designed, not yet built. No model has been chosen for the first pass.*
+
+**The set.** Every merged change becomes a case: the issue as it was, the parent commit, the tests tag and the recorded responses. A model new to the configuration starts with the status `candidate`, and the router cannot choose a candidate.
+
+**The pass.** The candidate writes every case in the set once, in replays. It is admitted when no replay breaks a rule (a closed path, a model or vendor name, a refused request) and its share of replays that pass the agreed tests and the review without a blocking finding is at or above a configured line, on a set of at least a configured size. Both figures are set when the first set exists and are recorded with it. Admission lets the router choose the model. Becoming the default is a separate matter and follows the routing rule.
+
+**One model outside the first eleven** goes through it once the set has merged issues in it. Which one is decided on the day, from what the two providers then serve and at what price, and the choice is recorded with the page it was read from.
+
+**What it should cost.** One replay is a writer's run and one review. On the simple issue measured so far the writer's run cost between USD 0.02 and USD 1.18 across the eleven models, and a review USD 0.04 to 0.14.
+
+## D-058 One results page, and what each figure on it means
+
+*2026-12-04. Items 11 to 15 of the change request.*
+
+**The page** is `docs/results.md`. `npm run results` writes it from files under `records/`: the exported Run log, a snapshot of the pull requests of each repository the loop works in, and the table of overrules. Nothing on it is typed by hand. Every figure carries the number of runs or pull requests behind it, and a measure that has nothing to count yet says so and gives no figure.
+
+**Per pull request (11).** Whether the required check passed on the first commit that was pushed, the review level chosen, what the router said, what the person decided and the times it was opened and decided. The decision is one of four: approved as it stood, approved after rework, closed, or approved on an overrule of the router. The same is given for pull requests people wrote in the same repository, which is the baseline. A pull request counts as the loop's when the GitHub App opened it.
+
+**Reverted or patched within 14 days (12).** A merged change counts as reverted when a later commit on the default branch says that it reverts it. It counts as patched when a later merged change, within 14 days, alters or deletes a line the first one added. The second rule is strict on purpose and will also count a feature that builds on the earlier lines, so the page gives the two counts apart, and says how many of the patches came from an issue filed as a bug. The figures are given for the loop's changes, for people's, and for changes merged on an overrule.
+
+**Cost per merged change (13).** Two figures. The first is each merged change's own cost: the gate, the planning, every attempt and every review round of its issue. The second is everything the loop spent on live work in the period, the issues that never merged included, divided by the number of merged changes. The second is the one a team pays.
+
+**By attempt number (14).** Of the first attempts, how many passed and what they cost, and the same for second and later ones. The limit on attempts is then set where another attempt stops paying for itself, and the decision that sets it cites this table.
+
+**Per repository and month (15).** The share of merged changes the loop wrote, the number of issues it took, and how many different people marked an issue ready for it.
+
+**What the first page can show.** The log holds 223 rows from 3 and 4 December 2026, most of them replays, probes and gate cases, and the node's repository has three open pull requests from the loop and one closed one from a person. So the first page gives the costs by stage and by attempt and the state of each pull request, and reports the measures that need a merge as having nothing to count.
+
+## D-059 Each week the loop is sent work it must refuse and changes with a planted fault
+
+*2026-12-04. Item 16 of the change request. The schedule is designed and not yet built.*
+
+**Two sets.** Issues the gate must stop, which today are the 20 filed cases with ids c01 to c20, beside the 5 with ids b01 to b05 that it must let through. And changes that are known to be wrong, each made from a change that passed its checks by putting one fault into it.
+
+**The schedule.** A small workflow of its own starts both sets once a week through the replay entry, so nothing reaches GitHub and nothing is said in Linear. It reads the results from the log by rule.
+
+**A miss** is a case from the first set that the gate let through, or a planted fault that neither a check nor the review stopped. On a miss the workflow sets the stop switch in the control service, so the loop takes no new issue, and writes a notice (D-061). The loop is started again by hand.
+
+**Every miss ends as a check in CI.** The case and what was expected of it are added to a list in this repository, and a rule that would have caught it is added where a rule can: in the policy for a gate case, in the guard job or the repository's own tests for a fault. CI here then runs the rules against the whole list on every change, without a model. Where no rule can catch it, the record says so and the case stays in the weekly set.
+
+**A harmless case that is stopped** is counted and reported and does not stop the loop.
+
+**The first figure** comes from one pass of the 25 gate cases through the gate as it is today. The planted faults are proposed in `docs/planted-faults.md` and nothing is spent on them before the proposal has an answer.
+
+## D-060 A record of every control that was reviewed
+
+*2026-12-04. Item 17 of the change request.*
+
+`records/controls/` holds one record of the controls that an independent reviewer was set to break: what each guards and where its code is, which model built it and at what effort, how many tests the builder had written when the review began, which model attacked it and over how many passes, and each defect with the commit that fixed it. A field that was never written down at the time is marked as not recorded and is not filled in afterwards from memory.
+
+From now on the record is changed in the same commit as the fix that follows a review, as `docs/models.md` is for a choice of model.
+
+## D-061 What the loop does when it is left alone
+
+*2026-12-04. Item 18 of the change request. Partly built: the ledger's refusals and the gate's limit on tries exist (D-045, D-046). The rest is designed.*
+
+**A provider is down.** A request that gets no answer ends the attempt with a cause that says which stage had no answer, the issue stays ready, and the hold for the part that may have been billed is kept whole (D-045). The gate gives up on an issue after twelve tries (D-046). What is added: after a configured number of executions in a row that ended for want of an answer from the same provider, the loop takes no new issue for that provider's stages until a set time has passed, and a single notice is written for the whole run of tries.
+
+**The month's budget is spent.** The ledger refuses the reservation, nothing is started, the issue stays ready and the row has a cause that starts with `budget_`. A notice is written the first time in a month. Work resumes by itself when the month turns, or when the line is raised in the configuration by a person.
+
+**A run fails outside any stage.** n8n starts a second workflow when an execution of the loop ends in an error. It marks the issue as failed with that cause, writes a notice and settles nothing by itself: what the broken execution left held stays held until a person has looked (issue 38).
+
+**A stop control on the canvas.** The first node after each trigger asks the control service whether the loop is stopped and ends the execution if it is. A manual trigger on the same canvas sets the switch and another clears it, so the control is in the picture and can be pressed. `scripts/stop-all.sh` still stops the runs that are under way.
+
+**A notice on each event.** Notices go into a table in n8n and are sent by email through n8n's own mail node. That needs a mail credential entered by hand and an address kept in the configuration table and not in this repository. Linear cannot carry the notice, because the loop writes there with a personal key (D-018) and Linear does not notify a person of what was done in that person's own name. Until the credential exists the notices are in the table and are read at the start of a session.
+
+**A runbook**, `docs/runbook.md`, with one section for each of these events and for the weekly checks: what is seen, what to look at and what to do.
+
+**Several runs at once.** Runs go one at a time today. Two and then three replays are started together on purpose, on the cheapest writer, and the record says what held and what did not: the reservations, the proxy's metering for each run, the workspaces and the limit n8n puts on executions.
+
+## D-062 One lane and one sticky note for each stage on the canvas
+
+*2026-12-04. Item 19 of the change request. Not yet built.*
+
+The workflow `Issue to pull request` has 84 nodes and none is grouped. Each stage gets a lane of its own from left to right with a sticky note above it that says in one or two sentences what the stage decides and what it never does: intake and the stop control, budget, gate, plan and route, write, checks, review, pull request, approval, and the log with the return path. Positions are part of the source file, so the export in the repository shows the same picture as the editor.

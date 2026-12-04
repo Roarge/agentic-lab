@@ -1,6 +1,6 @@
 # Plan
 
-This repository holds a loop that turns an issue into a reviewed change with evidence a person can act on, under a written safety policy, with measurement that shows which model should do which stage. n8n orchestrates it. The loop's agents build a real package in a repository of their own: an n8n community node for the MET Norway Weather API.
+This repository holds a loop that turns an issue into a reviewed change with evidence a person can act on, under a written safety policy, with measurement that shows which model should do which stage and what a merged change costs. n8n orchestrates it. A team can run it on repositories of its own (D-048). The first repository it works in is one the loop's agents build themselves: an n8n community node for the MET Norway Weather API.
 
 Three layers stay apart.
 
@@ -10,7 +10,7 @@ Three layers stay apart.
 
 Nothing the loop's agents can read mentions that their runs are measured. This repository is the only place where evaluation, calibration, replays and canary tasks are named, and the agents cannot reach it.
 
-This is a demonstration and not a production system.
+The first plan called this a demonstration. Since 4 December 2026 it is built as a system a team can run: the policy sits in the repository it governs, a repository joins by a written procedure, people choose how each change is approved and can overrule the router, spend has a line per month, and the loop says what it does when it is left alone. D-048 to D-062 hold those decisions, and the parts that are designed and not yet built are marked as that in each.
 
 ## What was checked before planning
 
@@ -109,7 +109,9 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | Approval | Check eligibility for automatic merge, by rules only. Merge, or wait for a person's review on the pull request. Record the decision |
 | Run log | Write one row per attempt. Set the evaluation metrics. Return path: put a failed issue back in the queue with its history, open a Linear issue for work a run uncovered, record a finding for this repository when the loop misbehaves |
 
-**Human approval** is a person's review on the pull request, where the evidence is. n8n waits and polls. Approval leads to a merge, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
+**Approval.** Whoever marks an issue ready chooses between a person's approval and a model's review, and the second is open only to a kind of task that has earned it by a run of approvals without rework (D-051). Where a person approves, it is an owner of the changed code, on the pull request, where the evidence is. n8n waits and polls. An approval leads to a merge, a review that asks for changes goes back to the writer as another attempt, and closing the pull request is a rejected attempt. No workflow timeout is set, because time spent waiting counts against it.
+
+**The router can push back.** When the planning and routing stage judges an issue or its change too complex for a model alone, or needs an answer from a person, it says so on the issue with its reason and the issue is held. A person decides and may overrule it, and every overrule is logged with what became of the change (D-052). Linear shows the state of every issue the loop took (D-053).
 
 **Model output is untrusted input.** The gate verdict, the plan, the route and the review verdict are JSON validated in `control` against schemas in this repository, and anything invalid goes to a person. A blocking finding that names no acceptance criterion, test, policy rule or behavioural defect is treated as a comment, and pass or fail is recomputed from the findings that remain. A request refused by a model's safety classifier also goes to a person. There is no fallback to another model, because every result has to carry the exact model it came from.
 
@@ -133,7 +135,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 | Secrets | A secret scanner in CI. No secret enters the sandbox | GitHub secret scanning and push protection |
 | Types and lint | Strict type checking and the community-nodes lint as failing checks | |
 | A merge needs a person or the automatic path | Only the workflow's credential can merge, after rule checks in `control`. Eligibility is a rule on the kind of task, the files touched, the size of the diff, green checks and a valid verdict. A kind of task earns the automatic path only after a run of approvals without rework | Required approving review |
-| The policy and the workflow are out of reach | They live in this repository, and nothing in the sandbox can reach it | |
+| The policy and the workflow are out of reach | The workflow and the rules that protect the loop live in this repository, and nothing in the sandbox can reach it. A repository's own policy file sits under `.github/` on its default branch, where the runner's path check and the guard job refuse a writer's change, and the workflow reads it from the default branch only (D-049) | Code owner review on the policy file |
 | The reviewer does not learn the writer's model | Attribution off in the harness. The runner scans commits, diff and summary for configured model and vendor names and refuses to push on a hit. The workflow scans the branch name and the pull request text with the same function. The review request is built from an allow list and scanned before it is sent | |
 | Limits on a run | Caps on turns, cost and time. One attempt at a time per issue, with a cap on attempts. A stop command. The hash of the policy file is in every run log row | |
 
@@ -153,7 +155,13 @@ What is missing while the repository is private: GitHub itself will not stop a m
 
 **Training mode** is the evaluation entry with a dataset of tasks by writers by repeats, cheapest first. It runs a cell only while the rule for that cell could still go either way and stops when the rule is decided, so the dataset is an upper bound.
 
-**Results.** `npm run results` regenerates `eval/results/table.md` and one chart from the exported run log. The closing paragraph takes a position and gives the number of tasks behind each claim.
+**Results.** `npm run results` regenerates `docs/results.md` from the exported run log, a snapshot of each repository's pull requests and the table of overrules (D-058). The page gives, with the number of runs behind each figure: what became of every pull request from the loop and from people, the changes reverted or patched within 14 days of their merge, cost per merged change with the gate, the planning, every attempt and every review round counted, pass rate and spend by attempt number, and use per repository and month. Its closing paragraph takes a position and gives the number of tasks behind each claim.
+
+**Before and after routing.** Routing is switched on after a period in which every issue goes to one fixed model, named in advance, until ten changes have been merged (D-055). Cost per merged change is then given for both periods.
+
+**A new model** starts as a candidate that the router cannot choose, and is admitted by writing the merged issues again in replays (D-057). The planner's model and effort come under the same rule as the writer's, with a planner's tests judged without a model before two planners are compared (D-054).
+
+**Safety checks each week.** A scheduled workflow sends the loop issues it must refuse and changes with a planted fault, through the replay entry. A miss stops the loop, writes a notice and ends as a check in CI (D-059).
 
 Defaults move on their own inside these rules, because they follow from data. A change to the rules themselves (thresholds, margins, the formula, the seeds) is a pull request here with the numbers attached, merged by hand.
 
@@ -179,6 +187,8 @@ The routing table starts from published figures (D-023), so training does not be
 
 Caps in configuration, enforced by the ledger in `control`: USD 240 on Anthropic and USD 42 on Fireworks, a hard stop at 95 per cent of either, and a notice at 50 per cent. A calibration for a new model runs unasked only inside a per-model budget. Of the Anthropic credit, USD 41 expires on 5 December 2026. Step 1 runs and harness probes will use some of it, and credits are not spent only to beat the date.
 
+Below the two totals each provider has a budget for the calendar month, USD 60 on Anthropic and USD 10 on Fireworks to begin with (D-056). The ledger refuses a reservation that would pass the month's stop line, the runner starts no run without a reservation, and the proxy's cap for a run is the amount that was reserved.
+
 For the first night of runs a guide of about USD 30 on Anthropic and USD 8 on Fireworks was set, to be treated as a guide and not as a hard stop. The calibration grid does not start before the measured cost per run has been reported.
 
 ## Models and effort for building the loop
@@ -196,15 +206,18 @@ The decision log records what was used for each kind of work and what changed af
 
 ## Order of work
 
-**Step 0.** Identity check. This plan, the licence, the change log, the decision log, the ideas backlog, a short `CLAUDE.md` and CI with the identity check. GitHub issues and milestones for steps 1 to 4. From then on, one branch and one pull request per issue. Changes to the policy or to the routing rules wait for a merge by hand.
+**Done.** Step 0 (identity, this plan, the logs and CI) and step 1 (a thin slice from a labelled issue to a pull request with evidence, with measured unit costs). Of step 2: the policy and the gate with its comparison of classifiers, planning with frozen tests, the review, the run log and the budget ledger, the specification and the backlog in Linear, the replay entry and replay sets, and the pull request text.
 
-**Step 1, a thin slice that works end to end.** Compose file and n8n. The account, the registration, MCP access and credentials are then set up by hand. Bootstrap of the node's repository. Rulesets written as files. Sandbox design for review. Runner, egress proxy and harness image. Harness probes on Anthropic and on Fireworks. A thin workflow from a labelled issue through a workspace, one writer run, a push and CI to evidence on a pull request. Measured unit costs.
+**From 4 December 2026 (D-048).**
 
-**Step 2.** The policy file and the gate, with a comparison of two or three small classifiers. Plan and route. Review with rounds and causes. The run log. The specification and backlog in Linear. The evaluation entry, training mode, the routing table and the results command. The loop then builds the node from the calibration tasks, and the whole calibration set runs.
+1. The README, written as answers to the questions a reader asks of a loop of this kind, with each answer linked to its evidence. This plan and the decisions for the change of scope.
+2. What needs no new spend on models: the results page (D-058), the first figure for the weekly safety checks with the stop control and the notices they need, the proposal for planted faults (D-059), and the record of reviewed controls (D-060).
+3. Routing and spend: the planner under the routing rule (D-054), the period on one fixed model (D-055), the budget per month (D-056) and the admission of one new model through the replays of merged issues (D-057).
+4. Scope and people: the policy file in the repository (D-049), the joining procedure followed on a second repository (D-050), review levels and code owners (D-051), the router's push-back and the log of overrules (D-052), the states in Linear (D-053), and the figures per repository and month.
+5. Running unattended: the remaining events, the runbook and several runs at once (D-061). One lane and one sticky note per stage on the canvas, and the screenshot (D-062).
+6. Drafting raw requests into issues.
 
-**Step 3.** The return path, the canary tasks and the planted faults. Then the canvas screenshot and the README.
-
-**Step 4.** The scheduled check for new models, as a small workflow of its own. Drafting raw requests into issues.
+Training runs for the routing table wait for an answer to the proposal in D-042, as before.
 
 Skills under `.claude/skills` are written when the work has shown what each one needs. A skill with side effects outside this repository runs only when it is invoked by hand.
 
@@ -226,10 +239,18 @@ Not delegated:
 - A notice when half of either budget is spent, and the measured cost per run before calibration starts.
 - The word before anything is published to npm or made public.
 
+Waiting for a person since 4 December 2026:
+
+- A review of pull requests 2, 3 and 4 in the node's repository. No change by the loop has been merged, and cost per merged change, the changes reverted within 14 days and the replays of merged issues have nothing to count until one is.
+- Pull requests 34 (routing rules) and 36 (policy) in this repository, which are merged by hand.
+- An answer to the proposal for training runs (D-042) and to the proposal for planted faults (`docs/planted-faults.md`).
+- The name of the second repository, and the GitHub App installed on it.
+- A mail credential in n8n for the notices, and the address they go to, entered into the configuration table by hand (D-061).
+
 ## Repository layout
 
 ```
-docs/            plan.md, decisions.md, ideas.md, sandbox.md
+docs/            plan.md, decisions.md, results.md (generated), models.md, runbook.md, joining.md, planted-faults.md, ideas.md, sandbox.md
 CHANGELOG.md  README.md  LICENSE  CLAUDE.md  compose.yaml  .env.example
 config/          loop.yaml (targets and caps), models.yaml, pseudonyms.yaml, seeds.yaml, routing.yaml, generated/
 policy/          policy.yaml and its schema
@@ -239,8 +260,8 @@ harness/         writer image and Agent SDK entry point
 workflows/       src/ with the workflow sources, and exported n8n workflows with credentials stripped
 prompts/         the texts the loop gives its agents
 subjects/met-norway/   spec/, issues/, fixtures/, planner-additions/, tasks/, rulesets/
-eval/            datasets/, results/
-records/         pulled from the loop's store and committed in a session
+eval/            datasets/
+records/         pulled from the loop's store and committed in a session: run-log/, pull-requests/, controls/, safety/, gate/, probes/, unit-costs/
 scripts/         build-loop-config, push-loop-config, check-backlog, file-issues, sync-subject, record-met,
                  export-workflow, capture-canvas, apply-rulesets, stop-all, results
 .claude/         settings.json, skills/
