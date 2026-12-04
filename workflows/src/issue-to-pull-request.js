@@ -1265,20 +1265,26 @@ if (!mc || !mc.author || !Array.isArray(mc.append_only) || !Array.isArray(mc.clo
 // The newest agreed version of the issue's acceptance tests, if there is one.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
 let version = 0;
+let newest = null;
 for (const r of res.body) {
   const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';
-  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));
+  if (/^[0-9]{1,4}$/.test(rest) && Number(rest) > version) { version = Number(rest); newest = r; }
 }
 const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
+// The commit the tag points at as GitHub gives it now. The runner pushes a lightweight tag, so its ref names the commit. A ref
+// that names a tag object was made some other way.
+const object = newest && newest.object ? newest.object : {};
+const testsSha = object.type === 'commit' && /^[0-9a-f]{40}$/.test(String(object.sha)) ? object.sha : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
 // An issue with an open pull request of the loop is neither planned nor written again: its branch is brought up to date.
 const stage = replay ? replay.stage : (pull ? 'update' : (testsTag ? 'write' : 'plan'));
 const update = stage === 'update';
-// A writer starts from a tag only when the Run log has the row of the planning that made it, for this issue and this tag.
+// A writer starts from a tag only when the Run log has the row of the planning that made it: for this issue, this tag and the
+// commit the tag points at, so that a tag deleted and made again by a later planning is agreed by that planning's row alone.
 // Any other tag, such as one whose push got no answer the loop could read and that landed all the same, ends the attempt
 // before the gate and before anything is held, and a person looks at it.
 const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
-const agreed = planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag);
+const agreed = testsSha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag && r.head_sha === testsSha);
 const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
@@ -1369,6 +1375,7 @@ return [{ json: {
   // A writer starts from the agreed tests when there are any, the planner from the default branch, and an update from its branch.
   ref: workspaceBody.ref,
   tests_tag: testsTag,
+  tests_sha: testsSha,
   tag_next: 'tests/' + issue.key + '/v1',
   criteria,
   runner: config.runner.url,
@@ -3144,7 +3151,8 @@ const getTheChangeForReview = node({
   }
 });
 
-// The plan of the issue, for the names of its agreed tests. An issue without agreed tests has none, and the lane goes on.
+// The plan of the issue, for the names of its agreed tests: the row of the planning that made the commit the tag points at.
+// An issue without agreed tests has none, and the lane goes on.
 const readThePlan = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -3159,7 +3167,8 @@ const readThePlan = node({
       filters: { conditions: [
         { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
         { keyName: 'outcome', condition: 'eq', keyValue: 'planned' },
-        { keyName: 'tests_tag', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_tag || "none" }}') }
+        { keyName: 'tests_tag', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_tag || "none" }}') },
+        { keyName: 'head_sha', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_sha || "none" }}') }
       ] },
       returnAll: false,
       limit: 1
@@ -3189,7 +3198,7 @@ let detail = '';
 if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }
 // The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.
 const tests = [];
-if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.plan === 'string' && planRow.plan !== '') {
+if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && pick.tests_sha && planRow.head_sha === pick.tests_sha && typeof planRow.plan === 'string' && planRow.plan !== '') {
   try {
     for (const c of JSON.parse(planRow.plan).criteria) {
       for (const t of c.tests) tests.push({ criterion: String(c.criterion), file: String(t.file), name: String(t.name) });
@@ -3732,7 +3741,7 @@ for (const step of [budget, gated, prep, settleBudget, assess, settling, planChe
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
-if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + ' has no row of the planning that agreed it'; }
+if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }
 // A settled merge goes out only on a review that passed as the reviewer gave it.
 if (!cause && update && reviewed) {
   const r = reviewed.review || {};

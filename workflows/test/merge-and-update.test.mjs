@@ -2,6 +2,7 @@
 // hand-back of one that no longer merges, the limit on open pull requests, a writer that starts from the default branch
 // merged into its tests, and the update that brings an open pull request up to date. Each body sent to the runner or
 // the control service is put through that service's own validator, which `npm test` compiles under dist/.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodes, run } from './lib.mjs';
 
@@ -517,10 +518,12 @@ const replayBase = { ...base, replay: { issue_key: 'ROA-30', model: 'claude-haik
 chosen = chooseIssue({ data: { issue: { ...readyIssue(30), team: { id: config.linear.team_id } } } }, null, replayBase);
 ok('a replay takes the issue it names and never an update', chosen[0].issue.key === 'ROA-30' && chosen[0].pull_request === null);
 
-const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((r) => ({ ref: 'refs/tags/' + r })) });
+// The runner pushes a lightweight tag, so GitHub gives the commit the tag points at as its object.
+const commitOf = (tag) => createHash('sha1').update(tag).digest('hex');
+const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((r) => ({ ref: 'refs/tags/' + r, object: { sha: commitOf(r), type: 'commit' } })) });
 const issueOf = (key, title = 'Read the forecast') => ({ id: 'uuid-' + key, key, title, url: 'https://linear.app/x/' + key, text: '### 1. It works\n### 2. It is fast', labels: [], updated_at: '2026-12-01T00:00:00Z' });
 // The rows of the planning that agreed each tag. By default every tag listed has one.
-const plannedRow = (key, tag, extra = {}) => ({ source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: key, tests_tag: tag, ...extra });
+const plannedRow = (key, tag, extra = {}) => ({ source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: key, tests_tag: tag, head_sha: tag ? commitOf(tag) : '', ...extra });
 const plannedFor = (key, tags) => (tags.body || []).map((r) => r.ref.slice('refs/tags/'.length)).filter((tag) => tag.startsWith('tests/' + key + '/')).map((tag) => plannedRow(key, tag));
 const pickWith = ({ pull = null, tags = tagsOf(), b = base, cfg = config, key = 'ROA-30', title, planned = undefined } = {}) => {
   const rows = planned === undefined ? plannedFor(key, tags) : planned;
@@ -559,11 +562,25 @@ ok('a configuration from before the merge section stops before anything is held'
 ok('a tag with the row of the planning that made it is used', write.tests_not_agreed === false && write.tests_tag === 'tests/ROA-30/v2');
 for (const [label, rows] of [['no row at all', []], ['a planner row that failed with tag_not_known', [plannedRow('ROA-30', '', { outcome: 'failed', cause: 'tag_not_known' })]],
   ['a planned row for another tag', [plannedRow('ROA-30', 'tests/ROA-30/v1')]], ['a planned row of another issue', [plannedRow('ROA-31', 'tests/ROA-30/v2')]],
-  ['a replay row that says planned', [plannedRow('ROA-30', 'tests/ROA-30/v2', { source: 'replay' })]]]) {
+  ['a replay row that says planned', [plannedRow('ROA-30', 'tests/ROA-30/v2', { source: 'replay' })]],
+  ['the row of a planning for the same tag that made another commit', [plannedRow('ROA-30', 'tests/ROA-30/v2', { head_sha: sha('f') })]]]) {
   const p2 = pickWith({ tags: tagsOf('tests/ROA-30/v1', 'tests/ROA-30/v2'), planned: rows });
   ok('a tag with ' + label + ' is not used as agreed tests', p2.tests_not_agreed === true && p2.stage === 'write' && p2.tests_tag === 'tests/ROA-30/v2', JSON.stringify([p2.tests_not_agreed, p2.stage]));
 }
 ok('the same for a replay of a writer', pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase, planned: [] }).tests_not_agreed === true);
+// A tag that was deleted and made again by a second planning has a row from each planning. Only the one that made the commit
+// the tag points at now agrees it, and the commit goes on to the review.
+const replanned = [plannedRow('ROA-30', 'tests/ROA-30/v1', { head_sha: sha('1') }), plannedRow('ROA-30', 'tests/ROA-30/v1')];
+const remade = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: replanned });
+ok('a tag made again is agreed by the row of the planning that made its commit', remade.tests_not_agreed === false && remade.tests_sha === commitOf('tests/ROA-30/v1'), JSON.stringify([remade.tests_not_agreed, remade.tests_sha]));
+ok('and by none of the others', pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [replanned[0]] }).tests_not_agreed === true
+  && pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase, planned: [replanned[0]] }).tests_not_agreed === true);
+// An annotated tag points at a tag object, which is no commit the planner made, even where a row names its sha.
+const annotated = { statusCode: 200, body: [{ ref: 'refs/tags/tests/ROA-30/v1', object: { sha: commitOf('tests/ROA-30/v1'), type: 'tag' } }] };
+const annotatedPick = pickWith({ tags: annotated, planned: [plannedRow('ROA-30', 'tests/ROA-30/v1')] });
+ok('a tag that is not a commit is not agreed', annotatedPick.tests_not_agreed === true && annotatedPick.tests_sha === '', JSON.stringify([annotatedPick.tests_not_agreed, annotatedPick.tests_sha]));
+ok('the review reads only the row of the planning that made the commit', /keyName: 'head_sha', condition: 'eq', keyValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.tests_sha \|\| "none" \}\}'\)/
+  .test(SOURCE.slice(SOURCE.indexOf("name: 'Read the plan'"), SOURCE.indexOf("name: 'Read the plan'") + 900)));
 ok('nothing to agree without a tag, and an update is not held back by it', plan.tests_not_agreed === false && pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), planned: [] }).tests_not_agreed === false);
 ok('the planned rows are read from the Run log for the issue before its tags, once',
   /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
@@ -574,6 +591,7 @@ ok('a tag without its row ends the attempt before anything is held or the gate i
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
 const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;
 ok('its record: failed with a cause of its own, the tag in the row, nothing spent', notAgreedRecord.outcome === 'failed' && notAgreedRecord.cause === 'tests_not_agreed' && notAgreedRecord.row.tests_tag === 'tests/ROA-30/v1' && notAgreedRecord.row.gate_outcome === '' && notAgreedRecord.row.cost_usd === null, JSON.stringify([notAgreedRecord.outcome, notAgreedRecord.cause]));
+ok('its detail gives the commit the tag points at', notAgreedRecord.row.detail.startsWith('the tag tests/ROA-30/v1 at ' + commitOf('tests/ROA-30/v1').slice(0, 12) + ' has no row of the planning that made it'), notAgreedRecord.row.detail);
 ok('the issue goes to the backlog without the label, so the next execution does not take it again', notAgreedRecord.report !== null && notAgreedRecord.report.variables.state === states['Backlog'] && notAgreedRecord.report.variables.label === config.linear.label_ready
   && /issueRemoveLabel/.test(notAgreedRecord.report.query) && !/issueAddLabel/.test(notAgreedRecord.report.query));
 ok('and the comment says a person has to look at the tag', notAgreedRecord.report.variables.body === 'This issue was not started. Acceptance tests are tagged as ' + tick + 'tests/ROA-30/v1' + tick
@@ -766,12 +784,14 @@ ok('a write whose branch is on GitHub already with other commits ends with merge
 
 // ---- the review of a settled merge
 const change = { statusCode: 200, body: { diff: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', files: [{ status: 'M', path: 'src/a.ts' }], commits: [{ message: 'Settle', author_name: 'Ines Calder', date: '2026-12-04' }] } };
-const planRow = { tests_tag: 'tests/ROA-30/v1', plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-30/a.test.mts', name: 'works' }] }] }) };
+const planRow = { tests_tag: 'tests/ROA-30/v1', head_sha: commitOf('tests/ROA-30/v1'), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-30/a.test.mts', name: 'works' }] }] }) };
 const compose = (pick) => run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change }, planRow)[0].json;
 const composed = compose({ ...update, criteria: ['1', '2'] });
 ok('a settled merge is reviewed without CI, which has not run on it', composed.wanted === true && composed.skipped === '' && composed.request !== null);
 ok('and the reviewer is told the agreed tests may show in the diff as added when they were agreed', composed.request.messages[0].content.includes('Where they appear in the diff, they come from the commit that added them'));
 ok('a written change still waits for CI', compose({ ...write, criteria: ['1'] }).wanted === false);
+const otherPlan = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change }, { ...planRow, head_sha: sha('1') })[0].json;
+ok('a plan from a planning that did not make the tagged commit is not used', otherPlan.wanted === false && /the plan behind tests\/ROA-30\/v1 was not found/.test(otherPlan.detail), JSON.stringify([otherPlan.wanted, otherPlan.detail]));
 // The gate and the reviewer read the issue from the same node, as Linear gave it at the start of this execution.
 const nowRead = { ...issueOf('ROA-30', 'A title changed since'), text: '### 1. It works as it reads now', labels: ['Feature', 'Maintainer'] };
 const gateRequest = run(code('Compose the gate'), { 'Parse configuration': base, 'Pick one issue': update, 'Choose the issue': { issue: nowRead } }, {})[0].json;
