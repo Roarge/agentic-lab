@@ -14,6 +14,13 @@ source that draws lanes has one sticky note in its export for each lane.
 Every export is also held to the rules of scripts/export-workflow.py: only
 the allow-listed fields, a credential by name alone, no webhook path, and
 nothing shaped like an address, a key or a token.
+
+The code of a Code node may not hold a four-digit escape such as \\u2028 for a
+character at U+00A0 or above. On its way into n8n through MCP such an escape
+is turned into the character itself, and U+2028 or U+2029 inside a regular
+expression literal ends the line, so the code no longer runs. The brace form
+\\u{2028} passes unchanged. The escape of a surrogate passes unchanged too,
+and in a regular expression without the u flag only the four-digit form names one.
 """
 import json
 import re
@@ -33,6 +40,20 @@ CODE_NODE = re.compile(
     r"name: '([^']+)',(?: position: (?:at\('[^']+'\)|\[-?\d+, -?\d+\]),)?\n\s*parameters: \{\n\s*mode: 'runOnceForAllItems',\n\s*language: 'javaScript',\n\s*jsCode: `(.*?)`\n",
     re.S,
 )
+
+
+# A run of backslashes before u and four hex digits. An odd run is an escape, an even one a backslash and then text.
+SHORT_ESCAPE = re.compile(r"(\\+)u([0-9A-Fa-f]{4})")
+
+
+def changed_on_the_way(code):
+    """The four-digit escapes in this code that reach n8n as the character itself."""
+    found = []
+    for match in SHORT_ESCAPE.finditer(code):
+        point = int(match.group(2), 16)
+        if len(match.group(1)) % 2 == 1 and point >= 0xA0 and not 0xD800 <= point <= 0xDFFF:
+            found.append(match.group(2))
+    return found
 
 
 NODE_NAME = re.compile(r"config: \{\s*name: '([^']+)'")
@@ -91,9 +112,18 @@ def main():
         exported_code = {name for name, n in nodes.items() if n.get("type") == "n8n-nodes-base.code"}
         for name, body in blocks:
             compared += 1
+            code = template_value(body, f"{source.name}: {name}", problems)
+            escapes = changed_on_the_way(code)
+            if escapes:
+                shown = ", ".join("\\u" + e for e in escapes[:3]) + (f" and {len(escapes) - 3} more" if len(escapes) > 3 else "")
+                problems.append(
+                    f"{source.name}: the code of node {name!r} holds {shown}. Write the brace form, such as \\u{{2028}},"
+                    " with the u flag in a regular expression: a four-digit escape at U+00A0 or above is turned into the"
+                    " character on its way into n8n, and U+2028 or U+2029 inside a regular expression literal ends the line"
+                )
             if name not in nodes:
                 continue
-            if nodes[name].get("parameters", {}).get("jsCode") != template_value(body, f"{source.name}: {name}", problems):
+            if nodes[name].get("parameters", {}).get("jsCode") != code:
                 problems.append(f"{source.name}: the code of node {name!r} differs from the export")
         for name in sorted(exported_code - {name for name, _ in blocks}):
             problems.append(f"{export.name}: Code node {name!r} is not in the source")

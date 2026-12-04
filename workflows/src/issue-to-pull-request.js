@@ -1450,7 +1450,7 @@ const tick = String.fromCharCode(96);
 // Every control character but the line break and the tab, the line and paragraph separators, and every character that
 // hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
 // older table of Unicode does not name yet.
-const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
+const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
 const one = (t) => clean(t).replace(/\\s+/g, ' ').trim().slice(0, 1000);
 const markerFor = (texts) => {
   let m = '';
@@ -3425,7 +3425,7 @@ text = text
   .replace(/\\u001b[\\]PX^_][^\\u0007\\u001b]{0,4000}(\\u0007|\\u001b\\\\)?/g, '')
   .replace(/\\u001b[ -\\/]*[0-~]?/g, '')
   .replace(/\\r\\n/g, '\\n')
-  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '')
+  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '')
   .replace(/\\s+$/, '');
 const most = 4000;
 if (text.length > most) {
