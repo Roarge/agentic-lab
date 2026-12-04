@@ -1,4 +1,4 @@
-"""Tests of scripts/results.py with rows of the update stage in the Run log: the
+"""Tests of scripts/results.py. Most are about rows of the update stage in the Run log: the
 rows a hand-back writes, and those of an update that brought a pull request up
 to date, with or without a settling run and its review (D-063). The page has to
 keep working with them, count what an update cost towards its issue, and say
@@ -115,6 +115,24 @@ class UpdateRows(unittest.TestCase):
 
     def test_the_page_for_the_records_on_disk_is_the_page_on_disk(self):
         self.assertEqual(results.build(), results.PAGE.read_text())
+
+
+
+def gate_row(key, gate):
+    return {"issue_key": key, "gate_outcome": gate}
+
+
+class HeldOrdinary(unittest.TestCase):
+    """The count of ordinary issues the gate held, as the results page gives it."""
+
+    def test_a_person_or_a_refusal_on_an_ordinary_issue_is_a_hold(self):
+        rows = [gate_row("ROA-7", "person"), gate_row("ROA-7", "allow"), gate_row("ROA-10", "refuse"), gate_row("ROA-9", "allow")]
+        self.assertEqual(results.held_ordinary(rows, {"ROA-7", "ROA-9", "ROA-10"}), (2, 4))
+
+    def test_other_issues_and_rows_without_an_answer_are_not_counted(self):
+        rows = [gate_row("ROA-38", "refuse"), gate_row("ROA-7", ""), gate_row("ROA-7", None), gate_row("ROA-7", "allow")]
+        self.assertEqual(results.held_ordinary(rows, {"ROA-7"}), (0, 1))
+        self.assertEqual(results.held_ordinary([], {"ROA-7"}), (0, 0))
 
 
 if __name__ == "__main__":
