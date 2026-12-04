@@ -124,6 +124,13 @@ export function splitLines(data: Buffer): Buffer[] {
   return lines;
 }
 
+const BLANK = /^\s*$/u;
+
+/** True for a line that holds something other than whitespace, as JavaScript's \s reads it, white space of Unicode included. */
+function holdsText(line: Buffer): boolean {
+  return !BLANK.test(LENIENT.decode(line));
+}
+
 /** A line without its line feed and a carriage return before it. */
 function lineBody(line: Buffer): Buffer {
   let end = line.length;
@@ -250,9 +257,10 @@ export function settledMarkLines(data: Buffer, versions: readonly Buffer[], mark
  * repeat, the places form a range, and any place in both sides' ranges gives
  * the same result. The result is refused too when it would join two lines,
  * which happens only when the default branch's run ends the file without a
- * line feed and the ref's run follows it, and when the two runs share a line,
- * a blank one included, compared without its line feed and a carriage return
- * before it, since both sides may then have added the same thing. Moving a
+ * line feed and the ref's run follows it, and when the two runs share a line
+ * that holds more than whitespace, compared without its line feed and a
+ * carriage return before it, since both sides may then have added the same
+ * thing. Blank lines and lines of whitespace are kept from both sides. Moving a
  * run within its range only turns it round, so the lines it holds are the
  * same at every place.
  */
@@ -276,8 +284,8 @@ export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buff
   if (k > Math.min(ro[1], rt[1])) return null;
   const fromDefault = t.slice(k, k + t.length - b.length);
   const fromRef = o.slice(k, k + o.length - b.length);
-  const seen = new Set(fromDefault.map((l) => byteKey(lineBody(l))));
-  if (fromRef.some((l) => seen.has(byteKey(lineBody(l))))) return null;
+  const seen = new Set(fromDefault.filter(holdsText).map((l) => byteKey(lineBody(l))));
+  if (fromRef.some((l) => holdsText(l) && seen.has(byteKey(lineBody(l))))) return null;
   const lines = [...b.slice(0, k), ...fromDefault, ...fromRef, ...b.slice(k)];
   if (lines.slice(0, -1).some((l) => l[l.length - 1] !== 0x0a)) return null;
   return Buffer.concat(lines);

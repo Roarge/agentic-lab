@@ -150,7 +150,7 @@ describe('the append-only rule', () => {
     assert.equal(text(appendBoth(base, ref, def)), '# Changes\n\n## Unreleased\n- from the default branch\n- and another\n- from the ref\n- older\n\n## 1.0\n- first\n');
   });
 
-  it('leaves the file in conflict when the two runs share a line, a blank one included, with or without its line ending', () => {
+  it('leaves the file in conflict when the two runs share a line that holds more than whitespace, with or without its line ending', () => {
     // Both sides inserted r, and the default branch d after it.
     assert.equal(appendBoth(B('a\n'), B('a\nr\n'), B('a\nr\nd\n')), null);
     // The same two lines in another order.
@@ -158,11 +158,19 @@ describe('the append-only rule', () => {
     // A line that ends the file without a line feed, and one that ends with a carriage return.
     assert.equal(appendBoth(B('a\n'), B('a\nr'), B('a\nr\nd\n')), null);
     assert.equal(appendBoth(B('a\n'), B('a\nr\r\n'), B('a\nd\nr\n')), null);
+    // A shared line beside a shared blank line.
+    assert.equal(appendBoth(B('a\n'), B('a\n\nr\n'), B('a\n\nr\n')), null);
+  });
+
+  it('keeps both runs when the only lines they share are blank or hold only whitespace', () => {
     // Two sections, each with the blank line that sets it off.
     const base = B('# Changes\n\n## 1.0\n- first\n');
     const ref = B('# Changes\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
     const def = B('# Changes\n\n## 1.1\n- from the default branch\n\n## 1.0\n- first\n');
-    assert.equal(appendBoth(base, ref, def), null);
+    assert.equal(text(appendBoth(base, ref, def)), '# Changes\n\n## 1.1\n- from the default branch\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
+    // Lines of spaces, of a tab, with a carriage return, and of a no-break space.
+    assert.equal(text(appendBoth(B('a\n'), B('a\n  \nr\n\t\n'), B('a\n\t\nd\n  \r\n'))), 'a\n\t\nd\n  \r\n  \nr\n\t\n');
+    assert.equal(text(appendBoth(B('a\n'), B('a\n\u00A0\nr\n'), B('a\n\u00A0\nd\n'))), 'a\n\u00A0\nd\n\u00A0\nr\n');
   });
 
   it('keeps both when each side appends at the end, and when the base is empty', () => {
@@ -411,6 +419,16 @@ describe('the merge of the default branch', () => {
     const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
     assert.equal(out.outcome, 'conflict');
     if (out.outcome === 'conflict') assert.deepEqual([out.conflicts, out.appended], [['NEWS.md'], []]);
+  });
+
+  it('settles a listed change log where each side added a section with its blank line', async () => {
+    const log = { base: '# Log\n\n## 1.0\n- first\n', ref: '# Log\n\n## Ref\n- from the ref\n\n## 1.0\n- first\n', def: '# Log\n\n## Main\n- from main\n\n## 1.0\n- first\n' };
+    const b = build({ 'CHANGELOG.md': log.base }, { 'CHANGELOG.md': log.ref }, { 'CHANGELOG.md': log.def });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'merged');
+    if (out.outcome !== 'merged') return;
+    assert.deepEqual(out.appended, ['CHANGELOG.md']);
+    assert.equal(b.p.show(out.commit, 'CHANGELOG.md').toString(), '# Log\n\n## Main\n- from main\n\n## Ref\n- from the ref\n\n## 1.0\n- first\n');
   });
 
   it('leaves a listed file in conflict when the two sides inserted a line they share', async () => {
