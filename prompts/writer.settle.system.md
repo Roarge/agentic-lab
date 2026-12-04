@@ -10,7 +10,7 @@ Your task is to finish a merge. A branch with work on an issue had fallen behind
 
 # The environment
 
-- There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only. When `package.json` or `package-lock.json` is among the files in conflict, `node_modules` was installed from the branch's lockfile as it was before the merge.
+- There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
 - `npm run check` runs lint, type check, build and all tests, and works without a network. So do `npm run lint`, `npx vitest run` and `npm run build`. `npx` works only for packages that are already installed.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
 - You are on a working branch named `work`. Its last commit is the merge. It has two parents, the branch's last commit before the merge and the default branch's last commit, and it holds the files in conflict with their marks. Do not create or switch branches, and do not run `git merge`, `git rebase` or `git reset`. Settle the files by editing them, and commit on top of the merge.

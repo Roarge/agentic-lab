@@ -17,7 +17,7 @@ import path from 'node:path';
 import { compileGlobs } from './glob.js';
 import { ATTRIBUTE_RESET, git, gitBuffer, GitError, gitStatus } from './git.js';
 import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
-import { type Finding, readBlobs } from './inspect.js';
+import { type Finding, LOCKFILES, readBlobs } from './inspect.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
 export const DEFAULT_MARKER_SIZE = 7;
@@ -76,6 +76,7 @@ export const MERGE_REFUSALS = {
   merge_binary: 'a file in conflict is binary',
   merge_not_content: 'a conflict is not about the content of one file: a file deleted on one side and changed on the other, a rename, a file against a directory, a change of type or of mode, or a symlink',
   merge_closed_path: 'a path that the request closes to every writer is in conflict',
+  merge_dependency_file: 'package.json or a lockfile is in conflict, and a writer could not settle it without a dependency change',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
   merge_file_too_large: 'a version of a file that both sides changed, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
@@ -585,6 +586,11 @@ class Merger {
     const closed = compileGlobs(o.closed);
     const closedHit = paths.filter((p) => closed(p));
     if (closedHit.length > 0) throw new MergeRefused('merge_closed_path', closedHit);
+    // A settling change is inspected against the version with the marks, so
+    // any change to a manifest or lockfile in conflict is a dependency change,
+    // and the rule is not used on them either.
+    const dependency = paths.filter(isDependencyFile);
+    if (dependency.length > 0) throw new MergeRefused('merge_dependency_file', dependency);
 
     // Every message of git's that names a conflict other than one of content is a refusal of its own kind.
     if (first.messages === null) throw new MergeRefused('merge_not_content', paths);
@@ -674,6 +680,12 @@ class Merger {
     await this.#git(['update-ref', CONFLICT_REF, conflictCommit]);
     return { outcome: 'conflict', conflict_commit: conflictCommit, git_tree: merged.tree, conflicts, appended: settled, marker_size: markerSize };
   }
+}
+
+/** package.json, or a file the inspection treats as a lockfile, at any depth. */
+function isDependencyFile(p: string): boolean {
+  const name = p.slice(p.lastIndexOf('/') + 1);
+  return name === 'package.json' || LOCKFILES.has(name);
 }
 
 function sameStages(a: ReadonlyMap<string, StageEntry[]>, b: ReadonlyMap<string, StageEntry[]>): boolean {

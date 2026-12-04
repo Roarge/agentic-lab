@@ -440,6 +440,20 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(clean, { closed: ['.github/**'] }))).outcome, 'merged');
   });
 
+  it('refuses a conflict in package.json or a lockfile at any depth, even where the rule would settle it, and merges one that git merges cleanly', async () => {
+    const code = 'merge_dependency_file';
+    const pkg = (desc: string, dep = '1.0.0'): string => `{\n  "name": "x",\n  "description": "${desc}",\n  "dependencies": {\n    "a": "${dep}"\n  }\n}\n`;
+    assert.deepEqual((await refusedAs(build({ 'package.json': pkg('base') }, { 'package.json': pkg('ref') }, { 'package.json': pkg('main') }), code)).paths, ['package.json']);
+    const deep = build({ 'pkgs/a/package-lock.json': 'a\n', 'b.txt': 'b\n' }, { 'pkgs/a/package-lock.json': 'r\n', 'b.txt': 'b\n' }, { 'pkgs/a/package-lock.json': 'd\n', 'b.txt': 'b\n' });
+    assert.deepEqual((await refusedAs(deep, code)).paths, ['pkgs/a/package-lock.json']);
+    // Both sides only inserted lines, and the request lists the file for the rule.
+    const yarn = build({ 'yarn.lock': 'a\n' }, { 'yarn.lock': 'a\nr\n' }, { 'yarn.lock': 'a\nd\n' });
+    assert.deepEqual((await refusedAs(yarn, code, { appendOnly: ['yarn.lock'] })).paths, ['yarn.lock']);
+    // Changes far apart: git merges the manifest, and nothing is in conflict.
+    const clean = build({ 'package.json': pkg('base') }, { 'package.json': pkg('ref') }, { 'package.json': pkg('base', '2.0.0') });
+    assert.equal((await mergeDefault(input(clean))).outcome, 'merged');
+  });
+
   it(`refuses more than ${String(MAX_CONFLICTS)} paths in conflict`, async () => {
     const names = Array.from({ length: MAX_CONFLICTS + 1 }, (_, i) => `f${String(i)}.txt`);
     const side = (v: string): Files => Object.fromEntries(names.map((n) => [n, `${v}\n`]));

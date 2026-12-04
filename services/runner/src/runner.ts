@@ -651,15 +651,13 @@ export class Runner {
 
   /**
    * Builds the dependency cache for the lockfile of the commit the first run
-   * starts from, once per lockfile: the workspace base, or the runner's merge
-   * commit. While a merge is in conflict it is the commit with the marks,
-   * unless the manifest or the lockfile is in conflict, and then the ref's
-   * head, whose lockfile npm can read.
+   * starts from, once per lockfile: the workspace base, the runner's merge
+   * commit, or while a merge is in conflict the commit with the marks, whose
+   * manifest and lockfile are never in conflict.
    */
   async #prepareDeps(ws: WorkspaceRecord): Promise<WorkspaceRecord['deps']> {
     const base = this.#abs(this.#rel(ws.id, 'base'));
-    const marked = ws.merge?.status === 'conflict' && ws.merge.conflicts.some((p) => p === 'package.json' || p === 'package-lock.json');
-    const from = marked ? ws.head_sha : startOf(ws);
+    const from = startOf(ws);
     let lock: string;
     let manifest: string;
     try {

@@ -475,6 +475,15 @@ describe('a workspace made with a merge of the default branch', () => {
     assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
   });
 
+  it('refuses a merge with package.json in conflict, since its marks would stand as the version a writer\'s change is compared with', async () => {
+    const s = await setup();
+    const pkg = (desc: string): string => `{\n  "name": "x",\n  "description": "${desc}",\n  "dependencies": {\n    "a": "1.0.0"\n  }\n}\n`;
+    const r = remoteWith({ 'package.json': pkg('base') }, { 'package.json': pkg('ref') }, { 'package.json': pkg('main') });
+    const err = await refusedWith(s.runner.createWorkspace(request(r, { append_only: [] }), token()), 409, 'merge_dependency_file');
+    assert.deepEqual(err.paths, ['package.json']);
+    assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
+  });
+
   it('keeps the commit with the marks over a restart while the merge waits, and drops it once it is settled', async () => {
     const s = await setup();
     const answer = await s.runner.createWorkspace(request(conflictRemote()), token());
