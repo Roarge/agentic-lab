@@ -63,7 +63,8 @@ describe('the host map against the model table, when the runner starts', () => {
     const cases: [string, (json: ReturnType<typeof tableJson>) => unknown, RegExp][] = [
       ['no models', () => ({}), /has no models/],
       ['no model at all', () => ({ models: {} }), /from 1 to 200 models/],
-      ['a negative price', (j) => ((j.models['kimi-k3'] as { prices: Record<string, number> }).prices['input'] = -1, j), /prices\.input must be a number from 0/],
+      ['a negative price', (j) => ((j.models['kimi-k3'] as { prices: Record<string, number> }).prices['input'] = -1, j), /prices\.input must be a number above 0/],
+      ['a negative cache price', (j) => ((j.models['kimi-k3'] as { prices: Record<string, number> }).prices['cache_read'] = -1, j), /prices\.cache_read must be a number from 0/],
       ['a price as text', (j) => ((j.models['kimi-k3'] as { prices: Record<string, unknown> }).prices['output'] = '5', j), /prices\.output must be a number/],
       ['a price missing', (j) => (delete (j.models['kimi-k3'] as { prices: Record<string, unknown> }).prices['cache_write_1h'], j), /prices\.cache_write_1h/],
       ['a long prompt without a threshold', (j) => ((j.models['kimi-k3'] as Record<string, unknown>)['long_prompt'] = { ...TEST_PRICES }, j), /long_prompt\.threshold_tokens/],
@@ -75,6 +76,33 @@ describe('the host map against the model table, when the runner starts', () => {
     ];
     for (const [name, change, expected] of cases) assert.throws(() => testTable(change(tableJson())), expected, name);
     assert.throws(() => ModelTable.read('/nonexistent/loop-config.json', DEFAULT_PROVIDERS), /could not be read/);
+  });
+
+  it('refuses a table with an input or output price that is not above 0, as scripts/build-loop-config.py does', () => {
+    const withPrice = (block: 'prices' | 'long_prompt', field: string, value: unknown): unknown => {
+      const j = tableJson();
+      const kimi = j.models['kimi-k3'] as Record<string, unknown>;
+      if (block === 'long_prompt') kimi['long_prompt'] = { ...TEST_PRICES, threshold_tokens: 200_000, [field]: value };
+      else kimi['prices'] = { ...TEST_PRICES, [field]: value };
+      return j;
+    };
+    for (const block of ['prices', 'long_prompt'] as const) {
+      for (const field of ['input', 'output']) {
+        for (const value of [0, -0, -1, Number.POSITIVE_INFINITY, Number.NaN, null, '1']) {
+          assert.throws(() => testTable(withPrice(block, field, value)), new RegExp(`${block}\\.${field} must be a number above 0 and at most 1000000$`), `${block} ${field} ${String(value)}`);
+        }
+      }
+      // A cache price may be 0, and must still be a finite number of zero or more.
+      for (const field of ['cache_read', 'cache_write_5m', 'cache_write_1h']) {
+        assert.ok(testTable(withPrice(block, field, 0)) instanceof ModelTable, `${block} ${field} 0`);
+        for (const value of [-1, Number.POSITIVE_INFINITY, Number.NaN, null]) {
+          assert.throws(() => testTable(withPrice(block, field, value)), new RegExp(`${block}\\.${field} must be a number from 0 to 1000000$`), `${block} ${field} ${String(value)}`);
+        }
+      }
+    }
+    // The file itself can hold no infinity or NaN, since JSON has neither, and json.dumps writes them as words JSON.parse refuses.
+    assert.throws(() => JSON.parse('{"input": Infinity}') as unknown, SyntaxError);
+    assert.throws(() => JSON.parse('{"input": NaN}') as unknown, SyntaxError);
   });
 
   it('agrees with the generated table in the repository, and the defaults of compose.yaml and config.ts', () => {

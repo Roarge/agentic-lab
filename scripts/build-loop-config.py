@@ -25,6 +25,7 @@ the one place that answers what is spent.
 """
 import hashlib
 import json
+import math
 import re
 import sys
 from decimal import ROUND_FLOOR, Decimal, localcontext
@@ -87,11 +88,19 @@ def safety_section(section, graded, filed):
 
 
 def prices(block, where):
+    """A model's prices in USD a million tokens. Input and output must cost
+    something, since a price of 0 lets a run spend without counting. A cache
+    price may be 0. PyYAML reads .inf and .nan as numbers, and neither is a
+    price."""
     if sorted(block) != sorted(PRICE_KEYS):
         fail(f"{where}: prices must have exactly {', '.join(PRICE_KEYS)}")
     for key, value in block.items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-            fail(f"{where}: price {key} is not a number of zero or more")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        if key in ("input", "output"):
+            if not number or value <= 0:
+                fail(f"{where}: price {key} is not a finite number above zero")
+        elif not number or value < 0:
+            fail(f"{where}: price {key} is not a finite number of zero or more")
     return {key: block[key] for key in PRICE_KEYS}
 
 

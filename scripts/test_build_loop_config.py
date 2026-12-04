@@ -7,9 +7,11 @@ safety section must not come out in a form the weekly checks cannot run on.
 import importlib.util
 import tempfile
 import unittest
-from unittest import mock
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("build_loop_config", HERE / "build-loop-config.py")
@@ -199,6 +201,37 @@ class BudgetAgreesWithTheService(unittest.TestCase):
 
     def test_refuses_a_tag_on_a_key(self):
         self.refused(text().replace("      monthly_usd: 60\n", "      !!str monthly_usd: 60\n"), "has a YAML tag")
+
+
+class ModelPrices(unittest.TestCase):
+    GOOD = {"input": 3, "output": 15, "cache_read": 0.3, "cache_write_5m": 3.75, "cache_write_1h": 6}
+
+    def refused(self, block, message):
+        with self.assertRaises(SystemExit) as caught:
+            build.prices(block, "a-model")
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_refuses_an_input_or_output_price_that_is_not_a_finite_number_above_zero(self):
+        # .inf and .nan are what PyYAML makes of those spellings in models.yaml.
+        for key in ("input", "output"):
+            for value in ("0", "0.0", ".inf", ".nan", "-1", "true", '"3"'):
+                with self.subTest(key=key, value=value):
+                    self.refused({**self.GOOD, key: yaml.safe_load(value)}, f"a-model: price {key} is not a finite number above zero")
+
+    def test_refuses_another_price_that_is_not_a_finite_number_of_zero_or_more(self):
+        for key in ("cache_read", "cache_write_5m", "cache_write_1h"):
+            for value in (".inf", ".nan", "-.inf", "-0.1", "false", "null"):
+                with self.subTest(key=key, value=value):
+                    self.refused({**self.GOOD, key: yaml.safe_load(value)}, f"a-model: price {key} is not a finite number of zero or more")
+            # Zero is a price for these: a provider may not charge for a cache read.
+            self.assertEqual(build.prices({**self.GOOD, key: 0}, "a-model")[key], 0)
+
+    def test_the_real_table_has_no_such_price(self):
+        for model_id, model in build.build()["models"].items():
+            for block in (model["prices"], model.get("long_prompt", {})):
+                for key in ("input", "output"):
+                    if key in block:
+                        self.assertGreater(block[key], 0, f"{model_id} {key}")
 
 
 class SafetySection(unittest.TestCase):

@@ -45,12 +45,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// Input and output must cost something, as scripts/build-loop-config.py
+// requires, since a price of 0 would let a run spend without counting. A
+// cache price may be 0.
+const CHARGED: ReadonlySet<string> = new Set(['input', 'output']);
+
 function priceSet(value: unknown, where: string): PriceSet {
   if (!isRecord(value)) throw new Error(`${where} must be an object`);
   const out: Record<string, number> = {};
   for (const field of PRICE_FIELDS) {
     const n = value[field];
-    if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > MAX_PRICE) throw new Error(`${where}.${field} must be a number from 0 to ${String(MAX_PRICE)}`);
+    const number = typeof n === 'number' && Number.isFinite(n) && n <= MAX_PRICE;
+    if (CHARGED.has(field)) {
+      if (!number || n <= 0) throw new Error(`${where}.${field} must be a number above 0 and at most ${String(MAX_PRICE)}`);
+    } else if (!number || n < 0) {
+      throw new Error(`${where}.${field} must be a number from 0 to ${String(MAX_PRICE)}`);
+    }
     out[field] = n;
   }
   return out as unknown as PriceSet;
