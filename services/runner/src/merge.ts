@@ -48,6 +48,14 @@ export const RENAME_LIMIT = 7000;
  * reads, so the budget bounds it. See the README for the peak measured at it.
  */
 export const DEFAULT_MERGE_READ_BYTES = 64 * 1024 * 1024;
+/**
+ * The largest file git may read to merge, whatever RUNNER_MAX_FILE_BYTES is:
+ * git's memory grows with the lines of the largest file it merges. With git
+ * 2.43, one file of 1 MiB in lines of one byte, changed on both sides or
+ * moved and changed on one side and changed on the other, took git to 194 MB,
+ * 21 of them, up to the read budget, to 212 MB, and one of 1.5 MiB to 292 MB.
+ */
+export const MERGE_MAX_FILE_BYTES = 1024 * 1024;
 /** The time each git command of the merge may take. */
 export const MERGE_TIMEOUT_MS = 120_000;
 /** The most git merge-tree may write about one merge, and git diff-tree about what one side changed since the merge base. */
@@ -104,7 +112,7 @@ export const MERGE_REFUSALS = {
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
   merge_rename_limit: `a side that both added and deleted paths added and deleted more than ${String(RENAME_LIMIT)} of them, which git would all compare to find renames, while the other side changed the tree`,
-  merge_file_too_large: 'a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
+  merge_file_too_large: `a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES or than the ${String(MERGE_MAX_FILE_BYTES)} bytes a merge reads of one file`,
   merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `the git commands of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
@@ -750,6 +758,8 @@ class Merger {
     if (bases.length === 0) throw new MergeRefused('merge_no_base');
     if (bases.length > 1) throw new MergeRefused('merge_several_bases');
     const base = bases[0] ?? '';
+    // git's memory follows the largest file it merges, so the merge has a cap of its own on each.
+    const fileCap = Math.min(o.maxFileBytes, MERGE_MAX_FILE_BYTES);
     // One listing at a time, so that two long ones are never held at once.
     const toRef = await this.#changes(base, o.refSha);
     const toDefault = await this.#changes(base, o.defaultSha);
@@ -773,8 +783,9 @@ class Merger {
     // deleting anything or deleted without adding anything, or that both
     // changed alike, git takes as it is without reading it. When a side left
     // the tree as it was, there is nothing to merge. Each version is measured
-    // against the file limit, and all of them together against the budget,
-    // since git's memory grows with all it reads.
+    // against the smaller of the file limit and MERGE_MAX_FILE_BYTES, and all
+    // of them together against the budget, since git's memory grows with the
+    // largest file it merges and with all it reads.
     if (toRef.length > 0 && toDefault.length > 0) {
       const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
       const fromRef = new Map(toRef.map((c) => [byteKey(c.bytes), c]));
@@ -798,7 +809,7 @@ class Merger {
       };
       const measured = [...shared, ...renaming(toRef, toDefault, fromDefault), ...renaming(toDefault, toRef, fromRef)];
       const sizes = await this.#sizes(measured.flatMap((m) => m.oids));
-      const tooLarge = measured.filter((m) => m.oids.some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map((m) => m.path);
+      const tooLarge = measured.filter((m) => m.oids.some((oid) => (sizes.get(oid) ?? 0) > fileCap)).map((m) => m.path);
       if (tooLarge.length > 0) throw new MergeRefused('merge_file_too_large', [...new Set(tooLarge)].sort().slice(0, MAX_CONFLICTS));
       // Each version at each path once, though a path may be measured for more than one reason.
       const read = new Map(measured.flatMap((m) => m.oids.map((oid) => [`${m.path}\0${oid}`, sizes.get(oid) ?? 0] as const)));
@@ -862,7 +873,7 @@ class Merger {
     if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
-    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes, { timeoutMs: this.#left() }).catch((err: unknown) => {
+    const blobs = await readBlobs(o.repo, oids, fileCap, { timeoutMs: this.#left() }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     const tooLarge = paths.filter((p) => {

@@ -19,6 +19,7 @@ import {
   markLines,
   MAX_CONFLICTS,
   MAX_MARKER_SIZE,
+  MERGE_MAX_FILE_BYTES,
   MERGE_REFUSALS,
   mergeAttributes,
   mergeDefault,
@@ -766,6 +767,23 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(6999, true)))).outcome, 'merged');
     // A side that adds without deleting gives git's search for renames nothing to start from.
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
+  });
+
+  it(`holds each file git would read to ${String(MERGE_MAX_FILE_BYTES)} bytes, whatever the file limit is set to`, async () => {
+    // Lines of one byte, the most lines a file of its size can hold, which is what git's memory grows with.
+    const file = (size: number, tag: string): string => `${tag}\n${'\n'.repeat(size - tag.length - 3)}z\n`;
+    const raised = { maxFileBytes: 16 * MERGE_MAX_FILE_BYTES };
+    const over = MERGE_MAX_FILE_BYTES + 1;
+    // Changed on both sides, far apart, so that git would merge it cleanly.
+    const shared = (size: number): Built => build({ 'f.txt': file(size, 'a'), 'x.txt': 'x\n' }, { 'f.txt': file(size, 'r'), 'x.txt': 'x\n' }, { 'f.txt': `${file(size, 'a').slice(0, -2)}d\n`, 'x.txt': 'x\n' });
+    assert.deepEqual((await refusedAs(shared(over), 'merge_file_too_large', raised)).paths, ['f.txt']);
+    // Moved and changed on one side, changed on the other.
+    const moved = build({ 'd/f.txt': file(over, 'a'), 'x.txt': 'x\n' }, { 'e/f.txt': file(over, 'r'), 'x.txt': 'x\n' }, { 'd/f.txt': `${file(over, 'a').slice(0, -2)}d\n`, 'x.txt': 'x\n' });
+    assert.ok((await refusedAs(moved, 'merge_file_too_large', raised)).paths.length > 0);
+    // A file of exactly the cap is merged.
+    assert.equal((await mergeDefault(input(shared(MERGE_MAX_FILE_BYTES), raised))).outcome, 'merged');
+    // A lower file limit still wins.
+    assert.deepEqual((await refusedAs(shared(MERGE_MAX_FILE_BYTES), 'merge_file_too_large', { maxFileBytes: 1000 })).paths, ['f.txt']);
   });
 
   it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
