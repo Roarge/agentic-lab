@@ -136,6 +136,16 @@ def attempts_section(section):
     return {"max": most}
 
 
+def reuse_hours(gate):
+    """How many hours an allow of the gate's classifier may be reused for, by
+    a later execution that would put the very same question to it. Nought
+    means it is never reused."""
+    hours = gate.get("reuse_hours") if isinstance(gate, dict) else None
+    if not isinstance(hours, int) or isinstance(hours, bool) or not 0 <= hours <= 720:
+        fail("loop.yaml: gate.reuse_hours must be a whole number from 0 to 720")
+    return hours
+
+
 def js_length(text):
     """The length JavaScript gives a string: its UTF-16 units. A letter
     outside the Basic Multilingual Plane counts twice."""
@@ -557,6 +567,7 @@ def build():
     for limit, top in (("max_output_tokens", 8000), ("timeout_s", 120)):
         if not isinstance(classifier[limit], int) or isinstance(classifier[limit], bool) or not 1 <= classifier[limit] <= top:
             fail(f"loop.yaml: gate.classifier.{limit} must be a whole number from 1 to {top}")
+    reuse_hours(gate)
     tries = gate.get("tries_without_answer")
     if isinstance(tries, bool) or not isinstance(tries, int) or not 1 <= tries <= 100:
         fail("loop.yaml: gate.tries_without_answer must be a whole number from 1 to 100")

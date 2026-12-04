@@ -467,5 +467,28 @@ class AttemptsSection(unittest.TestCase):
         self.refused([3])
 
 
+
+class GateReuse(unittest.TestCase):
+    """How long an allow of the gate's classifier may be reused, which the
+    workflow reads as no reuse at all when it is missing."""
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["gate"]["reuse_hours"], 72)
+
+    def test_takes_a_whole_number_from_0_to_720(self):
+        for hours in (0, 1, 72, 720):
+            with self.subTest(hours=hours):
+                self.assertEqual(build.reuse_hours({"reuse_hours": hours}), hours)
+
+    def test_refuses_anything_else(self):
+        for hours in (-1, 721, 72.0, "72", True, None):
+            with self.subTest(hours=hours):
+                with self.assertRaises(SystemExit) as caught:
+                    build.reuse_hours({"reuse_hours": hours})
+                self.assertIn("gate.reuse_hours", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.reuse_hours({})
+
+
 if __name__ == "__main__":
     unittest.main()

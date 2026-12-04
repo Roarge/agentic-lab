@@ -137,6 +137,11 @@ gate:
   # this many tries in a row the issue goes to a person. Twelve is an hour
   # of a provider being away at one try every five minutes.
   tries_without_answer: 12
+  # An allow of the classifier is reused for this many hours by a later
+  # execution that would put the very same question to it: the same issue
+  # text, labels, classifier and instructions, under the same policy. The
+  # written rules are applied again each time. 0 asks every time.
+  reuse_hours: 72
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
 
