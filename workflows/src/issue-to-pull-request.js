@@ -12,11 +12,11 @@ const BANDS = [
   [
     {
       title: 'Intake and the stop control',
-      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work.',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held.',
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
         ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
-        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Find the tests tag', 'Pick one issue'],
+        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Tests agreed?'],
         ['Replay request'],
         ['Replay set']
       ]
@@ -1201,14 +1201,39 @@ return [{ json: {
   }
 });
 
+// The rows of the planning that agreed the issue's tests. A tag is agreed tests only with such a row: one whose push got no
+// answer the loop could read may be on GitHub without it. A table that cannot be read stops the execution here, before
+// anything is held.
+const readThePlannedTests = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the planned tests', position: at('Read the planned tests'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose the issue").first().json.issue.key }}') },
+        { keyName: 'outcome', condition: 'eq', keyValue: 'planned' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
 const findTheTestsTag = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
     name: 'Find the tests tag', position: at('Find the tests tag'),
+    executeOnce: true,
     parameters: {
       method: 'GET',
-      url: expr('{{ $json.tags_url }}'),
+      url: expr('{{ $("Choose the issue").first().json.tags_url }}'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'githubAppApi',
       sendHeaders: true,
@@ -1226,7 +1251,8 @@ const pickOneIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const base = $('Parse configuration').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
 const issue = $('Choose the issue').first().json.issue;
@@ -1248,6 +1274,12 @@ const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
 // An issue with an open pull request of the loop is neither planned nor written again: its branch is brought up to date.
 const stage = replay ? replay.stage : (pull ? 'update' : (testsTag ? 'write' : 'plan'));
 const update = stage === 'update';
+// A writer starts from a tag only when the Run log has the row of the planning that made it, for this issue and this tag.
+// Any other tag, such as one whose push got no answer the loop could read and that landed all the same, ends the attempt
+// before the gate and before anything is held, and a person looks at it.
+const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
+const agreed = planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag);
+const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1323,6 +1355,7 @@ return [{ json: {
   // issue its operator chose.
   ask_gate: replay === null || stage === 'gate',
   no_criteria: noCriteria,
+  tests_not_agreed: testsNotAgreed,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
@@ -1349,6 +1382,20 @@ return [{ json: {
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
+    }
+  }
+});
+
+const testsAgreed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Tests agreed?', position: at('Tests agreed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -3684,6 +3731,8 @@ let detail = '';
 for (const step of [budget, gated, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
+// Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
+if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + ' has no row of the planning that agreed it'; }
 // A settled merge goes out only on a review that passed as the reviewer gave it.
 if (!cause && update && reviewed) {
   const r = reviewed.review || {};
@@ -3747,6 +3796,7 @@ const reasons = {
   tag_not_known: 'the push of the tag for the acceptance tests got no answer the loop could read, so the tag may be on GitHub all the same',
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
+  tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
@@ -3870,7 +3920,9 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (cause === 'pull_request_refused' && prUnclear
+      body: cause === 'tests_not_agreed'
+        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.'
+        : (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
           : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish'))) + '.'
@@ -4488,9 +4540,11 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(afterSecondRow)
   .add(findReadyIssues)
   .to(chooseTheIssue)
+  .to(readThePlannedTests)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(planTheSpend)
+  .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .add(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent

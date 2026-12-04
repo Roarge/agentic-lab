@@ -491,9 +491,15 @@ ok('a replay takes the issue it names and never an update', chosen[0].issue.key 
 
 const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((r) => ({ ref: 'refs/tags/' + r })) });
 const issueOf = (key, title = 'Read the forecast') => ({ id: 'uuid-' + key, key, title, url: 'https://linear.app/x/' + key, text: '### 1. It works\n### 2. It is fast', labels: [], updated_at: '2026-12-01T00:00:00Z' });
-const pickWith = ({ pull = null, tags = tagsOf(), b = base, cfg = config, key = 'ROA-30', title } = {}) => run(code('Pick one issue'), {
-  'Parse configuration': { ...b, config: cfg }, 'Choose the issue': { issue: issueOf(key, title), pull_request: pull },
-}, tags)[0].json;
+// The rows of the planning that agreed each tag. By default every tag listed has one.
+const plannedRow = (key, tag, extra = {}) => ({ source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: key, tests_tag: tag, ...extra });
+const plannedFor = (key, tags) => (tags.body || []).map((r) => r.ref.slice('refs/tags/'.length)).filter((tag) => tag.startsWith('tests/' + key + '/')).map((tag) => plannedRow(key, tag));
+const pickWith = ({ pull = null, tags = tagsOf(), b = base, cfg = config, key = 'ROA-30', title, planned = undefined } = {}) => {
+  const rows = planned === undefined ? plannedFor(key, tags) : planned;
+  return run(code('Pick one issue'), {
+    'Parse configuration': { ...b, config: cfg }, 'Choose the issue': { issue: issueOf(key, title), pull_request: pull }, 'Read the planned tests': rows.length > 0 ? rows : [{}],
+  }, tags)[0].json;
+};
 const openPull = lookOf().pull_requests[0];
 const update = pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), title: 'A title changed since' });
 ok('an issue with an open pull request is brought up to date: not planned, not written', update.stage === 'update' && update.pull_request.number === 7);
@@ -521,6 +527,30 @@ ok('the planner starts from the default branch, with no merge', plan.stage === '
 const replayWrite = pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase });
 ok('a replay starts from the tag as it was, with no merge, so every model gets the same start', replayWrite.stage === 'write' && replayWrite.workspace_body.ref === 'tests/ROA-30/v1' && replayWrite.workspace_body.merge === undefined);
 ok('a configuration from before the merge section stops before anything is held', takes(() => pickWith({ cfg: { ...config, merge: undefined } })) !== true);
+// Agreed tests are a tag with the row of the planning that made it.
+ok('a tag with the row of the planning that made it is used', write.tests_not_agreed === false && write.tests_tag === 'tests/ROA-30/v2');
+for (const [label, rows] of [['no row at all', []], ['a planner row that failed with tag_not_known', [plannedRow('ROA-30', '', { outcome: 'failed', cause: 'tag_not_known' })]],
+  ['a planned row for another tag', [plannedRow('ROA-30', 'tests/ROA-30/v1')]], ['a planned row of another issue', [plannedRow('ROA-31', 'tests/ROA-30/v2')]],
+  ['a replay row that says planned', [plannedRow('ROA-30', 'tests/ROA-30/v2', { source: 'replay' })]]]) {
+  const p2 = pickWith({ tags: tagsOf('tests/ROA-30/v1', 'tests/ROA-30/v2'), planned: rows });
+  ok('a tag with ' + label + ' is not used as agreed tests', p2.tests_not_agreed === true && p2.stage === 'write' && p2.tests_tag === 'tests/ROA-30/v2', JSON.stringify([p2.tests_not_agreed, p2.stage]));
+}
+ok('the same for a replay of a writer', pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase, planned: [] }).tests_not_agreed === true);
+ok('nothing to agree without a tag, and an update is not held back by it', plan.tests_not_agreed === false && pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), planned: [] }).tests_not_agreed === false);
+ok('the planned rows are read from the Run log for the issue before its tags, once',
+  /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
+  && /keyName: 'outcome', condition: 'eq', keyValue: 'planned'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
+  && lineOf(SOURCE).includes('.to(chooseTheIssue) .to(readThePlannedTests) .to(findTheTestsTag) .to(pickOneIssue)'));
+ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))')
+  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Tests agreed?'"), SOURCE.indexOf("name: 'Tests agreed?'") + 700)));
+const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
+const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;
+ok('its record: failed with a cause of its own, the tag in the row, nothing spent', notAgreedRecord.outcome === 'failed' && notAgreedRecord.cause === 'tests_not_agreed' && notAgreedRecord.row.tests_tag === 'tests/ROA-30/v1' && notAgreedRecord.row.gate_outcome === '' && notAgreedRecord.row.cost_usd === null, JSON.stringify([notAgreedRecord.outcome, notAgreedRecord.cause]));
+ok('the issue goes to the backlog without the label, so the next execution does not take it again', notAgreedRecord.report !== null && notAgreedRecord.report.variables.state === states['Backlog'] && notAgreedRecord.report.variables.label === config.linear.label_ready
+  && /issueRemoveLabel/.test(notAgreedRecord.report.query) && !/issueAddLabel/.test(notAgreedRecord.report.query));
+ok('and the comment says a person has to look at the tag', notAgreedRecord.report.variables.body === 'This issue was not started. Acceptance tests are tagged as ' + tick + 'tests/ROA-30/v1' + tick
+  + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.' && plain(notAgreedRecord.report.variables.body), notAgreedRecord.report.variables.body);
+ok('the budget closes with nothing to settle', run(code('Close the budget'), { 'Build the record': notAgreedRecord }, {})[0].json.none === true);
 
 // ---------------------------------------------------------------- the budget of an update
 
