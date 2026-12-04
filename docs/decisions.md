@@ -849,6 +849,8 @@ A second subagent on Claude Opus 5.5 then got the changed code and ten propertie
 
 **First run inside n8n, 4 December 2026.** One replay of the gate on ROA-5 with `claude-haiku-5-5` (execution 1053, Run log row 222) held USD 0.024159 and settled USD 0.0007589, the cost of the one classification, and the ledger held nothing afterwards. The paths with a writer and a review, and every refusal, have run only in the cases outside n8n.
 
+**The opening figures.** On 4 December 2026 the ledger was started empty, and the spend up to then was entered as two settles without a reservation, under the refs `run-log-rows-1-221-anthropic` and `run-log-rows-1-221-fireworks`: USD 2.425389745 on Anthropic and USD 4.053273544 on Fireworks. These are the sums of the run, gate and review costs in Run log rows 1 to 221. Spend that is in no row is not in the ledger, and for that the providers' own consoles are the reference.
+
 **Left open.**
 
 - A run can end above its cost cap. The proxy checks the cap before each request and lets up to four be in flight, so the last ones are not counted until they return. The settle counts what the proxy metered, which is the true cost when every request was metered. Until then the ledger holds only the cap, and the gap between the stop line and the budget, USD 12 on Anthropic and USD 2.10 on Fireworks, is what absorbs it. A run with requests the proxy did not meter counts with its cap, and what those requests cost beyond that is not known to the ledger. The runner could stop the proxy before it reads the usage, which would leave nothing on its way, and `docs/ideas.md` has that.
