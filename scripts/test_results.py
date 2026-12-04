@@ -64,5 +64,24 @@ class PlannedIssues(unittest.TestCase):
         self.assertIn("on 3 planned issues", " ".join(out))
 
 
+class WhatTheRowsRanOn(unittest.TestCase):
+    LOG = {7: {"gate_policy": "de220d8ab8dc", "config_sha": "81add34d2611f00d"},
+           8: {"gate_policy": "de220d8ab8dc", "config_sha": "9aaa56f953f9beef"},
+           9: {"gate_policy": "de220d8ab8dc", "config_sha": ""}}
+
+    def test_the_configuration_of_the_rows_is_given_in_twelve_characters(self):
+        rows = [{"run_log_id": 7}, {"run_log_id": 7}]
+        self.assertEqual(results.ran_on(rows, self.LOG, "config_sha"), "`81add34d2611`")
+        self.assertEqual(results.ran_on(rows, self.LOG, "gate_policy"), "`de220d8ab8dc`")
+
+    def test_two_configurations_in_one_set_are_both_given(self):
+        rows = [{"run_log_id": 8}, {"run_log_id": 7}]
+        self.assertEqual(results.ran_on(rows, self.LOG, "config_sha"), "`81add34d2611`, `9aaa56f953f9`")
+
+    def test_rows_the_run_log_does_not_hold_or_without_the_hash_give_nothing(self):
+        rows = [{"run_log_id": 9}, {"run_log_id": 99}, {}]
+        self.assertEqual(results.ran_on(rows, self.LOG, "config_sha"), "not recorded")
+
+
 if __name__ == "__main__":
     unittest.main()

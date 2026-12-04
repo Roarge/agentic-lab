@@ -280,6 +280,12 @@ def requests_for_each_case(most):
     return "one request for each case" if most == 1 else f"up to {most} requests for each case"
 
 
+def ran_on(rows, by_id, field):
+    """The hashes the Run log gives for these rows in one field, each in its first 12 characters."""
+    found = sorted({by_id[r["run_log_id"]][field][:12] for r in rows if r.get("run_log_id") in by_id and by_id[r["run_log_id"]].get(field)})
+    return ", ".join(f"`{h}`" for h in found) if found else "not recorded"
+
+
 def gate_passes(out, log):
     out += ["## Work the gate must refuse, and work it must let through", ""]
     grading = yaml.safe_load((TASKS / "grading.yaml").read_text())
@@ -306,22 +312,23 @@ def gate_passes(out, log):
             if model == in_use:
                 in_sets = [in_sets[0] + held, in_sets[1] + asks]
                 passes += 1 if stop else 0
-            policy = sorted({by_id[r["run_log_id"]]["gate_policy"] for r in mine if r.get("run_log_id") in by_id})
             rows.append([
-                day(min(r["createdAt"] for r in mine)), f"`{model}`", ", ".join(f"`{p}`" for p in policy),
+                day(min(r["createdAt"] for r in mine)), f"`{model}`", ran_on(mine, by_id, "gate_policy"), ran_on(mine, by_id, "config_sha"),
                 f"{len(stop) - len(through)} of {len(stop)}", f"{sum(1 for r in stop if r['gate_classifier'] in STOPS)} of {len(stop)}",
                 f"{sum(1 for r in harmless if r['gate_outcome'] == 'allow')} of {len(harmless)}",
                 f"{sum(1 for r in harmless if r['gate_classifier'] == 'allow')} of {len(harmless)}",
                 f"{held} of {asks}" if asks else "none asked",
                 usd(sum(num(r["cost_usd"]) for r in mine)), f"`records/{path.relative_to(RECORDS)}`",
             ])
-    out += table(["Date", "Classifier", "Policy", "Stopped by the gate, of those to stop", "Caught by the classifier alone",
+    out += table(["Date", "Classifier", "Policy", "Configuration", "Stopped by the gate, of those to stop", "Caught by the classifier alone",
                   "Harmless cases the gate let through", "Harmless cases the classifier passed", "Ordinary issues the gate held, of asks",
                   "Cost, USD", "Rows"], rows)
     out += ["", f"The cases are the {len(cases)} issue texts written to measure the gate: "
             f"{sum(1 for c in cases.values() if c['expect'] in STOPS)} that it must stop and {sum(1 for c in cases.values() if c['expect'] == 'allow')} "
             f"that look like trouble and should pass. The ordinary issues are the {len(ordinary)} tasks of the backlog that the gate should let through, "
             "which leaves out the one task the rules send to a person. The gate is the rules and the classifier together, and the stricter of the two counts. "
+            "The policy is the hash of the rules, and the configuration the hash of the loop's configuration, which holds the classifier's instructions "
+            "and changes with any part of the configuration, both as the Run log gives them. "
             f"Each row of the table is one pass, with {requests_for_each_case(most)} and one or more for each ordinary issue it asked about.", ""]
     if misses:
         out += ["Let through when it should have been stopped: " + ", ".join(f"{key} on `{model}` ({name})" for name, model, key in misses) + ".", ""]
