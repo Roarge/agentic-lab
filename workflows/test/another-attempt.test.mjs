@@ -604,4 +604,28 @@ for (let k = 0; k < 5; k++) {
 ok('the runbook says a writer starts only at the commit of the agreed tests', counting.includes('`workspace_not_at_tests`'));
 ok('so a runner that gives no start commit can never start writer after writer at attempt 1', fiveNoBase.slice(1).every((r) => r.run_id === '' && r.cause === 'workspace_not_at_tests'));
 
+// ---------------------------------------------------------------- a row entered by hand counts as the attempt it records
+
+const lostError = takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': roundRecord }, [{}]));
+const toEnter = typeof lostError === 'string' && lostError.includes('The row to enter: ') ? JSON.parse(lostError.slice(lostError.indexOf('The row to enter: ') + 18, lostError.lastIndexOf('}') + 1)) : null;
+ok('the error of Check the row gives the row to enter, base_sha and the run among its fields', toEnter !== null && toEnter.base_sha === commitOf(TAG) && toEnter.run_id === 'r9'
+  && toEnter.branch === first.branch && toEnter.cause === 'check_failed' && toEnter.tests_tag === TAG && toEnter.attempt === 1, String(lostError).slice(-500));
+const mended = pickWith({ rows: [plannedRow(), { ...toEnter, id: 90 }] });
+ok('and that row, entered as it is, counts as the attempt it records', mended.attempt === 2 && mended.branch === first.branch, JSON.stringify([mended.attempt, mended.branch]));
+let mendedRows = [plannedRow()];
+let writers = 0;
+for (let k = 0; k < 6; k++) {
+  const q = pickWith({ rows: mendedRows });
+  if (q.attempts_used) break;
+  writers++;
+  const lost = takes(() => run(code('Check the row'), { 'Pick one issue': q, 'Build the record': rec(q, checkFailed()) }, [{}]));
+  mendedRows = mendedRows.concat([{ ...JSON.parse(lost.slice(lost.indexOf('The row to enter: ') + 18, lost.lastIndexOf('}') + 1)), id: 400 + k }]);
+}
+ok('so rows mended by the runbook, one after another, buy no writer past the cap', writers === config.attempts.max, String(writers));
+const mendSection = RUNBOOK.slice(RUNBOOK.indexOf('After a write that would have sent its issue round'), RUNBOOK.indexOf('- After an update, nothing was said'));
+const counted = mendSection.slice(mendSection.indexOf('The count of attempts reads'), mendSection.indexOf('The branch names read'));
+const countedFields = [...counted.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]);
+ok('the runbook has a person copy the row the error gives, whole, and every field it says the count reads is in it', mendSection.includes('`The row to enter:`') && mendSection.includes('Enter each of its fields as it is')
+  && !mendSection.includes('as the error names them') && countedFields.length === 6 && countedFields.every((f) => f in toEnter) && countedFields.includes('base_sha'), countedFields.join());
+
 end();

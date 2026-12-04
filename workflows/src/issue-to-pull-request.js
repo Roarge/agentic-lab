@@ -4645,10 +4645,17 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   if (row.pr_number) what.push('pull request ' + row.pr_number);
   if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
+  // A writer's row is what counts its attempt, names its branch and keeps its tests, so the fields those rest on are given
+  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps.
+  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'started_at', 'execution_id'];
+  const enter = {};
+  for (const k of keep) enter[k] = row[k] === undefined ? null : row[k];
+  enter.detail = 'entered by hand: the Run log did not take this row';
   throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
     + linear
-    + ' The answer: ' + JSON.stringify(written).slice(0, 200));
+    + ' The answer: ' + JSON.stringify(written).slice(0, 200) + '.'
+    + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
 }
 return $input.all();`
     }
