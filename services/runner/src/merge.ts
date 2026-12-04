@@ -184,7 +184,7 @@ export function markerSizeFor(versions: readonly Buffer[]): number {
   let longest = 0;
   for (const data of versions) {
     for (const line of splitLines(data)) longest = Math.max(longest, leadingMarkRun(line));
-    for (const line of shownLines(data)) longest = Math.max(longest, shownMarkRun(lineBody(line)));
+    for (const line of shownLines(data)) longest = Math.max(longest, shownMarkRun(shownBody(line)));
   }
   return Math.max(DEFAULT_MARKER_SIZE, longest + 1);
 }
@@ -212,37 +212,59 @@ export function markLines(data: Buffer, size: number): number[] {
 export const SETTLED_MARK_RUN = 7;
 
 /**
- * A file's lines as an editor shows them: a line ends after a line feed, and
- * after a carriage return that no line feed follows. Each keeps its ending.
+ * A file's lines as an editor may show them: a line ends after a line feed,
+ * after a carriage return that no line feed follows, after a form feed or a
+ * vertical tab, and after U+0085, U+2028 or U+2029 written in UTF-8. Each
+ * line keeps its ending.
  */
 export function shownLines(data: Buffer): Buffer[] {
   const lines: Buffer[] = [];
   let start = 0;
   for (let i = 0; i < data.length; i++) {
-    const c = data[i];
-    if (c === 0x0a || (c === 0x0d && data[i + 1] !== 0x0a)) {
-      lines.push(data.subarray(start, i + 1));
-      start = i + 1;
-    }
+    const end = breakAt(data, i);
+    if (end === 0) continue;
+    lines.push(data.subarray(start, i + end));
+    start = i + end;
+    i += end - 1;
   }
   if (start < data.length) lines.push(data.subarray(start));
   return lines;
 }
 
+/** The length of the line break that starts at i, as shownLines reads them, or 0. A carriage return before a line feed is not one: the line feed is. */
+function breakAt(data: Buffer, i: number): number {
+  const c = data[i];
+  if (c === 0x0a || c === 0x0b || c === 0x0c) return 1;
+  if (c === 0x0d) return data[i + 1] === 0x0a ? 0 : 1;
+  if (c === 0xc2 && data[i + 1] === 0x85) return 2;
+  if (c === 0xe2 && data[i + 1] === 0x80 && (data[i + 2] === 0xa8 || data[i + 2] === 0xa9)) return 3;
+  return 0;
+}
+
+/** A line of shownLines without its ending, a carriage return before a line feed included. */
+function shownBody(line: Buffer): Buffer {
+  let end = line.length;
+  if (end >= 3 && line[end - 3] === 0xe2 && line[end - 2] === 0x80 && (line[end - 1] === 0xa8 || line[end - 1] === 0xa9)) return line.subarray(0, end - 3);
+  if (end >= 2 && line[end - 2] === 0xc2 && line[end - 1] === 0x85) return line.subarray(0, end - 2);
+  const last = line[end - 1];
+  if (last === 0x0b || last === 0x0c || last === 0x0d) return line.subarray(0, end - 1);
+  if (last === 0x0a) end--;
+  if (line[end - 1] === 0x0d) end--;
+  return line.subarray(0, end);
+}
+
 const LENIENT = new TextDecoder('utf-8', { ignoreBOM: true });
-const HIDDEN_LEAD = /^\p{Default_Ignorable_Code_Point}+/u;
+const HIDDEN = /\p{Default_Ignorable_Code_Point}/gu;
 
 /**
- * The run of one of <, |, = and > that a line starts with as it is shown, after
- * a byte order mark and any other default-ignorable characters before it,
- * which an editor shows as nothing.
+ * The run of one of <, |, = and > that a line starts with as it is shown:
+ * every default-ignorable character is removed first, wherever it stands in
+ * the line, since an editor shows it as nothing. A byte order mark is one.
  */
 function shownMarkRun(text: Buffer): number {
-  const first = text[0];
-  if (first === undefined) return 0;
   // Every default-ignorable character is outside ASCII.
-  if (first < 0x80) return leadingMarkRun(text);
-  const shown = LENIENT.decode(text).replace(HIDDEN_LEAD, '');
+  if (!text.some((b) => b >= 0x80)) return leadingMarkRun(text);
+  const shown = LENIENT.decode(text).replace(HIDDEN, '');
   const c = shown[0];
   if (c === undefined || !'<|=>'.includes(c)) return 0;
   let n = 1;
@@ -258,10 +280,10 @@ function shownMarkRun(text: Buffer): number {
  * given. Lines are those of shownLines, compared without their endings.
  */
 export function settledMarkLines(data: Buffer, versions: readonly Buffer[], markerSize: number): number[] {
-  const known = new Set(versions.flatMap((v) => shownLines(v).map((l) => byteKey(lineBody(l)))));
+  const known = new Set(versions.flatMap((v) => shownLines(v).map((l) => byteKey(shownBody(l)))));
   const found: number[] = [];
   shownLines(data).forEach((line, i) => {
-    const text = lineBody(line);
+    const text = shownBody(line);
     const run = shownMarkRun(text);
     if (run >= markerSize || (run >= SETTLED_MARK_RUN && !known.has(byteKey(text)))) found.push(i + 1);
   });

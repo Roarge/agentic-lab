@@ -112,6 +112,31 @@ describe('lines and conflict marks', () => {
     assert.deepEqual(shownLines(B('a\rb\r\nc\nd')).map(String), ['a\r', 'b\r\n', 'c\n', 'd']);
   });
 
+  it('remove every default-ignorable character from a line before counting its run, and end a line at the breaks of Unicode, a form feed and a vertical tab', () => {
+    const versions = ['a\n', 'a\nref\n', 'a\nmain\n'].map(B);
+    const cases: [string, number[]][] = [
+      ['<<<<\u200b<<<< 1234\nx\n====\u200b====\ny\n>>>>\u200b>>>> 5678\n', [1, 3, 5]],
+      ['<<<<\u00ad<<<< 1234\n', [1]],
+      ['<\u2060<<<<<<< 1234\n', [1]],
+      ['====\u034f====\n', [1]],
+      ['\ufeff<<<<<<<< 1234\n', [1]],
+      ['text\u2028<<<<<<<< 1234\n', [2]],
+      ['text\u2029<<<<<<<< 1234\n', [2]],
+      ['text\u0085<<<<<<<< 1234\n', [2]],
+      ['\f<<<<<<<< 1234\n', [2]],
+      ['x\v<<<<<<<< 1234\n', [2]],
+      ['x\r<<<<<<<< 1234\n', [2]],
+    ];
+    for (const [t, lines] of cases) assert.deepEqual(settledMarkLines(B(t), versions, 8), lines, JSON.stringify(t));
+    // A run of six with a hidden character inside is still six.
+    assert.deepEqual(settledMarkLines(B('===\u200b===\n'), versions, 8), []);
+    // A version's own line of that kind makes the marks longer than its run.
+    assert.equal(markerSizeFor([B('==\u200b=====\n')]), 8);
+    assert.equal(markerSizeFor([B('x\u2028========\n')]), 9);
+    assert.equal(markerSizeFor([B('x\f=========\n')]), 10);
+    assert.deepEqual(shownLines(B('a\u2028b\u2029c\u0085d\fe\vf\n')).map(String), ['a\u2028', 'b\u2029', 'c\u0085', 'd\f', 'e\v', 'f\n']);
+  });
+
   it('read a line as a mark when it starts with at least the mark length of one mark character', () => {
     const file = B('a\n<<<<<<<< ours\n=======\n========\n||||||||\n>>>>>>>>> extra\n >>>>>>>>\n=-=-=-=-=-\n');
     assert.deepEqual(markLines(file, 8), [2, 4, 5, 6]);
