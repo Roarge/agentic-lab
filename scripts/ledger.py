@@ -50,7 +50,10 @@ def main():
         if args == ["open"]:
             for held in body.get("reservations", []):
                 print(f"{held['since']}  {held['provider']:<10} {held['usd']:>10}  {held['ref']}")
-            print(f"{len(body.get('reservations', []))} held")
+            listed = len(body.get("reservations", []))
+            held = sum(p["open_reservations"] for p in body["providers"].values())
+            # The ledger lists the oldest first and not more than a hundred.
+            print(f"{held} held" + ("" if listed == held else f", of which {listed} are listed"))
             return
         if body.get("stale"):
             print("stale: the last write's outcome is not known, and these are the figures from before it")
@@ -70,8 +73,9 @@ def main():
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", provider):
             sys.exit("the provider is not in the expected form")
         # The amount goes into the body as it was typed, so the ledger reads the digits that were meant.
-        if not re.fullmatch(r"(0|[1-9][0-9]{0,5})(\.[0-9]{1,9})?", usd):
-            sys.exit("the amount is a plain decimal number of dollars with at most nine decimals")
+        # The ledger takes no amount above 100,000.
+        if not re.fullmatch(r"(0|[1-9][0-9]{0,4})(\.[0-9]{1,9})?|100000(\.0{1,9})?", usd):
+            sys.exit("the amount is a plain decimal number of dollars, at most 100000, with at most nine decimals")
         body = '{"ref":' + json.dumps(ref) + ',"provider":' + json.dumps(provider) + ',"usd":' + usd + ',"source":"by_hand"}'
         status, answer = call("POST", "/ledger/settle", body)
         print(status, json.dumps(answer))

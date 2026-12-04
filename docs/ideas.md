@@ -45,3 +45,5 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **Skip a silent issue and take the next.** A gate that gives no answer twelve times moves the issue back to Backlog (D-046), and through a long outage that happens to one issue an hour. A queue that remembers which issue it skipped would keep every label.
 - **Settle what a broken execution left held.** An execution that n8n stops on an error never reaches the settle, so its reservations stay held in the ledger (D-045). An error workflow that settles each at the amount held would close them without a person.
 
+- **Stop the proxy before reading a run's usage.** After a run is stopped at its time limit the runner reads the usage and then stops the proxy, which ends the requests still on their way. Those are billed and never metered (D-045). In the other order nothing would be on its way when the usage is read.
+- **End the attempt when the issue cannot be marked.** Nothing reads the answer to the request that moves an issue to In Progress, so a run goes on for an issue that still looks ready, and the next execution could pick it again.

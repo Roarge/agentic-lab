@@ -146,6 +146,7 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Budget ledger | Opus 5.5, high, six rounds with five review passes | 1.30 million to build and fix, 0.99 million to review | D-043 |
 | Rewording of the documents to an impersonal voice | Opus 5.5, medium | 119,000 | D-011 |
 | Review of the budget's wiring into the workflow | Opus 5.5, effort not set | 294,000 | D-045 |
+| Second review of the budget's wiring, after the changes | Opus 5.5, effort not set | 285,000 | D-045 |
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 

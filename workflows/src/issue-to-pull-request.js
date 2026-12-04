@@ -794,6 +794,7 @@ const markInProgress = node({
   version: 4.5,
   config: {
     name: 'Mark in progress',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -813,6 +814,7 @@ const createWorkspace = node({
   version: 4.5,
   config: {
     name: 'Create workspace',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces'),
@@ -951,6 +953,7 @@ const getRun = node({
   version: 4.5,
   config: {
     name: 'Get run',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('{{ $("Pick one issue").first().json.runner }}/agent-runs/{{ $("Note the run").first().json.run_id }}'),
@@ -1020,6 +1023,14 @@ return [{ json: {
   metrics: {
     cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
     requests: usage.requests ? usage.requests.forwarded : null,
+    // The proxy's counts of requests whose cost it may not hold: still on their way when the usage was read, failed
+    // on the far side, answered with no usage that could be read, or a stream that never ended. One request can be
+    // under two of them. Without the counts nothing is known, and that is not the same as none.
+    requests_unmetered: (() => {
+      const r = usage.requests && typeof usage.requests === 'object' ? usage.requests : null;
+      const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (r && typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= 0 ? r[k] : null));
+      return counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);
+    })(),
     input_tokens: tokens.input === undefined ? null : tokens.input,
     output_tokens: tokens.output === undefined ? null : tokens.output,
     cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,
@@ -1080,6 +1091,7 @@ const validateThePlan = node({
   version: 4.5,
   config: {
     name: 'Validate the plan',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.control }}/validate/plan'),
@@ -1097,6 +1109,7 @@ const getTheTests = node({
   version: 4.5,
   config: {
     name: 'Get the tests',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff'),
@@ -1177,6 +1190,7 @@ const tagTheTests = node({
   version: 4.5,
   config: {
     name: 'Tag the tests',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/tag'),
@@ -1218,6 +1232,7 @@ const verifyChange = node({
   version: 4.5,
   config: {
     name: 'Verify change',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/verify'),
@@ -1235,6 +1250,7 @@ const scanTexts = node({
   version: 4.5,
   config: {
     name: 'Scan texts',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
@@ -1309,6 +1325,7 @@ const pushBranch = node({
   version: 4.5,
   config: {
     name: 'Push branch',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
@@ -1372,6 +1389,7 @@ const getCheckRuns = node({
   version: 4.5,
   config: {
     name: 'Get check runs',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Check push").first().json.sha }}/check-runs'),
@@ -1708,7 +1726,9 @@ if (compose.wanted) {
       const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;
       // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
       const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
-      const p = config.models[compose.reviewer.model].prices;
+      const rm = config.models[compose.reviewer.model];
+      const asked = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      const p = rm.long_prompt && asked > rm.long_prompt.threshold_tokens ? rm.long_prompt : rm.prices;
       const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
       review.cost_usd = Math.round(usd * 1e9) / 1e9;
       review.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
@@ -2009,7 +2029,7 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier + 1) + ' tries. It is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '. It is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (gateAway || budgetAway) {
@@ -2087,6 +2107,7 @@ const row = {
   verify_ms: checks ? checks.verify_ms : null,
   cost_usd: n(m.cost_usd),
   requests: n(m.requests),
+  requests_unmetered: n(m.requests_unmetered),
   input_tokens: n(m.input_tokens),
   output_tokens: n(m.output_tokens),
   cache_read_tokens: n(m.cache_read_tokens),
@@ -2190,9 +2211,13 @@ const spent = (part) => {
     // A start that got no answer may have begun. One the runner turned away spent nothing.
     if (typeof start.statusCode !== 'number') return part.usd;
     if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) ? 0 : part.usd;
-    // The runner took the run on, and its cost is what the proxy metered. A run that sent no request cost nothing.
-    if (paid(row.cost_usd)) return row.cost_usd;
-    return row.cost_usd === 0 && row.requests === 0 ? 0 : part.usd;
+    // The runner took the run on, and its cost is what the proxy metered, as long as the proxy says it metered every
+    // request. A run that sent no request cost nothing.
+    const metered = row.requests_unmetered === 0;
+    if (metered && paid(row.cost_usd)) return row.cost_usd;
+    if (metered && row.cost_usd === 0 && row.requests === 0) return 0;
+    // Otherwise some of the cost may be missing, and all that was held counts, or the metered cost where that is more.
+    return Math.max(part.usd, paid(row.cost_usd) ? row.cost_usd : 0);
   }
   return part.usd;
 };

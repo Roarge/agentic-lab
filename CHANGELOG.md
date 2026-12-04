@@ -27,7 +27,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `gate_errors` in the Run log and in the Replay set: the names of the checks an unusable classifier answer failed, and nothing of the answer.
 - The loop's workflow holds its budget in the ledger before anything is asked of a model and settles before the record is written (D-045). A reservation that is refused ends the attempt with the cause `budget_stop` and leaves the issue as it is.
 - A limit on asking a silent gate again: after twelve tries without an answer since the issue last changed, the issue goes back to Backlog with a comment and the cause `gate_gave_up` (D-046).
-- Five more columns in the Run log: `budget_reserved_usd`, `budget_settled_usd`, `budget_notice` and `budget_open` for what the ledger held and counted, and `issue_updated_at` for the count of tries without an answer.
+- Six more columns in the Run log: `budget_reserved_usd`, `budget_settled_usd`, `budget_notice` and `budget_open` for what the ledger held and counted, `issue_updated_at` for the count of tries without an answer, and `requests_unmetered` for the requests of a run whose cost the proxy may not hold.
 - `reviewer.max_request_bytes` in `config/loop.yaml`. A review request above it is not sent, and the ledger holds what a request of that size can cost.
 - `scripts/ledger.py`, which shows the ledger, lists what is held, enters a spend by hand and acknowledges a notice.
 - `scripts/gate-set.py` and `scripts/gate-results.py`, which write the rows that put every issue text to the gate and score the classifiers from the finished rows.
@@ -39,6 +39,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The test stage of the control image now holds `subjects/met-norway/tasks/grading.yaml`, which the tests of the policy against the backlog read. Without it the stage failed on any tree that holds the policy. The runtime stage is unchanged.
 - A start of a run that gets no answer no longer stops the execution. The attempt ends with a record, and the run is counted at its whole cost cap in the ledger (D-045).
 - A report to Linear that fails no longer stops the execution before its row is written. The row says that the report got no answer.
+- Ten more requests between the reservation and the record go on after a failed connection or a timeout, so the attempt ends with a cause and a row and its reservation is settled (D-045).
+- A review is priced at a model's long-prompt rates when the request is over its threshold, as a classification already was.
 - A live run opens its pull request as a draft unless CI and the review both passed, and the pull request has a Review section with the findings (D-040).
 - In a pull request the author's summary comes last, quoted line by line, after Evidence and Review, so nothing in it can pass for either or hide them (D-040).
 - A request to open a pull request that gets no answer ends the attempt with a record and no longer stops the execution (D-040).
