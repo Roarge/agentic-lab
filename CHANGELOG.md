@@ -36,6 +36,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- A pull request now opens with a paragraph that can be read without knowing the code, followed by the files to look at first and what is not settled, all from counts, paths and check results (D-047).
 - The test stage of the control image now holds `subjects/met-norway/tasks/grading.yaml`, which the tests of the policy against the backlog read. Without it the stage failed on any tree that holds the policy. The runtime stage is unchanged.
 - A start of a run that gets no answer no longer stops the execution. The attempt ends with a record, and the run is counted at its whole cost cap in the ledger (D-045).
 - A report to Linear that fails no longer stops the execution before its row is written. The row says that the report got no answer.

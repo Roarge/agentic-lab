@@ -847,7 +847,7 @@ A reservation whose answer never came may have been made all the same. It is clo
 
 A second subagent on Claude Opus 5.5 then got the changed code and ten properties to break, again without the first one's report. It could not get a request to a model past an unconfirmed reservation, could not make a hold smaller than the bill, and found the pairing of settles and answers sound. It found two ways to count too little or nothing: a run was settled at its metered cost when the proxy itself reported requests it had not metered, and a failed read of a run's state stopped the execution with the reservation held and no row. Both are changed as described above, as is the price of a review on a model with long-prompt rates, which is no model in use. 98 cases now run the nodes against the ledger's code and validators outside n8n.
 
-**First run inside n8n, 4 December 2026.** One replay of the gate on ROA-5 with `claude-haiku-5-5` (execution 1053, Run log row 222) held USD 0.024159 and settled USD 0.0007589, the cost of the one classification, and the ledger held nothing afterwards. The paths with a writer and a review, and every refusal, have run only in the cases outside n8n.
+**First run inside n8n, 4 December 2026.** One replay of the gate on ROA-5 with `claude-haiku-5-5` (execution 1053, Run log row 222) held USD 0.024159 and settled USD 0.0007589, the cost of the one classification, and the ledger held nothing afterwards. A replay of a writer followed, ROA-5 on `hy4-flash` with the review on `claude-opus-5-5` (execution 1054, row 223). It held USD 1.00 on Fireworks and USD 1.848 on Anthropic and settled USD 0.022543991 and USD 0.141508, the metered cost of the run and the cost of the review, with no request left unmetered. The refusals have run only in the cases outside n8n.
 
 **The opening figures.** On 4 December 2026 the ledger was started empty, and the spend up to then was entered as two settles without a reservation, under the refs `run-log-rows-1-221-anthropic` and `run-log-rows-1-221-fireworks`: USD 2.425389745 on Anthropic and USD 4.053273544 on Fireworks. These are the sums of the run, gate and review costs in Run log rows 1 to 221. Spend that is in no row is not in the ledger, and for that the providers' own consoles are the reference.
 
@@ -875,3 +875,15 @@ A second subagent on Claude Opus 5.5 then got the changed code and ten propertie
 
 **How it was checked.** With the cases for D-045, against the nodes' own code outside n8n: the count at ten and eleven earlier tries, tries from before the issue changed, rows of another issue, another cause or a replay, a missing time, a limit that cannot be read, and the record and comment at the limit, for an issue with agreed tests and for one without. No silent provider has been met in a live run since, so the path has not run inside n8n.
 
+
+## D-047 A pull request opens with what a reader needs before the code
+
+*2026-12-04. The text of a pull request, for issue 17.*
+
+**What it says first.** One paragraph that can be read without knowing the code: which issue the change is for, how many files and lines it touches and under which folders, that `npm run check` passed on a clean copy, how CI ended, and what the review came to. Then three short sections. "Where to look first" lists at most five files: those the review names, blocking findings before comments, then code before tests, then the largest. "What is not settled" says why the pull request is a draft when it is one, how many review comments did not block, how many findings were made comments by the rule, whether the author ran into its limit on turns, cost or requests, and how many test files the author wrote itself. Two lines are always there: the checks ran without network, so nothing has been tried against the live API, and the review was automated, with only the basis of a blocking finding checked. Evidence, Review and the author's quoted summary follow as before (D-040).
+
+**Nothing in it comes from the author.** Every sentence is fixed text filled with a count, a file path from git or a result of a check. A path is shown as code on one line and goes through the same treatment as other text a model could have chosen, so a file name cannot link, mention anybody or close its own quotes. The author's account of the change stays in its quoted section at the end, where it is said to be unchecked.
+
+**Why counts and not a description.** A sentence that says what the change does would have to come from a model, and then the first thing a reader meets would be a claim nobody checked. The issue's title says what the change is for, and the files say where it is.
+
+**How it was checked.** Sixteen cases against the node's own code outside n8n, among them a change with a failed CI, one with a blocking finding, one whose author used all its turns, a diff that cannot be read and a file name written to break out of its quotes. No pull request has been opened with this text yet.

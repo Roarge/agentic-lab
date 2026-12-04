@@ -1806,7 +1806,8 @@ const composePullRequest = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const checks = $('Assess checks').first().json;
 const push = $('Check push').first().json;
@@ -1850,8 +1851,75 @@ const basis = (r) => {
 const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
+// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
+const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
+const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+// What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
+const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
+const diff = got && got.statusCode === 200 && got.body && typeof got.body.diff === 'string' ? got.body.diff : '';
+const touched = [];
+let file = null;
+let inHunk = false;
+for (const line of diff.split('\\n')) {
+  const head = new RegExp('^diff --git a/(.+) b/(.+)$').exec(line);
+  if (head) { file = { path: head[2], added: 0, deleted: 0 }; touched.push(file); inHunk = false; continue; }
+  if (!file) continue;
+  if (line.startsWith('@@')) { inHunk = true; continue; }
+  if (!inHunk) continue;
+  if (line.startsWith('+')) file.added += 1;
+  else if (line.startsWith('-')) file.deleted += 1;
+}
+const isTest = (p) => p.startsWith('test/');
+// Where a file sits, by its first folder.
+const folders = {};
+for (const t of touched) { const k = t.path.includes('/') ? t.path.split('/')[0] + '/' : ''; folders[k] = (folders[k] || 0) + 1; }
+const folderText = Object.keys(folders).sort((a, b) => folders[b] - folders[a] || (a < b ? -1 : 1)).slice(0, 6)
+  .map((k) => folders[k] + (k === '' ? ' in the top folder' : ' under ' + shown(k))).join(', ');
+// The files a reader should open first: those the review names, then code before tests, then the largest.
+const named = {};
+for (const f of review.findings) {
+  if (typeof f.path !== 'string') continue;
+  named[f.path] = named[f.path] || { blocking: 0, comments: 0 };
+  if (f.severity === 'blocking') named[f.path].blocking += 1; else named[f.path].comments += 1;
+}
+const mark = (t) => named[t.path] || { blocking: 0, comments: 0 };
+const first = touched.slice().sort((a, b) => mark(b).blocking - mark(a).blocking || mark(b).comments - mark(a).comments
+  || Number(isTest(a.path)) - Number(isTest(b.path)) || (b.added + b.deleted) - (a.added + a.deleted) || (a.path < b.path ? -1 : 1)).slice(0, 5);
+const firstLines = first.map((t, i) => {
+  const k = mark(t);
+  const why = [k.blocking > 0 ? count(k.blocking, 'blocking finding', 'blocking findings') : '', k.comments > 0 ? count(k.comments, 'comment', 'comments') : ''].filter((x) => x !== '');
+  return (i + 1) + '. ' + shown(t.path) + ': ' + count(t.added, 'line', 'lines') + ' added, ' + t.deleted + ' deleted' + (why.length > 0 ? ', named in ' + why.join(' and ') + ' of the review' : '');
+});
+// What a reader should not take as settled. Every line comes from a count or a fixed fact, and none from the author.
+const caps = (pick.run_body && pick.run_body.caps) || {};
+let harness = {};
+try { harness = JSON.parse(assess.harness) || {}; } catch (e) { harness = {}; }
+const open = [];
+if (ci.conclusion !== 'success') open.push('CI did not pass, so this is opened as a draft.');
+if (!reviewPassed) open.push(review.made ? 'The review did not end as a plain pass, so this is opened as a draft.' : 'No review stands behind this change, so it is opened as a draft.');
+if (review.made && review.comments > 0) open.push('The review left ' + count(review.comments, 'comment', 'comments') + ' that did not block. ' + (review.comments === 1 ? 'It is' : 'They are') + ' listed under Review.');
+if (review.made && review.downgraded > 0) open.push(count(review.downgraded, 'finding that the review called blocking', 'findings that the review called blocking') + ' rested on nothing that could be checked, and ' + (review.downgraded === 1 ? 'counts as a comment' : 'count as comments') + '.');
+if (typeof m.turns === 'number' && typeof caps.max_turns === 'number' && m.turns >= caps.max_turns) open.push('The author used all of the ' + caps.max_turns + ' turns it had, so the work may have been cut short.');
+if (harness.cost_cap_reached === true || harness.request_cap_reached === true) open.push('The author reached its limit on ' + (harness.cost_cap_reached === true ? 'cost' : 'requests') + ', so the work may have been cut short.');
+const ownTests = touched.filter((t) => isTest(t.path) && !t.path.startsWith('test/acceptance/')).length;
+if (ownTests > 0) open.push('The change adds or edits ' + count(ownTests, 'test file', 'test files') + ' of its own, written by the author of the code.');
+open.push('The checks ran without network, so nothing here has been tried against the live API.');
+open.push('The review was automated. Of what it says, only the basis of a blocking finding is checked.');
+const sizeText = count(m.files_changed, 'file', 'files') + ' with ' + count(m.lines_added, 'line', 'lines') + ' added and ' + m.lines_deleted + ' deleted';
 const lines = [
-  'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
+  // The first paragraph is for a reader who does not know the code: what the change is for, how large it is, what was run and how it ended.
+  'This change is for [' + pick.issue.key + '](' + pick.issue.url + '), ' + plain(pick.issue.title).replace(/[.]+$/, '') + '. It touches ' + sizeText + (folderText ? ': ' + folderText : '') + '. '
+    + tick + 'npm run check' + tick + ' passed on a clean copy of the branch, and CI ' + (ci.conclusion === 'success' ? 'passed' : 'ended as ' + ci.conclusion) + '. '
+    + (reviewed.note || 'No review was made.'),
+  '',
+  '## Where to look first',
+  '',
+  ...(firstLines.length > 0 ? firstLines : ['The list of files could not be read here. The diff is the place to start.']),
+  ...(touched.length > first.length ? ['', count(touched.length - first.length, 'more file is', 'more files are') + ' in the diff.'] : []),
+  '',
+  '## What is not settled',
+  '',
+  ...open.map((l) => '- ' + l),
   '',
   '## Evidence',
   '',
@@ -1861,6 +1929,7 @@ const lines = [
   '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
   '| Protected paths, dependency changes and size limits | no findings |',
   '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
+  ...(pick.tests_tag ? ['| Acceptance tests agreed before the change was written | tag ' + tick + pick.tests_tag + tick + ', which the author could not change |'] : []),
   '',
   '## Review',
   '',
@@ -1871,13 +1940,13 @@ const lines = [
 // is not established here, so the limits are counted in UTF-8 bytes, which holds either way.
 const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
 const size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);
-const shown = [];
+const fitted = [];
 for (const l of findingLines) {
-  if (size(lines) + size(shown) + bytes(l) > 40000) break;
-  shown.push(l);
+  if (size(lines) + size(fitted) + bytes(l) > 40000) break;
+  fitted.push(l);
 }
-if (shown.length > 0) lines.push('', ...shown);
-if (shown.length < findingLines.length) lines.push('', (findingLines.length - shown.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
+if (fitted.length > 0) lines.push('', ...fitted);
+if (fitted.length < findingLines.length) lines.push('', (findingLines.length - fitted.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
 // Last, so that the two sections above are always read as they were written here.
 lines.push('', '## Summary from the author', '');
 if (assess.summary) {
