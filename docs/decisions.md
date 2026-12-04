@@ -818,3 +818,24 @@ The data table `Replay set` holds one request to a row: a batch name, the issue,
 **First use.** The comparison of classifiers ran as one set of 174 rows in under 27 minutes on 4 December 2026, and a second set of 9 rows after it. No row was lost and none had to be started again. The helper also hands back the rows of the Run log, named by a word in the request and never by a table's id, because a set's rows do not hold every figure a record needs.
 
 **Not tried yet.** A replay of a writer in a set. Such an execution waits for the writer and polls, and whether an evaluation run copes with Wait nodes is not known until one has been run.
+
+## D-045 Every execution holds its budget before it asks a model anything
+
+*2026-12-04. The workflow now calls the ledger of D-043.*
+
+**Where the calls sit.** Once the issue and the stage are known, and before the gate, `Plan the spend` works out the most this execution can spend at each provider: what is held for a classification, the cost cap of the planner or the writer, and what is held for a review. One reservation goes to the ledger for each provider. All of them have to be held, or nothing is asked of any model. Every way an attempt can end already runs through `Build the record`, so the settling sits right after it and before the row is written. The row then says what was held, what the ledger counted and whether a notice line was crossed.
+
+One reservation for each provider, taken at the start and settled at the end, costs four nodes on the path. A reservation around each stage would be tighter and would cost a dozen, each one a new way for an execution to stop without a record. Holding the whole of an execution's worst case is the stricter of the two, and the difference is given back within the hour.
+
+**What a reservation is settled with.** A part of the execution that was billed counts with its cost. A part that may have been billed counts with all that was held for it. A part that was never asked counts with nothing. For a request to a model's API that means: an answer with status 200 was billed, another status was a refusal before any work, and no status at all means nobody knows. For a run in the runner: a run that was taken on counts with its measured cost, or with its whole cost cap when no cost came back, a start that was refused counts with nothing, and a start that got no answer may have begun and counts with the cap. The review request that timed out in a test on 4 December 2026 is the case this is for, since its answer never arrived and it may have been billed all the same.
+
+**A refusal is not about the issue.** A reservation that would pass the stop line ends the attempt with the cause `budget_stop`, and a ledger that cannot be asked with `budget_unavailable`. Like a gate that gives no answer (D-041), neither says anything about the issue, so nothing is said in Linear and the issue keeps its label. With the budget spent, every execution ends at once with one row, until the budget is changed in `config/loop.yaml`.
+
+**The ref.** `e`, the execution's number, the time it started and the provider, as in `e645-20261204T074610-anthropic`. n8n counts executions from 1 again if its database is ever replaced, and the ledger would take the settle of a reused ref for a repeat and not count it (D-043). The start time closes that.
+
+**What is held for a classification and a review** is in `config/loop.yaml` as `reserve_usd`: USD 0.05 and USD 1.00. Neither is a limit on the request. A settle is never refused for being above its reservation, so a review that cost more would be counted in full.
+
+**The notice.** The ledger says which settle took a provider past half of its budget, and the row of that execution names the provider in `budget_notice`. Nothing in a local n8n on the free edition can reach a person who is not looking, so the notice is read from the Run log and the ledger at the start of a working session and after every set of replays, and acknowledged in the ledger once it has been passed on.
+
+**Left open.** An execution that n8n stops on an error, outside the paths that end in a record, leaves its reservations held. That errs towards refusing work, and `GET /ledger` lists what is held and since when, but nothing settles them. An n8n error workflow that settles at the amount held is the fix, and `docs/ideas.md` has it.
+

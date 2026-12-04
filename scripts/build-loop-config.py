@@ -291,6 +291,11 @@ def build():
             fail(f"loop.yaml: reviewer.{limit} must be a whole number from 1 to {top}")
     gate = loop["gate"]
     classifier = gate["classifier"]
+    # What the ledger holds before a request to a model's API is sent. A number, and small beside any budget.
+    for where, block in (("reviewer", reviewer), ("gate.classifier", classifier)):
+        held = block.get("reserve_usd")
+        if isinstance(held, bool) or not isinstance(held, (int, float)) or not 0 < held <= 5:
+            fail(f"loop.yaml: {where}.reserve_usd must be a number above 0 and at most 5")
     if classifier["model"] not in out_models:
         fail("loop.yaml: gate.classifier.model is not in models.yaml")
     if not isinstance(classifier["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", classifier["api_version"]):

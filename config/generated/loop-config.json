@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "25dcb34007565300544c4fbf8a8354cb6f6132b119df43101064073fde7dc017",
+  "inputs_sha256": "e38573175c12cc75e74d767b7500dcf16793169e44bcbc1aaf543c7e410a6585",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -70,7 +70,8 @@
       "model": "claude-haiku-5-5",
       "api_version": "2026-10-21",
       "max_output_tokens": 4000,
-      "timeout_s": 60
+      "timeout_s": 60,
+      "reserve_usd": 0.05
     },
     "kinds": [
       "Feature",
@@ -90,7 +91,8 @@
     "url": "https://api.anthropic.com/v1/messages",
     "api_version": "2026-10-21",
     "max_output_tokens": 12000,
-    "timeout_s": 240
+    "timeout_s": 240,
+    "reserve_usd": 1.0
   },
   "probe": {
     "caps": {
