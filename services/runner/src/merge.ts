@@ -33,6 +33,12 @@ export const MAX_CONFLICTS = 100;
  */
 export const MAX_SHARED_PATHS = 1000;
 /**
+ * The most paths one side may have changed since the merge base. The two
+ * lists of what each side changed are held while the merge is checked, and
+ * this bounds them. Counted from git's listing before it is split.
+ */
+export const MAX_CHANGED_PATHS = 12_000;
+/**
  * git's rename limit for the merge, and the most paths a side that both adds
  * and deletes may add and delete together while the other side changed the
  * tree. Every path such a side adds or deletes is a candidate in git's search
@@ -74,8 +80,14 @@ export const MAX_MERGE_LINES = 4 * 1024 * 1024;
 export const MAX_SETTLE_LINES = 2 * MAX_MERGE_LINES;
 /** The time all the git commands of one merge may take, the wait for its turn included. */
 export const MERGE_TIMEOUT_MS = 120_000;
-/** The most git merge-tree may write about one merge, and git diff-tree about what one side changed since the merge base. */
+/** The most git merge-tree may write about one merge. */
 export const MAX_MERGE_OUTPUT = 16 * 1024 * 1024;
+/**
+ * The most git diff-tree may write about what one side changed since the
+ * merge base. With MAX_CHANGED_PATHS it bounds the two lists the merge holds:
+ * the runner keeps about five times the listing's bytes for them.
+ */
+export const MAX_CHANGES_OUTPUT = 2 * 1024 * 1024;
 /**
  * The most one listing of named paths, or the comparison of git's merge tree
  * with the runner's, may write. Each lists the paths in conflict or what the
@@ -127,13 +139,14 @@ export const MERGE_REFUSALS = {
   merge_path_refused: 'a path in conflict is one the inspection refuses whatever the file holds, so no settlement of it could be published',
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
+  merge_too_many_changed_paths: `a side changed more than ${String(MAX_CHANGED_PATHS)} paths since the merge base`,
   merge_rename_limit: `a side that both added and deleted paths added and deleted more than ${String(RENAME_LIMIT)} of them, which git would all compare to find renames, while the other side changed the tree`,
   merge_file_too_large: `a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES or than the ${String(MERGE_MAX_FILE_BYTES)} bytes a merge reads of one file`,
   merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
   merge_too_many_lines: `the versions of the files in conflict hold more than ${String(MAX_MERGE_LINES)} lines in all, more than the runner reads in one merge`,
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `the merge, its wait for its turn and its git commands, took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
-  merge_output_too_large: `git's account of the merge or of what a side changed is larger than ${String(MAX_MERGE_OUTPUT)} bytes, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
+  merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes, its list of what a side changed larger than ${String(MAX_CHANGES_OUTPUT)}, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
   merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
 } as const;
 export type MergeRefusalCode = keyof typeof MERGE_REFUSALS;
@@ -548,6 +561,8 @@ export interface MergeInput {
   maxListing?: number;
   /** For tests: the most lines the merge reads, MAX_MERGE_LINES unless given. */
   maxLines?: number;
+  /** For tests: the most paths a side may have changed, MAX_CHANGED_PATHS unless given. */
+  maxChangedPaths?: number;
 }
 
 export type MergeOutcome =
@@ -782,7 +797,12 @@ class Merger {
 
   /** Each path that differs between the base and a head, with its bytes, its text, and its modes and objects before and after. */
   async #changes(base: string, head: string): Promise<Change[]> {
-    const fields = splitZ(await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', base, head, '--'], undefined, {}, this.#o.maxOutput ?? MAX_MERGE_OUTPUT));
+    const out = await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', base, head, '--'], undefined, {}, this.#o.maxOutput ?? MAX_CHANGES_OUTPUT);
+    // Two fields to a path, each ended by a NUL, counted before any is split.
+    let ends = 0;
+    for (let i = out.indexOf(0); i !== -1; i = out.indexOf(0, i + 1)) ends++;
+    if (ends / 2 > (this.#o.maxChangedPaths ?? MAX_CHANGED_PATHS)) throw new MergeRefused('merge_too_many_changed_paths');
+    const fields = splitZ(out);
     const changes: Change[] = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
       const [oldMode = '', newMode = '', oldOid = '', newOid = ''] = (fields[i] ?? EMPTY).toString('latin1').replace(/^:/, '').split(' ');

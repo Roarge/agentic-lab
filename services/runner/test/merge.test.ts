@@ -20,6 +20,8 @@ import {
   lineCount,
   markerSizeFor,
   markLines,
+  MAX_CHANGED_PATHS,
+  MAX_CHANGES_OUTPUT,
   MAX_CONFLICTS,
   MAX_MARKER_SIZE,
   MERGE_MAX_FILE_BYTES,
@@ -770,6 +772,19 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(6999, true)))).outcome, 'merged');
     // A side that adds without deleting gives git's search for renames nothing to start from.
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
+  });
+
+  it('counts the paths each side changed before it reads them, and refuses a side that changed more than the cap', async () => {
+    const added: Files = Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`new/${String(i)}.txt`, `${String(i)}\n`]));
+    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'a\n', ...added }, { 'a.txt': 'b\n' });
+    await refusedAs(b, 'merge_too_many_changed_paths', { maxChangedPaths: 10 });
+    assert.equal((await mergeDefault(input(b, { maxChangedPaths: 11 }))).outcome, 'merged');
+    // The default branch's side counts the same way.
+    const d = build({ 'a.txt': 'a\n' }, { 'a.txt': 'b\n' }, { 'a.txt': 'a\n', ...added });
+    await refusedAs(d, 'merge_too_many_changed_paths', { maxChangedPaths: 10 });
+    // At most 12,000 paths and 2 MiB of git's listing a side, which together bound the two lists the merge holds.
+    assert.equal(MAX_CHANGED_PATHS, 12_000);
+    assert.equal(MAX_CHANGES_OUTPUT, 2 * 1024 * 1024);
   });
 
   it('reads at most 16 MiB of versions unless RUNNER_MERGE_READ_MB says otherwise, and at most 512 KiB of one file', () => {
