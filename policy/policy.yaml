@@ -336,12 +336,12 @@ diff:
   default: allow
   rules:
     # These paths repeat the node repository's own pull request guard
-    # (.github/scripts/pr-guard.sh at 43f3564), so that a change the guard
+    # (.github/scripts/pr-guard.sh at 097f05d8), so that a change the guard
     # would refuse is stopped before anything is pushed. They replace
     # forbidden_paths under change_limits in config/loop.yaml. Paths are
     # matched ignoring case, which errs on the side of firing.
     - id: never-touch
-      description: The change touches a path that a change for an issue must never touch, such as CI, the agreed acceptance tests, the recorded responses, the specification, the lockfile, the settings for Node.js and the package manager, or a file a tool could load in place of the test or lint configuration.
+      description: The change touches a path that a change for an issue must never touch, such as CI, the agreed acceptance tests, the recorded responses, the specification, the lockfile, the settings for Node.js and the package manager, a file a tool could load in place of the test or lint configuration, or a file that coding agents and editors read as instructions or settings.
       match:
         paths:
           - .github/**
@@ -349,8 +349,28 @@ diff:
           - test/fixtures/**
           - test/acceptance/**
           - scripts/check.sh
-          - AGENTS.md
           - package-lock.json
+          # Files that coding agents and editors read as instructions or
+          # settings when the repository is opened, in every folder. Some of
+          # them hold commands that are then run. The repository keeps one
+          # set of instructions, AGENTS.md at the top, and it changes outside
+          # changes for issues. Since case is ignored, a document named
+          # agents.md is refused as well.
+          - "**/AGENTS.md"
+          - "**/AGENTS.override.md"
+          - "**/CLAUDE.md"
+          - "**/CLAUDE.local.md"
+          - "**/GEMINI.md"
+          - "**/.cursorrules"
+          - "**/.clinerules"
+          - "**/.windsurfrules"
+          - "**/.mcp.json"
+          - "**/copilot-instructions.md"
+          - "**/.claude/**"
+          - "**/.cursor/**"
+          - "**/.codex/**"
+          - "**/.vscode/**"
+          - "**/.devcontainer/**"
           # No change for an issue needs a TypeScript configuration in any
           # folder, nor a package manifest below the top. The manifest at the
           # top goes to a person through package-manifest.
@@ -421,9 +441,13 @@ diff:
         paths:
           - eslint.config.*
           - .eslintrc*
-          - .prettierrc*
-          - .editorconfig
-          - .gitattributes
+          # In every folder, since these are read from the folder of the file
+          # they apply to.
+          - "**/.prettierrc*"
+          - "**/prettier.config.*"
+          - "**/.prettierignore"
+          - "**/.editorconfig"
+          - "**/.gitattributes"
       outcome: person
 
   simple_change:
