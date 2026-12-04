@@ -2,7 +2,7 @@
 
 A loop that takes an issue from a tracker and returns a reviewed pull request, with the evidence a person needs to decide on it. n8n runs the loop, coding models do the work inside a sandbox, and every run is logged with what it cost. It is built so that a team can run it on repositories of its own.
 
-The loop has opened three pull requests, in the repository it is being built against, and no person has decided on any of them yet. Much of what a team would need is designed and not yet built. Each section below says which is which, and every figure comes from a run that happened, with its date and the model's id. The figures are on [the results page](docs/results.md), which is generated from the records and never edited by hand.
+The loop has opened five pull requests, in the repository it is being built against, and all five were merged on 4 December 2026. Much of what a team would need is designed and not yet built. Each section below says which is which, and every figure comes from a run that happened, with its date and the model's id. The figures are on [the results page](docs/results.md), which is generated from the records and never edited by hand.
 
 ## The problem it solves
 
