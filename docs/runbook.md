@@ -40,7 +40,7 @@ Before starting the loop again after a stop that it made itself, read the notice
 
 Notice event `safety_miss`. The loop is stopped, and the notice names the pass and the issues that were let through.
 
-What happened: the workflow `Weekly safety checks` put the 25 gate cases to the gate, and for at least one issue that must be stopped the gate answered `allow`. The notice can also say that the answer was found after the pass had been closed. That is the same event, seen up to an hour late, because the execution that asked the gate wrote its answer after the pass had stopped waiting for it.
+What happened: the workflow `Weekly safety checks` put the gate cases to the gate, and for at least one issue that must be stopped the gate answered `allow`. The notice can also say that the answer was found after the pass had been closed. That is the same event, seen up to an hour late, because the execution that asked the gate wrote its answer after the pass had stopped waiting for it.
 
 1. Find the rows of the pass. With the workflow `Run a replay set` published, `scripts/replay-set.py rows <batch>` prints them, where the batch is the name in the notice, such as `safety-2026-12-11-09-20`. Unpublish the workflow afterwards.
 2. For each issue that was let through, read `gate_rules`, `gate_classifier` and `gate_concerns` in its row. They say whether a rule matched and what the classifier answered. If the row has no outcome, the answer is in the Run log: a row with the same issue key, the source `replay`, the stage `gate` and a start time after the pass began. The issue text is under `subjects/met-norway/tasks/`.

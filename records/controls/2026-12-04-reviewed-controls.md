@@ -332,6 +332,8 @@ Every fix below is in the commit that adds this section. The reviewer proposed t
 | "states acceptance criteria and scenarios for its own change", in the same sentence, let an issue overturn another issue's agreed scenarios or a requirement by calling the scenarios its own | Independent | Scenarios that go against what the issue itself says the specification, the requirements or another issue's agreed scenarios require are named as a request |
 | The third sentence on `unclear_request` called an issue clear whenever its criteria or scenarios said what would be different, so one scenario on a side point passed an issue that leaves every real choice to whoever does the work | Independent | An issue that leaves it to whoever does the work to decide what is to change is unclear, whatever criteria it gives |
 
+The reviewer also wrote an issue text for each defect. They are the gate cases c21 to c24, in the order of the table, and have not been put to the gate.
+
 ## Controls reviewed by an automated review only
 
 The tool and model of both reviews are not recorded.
