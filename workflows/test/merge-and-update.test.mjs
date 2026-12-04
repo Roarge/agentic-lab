@@ -97,17 +97,18 @@ const rowsOf = [
 const readOpen = (res, { cfg = config, rows = rowsOf } = {}) => run(code('Read the open pull requests'), { 'Parse configuration': { ...base, config: cfg }, 'List open pull requests': res }, rows).map((i) => i.json);
 let read = readOpen({ statusCode: 200, body: listing });
 ok('only the pull requests the loop\'s GitHub App opened in the repository, against the default branch, from a branch named after an issue of the team, with the row of the attempt that opened them',
-  read[0].known === true && read[0].all.map((p) => p.number).join() === '12,13,14,27' && read[0].count === 4, JSON.stringify(read[0].all.map((p) => p.number)));
+  read[0].known === true && read[0].all.map((p) => p.number).join() === '12,13,14,26,27' && read[0].count === 5, JSON.stringify(read[0].all.map((p) => p.number)));
 ok('another app\'s pull request on a branch of the same shape is not the loop\'s', !read[0].all.some((p) => p.number === 21));
-ok('one the Run log has no row for is not the loop\'s, nor one whose row is for another branch, another issue, a replay or an attempt that failed',
-  ![22, 23, 24, 25, 26].some((n) => read[0].all.some((p) => p.number === n)));
+ok('one the Run log has no row for is not the loop\'s, nor one whose row is for another branch, another issue or a replay',
+  ![22, 23, 24, 25].some((n) => read[0].all.some((p) => p.number === n)));
+ok('one the loop opened in an attempt that failed afterwards, a draft after a failed review for one, is the loop\'s', read[0].all.some((p) => p.number === 26));
 ok('the App\'s account is compared as GitHub compares accounts, without regard to case', read[0].all.some((p) => p.number === 27));
-ok('the issue key comes from the branch, a branch without a title part included', read[0].all.map((p) => p.key).join() === 'ROA-12,ROA-13,ROA-14,ROA-27');
+ok('the issue key comes from the branch, a branch without a title part included', read[0].all.map((p) => p.key).join() === 'ROA-12,ROA-13,ROA-14,ROA-26,ROA-27');
 ok('nothing of the pull request\'s own text is kept', !JSON.stringify(read).includes(PLANTED) && read[0].all.every((p) => !('title' in p) && !('body' in p)));
-ok('a draft is counted and is not looked at', read.length === 3 && read.every((i) => i.pr.draft === false) && read[0].all.find((p) => p.number === 14).draft === true);
+ok('a draft is counted and is not looked at', read.length === 4 && read.every((i) => i.pr.draft === false) && read[0].all.find((p) => p.number === 14).draft === true);
 ok('one query for the issues of those looked at, by their numbers in the team',
   /issues\(first: 100, filter: \{ team: \{ id: \{ eq: \$team \} \}, number: \{ in: \$numbers \} \}\)/.test(read[0].issues_query.query)
-  && read[0].issues_query.variables.team === config.linear.team_id && read[0].issues_query.variables.numbers.join() === '12,13,27');
+  && read[0].issues_query.variables.team === config.linear.team_id && read[0].issues_query.variables.numbers.join() === '12,13,26,27');
 read = readOpen({ statusCode: 200, body: [pr(14, 'issue/ROA-14-a-draft', { draft: true })] });
 ok('drafts alone: counted, nothing to look at', read.length === 1 && read[0].none === true && read[0].known === true && read[0].count === 1);
 read = readOpen({ statusCode: 200, body: listing }, { rows: [{}] });
@@ -122,10 +123,16 @@ const many = Array.from({ length: 70 }, (_, i) => pr(100 + i, 'issue/ROA-' + (10
 read = readOpen({ statusCode: 200, body: many }, { rows: many.map((x) => openedRow(x.number, x.head.ref)) });
 ok('at most 50 are looked at in one execution, the oldest first, and all are counted', read.length === 50 && read[0].pr.number === 100 && read[0].count === 70);
 const readsRows = SOURCE.slice(SOURCE.indexOf("name: 'Read the opened pull requests'"), SOURCE.indexOf("name: 'Read the opened pull requests'") + 900);
-ok('the rows are read from the Run log: the loop\'s own attempts at writing that opened a pull request',
-  /keyName: 'source', condition: 'eq', keyValue: 'loop'/.test(readsRows) && /keyName: 'stage', condition: 'eq', keyValue: 'write'/.test(readsRows) && /keyName: 'outcome', condition: 'eq', keyValue: 'pull_request'/.test(readsRows));
+ok('the rows are read from the Run log: the loop\'s own attempts at writing, whatever their outcome',
+  /keyName: 'source', condition: 'eq', keyValue: 'loop'/.test(readsRows) && /keyName: 'stage', condition: 'eq', keyValue: 'write'/.test(readsRows) && !/keyName: 'outcome'/.test(readsRows));
+// A write whose review failed opens its pull request as a draft, and its row has the outcome failed.
+const draftAfterReview = pr(40, 'issue/ROA-40-read-the-forecast', { draft: true });
+read = readOpen({ statusCode: 200, body: [draftAfterReview] }, { rows: [openedRow(40, 'issue/ROA-40-read-the-forecast', { outcome: 'failed', cause: 'review_blocking' })] });
+ok('a draft the loop opened after a failed review counts towards the limit and is not looked at', read.length === 1 && read[0].none === true && read[0].count === 1 && read[0].all[0].draft === true);
+read = readOpen({ statusCode: 200, body: [pr(41, 'issue/ROA-41-x')] }, { rows: [openedRow(41, 'issue/ROA-41-x', { pr_number: null }), openedRow(41, 'issue/ROA-41-x', { pr_number: '' })] });
+ok('a row without the number of a pull request opened nothing', read[0].count === 0);
 
-const lookedAt = readOpen({ statusCode: 200, body: listing.filter((x) => x.number !== 27) });
+const lookedAt = readOpen({ statusCode: 200, body: listing.filter((x) => x.number !== 26 && x.number !== 27) });
 const detail = (n, mergeable, head = HEAD) => ({ statusCode: 200, body: { number: n, state: 'open', mergeable, head: { sha: head } } });
 const inReview = (n, state = states['In Review']) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, state: { id: state, type: 'started' } });
 const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statusCode: 200, body: { object: { sha: MAIN } } }, issues = [inReview(12), inReview(13)], rows = [{}], limit = 0, looked = lookedAt, readError = false } = {}) => {

@@ -453,8 +453,9 @@ const listOpenPullRequests = node({
   }
 });
 
-// The rows of the attempts in which the loop opened a pull request. A pull request is the loop's only when one of them
-// opened it, so a pull request another app opens on a branch of the same shape is never taken for the loop's.
+// The rows of the loop's attempts at writing. A pull request is the loop's only when one of them opened it, so a pull
+// request another app opens on a branch of the same shape is never taken for the loop's. The outcome does not matter:
+// a write whose review failed opens its pull request as a draft and ends as failed, and that draft is the loop's too.
 const readTheOpenedPullRequests = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -470,8 +471,7 @@ const readTheOpenedPullRequests = node({
       matchType: 'allConditions',
       filters: { conditions: [
         { keyName: 'source', condition: 'eq', keyValue: 'loop' },
-        { keyName: 'stage', condition: 'eq', keyValue: 'write' },
-        { keyName: 'outcome', condition: 'eq', keyValue: 'pull_request' }
+        { keyName: 'stage', condition: 'eq', keyValue: 'write' }
       ] },
       returnAll: true
     }
@@ -497,7 +497,8 @@ if (!listed) return [{ json: { none: true, known: false, detail: 'GitHub did not
 // Without the rows nothing can be told for the loop's, and nothing is known.
 const rowItems = $input.all().map((i) => i.json || {});
 if (rowItems.some((r) => r.error !== undefined)) return [{ json: { none: true, known: false, detail: 'the Run log could not be read', all: [], count: null } }];
-const opened = rowItems.filter((r) => r.source === 'loop' && r.stage === 'write' && r.outcome === 'pull_request');
+// A row that holds the number of a pull request opened it, whatever became of the attempt afterwards.
+const opened = rowItems.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);
 const esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');
 const pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');
 const repo = String(config.target.repository).toLowerCase();
