@@ -416,7 +416,7 @@ The public Terminal-Bench 4.1 leaderboard is the only place all eleven appear, a
 
 ## D-030 Routing rules: expected cost with a hand-over to the reference writer
 
-*2026-12-04. Proposed in a pull request, because the owner merges every change to `config/routing.yaml`.*
+*2026-12-04. Proposed in a pull request, because every change to `config/routing.yaml` is merged by hand.*
 
 **Context.** The plan gives the rule in a sentence: a cheaper writer becomes the default when its pass rate exceeds its price as a fraction of the current writer's price. Building it needs four things the sentence leaves open: what a price is, what the table is keyed on, how a published figure becomes a starting rate, and how sure the table has to be before a default moves.
 

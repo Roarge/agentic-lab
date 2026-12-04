@@ -1,5 +1,5 @@
 # The rules by which the loop chooses a writer for an issue, and by which a
-# default changes. The owner merges every change to this file.
+# default changes. Every change to this file is merged by hand.
 #
 # Nothing here is a result. The table these rules work on is computed from the
 # run log, and from the published figures in seeds.yaml until the run log has

@@ -82,7 +82,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - The n8n workflow `Issue to pull request`, with its source in `workflows/src/`, the `Run log` and `Loop configuration` data tables, and `scripts/push-loop-config.py`, which sends the generated configuration to n8n (D-029).
 - A record of the first workflow executions against simulated responses, in `records/probes/`.
 - Exports of the four n8n workflows under `workflows/`, `scripts/export-workflow.py` and a CI check that the exports agree with their sources (D-029).
-- `config/routing.yaml` with the rules for choosing a writer and for changing a default, proposed for the owner to merge (D-030).
+- `config/routing.yaml` with the rules for choosing a writer and for changing a default, proposed in a pull request that is merged by hand (D-030).
 
 ### Changed
 - The workflow removes its workspace on the runner when an attempt is over, and the export check compares node names as well as code.
