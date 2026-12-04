@@ -357,13 +357,15 @@ let detail = '';
 if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
 else if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }
-else if (findings.some((f) => f.rule === 'identity_term' || f.rule === 'mixed_script') || summaryFindings.length > 0) { cause = 'identity_leak'; }
-else if (findings.length > 0) { cause = 'change_not_allowed'; }
+else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
+// A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.
+else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
+else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }
 else if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }
 const rules = {};
 for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
-if (cause === 'change_not_allowed' || cause === 'identity_leak') detail = JSON.stringify(rules);
+if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
 const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';
 return [{ json: {
   ok: cause === '',
@@ -470,9 +472,14 @@ else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_
 // The commit that was checked has to be the commit that was inspected.
 else if (v.head_sha !== assessed) { cause = 'head_moved'; detail = 'checked another commit than the one inspected'; }
 else if (scan.statusCode !== 200) { cause = 'scan_error'; detail = 'status ' + scan.statusCode; }
-else if ((s.findings || []).length > 0 || (s.mixed_script || []).length > 0) {
+else if ((s.findings || []).length > 0) {
   cause = 'identity_leak';
-  detail = JSON.stringify({ texts: [...new Set([...(s.findings || []), ...(s.mixed_script || [])].map((f) => f.name))] });
+  detail = JSON.stringify({ texts: [...new Set(s.findings.map((f) => f.name))] });
+}
+// The runner lists lines with a letter outside the accepted alphabets under this name.
+else if ((s.mixed_script || []).length > 0) {
+  cause = 'letters_not_allowed';
+  detail = JSON.stringify({ texts: [...new Set(s.mixed_script.map((f) => f.name))] });
 }
 return [{ json: {
   ok: cause === '',
@@ -725,7 +732,8 @@ const reasons = {
   run_lost: 'the work could not be followed to its end',
   run_failed: 'the work stopped before it was finished',
   identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',
-  change_not_allowed: 'the change touches protected paths or goes past a limit on size or dependencies',
+  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',
+  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',
   no_change: 'nothing was committed',
   verify_error: 'the change could not be checked',
   check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',
