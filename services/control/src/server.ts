@@ -1,16 +1,30 @@
-// The HTTP API. JSON in and out, every route POST except the health check and
-// reading or clearing the stop. Errors have fixed texts and never repeat a
-// value from the request.
+// The HTTP API. JSON in and out, every route POST except the health check,
+// reading the ledger and reading or clearing the stop. Errors have fixed texts
+// and never repeat a value from the request.
 
 import http from 'node:http';
 
 import { checkPlan, checkReviewVerdict, checkRoute, combineGate } from './decisions.js';
 import { parseJsonText, type JsonLimits } from './json.js';
+import type { Ledger, LedgerAnswer } from './ledger.js';
 import type { Logger } from './log.js';
 import { evaluateDiff, evaluateGate, type Policy } from './policy.js';
 import type { Schemas } from './schemas.js';
 import type { StopSwitch } from './stop.js';
-import { parseCombine, parseDiffRequest, parseIssue, parsePlanRequest, parseReviewRequest, parseRouteRequest, parseStopRequest, ValidationError } from './validate.js';
+import {
+  parseAckRequest,
+  parseCombine,
+  parseDiffRequest,
+  parseIssue,
+  parsePlanRequest,
+  parseReleaseRequest,
+  parseReserveRequest,
+  parseReviewRequest,
+  parseRouteRequest,
+  parseSettleRequest,
+  parseStopRequest,
+  ValidationError,
+} from './validate.js';
 
 export const MAX_BODY = 1024 * 1024;
 const REQUEST_LIMITS: JsonLimits = { maxDepth: 32, maxTokens: 200_000 };
@@ -137,6 +151,7 @@ export interface ControlDeps extends ServerLimits {
   policy: Policy;
   schemas: Schemas;
   stop: StopSwitch;
+  ledger: Ledger;
   log: Logger;
 }
 
@@ -148,11 +163,22 @@ const ROUTES: Record<string, readonly string[]> = {
   '/validate/route': ['POST'],
   '/validate/review-verdict': ['POST'],
   '/diff/check': ['POST'],
+  '/ledger': ['GET'],
+  '/ledger/reserve': ['POST'],
+  '/ledger/settle': ['POST'],
+  '/ledger/release': ['POST'],
+  '/ledger/notice/ack': ['POST'],
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
+// Money already spent, or a run that never started, is a fact. Refusing it
+// while the loop is stopped would lose it, and neither lets anything spend,
+// so these two routes answer while the stop is set.
+const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger/settle', '/ledger/release']);
+
 export function createControlServer(deps: ControlDeps): http.Server {
-  const { policy, schemas, stop } = deps;
+  const { policy, schemas, stop, ledger } = deps;
+  const isProvider = (name: string): boolean => ledger.hasProvider(name);
 
   const maxHeld = deps.maxBytesInFlight ?? DEFAULT_MAX_BYTES_IN_FLIGHT;
   let held = 0;
@@ -195,6 +221,15 @@ export function createControlServer(deps: ControlDeps): http.Server {
       return route;
     }
 
+    if (OPEN_WHILE_STOPPED.has(route)) {
+      // Parsing, the change and the answer happen in one synchronous step.
+      const value = await readJson(req, holding);
+      const answer = route === '/ledger/settle' ? ledger.settle(parseSettleRequest(value, isProvider)) : ledger.release(parseReleaseRequest(value));
+      deps.log('ledger', { op: route.slice('/ledger/'.length), status: answer.status });
+      send(res, answer.status, answer.body);
+      return route;
+    }
+
     if (stop.stopped) {
       await drain(req, holding).catch(() => undefined);
       send(res, 503, STOPPED_BODY);
@@ -214,11 +249,22 @@ export function createControlServer(deps: ControlDeps): http.Server {
       send(res, 200, value);
       return route;
     };
+    // A ledger change is made only when the stop is not set, and it is
+    // answered in the same synchronous step, so no change is made that is
+    // then answered 503, and no await separates the check at the stop line
+    // from the change.
+    const ledgerAnswer = (change: () => LedgerAnswer): string => {
+      if (stop.stopped) throw new HttpError(503, STOPPED_BODY.error);
+      const answer = change();
+      deps.log('ledger', { op: route === '/ledger' ? 'view' : route.slice('/ledger/'.length), status: answer.status });
+      send(res, answer.status, answer.body);
+      return route;
+    };
 
     switch (route) {
       case '/healthz':
         await drain(req, holding);
-        return decide({ status: 'ok', policy_sha256: policy.sha256, policy_version: policy.version, schemas: schemas.versions });
+        return decide({ status: 'ok', policy_sha256: policy.sha256, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
       case '/gate/rules':
         return decide(evaluateGate(policy, parseIssue(await body())));
       case '/gate/combine': {
@@ -239,6 +285,17 @@ export function createControlServer(deps: ControlDeps): http.Server {
       }
       case '/diff/check':
         return decide(evaluateDiff(policy, parseDiffRequest(await body())));
+      case '/ledger':
+        await drain(req, holding);
+        return ledgerAnswer(() => ledger.view());
+      case '/ledger/reserve': {
+        const b = parseReserveRequest(await body(), isProvider);
+        return ledgerAnswer(() => ledger.reserve(b));
+      }
+      case '/ledger/notice/ack': {
+        const provider = parseAckRequest(await body(), isProvider);
+        return ledgerAnswer(() => ledger.ack(provider));
+      }
       default:
         throw new HttpError(404, 'no such route');
     }

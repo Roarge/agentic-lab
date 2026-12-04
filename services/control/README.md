@@ -1,8 +1,8 @@
 # control
 
-The loop's deterministic checks, as an HTTP service that n8n calls. It applies the safety policy in `policy/policy.yaml` to issues and to diffs, validates the four model decisions (gate verdict, plan, route, review verdict) against the schemas in `schemas/`, and holds the stop switch. It holds no secret, has no Docker access and publishes no port. The code opens no outbound connection. The `loop` network it sits on does have a route out, which the code never uses, so the absence of outbound traffic rests on the code and not on the network. Everything in it is a pure function of the request, the policy and the schemas, apart from the stop switch.
+The loop's deterministic checks, as an HTTP service that n8n calls. It applies the safety policy in `policy/policy.yaml` to issues and to diffs, validates the four model decisions (gate verdict, plan, route, review verdict) against the schemas in `schemas/`, and holds the stop switch. It holds no secret, has no Docker access and publishes no port. The code opens no outbound connection. The `loop` network it sits on does have a route out, which the code never uses, so the absence of outbound traffic rests on the code and not on the network. Everything in it is a pure function of the request, the policy and the schemas, apart from the stop switch and the budget ledger.
 
-It uses two run-time dependencies, `ajv` 8.20.0 for JSON Schema draft 2020-12 and `yaml` 2.9.1 for the policy, both pinned exactly.
+It uses two run-time dependencies, `ajv` 8.20.0 for JSON Schema draft 2020-12 and `yaml` 2.9.1 for the policy and the budget, both pinned exactly.
 
 ## Routes
 
@@ -10,13 +10,18 @@ Every route takes and returns JSON. A POST body must be `application/json`, at m
 
 | Route | In | Out |
 |---|---|---|
-| `GET /healthz` | | `status`, `policy_sha256`, `policy_version`, and `schemas` with the version of each |
+| `GET /healthz` | | `status`, `policy_sha256`, `policy_version`, `schemas` with the version of each, and `ledger` (`ok`, `unreadable` or `unwritable`) |
 | `POST /gate/rules` | `key`, `kind`, `requester`, `title`, `text` of an issue | `outcome` (`allow`, `refuse` or `person`), `rules` (every rule that fired, then `unreadable-text` when the service could not read the text in full), `reasons` (the descriptions of the rules that decided), `decided_by` (`rules` or `default`), `policy_sha256` |
 | `POST /gate/combine` | `issue` (`key`, `kind`, `requester`, `title`, `text`, as for `/gate/rules`), `classifier_output` (the classifier's answer as a string, exactly as returned), `classifier_refused` (true when the model declined) | `outcome`, `cause` (`policy_rule`, `classifier`, `invalid_model_output` or null), `reasons`, `rules`, `classifier` (`outcome`, `concerns`, `model_output`: `valid`, `invalid` or `refused`, `errors`), `policy_sha256` |
 | `POST /validate/plan` | `output`, `issue_key`, `criteria` (the issue's acceptance criterion ids) | `valid`, `errors`, `value` |
 | `POST /validate/route` | `output`, `models` (the ids of the models in use), `plan_difficulty`, optionally `router_default` (`writer_model`, `effort`) | `valid`, `errors`, `value` |
 | `POST /validate/review-verdict` | `output`, `criteria`, `tests` (the plan's tests, each `file` and `name`), `changed_paths` (every path the change touches, previous paths of renames included, up to 4,000), optionally `tree_paths` (every file of the repository at the reviewed commit, up to 20,000) | `valid`, `errors`, `value`, `outcome`, `model_outcome`, `downgraded`, `unanchored`, `effective`, `policy_sha256` |
 | `POST /diff/check` | `files`, each with `path`, `status` (`added`, `modified`, `deleted` or `renamed`), `previous_path` for a rename, `additions`, `deletions` | `outcome`, `rules`, `findings` (rule, index of the file, outcome), `reasons`, `simple`, `not_simple`, `totals`, `policy_sha256` |
+| `POST /ledger/reserve` | `ref`, `provider`, `usd` (the run's cost cap, above 0), optionally `model`, `issue_key`, `source` | 200 with `allowed: true`, `duplicate`, `ref`, `provider`, `reserved_usd` and `ledger` (the provider's state as in `GET /ledger`), or 409 with `error`, `allowed: false`, `ref`, `provider` and `ledger` when it would pass the stop line |
+| `POST /ledger/settle` | `ref`, `provider`, `usd` (what the run cost, 0 or more), optionally `model`, `issue_key`, `source` | `settled`, `duplicate`, `ref`, `provider`, `spent_usd`, `released_usd`, `notice_crossed_now`, `ledger` |
+| `POST /ledger/release` | `ref` | `released`, `duplicate`, `ref`, `provider` (null when nothing was ever reserved under the ref), `held`, `released_usd`, and `ledger` when the provider is known |
+| `GET /ledger` | | `providers`, each with `budget_usd`, `stop_fraction`, `notice_fraction`, `stop_line_usd`, `notice_line_usd`, `spent_usd`, `reserved_usd`, `free_usd`, `open_reservations`, `over_stop_line`, `notice_crossed`, `notice_crossed_at`, `notice_acknowledged`, `notice_acknowledged_at`. `reservations`, the open ones oldest first, at most 100, each `ref`, `provider`, `usd`, `since`. `journal` with `entries` and `torn_bytes_dropped` |
+| `POST /ledger/notice/ack` | `provider` | `acknowledged`, `duplicate`, `provider`, `ledger` |
 | `POST /stop` | `reason` | the stop state |
 | `GET /stop` | | `stopped`, and `reason` and `since` when set |
 | `DELETE /stop` | | the stop state |
@@ -96,7 +101,68 @@ The classifier is the second half of the gate for exactly these reasons, and the
 
 ## Stop switch
 
-`POST /stop` with a reason sets it, in memory and in `stop.json` under `CONTROL_DATA_DIR`: written to a temporary file, synced, renamed into place, and the directory synced after the rename so the new name survives a crash. A stop already set keeps its first reason and time. While it is set every route except `/stop` answers 503 with `{"error": "the loop is stopped"}`, `/healthz` included. A request already under way when the stop is set gets 503 as well, because the stop is checked again once the body has been read and once more just before a decision is sent. `DELETE /stop` removes the file and clears it. At start, a stop file that cannot be read or parsed keeps the service stopped. A stop that cannot be written to disk still stops the service, but only until the process ends: the answer is 500 with `{"error": "the loop is stopped, but the stop could not be written to disk, so it will not survive a restart", "stopped": true}`. A stop file that cannot be removed keeps the service stopped and answers 500. The compose health check counts 503 as healthy, because it means the process is answering.
+`POST /stop` with a reason sets it, in memory and in `stop.json` under `CONTROL_DATA_DIR`: written to a temporary file, synced, renamed into place, and the directory synced after the rename so the new name survives a crash. A stop already set keeps its first reason and time. While it is set every route except `/stop`, `/ledger/settle` and `/ledger/release` answers 503 with `{"error": "the loop is stopped"}`, `/healthz` included. Why the two ledger routes stay open is under "Budget ledger". A request already under way when the stop is set gets 503 as well, because the stop is checked again once the body has been read and once more just before a decision is sent. `DELETE /stop` removes the file and clears it. At start, a stop file that cannot be read or parsed keeps the service stopped. A stop that cannot be written to disk still stops the service, but only until the process ends: the answer is 500 with `{"error": "the loop is stopped, but the stop could not be written to disk, so it will not survive a restart", "stopped": true}`. A stop file that cannot be removed keeps the service stopped and answers 500. The compose health check counts 503 as healthy, because it means the process is answering.
+
+## Budget ledger
+
+Before a run starts, the caller reserves the most the run can cost. After the run, it settles with what the run did cost. For each provider in the `budget` section of `config/loop.yaml` the ledger keeps the money spent and the money held by open reservations, and refuses a reservation when spent plus reserved plus the new amount would be above the stop line, `stop_fraction` of the budget. Ending exactly at the line is allowed. The budgets are USD 240 on anthropic and USD 42 on fireworks, with `stop_fraction` 0.95 and `notice_fraction` 0.5, which puts the stop line at USD 228 and the notice line at USD 120 on anthropic, and at USD 39.90 and USD 21 on fireworks. A provider that is not in the budget is refused on every route with 400 `body.provider is not a configured provider`.
+
+A refused reservation answers 409 as well as `allowed: false`, so a caller that looks only at the status does not start the run. It records nothing and holds nothing.
+
+### Amounts
+
+Money is held as whole nano-dollars (a billionth of a dollar) in integers without a size limit, so USD 0.056288995 is held exactly and no comparison at a line is left to floating point. An amount in a request is read from the shortest decimal form of the JSON number and rounded up to the next nano-dollar, so neither a reservation nor a spend ever rounds down. The budget and both lines are rounded down. Rounding can only make the ledger stricter, by at most one nano-dollar an entry: a cost that arrives as 0.30000000000000004 is counted as 0.300000001. The tests hold the line at exactly the line, one nano-dollar below and one above, and show that 0.1 and 0.2 fit under a line of 0.3, which a sum of doubles would refuse.
+
+A request may reserve or settle at most USD 100,000. `usd` must be a JSON number. A string, a negative number, `null`, and `1e400`, which JSON reading turns into Infinity, are refused with 400. Amounts in answers are JSON numbers of dollars, there for people to read. The ledger has already made every decision on the nano-dollars, so a caller reads `allowed` and `free_usd` and does not compare amounts of its own.
+
+### Refs
+
+A ref names one run: 1 to 64 letters, digits, `.`, `_`, `:` and `-`, starting with a letter or a digit. A ref goes from nothing to reserved, settled or released, from reserved to settled or released, and from released to settled. A settled ref never changes again. A request that repeats a ref is answered like this:
+
+| Call | The ref is | Answer |
+|---|---|---|
+| reserve | reserved, with the same provider and amount | 200 with `duplicate: true`, and nothing more is held |
+| reserve | reserved, with another provider or amount | 409 |
+| reserve | settled or released | 409, `the ref is closed, because it was settled or released` |
+| settle | settled, with the same provider and amount | 200 with `duplicate: true`, counted once |
+| settle | settled, with another provider or amount | 409 |
+| settle | reserved for another provider | 409, and the reservation stays |
+| settle | released | 200, recorded, because the run did spend after all |
+| release | released | 200 with `duplicate: true` |
+| release | settled | 409 |
+| release | unknown | 200 with `held: false`, and the ref is closed |
+
+A reservation that arrives after its run was settled or released is a late retry, and holding money for it would hold it until someone noticed, so a closed ref refuses a reservation. For the same reason a release of a ref the ledger has never seen closes the ref, so a reservation that arrives after its own release is refused. A refused reservation records nothing, so the same ref may ask again once money is free.
+
+A settle is never refused for being over the line, because the money is already spent. It is recorded, `spent_usd` passes the line, `over_stop_line` turns true and `free_usd` is 0, so every reservation after it is refused. A settle without a reservation is accepted, which is how spend from before the ledger existed is entered.
+
+`release` is for a run that never started. A run whose cost is not known is not released. The caller settles it at its reserved amount, which is the most it can have cost, so the ledger never counts less than was spent. Since a settled ref does not change, a lower figure learnt later cannot replace it.
+
+### Notice line
+
+The notice line is `notice_fraction` of the budget, counted on money spent and not on reservations. The settle that brings a provider's spend to the line or past it answers `notice_crossed_now: true`, and `notice_crossed_at` keeps its time. That happens once for each provider: later settles, a repeated settle and a restart all answer false and keep the time. Whoever tells the owner then calls `POST /ledger/notice/ack`. Before the crossing that answers 409 `the notice line has not been crossed`. A second acknowledgement answers `duplicate: true` and keeps the first time.
+
+An acknowledgement counts for the notice line it was given at. When the owner changes a budget so that the line moves, the crossing is worked out again from the journal against the new line, and it needs an acknowledgement of its own. Such a crossing found at start was never announced by `notice_crossed_now`, so the test of whether the owner still has to be told is `notice_crossed` true and `notice_acknowledged` false in `GET /ledger`.
+
+### Journal
+
+The ledger lives in `ledger.jsonl` under `CONTROL_DATA_DIR`, one JSON line for each change: a reserve, a settle, a release or an acknowledgement, with the ref, the provider, the amount in nano-dollars as a string of digits, the time, and the notes `model`, `issue_key` and `source` when they were sent. A line is written and synced before the change is made in memory and answered. When the file is first created its directory is synced as well. At start the journal is read from the beginning and every line applied again.
+
+A crash can leave the last line unfinished. Nobody was answered for that line, because the answer waits for the sync, so it is dropped: the file is cut back to its last line break, `ledger_torn_line_dropped` is logged with the number of bytes, and `GET /ledger` shows it as `journal.torn_bytes_dropped`. The caller had no answer and sends the request again. A last line that is complete but lacks its line break is dropped in the same way. A test cuts a journal at every byte and checks that every whole line is kept, that nothing is counted twice, and that the next change is accepted and read back after another start.
+
+Any other line the ledger cannot read stops it. That covers a line that is not JSON, repeats a key, has a field or an operation the ledger does not write, has an amount or a time in another form, names a provider that is not in the budget, or records a change this ledger would never have made, such as a ref reserved twice. It also covers bytes that are not UTF-8, a journal over 64 MiB and one that cannot be opened. A change that would take the journal past 64 MiB is not written and answers 503 `the ledger journal is full, so nothing was recorded`, a settle included, so that the journal can still be read at the next start. At a few hundred bytes a line that is well over a hundred thousand changes. The service still starts, logs `ledger_unusable` with the reason, and `/healthz` shows `ledger: unreadable`. Every ledger route then answers 503 with `{"error": "the ledger journal could not be read, so the ledger accepts nothing until it is repaired"}`, `GET /ledger` included, and the file is left as it was. No run can reserve money until a person has repaired the journal and restarted the service. Removing a provider from the budget while the journal still names it has the same effect.
+
+A write or a sync that fails is answered 500 with `the ledger journal could not be written, so nothing was recorded`, and the file is cut back to its last whole line, so the next change starts on a line of its own. If cutting back fails too, the ledger answers 503 `the ledger journal could not be written, so the ledger accepts nothing until the service restarts` to everything, and at the next start the half line is dropped as above.
+
+A journal that is not there is an empty ledger. A lost or replaced data volume looks the same, and the ledger cannot tell the two apart. After such a loss the spend shown by each provider's console has to be entered again with settles.
+
+### Requests that arrive together
+
+The service is one Node process. The body of a request is read across awaits, but the check against the line, the write to the journal and the change in memory happen afterwards in one synchronous step, so two reservations that each fit alone and do not fit together cannot both be allowed. One test holds two such requests with their bodies half sent and then finishes both at once, and exactly one is allowed. Another sends fifty reservations of USD 1 at once against the fireworks line of USD 39.90, and exactly 39 are allowed. The sync of each line holds the process for as long as the disk takes.
+
+### The stop switch
+
+Reserve, acknowledge and `GET /ledger` answer 503 while the loop is stopped, like every other route. A reservation whose body was still arriving when the stop was set gets 503 and holds nothing, because the stop is checked after the body is read and the change is made and answered without an await in between. Settle and release answer while the loop is stopped. A settle is money already spent, and refusing it would lose the fact. A release says a run never started. Neither lets a run start or anything be spent, and their input is checked as strictly as when the loop runs.
 
 ## Limits
 
@@ -108,13 +174,16 @@ Issue title up to 300 characters and text up to 100,000. A kind or requester may
 |---|---|
 | `CONTROL_POLICY_PATH` | The policy file |
 | `CONTROL_SCHEMA_DIR` | The directory with `policy.schema.json` and the four decision schemas |
-| `CONTROL_DATA_DIR` | A writable directory for the stop switch |
+| `CONTROL_BUDGET_PATH` | A YAML file whose `budget` section the ledger reads. The image bakes in `config/loop.yaml` at `/app/config/loop.yaml` and compose sets that path |
+| `CONTROL_DATA_DIR` | A writable directory for the stop switch and the ledger journal |
 | `CONTROL_BIND` | An IP address, or a name that resolves to exactly one address of this container. `0.0.0.0` and `::` are refused. Compose sets `control-api`, an alias on the loop network only |
 | `CONTROL_PORT` | Default 8091 |
 
+The budget section has `stop_fraction`, `notice_fraction` and `providers`, each provider with `usd` alone. The service refuses to start when the section is missing, when a budget is not a finite number above 0 and at most 1,000,000, when a fraction is not above 0 and at most 1, or when `notice_fraction` is above `stop_fraction`. YAML is read as for the policy: core schema, no repeated keys, no aliases. `scripts/build-loop-config.py` applies the same rules, and also requires a budget for every provider in `config/models.yaml` and for no other, so CI's configuration job fails on a bad budget before an image is built. The budget is not copied into `config/generated/loop-config.json`, so the ledger is the one place that answers what may be spent. A change to the budget takes a rebuild of the control image.
+
 ## Not in this version
 
-The run log, the budget ledger, the router's arithmetic, evidence rendering and merge eligibility. Each will be a module beside `policy.ts` and `decisions.ts` with a route of its own. `/diff/check` checks a writer's change only. The planner's commit of acceptance tests is not checked here yet.
+The run log, the router's arithmetic, evidence rendering and merge eligibility. Each will be a module beside `policy.ts` and `decisions.ts` with a route of its own. `/diff/check` checks a writer's change only. The planner's commit of acceptance tests is not checked here yet.
 
 ## What waits for the owner
 
@@ -122,7 +191,7 @@ The owner merges `policy/policy.yaml` personally, so the service builds and its 
 
 - `npm test` tests the service on a small policy of its own, `test/fixtures/policy.yaml`, which uses every matcher and every outcome. It never reads the real policy and skips nothing.
 - `npm run test:policy --workspace services/control` holds the real policy to account: one case that fires and one that does not for every rule, a check that no rule lacks either, the host list and the whole backlog. It fails with a plain message when `policy/policy.yaml` is not in the tree. CI runs it when the file is there and says which of the two it did.
-- The image's test stage runs both, and the runtime stage bakes the policy in, so the image builds only from a tree that holds the policy.
+- The image's test stage runs both, and the runtime stage bakes the policy in, so the image builds only from a tree that holds the policy. Both stages also take `config/loop.yaml`, for its budget.
 
 ## Commands
 

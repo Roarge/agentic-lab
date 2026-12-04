@@ -15,9 +15,16 @@ what is scanned before a reviewer sees anything (D-022).
 A model without scan terms of its own, without a pseudonym, or with a
 pseudonym that is itself an identity term stops the build. That is the check
 that a new model is covered the day it is added.
+
+The budget section of loop.yaml is checked here with the rules the control
+service applies at start, and every provider in models.yaml must have a
+budget. It is not copied into the generated file: the control service reads
+it from the loop.yaml baked into its image, and the ledger is the one place
+that answers what is spent.
 """
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -47,6 +54,37 @@ def prices(block, where):
         if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
             fail(f"{where}: price {key} is not a number of zero or more")
     return {key: block[key] for key in PRICE_KEYS}
+
+
+def finite_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def check_budget(loop, providers):
+    """The same rules as loadBudget in services/control/src/ledger.ts."""
+    budget = loop.get("budget")
+    if not isinstance(budget, dict):
+        fail("loop.yaml: budget is missing or not a mapping")
+    extra = set(budget) - {"stop_fraction", "notice_fraction", "providers"}
+    if extra:
+        fail(f"loop.yaml: budget.{sorted(extra)[0]} is not accepted")
+    for key in ("stop_fraction", "notice_fraction"):
+        value = budget.get(key)
+        if not finite_number(value) or not 0 < value <= 1:
+            fail(f"loop.yaml: budget.{key} must be a number above 0 and at most 1")
+    if budget["notice_fraction"] > budget["stop_fraction"]:
+        fail("loop.yaml: budget.notice_fraction must not be above budget.stop_fraction")
+    entries = budget.get("providers")
+    if not isinstance(entries, dict) or not entries:
+        fail("loop.yaml: budget.providers must name the providers")
+    if set(entries) != set(providers):
+        fail("loop.yaml: budget.providers must name exactly the providers in models.yaml")
+    for name, entry in entries.items():
+        if not isinstance(entry, dict) or set(entry) != {"usd"}:
+            fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
+        usd = entry["usd"]
+        if not finite_number(usd) or not 0 < usd <= 1_000_000:
+            fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
 
 
 def id_terms(model_id):
@@ -126,6 +164,7 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
+    check_budget(loop, providers)
 
     if not loop["control"]["url"].startswith("http://control-api:"):
         fail("loop.yaml: the control service is reached by its name on the loop network only")

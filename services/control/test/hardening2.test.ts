@@ -11,10 +11,11 @@ import { readFileSync } from 'node:fs';
 
 import { evaluateGate, PolicyError, UNREADABLE_TEXT_REASON } from '../src/policy.js';
 import * as text from '../src/text.js';
+import { Ledger } from '../src/ledger.js';
 import { createControlServer } from '../src/server.js';
 import { StopSwitch } from '../src/stop.js';
 import { silentLogger } from '../src/log.js';
-import { call, cleanup, FIXTURE_POLICY_PATH, issue, policy, policyFromText, schemas, startControl, tempDir, type Running } from './helpers.js';
+import { budget, call, cleanup, FIXTURE_POLICY_PATH, issue, policy, policyFromText, schemas, startControl, tempDir, type Running } from './helpers.js';
 import { VALID } from './valid.js';
 
 const LIST = ['api.met.no', 'docs.api.met.no', 'www.met.no', 'met.no', 'vaerlogg.no'];
@@ -219,7 +220,8 @@ describe('N6 and N7: more readings', () => {
 
 describe('N8: shorter time for a request', () => {
   it('allows 10 seconds for headers and for the whole request', () => {
-    const server = createControlServer({ policy, schemas, stop: new StopSwitch(tempDir()), log: silentLogger });
+    const dir = tempDir();
+    const server = createControlServer({ policy, schemas, stop: new StopSwitch(dir), ledger: new Ledger(dir, budget), log: silentLogger });
     assert.deepEqual([server.headersTimeout, server.requestTimeout], [10_000, 10_000]);
   });
 });

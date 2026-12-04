@@ -22,6 +22,21 @@ runner:
 control:
   url: http://control-api:8091
 
+# What the loop may spend on each model provider, in US dollars. One entry for
+# every provider in config/models.yaml, and no other. The ledger in the
+# control service refuses a reservation that would take a provider past
+# stop_fraction of its budget, and marks the notice line at notice_fraction of
+# it, counted on money spent. The control image bakes this file in, so a
+# change here takes a rebuild of that image.
+budget:
+  stop_fraction: 0.95
+  notice_fraction: 0.5
+  providers:
+    anthropic:
+      usd: 240
+    fireworks:
+      usd: 42
+
 # A short task run through the harness to see that a model can use the tools.
 # It makes a workspace and one writer run and pushes nothing.
 probe:

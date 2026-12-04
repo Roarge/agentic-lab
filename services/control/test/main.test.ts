@@ -9,7 +9,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { bindAddressProblem, chooseBindAddress } from '../src/bind.js';
-import { cleanup, FIXTURE_POLICY_PATH, SCHEMA_DIR, tempDir } from './helpers.js';
+import { LEDGER_FILE } from '../src/ledger.js';
+import { cleanup, FIXTURE_BUDGET_PATH, FIXTURE_POLICY_PATH, SCHEMA_DIR, tempDir } from './helpers.js';
 
 const MAIN = path.resolve(import.meta.dirname, '../src/main.js');
 
@@ -50,7 +51,7 @@ describe('starting the service', () => {
   it('refuses to start on a policy that does not match its schema', async () => {
     const dir = policyDir(readFileSync(FIXTURE_POLICY_PATH, 'utf8').replace('outcome: refuse', 'outcome: perhaps'));
     try {
-      const r = await runMain({ CONTROL_POLICY_PATH: path.join(dir, 'policy.yaml'), CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+      const r = await runMain({ CONTROL_POLICY_PATH: path.join(dir, 'policy.yaml'), CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
       assert.equal(r.code, 1);
       assert.match(r.output, /"event":"startup_failed"/);
       assert.match(r.output, /does not match its schema/);
@@ -62,7 +63,7 @@ describe('starting the service', () => {
   it('refuses to start without a policy path, on an unspecified bind address or without a writable data directory', async () => {
     const dir = tempDir();
     try {
-      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
       assert.match((await runMain({ ...base, CONTROL_POLICY_PATH: '' })).output, /CONTROL_POLICY_PATH must be set/);
       assert.match((await runMain({ ...base, CONTROL_BIND: '0.0.0.0' })).output, /unspecified address/);
       assert.match((await runMain({ ...base, CONTROL_DATA_DIR: path.join(dir, 'missing') })).output, /CONTROL_DATA_DIR is not a writable directory/);
@@ -76,7 +77,7 @@ describe('starting the service', () => {
     const dir = tempDir();
     const port = await freePort();
     const child = spawn(process.execPath, [MAIN], {
-      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
     try {
@@ -92,6 +93,93 @@ describe('starting the service', () => {
       const body = (await r.json()) as Record<string, unknown>;
       assert.equal(r.status, 200);
       assert.match(String(body['policy_sha256']), /^[0-9a-f]{64}$/);
+      assert.equal(body['ledger'], 'ok');
+      const ledger = await fetch(`http://127.0.0.1:${String(port)}/ledger`);
+      assert.equal(ledger.status, 200);
+    } finally {
+      child.kill('SIGTERM');
+      cleanup(dir);
+    }
+  });
+
+  it('refuses to start without a budget, or on a budget that is not a finite positive number with fractions in range', async () => {
+    const dir = tempDir();
+    try {
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      assert.match((await runMain({ ...base, CONTROL_BUDGET_PATH: '' })).output, /CONTROL_BUDGET_PATH must be set/);
+      const missing = await runMain({ ...base, CONTROL_BUDGET_PATH: path.join(dir, 'missing.yaml') });
+      assert.equal(missing.code, 1);
+      assert.match(missing.output, /the budget could not be loaded: the budget file cannot be read/);
+      const cases: [string, RegExp][] = [
+        ['target: {}\n', /no budget section/],
+        ['budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: .inf\n', /usd must be a finite number above 0/],
+        ['budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: "240"\n', /usd must be a finite number above 0/],
+        ['budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: -1\n', /usd must be a finite number above 0/],
+        ['budget:\n  stop_fraction: 1.5\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: 1\n', /stop_fraction must be a number above 0 and at most 1/],
+        ['budget:\n  stop_fraction: 0.5\n  notice_fraction: 0.6\n  providers:\n    anthropic:\n      usd: 1\n', /notice_fraction must not be above budget.stop_fraction/],
+      ];
+      for (const [text, message] of cases) {
+        const file = path.join(dir, 'loop.yaml');
+        writeFileSync(file, text);
+        const r = await runMain({ ...base, CONTROL_BUDGET_PATH: file });
+        assert.equal(r.code, 1, text);
+        assert.match(r.output, /"event":"startup_failed"/, text);
+        assert.match(r.output, message, text);
+      }
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('drops a torn last line of the journal at start and logs it', async () => {
+    const dir = tempDir();
+    const whole = '{"op":"settle","ref":"s1","provider":"anthropic","nano":"5","at":"2026-12-04T10:00:00.000Z"}\n';
+    writeFileSync(path.join(dir, LEDGER_FILE), `${whole}{"op":"sett`);
+    const port = await freePort();
+    const child = spawn(process.execPath, [MAIN], {
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      let out = '';
+      await new Promise<void>((resolve, reject) => {
+        child.stdout.on('data', (d: Buffer) => {
+          out += d.toString();
+          if (out.includes('"event":"listening"')) resolve();
+        });
+        child.on('exit', () => reject(new Error(`exited: ${out}`)));
+      });
+      assert.match(out, /"event":"ledger_torn_line_dropped","bytes":11/);
+      assert.match(out, /"event":"listening".*"ledger":"ok"/);
+      assert.equal(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), whole);
+    } finally {
+      child.kill('SIGTERM');
+      cleanup(dir);
+    }
+  });
+
+  it('starts with a journal it cannot read, says so, and allows no reservation', async () => {
+    const dir = tempDir();
+    writeFileSync(path.join(dir, LEDGER_FILE), 'garbage\n');
+    const port = await freePort();
+    const child = spawn(process.execPath, [MAIN], {
+      env: { PATH: process.env['PATH'] ?? '', CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1', CONTROL_PORT: String(port) },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      let out = '';
+      await new Promise<void>((resolve, reject) => {
+        child.stdout.on('data', (d: Buffer) => {
+          out += d.toString();
+          if (out.includes('"event":"listening"')) resolve();
+        });
+        child.on('exit', () => reject(new Error(`exited: ${out}`)));
+      });
+      assert.match(out, /"event":"ledger_unusable","problem":"unreadable"/);
+      assert.match(out, /"event":"listening".*"ledger":"unreadable"/);
+      const r = await fetch(`http://127.0.0.1:${String(port)}/ledger/reserve`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ref: 'r', provider: 'anthropic', usd: 1 }) });
+      assert.equal(r.status, 503);
+      assert.equal(readFileSync(path.join(dir, LEDGER_FILE), 'utf8'), 'garbage\n');
     } finally {
       child.kill('SIGTERM');
       cleanup(dir);

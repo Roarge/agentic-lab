@@ -3,6 +3,7 @@
 // values hold issue text and model output. An unknown field is not named.
 
 import { isRecord, MAX_MODEL_OUTPUT } from './json.js';
+import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
 import { isIssueKey, pathProblem } from './paths.js';
 import type { ChangedFile, FileStatus, Issue } from './policy.js';
 
@@ -241,4 +242,54 @@ export function parseDiffRequest(input: unknown): ChangedFile[] {
 export function parseStopRequest(input: unknown): string {
   const obj = fields(input, 'body', ['reason']);
   return str(obj, 'reason', 'body', 1, 500);
+}
+
+// ---------------------------------------------------------------- ledger
+
+function provider(obj: Record<string, unknown>, isProvider: (name: string) => boolean): string {
+  const value = obj['provider'];
+  if (typeof value !== 'string') throw new ValidationError('body.provider must be a string');
+  // The configured providers are held in a Map, so a name such as
+  // constructor or __proto__ is simply not found.
+  if (!isProvider(value)) throw new ValidationError(LEDGER_TEXT.unknownProvider);
+  return value;
+}
+
+function ref(obj: Record<string, unknown>): string {
+  return str(obj, 'ref', 'body', 1, 64, { test: isRef });
+}
+
+function usd(obj: Record<string, unknown>, zero: boolean): number {
+  const value = obj['usd'];
+  // JSON.parse reads 1e400 as Infinity, so a finite check is needed.
+  const ok = typeof value === 'number' && Number.isFinite(value) && (zero ? value >= 0 : value > 0) && value <= MAX_REQUEST_USD;
+  if (!ok) throw new ValidationError(zero ? `body.usd must be a number from 0 to ${String(MAX_REQUEST_USD)}` : `body.usd must be a number above 0 and at most ${String(MAX_REQUEST_USD)}`);
+  return value;
+}
+
+function ledgerRequest(input: unknown, isProvider: (name: string) => boolean, zero: boolean): LedgerRequest {
+  const obj = fields(input, 'body', ['ref', 'provider', 'usd', 'model', 'issue_key', 'source']);
+  const request: LedgerRequest = { ref: ref(obj), provider: provider(obj, isProvider), usd: usd(obj, zero) };
+  if (obj['model'] !== undefined) request.model = str(obj, 'model', 'body', 1, 100, { test: isModelNote });
+  if (obj['issue_key'] !== undefined) request.issue_key = str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey });
+  if (obj['source'] !== undefined) request.source = str(obj, 'source', 'body', 1, 32, { test: isSourceNote });
+  return request;
+}
+
+/** A reservation: the run's cost cap, above zero. */
+export function parseReserveRequest(input: unknown, isProvider: (name: string) => boolean): LedgerRequest {
+  return ledgerRequest(input, isProvider, false);
+}
+
+/** A settle: what the run cost, zero or more. */
+export function parseSettleRequest(input: unknown, isProvider: (name: string) => boolean): LedgerRequest {
+  return ledgerRequest(input, isProvider, true);
+}
+
+export function parseReleaseRequest(input: unknown): string {
+  return ref(fields(input, 'body', ['ref']));
+}
+
+export function parseAckRequest(input: unknown, isProvider: (name: string) => boolean): string {
+  return provider(fields(input, 'body', ['provider']), isProvider);
 }

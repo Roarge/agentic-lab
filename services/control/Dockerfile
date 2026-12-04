@@ -7,9 +7,10 @@
 #   docker build -f services/control/Dockerfile -t agentic-lab/control .
 #
 # Dockerfile.dockerignore beside this file keeps everything else, .env
-# included, out of the build context. The policy and the schemas are baked
-# into the image, so a change to either takes a rebuild, and the image builds
-# only from a tree that holds policy/policy.yaml.
+# included, out of the build context. The policy, the schemas and
+# config/loop.yaml, whose budget section the ledger reads, are baked into the
+# image, so a change to any of them takes a rebuild, and the image builds only
+# from a tree that holds policy/policy.yaml.
 
 # node:24-slim, pinned by the digest of its multi-platform index as pulled on 3 December 2026.
 ARG NODE_IMAGE=node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
@@ -31,6 +32,7 @@ RUN npm run build --workspace services/control
 # to account, and this stage needs that file.
 FROM build AS test
 COPY compose.yaml ./
+COPY config/loop.yaml config/
 COPY schemas/ schemas/
 COPY policy/policy.yaml policy/
 COPY subjects/met-norway/issues/ subjects/met-norway/issues/
@@ -65,10 +67,12 @@ COPY --from=prod-deps /repo/services/control/node_modules ./node_modules
 COPY --from=build /repo/services/control/package.json ./package.json
 COPY --from=build /repo/services/control/dist/src ./dist/src
 COPY policy/policy.yaml /app/policy/
+COPY config/loop.yaml /app/config/
 COPY schemas/policy.schema.json schemas/gate-verdict.schema.json schemas/plan.schema.json schemas/route.schema.json schemas/review-verdict.schema.json /app/schemas/
 ENV NODE_ENV=production \
     CONTROL_POLICY_PATH=/app/policy/policy.yaml \
     CONTROL_SCHEMA_DIR=/app/schemas \
+    CONTROL_BUDGET_PATH=/app/config/loop.yaml \
     CONTROL_DATA_DIR=/data
 # The node user of the base image, uid and gid 1000. The files above stay owned by root.
 USER 1000:1000
