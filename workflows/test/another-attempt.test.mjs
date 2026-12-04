@@ -331,6 +331,35 @@ ok('nor in what the reviewer is sent, nor in the pull request', leakyCont.run_bo
 ok('nor in any comment the record of a later attempt makes', [checkFailed(), reviewFailed(), { 'Assess the gate': { ok: false, retry: false, cause: 'gate_person', note: 'A person looks first.', gate: { outcome: 'person' } } }]
   .map((steps) => rec(leakyCont, steps)).every((x) => x.report === null || !JSON.stringify(x.report).includes(SENTINEL)));
 
+// ---------------------------------------------------------------- a later attempt is held to the rules of a first
+
+// The issue that goes round is in Todo with its label, which is what makes it ready, and the next execution takes it as it
+// takes any ready issue: after the stop switch, and only while no issue of the loop is in progress.
+ok('every execution asks the stop switch before it looks for work', lineOf(SOURCE).includes('.add(readTheStopSwitch) .to(loopStopped.onFalse(lookAtOpenPullRequests))'));
+const linearAnswer = (busy) => ({ data: { busy: { nodes: busy }, ready: { nodes: [{ id: 'uuid-ROA-11', identifier: 'ROA-11', number: 11, title: 'Read the forecast', description: 'x', url: 'https://linear.app/x/ROA-11',
+  updatedAt: '2026-12-04T09:40:00.000Z', labels: { nodes: [{ name: 'Feature' }] }, inverseRelations: { nodes: [] } }] } } });
+const chosen = (busy) => run(code('Choose the issue'), { 'Parse configuration': base, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] } }, linearAnswer(busy));
+ok('an issue that went round is taken again like any ready issue', chosen([]).length === 1 && chosen([])[0].json.issue.key === 'ROA-11');
+ok('and not while another issue of the loop is in progress', chosen([{ identifier: 'ROA-12' }]).length === 0);
+const later = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: OUTPUT })] });
+ok('a later attempt asks the gate in its own execution, as a first does', later.attempt === 2 && later.ask_gate === true && first.ask_gate === true);
+const spendOf = (p, executionId) => run(code('Plan the spend'), { 'Parse configuration': base, 'Pick one issue': p, 'Choose the issue': { issue: issueOf() } }, {}, { executionId }).map((x) => x.json);
+const heldFirst = spendOf(first, 901);
+const heldLater = spendOf(later, 902);
+const shape = (holds) => JSON.stringify(holds.map((h) => [h.kind, h.provider, h.parts.map((x) => x.what)]));
+ok('and holds its own spend for the gate, the run and the review, under references of its own execution', shape(heldLater) === shape(heldFirst) && heldLater.length >= 2
+  && heldLater.every((h) => h.ref.startsWith('e902-')) && heldFirst.every((h) => h.ref.startsWith('e901-')) && heldLater.some((h) => h.kind === 'run' && h.usd === config.run.caps.cost_usd)
+  && heldLater.some((h) => h.parts.some((x) => x.what === 'gate')) && heldLater.some((h) => h.parts.some((x) => x.what === 'review')), shape(heldLater));
+const laterSteps = { ...checkFailed(), 'Assess run': { ...ranOk['Assess run'], metrics: { cost_usd: 0.25, requests: 3, requests_unmetered: 0 } }, 'Assess the gate': { ok: true, gate: { outcome: 'allow', cost_usd: 0.002 } },
+  'Assess the budget': { ok: true, held: heldLater } };
+const laterRec = rec(later, laterSteps);
+ok('its row carries its own number and costs, and nothing of the attempt before it', laterRec.row.attempt === 2 && laterRec.row.cost_usd === 0.25 && laterRec.row.gate_cost_usd === 0.002
+  && laterRec.row.execution_id === '902', JSON.stringify([laterRec.row.attempt, laterRec.row.cost_usd, laterRec.row.gate_cost_usd]));
+const closed = run(code('Close the budget'), { 'Assess the budget': { ok: true, held: heldLater }, 'Build the record': laterRec, 'Start writer with the Anthropic key': { statusCode: 201, body: {} },
+  'Ask the classifier with the Anthropic key': { statusCode: 200, body: {} } }, {}).map((x) => x.json);
+ok('and it settles what it held, at what it spent', closed.length === heldLater.length && closed.every((c) => c.ref.startsWith('e902-'))
+  && closed.find((c) => c.ref.endsWith('-run')).usd === 0.25, JSON.stringify(closed));
+
 const continuing = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says where the next attempt starts and what it is told', continuing.includes('continues from') && continuing.includes('`writer.earlier-check.md`') && continuing.includes('`writer.earlier-review.md`')
   && continuing.includes('starts again from the agreed tests'));
