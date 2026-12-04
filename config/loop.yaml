@@ -86,10 +86,6 @@ gate:
     api_version: "2026-10-21"
     max_output_tokens: 4000
     timeout_s: 60
-    # What the ledger holds for one classification before it is asked (D-045).
-    # The four classifications run before this was set cost under USD 0.0005
-    # each on the two cheapest models.
-    reserve_usd: 0.05
   # A gate that gives no answer is asked again by the next execution. After
   # this many tries in a row the issue goes to a person. Twelve is an hour
   # of a provider being away at one try every five minutes.
@@ -112,10 +108,11 @@ reviewer:
   # Four minutes. With 25 for the writer, 15 for the check and 10 for CI the
   # attempt stays inside the hour that n8n allows one execution (D-029).
   timeout_s: 240
-  # What the ledger holds for one review before it is asked (D-045). With
-  # 12,000 tokens out, a review on this model cannot cost more than USD 0.24
-  # for its answer, and each of the four run so far cost USD 0.04 to 0.07.
-  reserve_usd: 1.0
+  # The largest request that is sent to the reviewer, in bytes of its
+  # instructions and message. The ledger holds what a request of this size
+  # can cost before a writer is started (D-045). The largest of the four
+  # reviews run before this was set read 9,697 input tokens.
+  max_request_bytes: 200000
 
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).

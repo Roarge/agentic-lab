@@ -255,7 +255,7 @@ const runBody = {
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
 return [{ json: {
-  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },
+  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url, updated_at: issue.updated_at || '' },
   stage,
   // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
   ask_gate: replay === null || stage === 'gate',
@@ -302,35 +302,62 @@ const planTheSpend = node({
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
+const issue = $('Choose the issue').first().json.issue;
+// What the stages below read from the configuration. A stored configuration from before these existed stops here, before anything is held.
+const whole = (v, least) => typeof v === 'number' && Number.isInteger(v) && v >= least;
+if (!whole(config.gate.tries_without_answer, 1)) throw new Error('the configuration has no gate.tries_without_answer');
+if (!whole(config.reviewer.max_request_bytes, 1000)) throw new Error('the configuration has no reviewer.max_request_bytes');
+// UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
+const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+// The most one request without tools can cost: every byte of it a token at the dearest input rate of the model, and all it may write at its dearest output rate.
+const dearest = (modelId, inBytes, outTokens) => {
+  const m = config.models[modelId];
+  if (!m || !m.prices || typeof inBytes !== 'number' || typeof outTokens !== 'number') return NaN;
+  const lists = [m.prices].concat(m.long_prompt ? [m.long_prompt] : []);
+  // A price list without a plain number for input and for output prices nothing.
+  if (!lists.every((l) => l && typeof l.input === 'number' && typeof l.output === 'number')) return NaN;
+  const top = (keys) => Math.max(...lists.flatMap((l) => keys.map((k) => l[k])).filter((x) => typeof x === 'number' && Number.isFinite(x)));
+  return ((inBytes + 1000) * top(['input', 'cache_write_5m', 'cache_write_1h']) + outTokens * top(['output'])) / 1e6;
+};
 const parts = [];
 const add = (what, modelId, usd) => {
+  // An amount that is missing would hold nothing and later settle at nothing, so it stops the execution here.
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) throw new Error('no amount to hold for the ' + what);
   const m = config.models[modelId];
-  parts.push({ what, model: modelId, provider: m ? m.provider : '', usd: typeof usd === 'number' && usd > 0 ? usd : 0 });
+  parts.push({ what, model: modelId, provider: m && typeof m.provider === 'string' ? m.provider : '', usd: Math.ceil(usd * 1e6) / 1e6 });
 };
-// The classifier is the model a replay of the gate names, and otherwise the configured one.
-if (pick.ask_gate === true) add('gate', pick.stage === 'gate' ? pick.model_id : config.gate.classifier.model, config.gate.classifier.reserve_usd);
+if (pick.ask_gate === true) {
+  // The classifier is the model a replay of the gate names, and otherwise the configured one.
+  const classifier = pick.stage === 'gate' ? pick.model_id : config.gate.classifier.model;
+  const asked = bytes(config.prompts.gate_system) + bytes(config.prompts.gate_task) + bytes(issue.title) + bytes(issue.text) + 500;
+  add('gate', classifier, dearest(classifier, asked, config.gate.classifier.max_output_tokens));
+}
+// A run is held at its cost cap. The proxy checks the cap before each request, so a run can end above it by the requests in flight.
 if (pick.stage === 'plan' && pick.no_criteria !== true) add('run', pick.model_id, pick.run_body.caps.cost_usd);
 if (pick.stage === 'write') {
   add('run', pick.model_id, pick.run_body.caps.cost_usd);
-  add('review', config.reviewer.model, config.reviewer.reserve_usd);
+  // A review request is refused above reviewer.max_request_bytes, so that is the most a review can read.
+  add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
 }
 // A ref names this execution and one provider, with the time it started, so that no two executions share one.
 const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
 const providers = [...new Set(parts.map((x) => x.provider))].sort();
 const holds = providers.map((provider) => {
   const mine = parts.filter((x) => x.provider === provider);
+  // A note for whoever reads the ledger, in the letters the ledger takes.
+  const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
   return {
     ref: 'e' + $execution.id + '-' + stamp + '-' + provider,
     provider,
     usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
     parts: mine,
-    model: mine.map((x) => x.model).join('+').slice(0, 120),
+    model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(note) ? note : 'other',
     issue_key: pick.issue.key,
     source: pick.replay === true ? 'replay' : 'loop',
   };
 });
 // With nothing to hold there is nothing to go on with. An amount of 0 is refused by the ledger, which ends the attempt.
-if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', provider: '', usd: 0, parts: [], model: '', issue_key: pick.issue.key, source: 'loop' });
+if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', provider: '', usd: 0, parts: [], model: 'other', issue_key: pick.issue.key, source: 'loop' });
 return holds.map((h) => ({ json: h }));`
     }
   }
@@ -366,6 +393,7 @@ const assessTheBudget = node({
 const holds = $('Plan the spend').all().map((i) => i.json);
 const answers = $input.all().map((i) => i.json);
 const held = [];
+const lost = [];
 const refused = [];
 const away = [];
 holds.forEach((h, i) => {
@@ -378,6 +406,8 @@ holds.forEach((h, i) => {
     refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free');
   } else {
     away.push((h.provider || 'no provider') + ': ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+    // An answer that never came, or a fault inside the ledger, may hide a reservation that was made. It is closed at the end like one that was held.
+    if (h.provider !== '' && (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200)) lost.push(h);
   }
 });
 const ok = holds.length > 0 && held.length === holds.length;
@@ -387,6 +417,7 @@ return [{ json: {
   cause: ok ? '' : (refused.length > 0 ? 'budget_stop' : 'budget_unavailable'),
   detail: ok ? '' : refused.concat(away).join(', ').slice(0, 300),
   held,
+  lost,
   reserved_usd: Math.ceil(held.reduce((sum, h) => sum + h.usd, 0) * 1e6) / 1e6,
 } }];`
     }
@@ -683,17 +714,20 @@ const countTheTries = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// The tries that ended without an answer since the issue last changed in Linear. Such a try writes nothing to
-// Linear, so the issue's own time stands still while they pile up, and moves when a person touches the issue.
+// Linear, so the time Linear gives for the issue's last change stays the same while they pile up. Each row keeps
+// that time as it was read, and the rows that hold the same one are the tries in a row. No clock is compared.
 const config = $('Parse configuration').first().json.config;
 const issue = $('Choose the issue').first().json.issue;
-const since = Date.parse(issue.updated_at);
+const stamp = typeof issue.updated_at === 'string' ? issue.updated_at : '';
 const earlier = $input.all().map((i) => i.json).filter((r) => {
   if (!r || r.issue_key !== issue.key || r.cause !== 'gate_unavailable' || r.source !== 'loop') return false;
   // Without a time for the issue every such try counts, which gives up sooner and never later.
-  return Number.isFinite(since) ? new Date(r.createdAt).getTime() > since : true;
+  return stamp === '' || r.issue_updated_at === stamp;
 }).length;
 const limit = config.gate.tries_without_answer;
-return [{ json: { earlier, limit, over: earlier + 1 >= limit } }];`
+// A limit that cannot be read hands the issue to a person at once.
+const usable = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1;
+return [{ json: { earlier, limit: usable ? limit : 1, over: !usable || earlier + 1 >= limit } }];`
     }
   }
 });
@@ -748,7 +782,7 @@ const reportToLinear = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -850,6 +884,7 @@ const startWriterAnthropic = node({
   version: 4.5,
   config: {
     name: 'Start writer with the Anthropic key',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -869,6 +904,7 @@ const startWriterFireworks = node({
   version: 4.5,
   config: {
     name: 'Start writer with the Fireworks key',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -1458,13 +1494,13 @@ if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.le
 // A change whose CI did not pass is not sent to review, whatever else is the matter.
 const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
 if (!ciPassed) { cause = ''; detail = ''; }
-const wanted = cause === '' && ciPassed;
+const sendable = cause === '' && ciPassed;
 const tick = String.fromCharCode(96);
 // The marker is chosen now, after the change was written, so nothing in the change can close a block early.
 const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
 let request = null;
 const scanBody = { terms: config.identity_terms, texts: {} };
-if (wanted) {
+if (sendable) {
   // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.
   const values = {
     issue_key: pick.issue.key,
@@ -1490,7 +1526,18 @@ if (wanted) {
   };
   // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.
   scanBody.texts = { instructions: request.system, message };
+  // The budget holds what a request of the largest size allowed can cost, so a larger one is not sent.
+  const size = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+  const asked = size(request.system) + size(message);
+  if (!(asked <= reviewer.max_request_bytes)) {
+    cause = 'review_request_refused';
+    detail = 'the request is ' + asked + ' bytes, over the limit of ' + reviewer.max_request_bytes;
+    request = null;
+    scanBody.texts = {};
+  }
 }
+// A request that was not built is not wanted, whatever the reason.
+const wanted = sendable && request !== null;
 return [{ json: {
   wanted,
   cause,
@@ -1962,7 +2009,7 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'This issue was not started. The check that every issue passes first got no answer in ' + (tries.earlier + 1) + ' tries. It is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier + 1) + ' tries. It is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (gateAway || budgetAway) {
@@ -2018,6 +2065,8 @@ const row = {
   finished_at: new Date().toISOString(),
   source: replay ? 'replay' : 'loop',
   issue_key: pick.issue.key,
+  // When Linear says the issue last changed, as read at the start. The count of tries without an answer goes by it.
+  issue_updated_at: pick.issue.updated_at || '',
   stage: pick.stage,
   attempt: 1,
   model: pick.model_id,
@@ -2091,6 +2140,7 @@ const reportOnIssue = node({
   version: 4.5,
   config: {
     name: 'Report on the issue',
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -2099,7 +2149,7 @@ const reportOnIssue = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.report) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Build the record").first().json.report) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -2115,45 +2165,45 @@ const closeTheBudget = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// What each reservation is settled with. A part that was billed counts with its cost, a part that may have been
-// billed counts with all that was held for it, and a part that was never asked counts with nothing.
+// billed counts with all that was held for it, and a part that was certainly never asked counts with nothing.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const budget = first('Assess the budget');
 const row = $('Build the record').first().json.row;
-const amount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
-// One request to a model's API. An answer with status 200 was billed. Another status was a refusal before any work.
-// No status means nobody knows, and then what was held is counted.
+const paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+// The statuses that say a request was turned away before any work was done on it.
+const turnedAway = (status) => [400, 401, 403, 404, 409, 413, 422, 429].includes(status);
+// One request to a model's API. An answer with status 200 was billed, and a cost that is not known is all that was held.
+// No status, or a fault on the far side, means nobody knows, and then what was held is counted.
 const request = (res, cost, held) => {
   if (!res) return 0;
   if (typeof res.statusCode !== 'number') return held;
-  if (res.statusCode !== 200) return 0;
-  return amount(cost) ? cost : held;
+  if (res.statusCode === 200) return paid(cost) ? cost : held;
+  return turnedAway(res.statusCode) ? 0 : held;
 };
 const start = first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key');
-const note = first('Note the run');
 const spent = (part) => {
   if (part.what === 'gate') return request(first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key'), row.gate_cost_usd, part.usd);
   if (part.what === 'review') return request(first('Ask the reviewer'), row.review_cost_usd, part.usd);
   if (part.what === 'run') {
     if (!start) return 0;
-    // A run the runner took on is counted with its cost, and with all that was held when the cost is not known.
-    if (note && note.started === true) return amount(row.cost_usd) ? row.cost_usd : part.usd;
-    // A start that was refused spent nothing. One that got no answer may have started.
-    return typeof start.statusCode === 'number' ? 0 : part.usd;
+    // A start that got no answer may have begun. One the runner turned away spent nothing.
+    if (typeof start.statusCode !== 'number') return part.usd;
+    if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) ? 0 : part.usd;
+    // The runner took the run on, and its cost is what the proxy metered. A run that sent no request cost nothing.
+    if (paid(row.cost_usd)) return row.cost_usd;
+    return row.cost_usd === 0 && row.requests === 0 ? 0 : part.usd;
   }
   return part.usd;
 };
 const held = budget && Array.isArray(budget.held) ? budget.held : [];
-if (held.length === 0) return [{ json: { none: true } }];
-return held.map((h) => ({ json: {
-  none: false,
-  ref: h.ref,
-  provider: h.provider,
-  usd: Math.ceil(h.parts.reduce((sum, part) => sum + spent(part), 0) * 1e9) / 1e9,
-  model: h.model,
-  issue_key: h.issue_key,
-  source: h.source,
-} }));`
+const lost = budget && Array.isArray(budget.lost) ? budget.lost : [];
+const closing = (h, usd) => ({ none: false, ref: h.ref, provider: h.provider, usd, model: h.model, issue_key: h.issue_key, source: h.source });
+const out = held.map((h) => closing(h, Math.ceil(h.parts.reduce((sum, part) => sum + spent(part), 0) * 1e9) / 1e9))
+  // Nothing was asked of a model under a reservation that was never confirmed, so it is closed at nothing.
+  .concat(lost.map((h) => closing(h, 0)));
+if (out.length === 0) return [{ json: { none: true } }];
+return out.map((c) => ({ json: c }));`
     }
   }
 });
@@ -2190,6 +2240,41 @@ const settleTheBudget = node({
   }
 });
 
+const readTheSettles = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the settles',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One item whatever was settled, so that what follows runs once. The amount is the one the ledger says it holds.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const closing = $('Close the budget').all().map((i) => i.json).filter((c) => c.none !== true);
+const answers = ran('Settle the budget') ? $input.all().map((i) => i.json) : [];
+let settled = 0;
+const notice = [];
+const open = [];
+closing.forEach((c, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (a.statusCode === 200 && b.settled === true && b.ref === c.ref && typeof b.spent_usd === 'number' && Number.isFinite(b.spent_usd)) {
+    settled += b.spent_usd;
+    if (b.notice_crossed_now === true && !notice.includes(c.provider)) notice.push(c.provider);
+  } else {
+    open.push(c.ref + ' ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+  }
+});
+return [{ json: {
+  any: closing.length > 0,
+  settled_usd: Math.round(settled * 1e9) / 1e9,
+  notice: notice.join(','),
+  open: open.join(', ').slice(0, 500),
+} }];`
+    }
+  }
+});
+
 const runLogRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -2199,33 +2284,22 @@ const runLogRow = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
 const record = $('Build the record').first().json;
-const res = ran('Report on the issue') ? $('Report on the issue').first().json : {};
+const res = first('Report on the issue');
 const row = { ...record.row };
 if (res && res.errors) row.detail = (row.detail + ' linear: ' + JSON.stringify(res.errors).slice(0, 200)).trim();
+// A report that got no answer leaves the issue as it was in Linear, and somebody has to put that right.
+else if (res && (res.data === undefined || res.data === null)) row.detail = (row.detail + ' linear: no answer').trim();
 // What the ledger held for this execution and what it counted at the end.
-const budget = ran('Assess the budget') ? $('Assess the budget').first().json : null;
-const closing = ran('Close the budget') ? $('Close the budget').all().map((i) => i.json).filter((c) => c.none !== true) : [];
-const answers = ran('Settle the budget') ? $('Settle the budget').all().map((i) => i.json) : [];
-let settled = 0;
-const notice = [];
-const open = [];
-closing.forEach((c, i) => {
-  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
-  const b = a.body && typeof a.body === 'object' ? a.body : {};
-  if (a.statusCode === 200 && b.settled === true && b.ref === c.ref) {
-    settled += c.usd;
-    if (b.notice_crossed_now === true) notice.push(c.provider);
-  } else {
-    open.push(c.provider + ' ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
-  }
-});
+const budget = first('Assess the budget');
+const closed = first('Read the settles');
 row.budget_reserved_usd = budget ? budget.reserved_usd : null;
-row.budget_settled_usd = closing.length > 0 ? Math.ceil(settled * 1e9) / 1e9 : null;
+row.budget_settled_usd = closed && closed.any ? closed.settled_usd : null;
 // The providers whose spend passed the notice line with this execution.
-row.budget_notice = notice.join(',');
-// A reservation that could not be settled stays held in the ledger until it is settled by hand.
-if (open.length > 0) row.detail = (row.detail + ' budget not settled: ' + open.join(', ')).trim().slice(0, 1000);
+row.budget_notice = closed ? closed.notice : '';
+// The reservations that could not be closed. They stay held in the ledger until they are settled by hand.
+row.budget_open = closed ? closed.open : '';
 return [{ json: row }];`
     }
   }
@@ -2265,7 +2339,7 @@ const fromAReplaySet = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true && !String($("Build the record").first().json.cause).startsWith("budget_") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -2338,11 +2412,13 @@ const scoreTheResult = node({
 
 const afterRecord = removeWorkspace.to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
 
+// The budget is closed before anything is said in Linear, so that a report that fails cannot leave a reservation held.
+const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
-  anythingToSettle.onTrue(settleTheBudget.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
+  anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
-const record = buildTheRecord.to(
-  reportToLinear.onTrue(reportOnIssue.to(closeTheBudget)).onFalse(closeTheBudget)
+const report = readTheSettles.to(
+  reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
@@ -2418,4 +2494,5 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .add(afterRecord)
   .add(afterReview)
   .add(record)
-  .add(settle);
+  .add(settle)
+  .add(report);

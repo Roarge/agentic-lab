@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "6a6132e2a6ba3f7885c34ee8f856d459798ead04f47559a1731eb492b15540dc",
+  "inputs_sha256": "b147f7024a7186aad4df940999e0f571bea7338afc5e1847987cfcc72ee968b7",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -70,8 +70,7 @@
       "model": "claude-haiku-5-5",
       "api_version": "2026-10-21",
       "max_output_tokens": 4000,
-      "timeout_s": 60,
-      "reserve_usd": 0.05
+      "timeout_s": 60
     },
     "tries_without_answer": 12,
     "kinds": [
@@ -93,7 +92,7 @@
     "api_version": "2026-10-21",
     "max_output_tokens": 12000,
     "timeout_s": 240,
-    "reserve_usd": 1.0
+    "max_request_bytes": 200000
   },
   "probe": {
     "caps": {

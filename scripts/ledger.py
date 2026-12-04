@@ -72,7 +72,7 @@ def main():
         # The amount goes into the body as it was typed, so the ledger reads the digits that were meant.
         if not re.fullmatch(r"(0|[1-9][0-9]{0,5})(\.[0-9]{1,9})?", usd):
             sys.exit("the amount is a plain decimal number of dollars with at most nine decimals")
-        body = '{"ref":' + json.dumps(ref) + ',"provider":' + json.dumps(provider) + ',"usd":' + usd + ',"source":"by hand"}'
+        body = '{"ref":' + json.dumps(ref) + ',"provider":' + json.dumps(provider) + ',"usd":' + usd + ',"source":"by_hand"}'
         status, answer = call("POST", "/ledger/settle", body)
         print(status, json.dumps(answer))
         sys.exit(0 if status == 200 else 1)
