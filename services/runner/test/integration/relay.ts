@@ -7,7 +7,8 @@
 // says what the answer is: held-<nano>-<anything> is held for the provider
 // the test maps the fake model's host to, with that many nano-dollars,
 // other-<anything> is held for another provider, settled-<anything> is
-// settled, and every other ref is unknown to the ledger.
+// settled, and every other ref is unknown to the ledger. Every reservation
+// it holds was made with the kind run, as a run's own.
 
 import http from 'node:http';
 
@@ -17,9 +18,9 @@ const LEDGER = '/ledger/reservations/';
 
 function ledger(ref: string): { status: number; body: Record<string, unknown> } {
   const held = /^held-([1-9][0-9]*)-/.exec(ref);
-  if (held !== null) return { status: 200, body: { ref, provider: PROVIDER, state: 'reserved', reserved_nano: held[1], since: new Date().toISOString() } };
-  if (ref.startsWith('other-')) return { status: 200, body: { ref, provider: `${PROVIDER}-other`, state: 'reserved', reserved_nano: '5000000000', since: new Date().toISOString() } };
-  if (ref.startsWith('settled-')) return { status: 200, body: { ref, provider: PROVIDER, state: 'settled', spent_usd: 1 } };
+  if (held !== null) return { status: 200, body: { ref, provider: PROVIDER, state: 'reserved', kind: 'run', reserved_nano: held[1], since: new Date().toISOString() } };
+  if (ref.startsWith('other-')) return { status: 200, body: { ref, provider: `${PROVIDER}-other`, state: 'reserved', kind: 'run', reserved_nano: '5000000000', since: new Date().toISOString() } };
+  if (ref.startsWith('settled-')) return { status: 200, body: { ref, provider: PROVIDER, state: 'settled', kind: 'run', spent_usd: 1 } };
   return { status: 404, body: { error: 'nothing is recorded under this ref', code: 'unknown_ref' } };
 }
 

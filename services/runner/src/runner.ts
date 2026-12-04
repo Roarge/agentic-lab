@@ -95,6 +95,7 @@ export const RESERVATION_REFUSALS = {
   reservation_unknown: 'the ledger holds nothing under reservation_ref',
   reservation_closed: 'the reservation is settled or released, so nothing is held under it',
   reservation_other_provider: 'the reservation is for another provider than the one the run spends at',
+  reservation_not_for_a_run: 'the reservation was not made with the kind run, so it may hold spending that is not the run\'s',
   reservation_too_small: 'the reservation holds less than the smallest cost cap, USD 0.000001',
   reservation_too_large: 'the reservation holds more than the egress proxy takes as a cost cap, USD 1000000',
   ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
@@ -131,6 +132,8 @@ function capUnder(held: ReservationAnswer, provider: string): number {
   if (held.kind === 'unknown') throw refusal('reservation_unknown');
   if (held.provider !== provider) throw refusal('reservation_other_provider');
   if (held.kind === 'closed') throw refusal('reservation_closed');
+  // The run is capped at all the reservation holds, so it must hold the run's spend and nothing else.
+  if (!held.forRun) throw refusal('reservation_not_for_a_run');
   return capOf(held.nano);
 }
 

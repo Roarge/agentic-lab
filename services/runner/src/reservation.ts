@@ -7,8 +7,8 @@
 import { RESERVATION_REF } from './validate.js';
 
 export type ReservationAnswer =
-  /** Held, with the amount in nano-dollars. */
-  | { kind: 'reserved'; provider: string; nano: bigint }
+  /** Held, with the amount in nano-dollars, and whether it was reserved with the kind run, as a run's own. */
+  | { kind: 'reserved'; provider: string; nano: bigint; forRun: boolean }
   /** Settled or released, so nothing is held under it any more. */
   | { kind: 'closed'; provider: string; state: 'settled' | 'released' }
   /** The ledger has never seen the ref. */
@@ -64,8 +64,11 @@ export function readAnswer(ref: string, status: number, text: string | undefined
   const provider = body['provider'];
   const state = body['state'];
   if (state === 'settled' || state === 'released') return { kind: 'closed', provider, state };
+  // kind is "run" for a run's own reservation. A ledger from before kinds leaves it out, which means "not a run".
+  const kind = body['kind'];
+  if (kind !== undefined && kind !== null && kind !== 'run') return { kind: 'unavailable', detail: 'the control service gave an answer that is not in the expected form' };
   if (state === 'reserved' && typeof body['reserved_nano'] === 'string' && NANO.test(body['reserved_nano'])) {
-    return { kind: 'reserved', provider, nano: BigInt(body['reserved_nano']) };
+    return { kind: 'reserved', provider, nano: BigInt(body['reserved_nano']), forRun: kind === 'run' };
   }
   return { kind: 'unavailable', detail: 'the control service gave an answer that is not in the expected form' };
 }

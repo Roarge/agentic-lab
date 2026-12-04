@@ -146,13 +146,13 @@ function refusedWith(code: keyof typeof RESERVATION_REFUSALS, status = 409): (er
 const W1 = 'w00000000000000a1';
 const W2 = 'w00000000000000a2';
 
-const HELD: ReservationAnswer = { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n };
+const HELD: ReservationAnswer = { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: true };
 
 // ------------------------------------------------------------ the runner
 
 describe('a run and its reservation', () => {
   it('starts under a held reservation, capped at the amount held, and records the ref and the provider', async () => {
-    const s = await setup({ e1: { kind: 'reserved', provider: 'anthropic', nano: 2_345_678_999n } });
+    const s = await setup({ e1: { kind: 'reserved', provider: 'anthropic', nano: 2_345_678_999n, forRun: true } });
     const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
     const run = s.store.runs.get(id);
     assert.deepEqual([run?.reservation_ref, run?.provider, run?.caps.cost_usd], ['e1', 'anthropic', 2.345678]);
@@ -165,7 +165,7 @@ describe('a run and its reservation', () => {
   });
 
   it('takes the provider from the upstream host, so a fireworks run needs a fireworks reservation', async () => {
-    const s = await setup({ a: HELD, f: { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n } });
+    const s = await setup({ a: HELD, f: { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n, forRun: true } });
     const fireworks = { upstream: 'https://api.fireworks.ai/inference', auth_header: 'bearer' };
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'a', fireworks), key()), refusedWith('reservation_other_provider'));
     const id = await s.runner.startRun(W1, request(s.config, 'f', fireworks), key());
@@ -196,6 +196,22 @@ describe('a run and its reservation', () => {
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'x'), key()), refusedWith('reservation_other_provider'));
   });
 
+  it('refuses a held reservation that was not made with the kind run, creates nothing, and leaves the ref free', async () => {
+    const s = await setup({ shared: { kind: 'reserved', provider: 'anthropic', nano: 5_000_000_000n, forRun: false } });
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'shared'), key()), refusedWith('reservation_not_for_a_run'));
+    assert.equal(s.store.runs.size, 0);
+    assert.deepEqual(readdirSync(path.join(s.data, 'state', 'runs')), []);
+    // Once the ledger says it is a run's own, the same ref starts the run.
+    s.ledger.table['shared'] = { kind: 'reserved', provider: 'anthropic', nano: 5_000_000_000n, forRun: true };
+    const id = await s.runner.startRun(W1, request(s.config, 'shared'), key());
+    await ended(s, id);
+  });
+
+  it('names the provider before the kind', async () => {
+    const s = await setup({ other: { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n, forRun: false } });
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'other'), key()), refusedWith('reservation_other_provider'));
+  });
+
   it('refuses with 503 when the ledger gives no answer it can trust', async () => {
     const s = await setup({ away: { kind: 'unavailable', detail: 'the control service did not answer' } });
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'away'), key()), refusedWith('ledger_unavailable', 503));
@@ -203,7 +219,7 @@ describe('a run and its reservation', () => {
   });
 
   it('refuses a reservation below one micro-dollar and one above what the proxy takes', async () => {
-    const s = await setup({ tiny: { kind: 'reserved', provider: 'anthropic', nano: 999n }, huge: { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000_001_000n } });
+    const s = await setup({ tiny: { kind: 'reserved', provider: 'anthropic', nano: 999n, forRun: true }, huge: { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000_001_000n, forRun: true } });
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'tiny'), key()), refusedWith('reservation_too_small'));
     await assert.rejects(s.runner.startRun(W1, request(s.config, 'huge'), key()), refusedWith('reservation_too_large'));
     assert.equal(s.store.runs.size, 0);
@@ -448,7 +464,7 @@ describe('the second read of a reservation, after the slot is taken and before t
   it('fails the run when the reservation is gone or is for another provider at the second read', async () => {
     const admin = fakeProxyAdmin();
     try {
-      const s = await second({ a: [HELD, { kind: 'unknown' }], b: [HELD, { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n }] });
+      const s = await second({ a: [HELD, { kind: 'unknown' }], b: [HELD, { kind: 'reserved', provider: 'fireworks', nano: 1_000_000_000n, forRun: true }] });
       const a = await s.runner.startRun(W1, request(s.config, 'a'), key());
       await finished(s, a);
       refusedAtSecondRead(s, a, 'reservation_unknown');
@@ -461,12 +477,25 @@ describe('the second read of a reservation, after the slot is taken and before t
     }
   });
 
+  it('fails the run when the reservation is not a run\'s own at the second read', async () => {
+    const admin = fakeProxyAdmin();
+    try {
+      const s = await second({ e1: [HELD, { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: false }] });
+      const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
+      await finished(s, id);
+      assert.deepEqual(admin.arms, []);
+      refusedAtSecondRead(s, id, 'reservation_not_for_a_run');
+    } finally {
+      admin.restore();
+    }
+  });
+
   it('arms the proxy with the smaller of the two caps, and records that cap', async () => {
     const admin = fakeProxyAdmin();
     try {
       const s = await second({
-        lower: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }, { kind: 'reserved', provider: 'anthropic', nano: 1_250_000_000n }],
-        higher: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }, { kind: 'reserved', provider: 'anthropic', nano: 9_000_000_000n }],
+        lower: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }, { kind: 'reserved', provider: 'anthropic', nano: 1_250_000_000n, forRun: true }],
+        higher: [{ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }, { kind: 'reserved', provider: 'anthropic', nano: 9_000_000_000n, forRun: true }],
       });
       const lower = await s.runner.startRun(W1, request(s.config, 'lower'), key());
       await finished(s, lower);
@@ -515,9 +544,17 @@ describe('the answer of the control service', () => {
   const ok = (body: unknown): string => JSON.stringify(body);
 
   it('reads a held, a settled and a released reservation', () => {
-    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'anthropic', state: 'reserved', reserved_usd: 1, reserved_nano: '1000000000', since: '2026-12-04T10:00:00.000Z' })), { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n });
-    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'fireworks', state: 'settled', spent_usd: 0.5 })), { kind: 'closed', provider: 'fireworks', state: 'settled' });
-    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'fireworks', state: 'released', released_usd: 1 })), { kind: 'closed', provider: 'fireworks', state: 'released' });
+    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'anthropic', state: 'reserved', kind: 'run', reserved_usd: 1, reserved_nano: '1000000000', since: '2026-12-04T10:00:00.000Z' })), { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: true });
+    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'fireworks', state: 'settled', kind: 'run', spent_usd: 0.5 })), { kind: 'closed', provider: 'fireworks', state: 'settled' });
+    assert.deepEqual(readAnswer('e1', 200, ok({ ref: 'e1', provider: 'fireworks', state: 'released', kind: null, released_usd: 1 })), { kind: 'closed', provider: 'fireworks', state: 'released' });
+  });
+
+  it('reads a held reservation without the kind run, or from a ledger from before kinds, as not made for a run', () => {
+    const held = { ref: 'e1', provider: 'anthropic', state: 'reserved', reserved_nano: '1000000000' };
+    assert.deepEqual(readAnswer('e1', 200, ok({ ...held, kind: null })), { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: false });
+    assert.deepEqual(readAnswer('e1', 200, ok(held)), { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: false });
+    // A kind the ledger never gives is no answer.
+    for (const kind of ['Run', 'plan', '', 1, true, ['run'], {}]) assert.equal(readAnswer('e1', 200, ok({ ...held, kind })).kind, 'unavailable', JSON.stringify(kind));
   });
 
   it('takes 404 as an unknown ref only with the code unknown_ref, since an older control answers 404 to a route it lacks', () => {
@@ -571,10 +608,10 @@ describe('the client of the control service', () => {
     const s = await serve((req, res) => {
       seen.push(`${req.method ?? ''} ${req.url ?? ''}`);
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ref: 'e1:run.2', provider: 'anthropic', state: 'reserved', reserved_nano: '2500000000' }));
+      res.end(JSON.stringify({ ref: 'e1:run.2', provider: 'anthropic', state: 'reserved', kind: 'run', reserved_nano: '2500000000' }));
     });
     try {
-      assert.deepEqual(await httpReservations(s.url).read('e1:run.2'), { kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n });
+      assert.deepEqual(await httpReservations(s.url).read('e1:run.2'), { kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true });
       assert.deepEqual(seen, ['GET /ledger/reservations/e1:run.2']);
     } finally {
       await s.close();

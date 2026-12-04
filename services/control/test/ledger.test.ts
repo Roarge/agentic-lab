@@ -897,7 +897,7 @@ describe('the journal', () => {
       const ref = `R${'r'.repeat(63)}`;
       // The longest amount a request can carry, rounded up past USD 100,000.
       const most = '100000.00000000000000001';
-      assert.equal(l.reserve({ ref: `Q${'q'.repeat(63)}`, provider: name, usd: most, ...notes }).status, 200);
+      assert.equal(l.reserve({ ref: `Q${'q'.repeat(63)}`, provider: name, usd: most, ...notes, kind: 'run' }).status, 200);
       assert.equal(l.settle({ ref, provider: name, usd: 0, ...notes }).status, 200);
       assert.equal(l.settle({ ref, provider: name, usd: most, ...notes, correction: true }).body['corrected'], true);
       const [head = '', ...written] = journal(dir).split('\n').filter(Boolean);

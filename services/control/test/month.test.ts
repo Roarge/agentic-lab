@@ -422,7 +422,7 @@ describe('GET /ledger/reservations/{ref}', () => {
       assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-20261204T100000-run', provider: F, usd: 1.000000001 })).status, 200);
       const r = await call(`${c.url}/ledger/reservations/e9-20261204T100000-run`, 'GET');
       assert.equal(r.status, 200);
-      assert.deepEqual(r.body, { ref: 'e9-20261204T100000-run', provider: F, state: 'reserved', reserved_usd: 1.000000001, reserved_nano: '1000000001', since: '2026-12-04T10:00:00.000Z' });
+      assert.deepEqual(r.body, { ref: 'e9-20261204T100000-run', provider: F, state: 'reserved', kind: null, reserved_usd: 1.000000001, reserved_nano: '1000000001', since: '2026-12-04T10:00:00.000Z' });
     } finally {
       await c.close();
       cleanup(c.dataDir);
@@ -436,8 +436,8 @@ describe('GET /ledger/reservations/{ref}', () => {
       await call(`${c.url}/ledger/settle`, 'POST', { ref: 'done', provider: A, usd: 0.25 });
       await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'dropped', provider: F, usd: 1 });
       await call(`${c.url}/ledger/release`, 'POST', { ref: 'dropped' });
-      assert.deepEqual((await call(`${c.url}/ledger/reservations/done`, 'GET')).body, { ref: 'done', provider: A, state: 'settled', spent_usd: 0.25 });
-      assert.deepEqual((await call(`${c.url}/ledger/reservations/dropped`, 'GET')).body, { ref: 'dropped', provider: F, state: 'released', released_usd: 1 });
+      assert.deepEqual((await call(`${c.url}/ledger/reservations/done`, 'GET')).body, { ref: 'done', provider: A, state: 'settled', kind: null, spent_usd: 0.25 });
+      assert.deepEqual((await call(`${c.url}/ledger/reservations/dropped`, 'GET')).body, { ref: 'dropped', provider: F, state: 'released', kind: null, released_usd: 1 });
       const before = journal(c.dataDir);
       const unknown = await call(`${c.url}/ledger/reservations/never`, 'GET');
       assert.deepEqual([unknown.status, unknown.body], [404, { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' }]);
@@ -482,6 +482,105 @@ describe('GET /ledger/reservations/{ref}', () => {
     } finally {
       await c.close();
       cleanup(c.dataDir);
+    }
+  });
+
+  it('says whether a reservation was made for a run, from reserve through settle, release and a restart', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real, now: clockAt('2026-12-04T10:00:00.000Z').now });
+    try {
+      const notes = { model: 'kimi-k3', issue_key: 'ROA-5', source: 'loop' };
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-run', provider: F, usd: 1, ...notes, kind: 'run' })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-gate', provider: F, usd: 1, ...notes })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-done', provider: A, usd: 2, kind: 'run' })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/settle`, 'POST', { ref: 'e9-done', provider: A, usd: 0.5 })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-dropped', provider: A, usd: 2, kind: 'run' })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/release`, 'POST', { ref: 'e9-dropped' })).status, 200);
+      const kinds = async (): Promise<unknown[]> => {
+        const out: unknown[] = [];
+        for (const ref of ['e9-run', 'e9-gate', 'e9-done', 'e9-dropped']) out.push((await call(`${c.url}/ledger/reservations/${ref}`, 'GET')).body['kind']);
+        return out;
+      };
+      assert.deepEqual(await kinds(), ['run', null, 'run', 'run']);
+      assert.deepEqual((await call(`${c.url}/ledger/reservations/e9-run`, 'GET')).body, { ref: 'e9-run', provider: F, state: 'reserved', kind: 'run', reserved_usd: 1, reserved_nano: '1000000000', since: '2026-12-04T10:00:00.000Z' });
+      // Beside the notes, and before the amount, in the order the grammar of an unfinished line knows.
+      assert.ok(journal(c.dataDir).includes('{"op":"reserve","ref":"e9-run","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","kind":"run","nano":"1000000000"}\n'));
+      assert.ok(journal(c.dataDir).includes('{"op":"reserve","ref":"e9-gate","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}\n'));
+      // Only a reserve line carries it.
+      assert.ok(!journal(c.dataDir).split('\n').some((l) => l.includes('"kind"') && !l.startsWith('{"op":"reserve"')));
+      const again = new Ledger(c.dataDir, real, { now: clockAt('2026-12-04T11:00:00.000Z').now });
+      assert.equal(again.problem, undefined, again.detail);
+      assert.deepEqual(['e9-run', 'e9-gate', 'e9-done', 'e9-dropped'].map((ref) => again.reservation(ref).body['kind']), ['run', null, 'run', 'run']);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('refuses a kind other than run on a reserve, and any kind on a settle', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real });
+    try {
+      for (const kind of ['writer', 'Run', '', null, true, 1, ['run']]) {
+        const r = await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'k', provider: A, usd: 1, kind });
+        assert.deepEqual([r.status, r.body], [400, { error: 'body.kind must be "run"' }], JSON.stringify(kind));
+      }
+      const settle = await call(`${c.url}/ledger/settle`, 'POST', { ref: 'k', provider: A, usd: 1, kind: 'run' });
+      assert.deepEqual([settle.status, settle.body], [400, { error: 'body.(field) is not accepted' }]);
+      assert.equal((await call(`${c.url}/ledger/reservations/k`, 'GET')).status, 404);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('takes a repeat with another kind for a conflict, and one with the same kind for a repeat', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T10:00:00.000Z').now);
+      assert.equal(l.reserve({ ref: 'run', provider: A, usd: 1, kind: 'run' }).status, 200);
+      assert.equal(l.reserve({ ref: 'gate', provider: A, usd: 1 }).status, 200);
+      assert.deepEqual(l.reserve({ ref: 'run', provider: A, usd: 1 }), { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } });
+      assert.deepEqual(l.reserve({ ref: 'gate', provider: A, usd: 1, kind: 'run' }), { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } });
+      assert.equal(l.reserve({ ref: 'run', provider: A, usd: 1, kind: 'run' }).body['duplicate'], true);
+      assert.equal(l.reserve({ ref: 'gate', provider: A, usd: 1 }).body['duplicate'], true);
+      assert.equal(providerOf(l, A)['reserved_usd'], 2);
+    });
+  });
+
+  it('reads a journal from before the mark as holding no reservation made for a run', () => {
+    within((dir) => {
+      writeFileSync(path.join(dir, LEDGER_FILE), [
+        '{"op":"created","at":"2026-12-04T09:00:00.000Z"}',
+        '{"op":"reserve","ref":"old","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}',
+        '',
+      ].join('\n'));
+      const l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+      assert.equal(l.problem, undefined, l.detail);
+      assert.equal(l.reservation('old').body['kind'], null);
+    });
+  });
+
+  it('refuses a journal line with a kind the ledger never writes', () => {
+    const head = '{"op":"created","at":"2026-12-04T09:00:00.000Z"}';
+    const reserved = '{"op":"reserve","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","nano":"1000000000"}';
+    const settled = '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","nano":"1000000000"}';
+    // Each line follows what makes it valid, and is read without the kind to show that the kind is what is refused.
+    const cases: [before: string[], line: string, without: string][] = [
+      [[], '{"op":"reserve","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","kind":"plan","nano":"1000000000"}', reserved],
+      [[], '{"op":"reserve","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","kind":null,"nano":"1000000000"}', reserved],
+      [[], '{"op":"settle","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:01.000Z","kind":"run","nano":"1000000000"}', settled],
+      [[settled], '{"op":"correct","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:02.000Z","kind":"run","nano":"2000000000"}', '{"op":"correct","ref":"a","provider":"fireworks","at":"2026-12-04T09:00:02.000Z","nano":"2000000000"}'],
+      [[reserved], '{"op":"release","ref":"a","at":"2026-12-04T09:00:02.000Z","kind":"run"}', '{"op":"release","ref":"a","at":"2026-12-04T09:00:02.000Z"}'],
+    ];
+    const read = (lines: string[]): Ledger | undefined => {
+      let l: Ledger | undefined;
+      within((dir) => {
+        writeFileSync(path.join(dir, LEDGER_FILE), `${[head, ...lines].join('\n')}\n`);
+        l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+      });
+      return l;
+    };
+    for (const [before, line, without] of cases) {
+      assert.equal(read([...before, without])?.problem, undefined, without);
+      assert.equal(read([...before, line])?.problem, 'unreadable', line);
     }
   });
 

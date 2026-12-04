@@ -297,6 +297,8 @@ export interface LedgerRequest extends LedgerNotes {
   usd: number | string;
   /** On a settle: true when this amount corrects one already settled under the ref. */
   correction?: boolean;
+  /** On a reserve: `run` when the reservation is a run's own, the one thing the runner starts a run under. */
+  kind?: 'run';
 }
 
 export interface LedgerAnswer {
@@ -309,7 +311,7 @@ export const LEDGER_TEXT = {
   refused: 'the reservation would take the provider past its stop line',
   refusedMonth: "the reservation would take the provider past this month's stop line",
   unknownRef: 'nothing is recorded under this ref',
-  reservedOtherwise: 'the ref already holds a reservation with another amount or provider',
+  reservedOtherwise: 'the ref already holds a reservation with another amount, provider or kind',
   closed: 'the ref is closed, because it was settled or released',
   settledOtherwise: 'the ref was already settled with another amount or provider',
   nothingToCorrect: 'there is no settled amount under this ref to correct',
@@ -412,7 +414,9 @@ export const REAL_LEDGER_FS: LedgerFs = {
 
 type Entry =
   | { op: 'created'; at: string }
-  | ({ op: 'reserve' | 'settle' | 'correct'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
+  // Only a reserve carries a kind. A journal from before kinds has none, which means "not a run".
+  | ({ op: 'reserve'; ref: string; provider: string; nano: bigint; at: string; kind?: 'run' } & LedgerNotes)
+  | ({ op: 'settle' | 'correct'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
   | { op: 'release'; ref: string; at: string }
   | { op: 'ack'; provider: string; line: bigint; at: string };
 
@@ -439,7 +443,8 @@ function serialise(entry: Entry): string {
     case 'settle':
     case 'correct': {
       const notes = { ...(entry.model === undefined ? {} : { model: entry.model }), ...(entry.issue_key === undefined ? {} : { issue_key: entry.issue_key }), ...(entry.source === undefined ? {} : { source: entry.source }) };
-      return JSON.stringify({ op: entry.op, ref: entry.ref, provider: entry.provider, at: entry.at, ...notes, nano: entry.nano.toString() });
+      const kind = entry.op === 'reserve' && entry.kind !== undefined ? { kind: entry.kind } : {};
+      return JSON.stringify({ op: entry.op, ref: entry.ref, provider: entry.provider, at: entry.at, ...notes, ...kind, nano: entry.nano.toString() });
     }
     case 'release':
       return JSON.stringify({ op: entry.op, ref: entry.ref, at: entry.at });
@@ -464,7 +469,7 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
     return { op, at };
   }
   if (op === 'reserve' || op === 'settle' || op === 'correct') {
-    if (!has(['op', 'ref', 'provider', 'nano', 'at'], ['model', 'issue_key', 'source'])) return 'fields not as written';
+    if (!has(['op', 'ref', 'provider', 'nano', 'at'], op === 'reserve' ? ['model', 'issue_key', 'source', 'kind'] : ['model', 'issue_key', 'source'])) return 'fields not as written';
     const ref = text('ref');
     const provider = text('provider');
     const nano = text('nano');
@@ -473,7 +478,12 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
     if (nano === undefined || !NANO.test(nano)) return 'no valid amount';
     const amount = BigInt(nano);
     if ((op === 'reserve' || op === 'correct') && amount === 0n) return `a ${op === 'reserve' ? 'reservation' : 'correction'} of nothing`;
-    const entry: Entry = { op, ref, provider, nano: amount, at };
+    const entry: Extract<Entry, { nano: bigint }> = { op, ref, provider, nano: amount, at };
+    if (Object.hasOwn(v, 'kind')) {
+      // A reserve may say it is a run's, with that one word. Nothing else is written with a kind.
+      if (entry.op !== 'reserve' || v['kind'] !== 'run') return 'no valid kind';
+      entry.kind = 'run';
+    }
     const model = text('model');
     const issueKey = text('issue_key');
     const source = text('source');
@@ -524,24 +534,28 @@ const optional = (parts: Part[]): Part => ({ any: [parts, []] });
 
 function lineGrammar(providers: readonly string[]): Part[][] {
   const provider: Part = { any: providers.map((p) => [{ lit: p }]) };
+  // A reserve, a settle and a correction share their fields, and only a reserve may say it is a run's.
+  const spend = (ops: string[], kind: boolean): Part[] => [
+    { lit: '{"op":"' },
+    { any: ops.map((op) => [{ lit: op }]) },
+    { lit: '","ref":"' },
+    REF_PART,
+    { lit: '","provider":"' },
+    provider,
+    { lit: '","at":"' },
+    ...TIME_PARTS,
+    { lit: '"' },
+    optional([{ lit: ',"model":"' }, { run: [/[a-z0-9]/, /[a-z0-9./_-]/, 1, 100] }, { lit: '"' }]),
+    optional([{ lit: ',"issue_key":"' }, { run: [/[A-Z]/, /[A-Z0-9]/, 1, 19] }, { lit: '-' }, { run: [/[0-9]/, /[0-9]/, 1, 18] }, { lit: '"' }]),
+    optional([{ lit: ',"source":"' }, { run: [/[a-z]/, /[a-z0-9_-]/, 1, 32] }, { lit: '"' }]),
+    ...(kind ? [optional([{ lit: ',"kind":"run"' }])] : []),
+    { lit: ',"nano":"' },
+    NANO_PART,
+    { lit: '"}' },
+  ];
   return [
-    [
-      { lit: '{"op":"' },
-      { any: [[{ lit: 'reserve' }], [{ lit: 'settle' }], [{ lit: 'correct' }]] },
-      { lit: '","ref":"' },
-      REF_PART,
-      { lit: '","provider":"' },
-      provider,
-      { lit: '","at":"' },
-      ...TIME_PARTS,
-      { lit: '"' },
-      optional([{ lit: ',"model":"' }, { run: [/[a-z0-9]/, /[a-z0-9./_-]/, 1, 100] }, { lit: '"' }]),
-      optional([{ lit: ',"issue_key":"' }, { run: [/[A-Z]/, /[A-Z0-9]/, 1, 19] }, { lit: '-' }, { run: [/[0-9]/, /[0-9]/, 1, 18] }, { lit: '"' }]),
-      optional([{ lit: ',"source":"' }, { run: [/[a-z]/, /[a-z0-9_-]/, 1, 32] }, { lit: '"' }]),
-      { lit: ',"nano":"' },
-      NANO_PART,
-      { lit: '"}' },
-    ],
+    spend(['reserve'], true),
+    spend(['settle', 'correct'], false),
     [{ lit: '{"op":"release","ref":"' }, REF_PART, { lit: '","at":"' }, ...TIME_PARTS, { lit: '"}' }],
     [{ lit: '{"op":"ack","provider":"' }, provider, { lit: '","line":"' }, NANO_PART, { lit: '","at":"' }, ...TIME_PARTS, { lit: '"}' }],
   ];
@@ -592,8 +606,9 @@ function isTornLine(tail: Buffer, providers: readonly string[]): boolean {
 
 // ------------------------------------------------------------------ ledger
 
+// `run` says whether the ref was reserved with the kind run. It stays with the ref once it is settled or released.
 type RefState =
-  | { state: 'reserved'; provider: string; nano: bigint; since: string }
+  | { state: 'reserved'; provider: string; nano: bigint; since: string; run: boolean }
   | {
       state: 'settled';
       provider: string;
@@ -604,8 +619,9 @@ type RefState =
       afterRelease: boolean;
       /** The amounts this ref held before its corrections, oldest first: the settle, then each correction but the latest. */
       earlier: bigint[] | undefined;
+      run: boolean;
     }
-  | { state: 'released'; provider: string; nano: bigint };
+  | { state: 'released'; provider: string; nano: bigint; run: boolean };
 
 interface Totals {
   spent: bigint;
@@ -944,7 +960,7 @@ export class Ledger {
       if (t === undefined) return { problem: 'a provider that is not configured' };
       if (existing !== undefined) return { problem: 'a ref reserved twice' };
       if (this.open >= this.maxOpen) return { problem: 'more reservations open at once than the ledger allows' };
-      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at });
+      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at, run: entry.kind === 'run' });
       t.reserved += entry.nano;
       t.open += 1;
       this.open += 1;
@@ -958,7 +974,7 @@ export class Ledger {
       t.reserved -= existing.nano;
       t.open -= 1;
       this.open -= 1;
-      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano });
+      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano, run: existing.run });
       return { releasedNano: existing.nano };
     }
     const t = this.totals.get(entry.provider);
@@ -1002,7 +1018,7 @@ export class Ledger {
     t.spent += entry.nano;
     addToMonth(t, entry.at, entry.nano);
     const crossedNow = cross();
-    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined });
+    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined, run: existing?.run ?? false });
     return { releasedNano, crossedNow, afterRelease };
   }
 
@@ -1190,7 +1206,8 @@ export class Ledger {
     const existing = this.refs.get(r.ref);
     if (existing !== undefined) {
       if (existing.state !== 'reserved') return { status: 409, body: { error: LEDGER_TEXT.closed } };
-      if (existing.provider !== r.provider || existing.nano !== nano) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
+      // A repeat must be the same reservation, its kind included, or a ref could be marked a run's after the fact.
+      if (existing.provider !== r.provider || existing.nano !== nano || existing.run !== (r.kind === 'run')) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
       return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
     }
     const refusal = (line: 'total' | 'month'): LedgerAnswer => ({
@@ -1200,7 +1217,7 @@ export class Ledger {
     if (t.spent + t.reserved + nano > b.stopLineNano) return refusal('total');
     if (spentIn(t, month) + t.reserved + nano > b.monthStopLineNano) return refusal('month');
     if (this.open >= this.maxOpen) return { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } };
-    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
+    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r), ...(r.kind === 'run' ? { kind: 'run' as const } : {}) };
     const failed = this.persist(entry, 'reserve');
     if (failed !== undefined) return failed;
     this.apply(entry);
@@ -1316,9 +1333,11 @@ export class Ledger {
     if (refused !== undefined) return refused;
     const s = this.refs.get(ref);
     if (s === undefined) return { status: 404, body: { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' } };
-    if (s.state === 'reserved') return { status: 200, body: { ref, provider: s.provider, state: 'reserved', reserved_usd: nanoToUsd(s.nano), reserved_nano: s.nano.toString(), since: s.since } };
-    if (s.state === 'released') return { status: 200, body: { ref, provider: s.provider, state: 'released', released_usd: nanoToUsd(s.nano) } };
-    return { status: 200, body: { ref, provider: s.provider, state: 'settled', spent_usd: nanoToUsd(s.nano) } };
+    // `run` when the ref was reserved for a run's own spend, null otherwise and for every reservation from before kinds.
+    const kind = s.run ? 'run' : null;
+    if (s.state === 'reserved') return { status: 200, body: { ref, provider: s.provider, state: 'reserved', kind, reserved_usd: nanoToUsd(s.nano), reserved_nano: s.nano.toString(), since: s.since } };
+    if (s.state === 'released') return { status: 200, body: { ref, provider: s.provider, state: 'released', kind, released_usd: nanoToUsd(s.nano) } };
+    return { status: 200, body: { ref, provider: s.provider, state: 'settled', kind, spent_usd: nanoToUsd(s.nano) } };
   }
 
   /** The state of every provider, the open reservations and the journal. */

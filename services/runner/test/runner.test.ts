@@ -132,7 +132,7 @@ describe('workspace lock', () => {
     const store = new Store(data);
     await store.load();
     // The ledger holds the reservation, so the run gets as far as the lock.
-    const runner = new Runner(config, docker, store, () => undefined, { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }) });
+    const runner = new Runner(config, docker, store, () => undefined, { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }) });
     const sha = 'a'.repeat(40);
     const ws: WorkspaceRecord = {
       id: 'wtest',

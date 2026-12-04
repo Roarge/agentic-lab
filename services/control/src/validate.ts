@@ -278,10 +278,14 @@ function usd(obj: Record<string, unknown>, zero: boolean): string {
 }
 
 function ledgerRequest(input: unknown, isProvider: (name: string) => boolean, zero: boolean): LedgerRequest {
-  // Only a settle may say it corrects an amount already settled.
-  const obj = fields(input, 'body', zero ? ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'correction'] : ['ref', 'provider', 'usd', 'model', 'issue_key', 'source']);
+  // Only a settle may say it corrects an amount already settled, and only a reserve may say it is a run's.
+  const obj = fields(input, 'body', zero ? ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'correction'] : ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'kind']);
   const request: LedgerRequest = { ref: ref(obj), provider: provider(obj, isProvider), usd: usd(obj, zero) };
   if (obj['correction'] !== undefined) request.correction = bool(obj, 'correction', 'body');
+  if (Object.hasOwn(obj, 'kind')) {
+    if (obj['kind'] !== 'run') throw new ValidationError('body.kind must be "run"');
+    request.kind = 'run';
+  }
   if (obj['model'] !== undefined) request.model = str(obj, 'model', 'body', 1, 100, { test: isModelNote });
   if (obj['issue_key'] !== undefined) request.issue_key = str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey });
   if (obj['source'] !== undefined) request.source = str(obj, 'source', 'body', 1, 32, { test: isSourceNote });
