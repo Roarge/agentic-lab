@@ -11,6 +11,7 @@
 
 import { accessSync, constants } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { resolveBindAddress } from './bind.js';
 import { Ledger, loadBudget } from './ledger.js';
@@ -18,6 +19,7 @@ import { createLogger, stdoutSink } from './log.js';
 import { loadPolicy } from './policy.js';
 import { loadSchemas } from './schemas.js';
 import { createControlServer } from './server.js';
+import { serviceShaFor } from './service-hash.js';
 import { StopSwitch } from './stop.js';
 
 const log = createLogger(stdoutSink);
@@ -64,6 +66,14 @@ try {
   fail(err instanceof Error ? `the schemas could not be loaded: ${err.message}` : 'the schemas could not be loaded');
 }
 
+// The hash of what decides: this service's compiled files, its package.json and the schemas it reads.
+let serviceSha256: string;
+try {
+  serviceSha256 = serviceShaFor(path.dirname(fileURLToPath(import.meta.url)), schemaDir);
+} catch (err) {
+  fail(err instanceof Error ? `the service could not be hashed: ${err.message}` : 'the service could not be hashed');
+}
+
 let budget;
 try {
   budget = loadBudget(budgetPath);
@@ -101,12 +111,12 @@ try {
   fail(err instanceof Error ? err.message : 'CONTROL_BIND could not be used');
 }
 
-const server = createControlServer({ policy, schemas, stop, ledger, log });
+const server = createControlServer({ policy, schemas, serviceSha256, stop, ledger, log });
 server.on('error', (err: NodeJS.ErrnoException) => {
   fail(`could not listen: ${err.code ?? err.name}`);
 });
 server.listen(listenPort, address, () => {
-  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, policy_version: policy.version, stopped: stop.stopped, ledger: ledger.health });
+  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, service_sha256: serviceSha256, policy_version: policy.version, stopped: stop.stopped, ledger: ledger.health });
 });
 
 const shutdown = (signal: string): void => {

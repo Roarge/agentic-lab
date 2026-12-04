@@ -488,10 +488,10 @@ ok('a stop to notice goes through the nodes of the notice of a third try, and it
 
 // ---- the row of an update comes before its report
 ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
-  lineOf(SOURCE).includes('readTheSettles.to( updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
-  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace) )'));
-ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Update row first?'"), SOURCE.indexOf("name: 'Update row first?'") + 700))
-  && /stage === "update" && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report the update?'"), SOURCE.indexOf("name: 'Report the update?'") + 700)));
+  lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
+  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
+ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Row first?'"), SOURCE.indexOf("name: 'Row first?'") + 700))
+  && /stage === "update" \|\| \$\("Build the record"\)\.first\(\)\.json\.returned === true\) && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report after the row?'"), SOURCE.indexOf("name: 'Report after the row?'") + 700)));
 const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
 const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
 ok('a row the Run log took lets the update be reported', theRow({ id: 900 }) === true);
@@ -549,7 +549,7 @@ ok('and says how to remove the workspace, what to do with an update\'s issue, an
 ok('the runbook says Linear was told only when the error says so, and that an update that ended before it was marked leaves the issue in Todo with the label',
   !/After a write, Linear was told before the row\./.test(rowStep) && /Linear was told before the row/.test(rowStep) && /did not confirm all of the report/.test(rowStep)
   && /Nothing was said in Linear about this attempt/.test(rowStep) && /in Todo with the ready label/.test(rowStep) && !/still In Progress with the ready label/.test(rowStep));
-const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
+const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report after the row': answer }) }, { statusCode: 200 }));
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
   && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
@@ -649,8 +649,8 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
   && !/keyName: 'outcome'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
   && lineOf(SOURCE).includes('.to(chooseTheIssue) .to(readThePlannedTests) .to(findTheTestsTag) .to(pickOneIssue)'));
-ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))')
-  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Tests agreed?'"), SOURCE.indexOf("name: 'Tests agreed?'") + 700)));
+ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
+  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
 const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;
 ok('its record: failed with a cause of its own, the tag in the row, nothing spent', notAgreedRecord.outcome === 'failed' && notAgreedRecord.cause === 'tests_not_agreed' && notAgreedRecord.row.tests_tag === 'tests/ROA-30/v1' && notAgreedRecord.row.gate_outcome === '' && notAgreedRecord.row.cost_usd === null, JSON.stringify([notAgreedRecord.outcome, notAgreedRecord.cause]));
@@ -717,11 +717,14 @@ ok('and a ledger that does not answer still stops it', budget.ok === false && bu
 const answer = (outcome, extra = {}) => ({ statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: extra.base || TAG, deps: { status: 'ready' },
   merge: { outcome, default_branch: 'main', default_sha: MAIN, head_sha: outcome === 'merged' ? MERGED : (extra.base || TAG), conflicts: outcome === 'conflict' ? ['src/a.ts', 'docs/b.md'] : [], appended: extra.appended || [], marker_size: outcome === 'conflict' ? 8 : 7 } } });
 const refusal = (code, paths = ['src/a.ts']) => ({ statusCode: 409, body: { error: 'the merge cannot be made', code, paths } });
-const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': pick, 'Plan the spend': holds }, res)[0].json;
+// A writer starts only at the commit of its agreed tests. The runner's answers here make the workspace at TAG, so the tag
+// of a write is taken to point at TAG.
+const atTag = (pick) => (pick.stage === 'write' ? { ...pick, tests_sha: TAG } : pick);
+const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': atTag(pick), 'Plan the spend': holds }, res)[0].json;
 const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
   'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file',
   'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_check_failed', 'merge_too_much_to_read', 'merge_path_refused', 'merge_too_many_lines', 'merge_too_many_changed_paths',
-  'merge_brand_new_reason'];
+  'merge_git_failed', 'merge_brand_new_reason'];
 
 // ---- at the write
 let prep = prepare(write, answer('merged'));
@@ -998,15 +1001,18 @@ ok('the update fails, and the holds of the settling run and its review are close
   && termsClosed.length === settleHolds.length && termsClosed.every((c) => c.usd === 0), JSON.stringify(termsClosed.map((c) => c.usd)));
 // The runner's codes, each in words of its own.
 const updateFor = (c) => comment(record(update, { 'Prepare run': prepare(update, refusal(c, ['x.ts'])) }));
-for (const [c, words] of [['merge_dependency_file', 'a package manager setting'], ['merge_rename_limit', 'both added and deleted'], ['merge_time_limit', 'as a whole'],
-  ['merge_file_too_large', '1 MiB'], ['merge_output_too_large', 'list of the paths'], ['merge_check_failed', 'its own result'], ['merge_too_much_to_read', 'add up to more'],
+for (const [c, words] of [['merge_dependency_file', 'a package manager setting'], ['merge_rename_limit', 'both added and deleted'], ['merge_time_limit', 'with the wait for another merge'],
+  ['merge_file_too_large', '512 KiB'], ['merge_output_too_large', 'the list of changed paths'], ['merge_git_failed', 'git failed on the content of the repository'], ['merge_check_failed', 'its own result'], ['merge_too_much_to_read', 'add up to more'],
   ['merge_path_refused', 'no published change may hold'], ['merge_too_many_lines', 'more lines'], ['merge_too_many_changed_paths', 'more changed paths']]) {
   ok('the comment on ' + c + ' says why in words', updateFor(c).includes(words) && !updateFor(c).includes(c), updateFor(c));
 }
 const causes = RUNBOOK.slice(RUNBOOK.indexOf('The causes of a failed update:'), RUNBOOK.indexOf('Notice event `hand_back_stopped`'));
 const missingCodes = ['merge_too_many_conflicts', 'merge_path_not_utf8', 'merge_dependency_file', 'merge_path_refused', 'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_file_too_large',
-  'merge_too_much_to_read', 'merge_time_limit', 'merge_output_too_large', 'merge_check_failed', 'merge_too_many_lines', 'merge_too_many_changed_paths'].filter((c) => !new RegExp('`' + c + '`[^\\n]{20,}').test(causes));
+  'merge_too_much_to_read', 'merge_time_limit', 'merge_output_too_large', 'merge_check_failed', 'merge_too_many_lines', 'merge_too_many_changed_paths', 'merge_git_failed'].filter((c) => !new RegExp('`' + c + '`[^\\n]{20,}').test(causes));
 ok('the runbook gives each code a sentence of its own', missingCodes.length === 0, missingCodes.join());
+ok('and says what the runner\'s fourth round changed: the cap on one file, the wait for another merge, the list of changed paths, and git failing on a settling run',
+  /`merge_file_too_large`[^\n]*512 KiB/.test(causes) && !/1 MiB/.test(causes) && /`merge_time_limit`[^\n]*wait for another merge/.test(causes) && /`merge_output_too_large`[^\n]*2 MiB/.test(causes)
+  && /`change_not_allowed`[^\n]*`merge_git_failed`/.test(causes) && /`files_remain`[^\n]*`out\/transcript\.jsonl`/.test(RUNBOOK));
 ok('and says what a run the runner would not start for changed identity terms means', /`identity_terms_changed`/.test(causes) && /`run_not_started`/.test(causes));
 ok('and that more conflicts than a settling run may change end the update before anything is held for it', /`change_limits\.max_files`/.test(causes));
 r = record({ ...update, pull_request: { ...openPull, draft: true } }, { 'Prepare run': prepare(update, answer('up_to_date', { base: HEAD })) });

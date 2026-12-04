@@ -16,7 +16,7 @@ const BANDS = [
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
         ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
-        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Tests agreed?'],
+        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
         ['Replay request'],
         ['Replay set']
       ]
@@ -59,7 +59,7 @@ const BANDS = [
       text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
-        [null, null, null, null, null, null, 'Start writer with the Fireworks key']
+        [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key']
       ]
     },
     {
@@ -102,10 +102,10 @@ const BANDS = [
   [
     {
       title: 'Log and the way back',
-      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
       rows: [
-        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Update row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report the update?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
-        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report on the update']
+        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report after the row?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row']
       ]
     }
   ]
@@ -1375,10 +1375,13 @@ const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
 // The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
 const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
   && !String(r.detail || '').includes('linear: not run'));
-// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue and the
-// tag in which a run was started. This attempt is the next one. A replay and every other stage count as a first attempt.
+// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue in which a
+// run was started, against this tag at the commit it points at now. A set of agreed tests is known by both, since planning
+// again after the tag was deleted makes the same name at another commit, and a writer's row keeps the commit its workspace
+// was made from in base_sha. This attempt is the next one. A replay and every other stage count as a first attempt.
+const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_sha === testsSha;
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
-  && r.tests_tag === testsTag && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
 const attempt = earlier.length + 1;
 // The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
 // cap stops here, before anything is held.
@@ -1386,14 +1389,20 @@ const most = config.attempts && Number.isInteger(config.attempts.max) && config.
 if (most === 0) throw new Error('the configuration has no attempts.max');
 // A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
 const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
+// Once the attempts have reached the cap no writer starts, whatever Linear did with the label: the issue ends before the
+// budget and the gate, and goes back without it. A raised cap, or new agreed tests, which start a count of their own, give more.
+const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && attempt > most;
+// The comment that says so is asked for once for the issue and the tests, unless Linear ran none of the report that asked.
+const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && sameTests(r)
+  && !String(r.detail || '').includes('linear: not run'));
 // What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
 // as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
-// holds. A review that failed a change left that change's branch on GitHub with no pull request. The runner only moves a
-// branch made with a merge forward, so an attempt whose branch name such a review left takes the name with its number added.
+// holds. A review that failed a change left that change's branch on GitHub with no pull request.
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
 const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking');
-const left = [...new Set(reviewedRows.map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
+// The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
+const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
 const lastRow = latestOf(earlier);
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
@@ -1412,7 +1421,16 @@ const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
 // An update works on the branch its pull request was opened from, whatever the issue's title has become since.
 const named = config.target.branch_prefix + issue.key + '-' + slug;
-const branch = update ? pull.head_ref : (left.includes(named) ? named + '-' + attempt : named);
+// Every name an earlier attempt at this issue may have pushed, against any tests: the branch of each of its rows of the stage
+// write in which a run was started, but for a check that did not pass, which comes before any push, and the branch of each
+// row with a pull request. A writer never takes one of them, so its push never meets a branch an earlier attempt left. It
+// takes the plain name when that is free, and otherwise the name with the first free number from its attempt on.
+const used = new Set(planned.filter((r) => r.source === 'loop' && r.issue_key === issue.key && typeof r.branch === 'string' && r.branch !== ''
+  && ((r.stage === 'write' && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && r.cause !== 'check_failed' && r.cause !== 'check_timed_out')
+    || Number(r.pr_number) > 0)).map((r) => r.branch));
+let free = named;
+for (let n = Math.max(attempt, 2); used.has(free); n++) free = named + '-' + n;
+const branch = update ? pull.head_ref : (replay ? named : free);
 const values = {
   issue_key: issue.key,
   issue_title: issue.title,
@@ -1425,19 +1443,27 @@ const values = {
 const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
 const fill = (text) => fillWith(text, values);
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
-// What the next writer is told of the earlier attempts: what the last review that failed a change asked for and found, and
+// What the next writer is told of the earlier attempts: what the last review that failed a change found, and
 // what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
 // after they were written, so nothing in them can close a block early, and nothing in them is filled in.
 const tick = String.fromCharCode(96);
-const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '');
+// Every control character but the line break and the tab, the line and paragraph separators, and every character that
+// hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
+// older table of Unicode does not name yet.
+const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
 const one = (t) => clean(t).replace(/\\s+/g, ' ').trim().slice(0, 1000);
 const markerFor = (texts) => {
   let m = '';
   for (let i = 0; i < 20 && (m === '' || texts.some((t) => t.includes(m))); i++) m = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
   return m;
 };
+// Each note has the form that quotes what was found, when there is anything to quote, and the form that says it is not
+// available. The quoting form goes to the runner's scan word for word, in Scan the earlier notes, and Prepare run gives the
+// writer the task in which a note is quoted only when that scan answered and found nothing in it.
 const notes = [];
 if (reviewedRow !== null) {
+  // The findings alone. The review's next_attempt is a judgement about who should write next, not a request to the writer,
+  // and it is never put to one.
   let findings = [];
   try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
   if (!Array.isArray(findings)) findings = [];
@@ -1450,31 +1476,47 @@ if (reviewedRow !== null) {
     return '';
   };
   const lines = [];
-  const asked = clean(reviewedRow.review_next_attempt || '').trim().slice(0, 2000);
-  if (asked) lines.push(asked, '');
-  let size = asked.length;
+  let size = 0;
   for (const f of findings) {
-    if (!f || typeof f !== 'object') continue;
+    if (!f || typeof f !== 'object' || typeof f.message !== 'string' || one(f.message) === '') continue;
     const where = typeof f.path === 'string' && f.path ? ', in ' + tick + one(f.path).split(tick).join("'") + tick + (Number.isInteger(f.line) ? ' at line ' + f.line : '') : '';
     const line = '- ' + (f.severity === 'blocking' ? 'blocking' : 'comment') + where + ': ' + one(f.message) + basis(f.rests_on);
     if (size + line.length > 8000) { lines.push('- and more findings that do not fit here'); break; }
     lines.push(line);
-    size += line.length;
+    size += line.length + 1;
   }
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  const reviewText = lines.length > 0 ? lines.join('\\n') : '(not kept)';
-  notes.push(fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) }));
+  const reviewText = lines.join('\\n');
+  notes.push({ name: 'earlier_review', shown: lines.length > 0 ? fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) }) : null,
+    unshown: config.prompts.writer_earlier_review_unshown.trim() });
 }
 if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
-  const output = typeof lastRow.verify_output === 'string' ? lastRow.verify_output : '';
+  // Cleaned again and held to the same bound, so that an output an earlier version kept is quoted as one kept now would be:
+  // at most the last 4,000 characters, from the start of a line.
+  let output = typeof lastRow.verify_output === 'string' ? clean(lastRow.verify_output).replace(/\\s+$/, '') : '';
+  if (output.length > 4000) {
+    output = output.slice(output.length - 4000);
+    if (/^[\\udc00-\\udfff]/.test(output)) output = output.slice(1);
+    const cut = output.indexOf('\\n');
+    if (cut >= 0 && cut < output.length - 1) output = output.slice(cut + 1);
+  }
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
-  notes.push(output !== ''
-    ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) })
-    : fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }));
+  notes.push({ name: 'earlier_check', shown: output !== '' ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) }) : null,
+    unshown: fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }) });
 }
-values.earlier_note = notes.map((n) => '\\n\\n' + n).join('');
-// A writer who settles a merge gets its task once the files in conflict are known, after the workspace is made.
-const prompt = update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// The task for every choice of the notes to quote, under the names of those quoted, sorted and joined by commas. A writer who
+// settles a merge gets its task once the files in conflict are known, after the workspace is made.
+const quotable = notes.filter((n) => n.shown !== null);
+const taskQuoting = (names) => {
+  values.earlier_note = notes.map((n) => '\\n\\n' + (n.shown !== null && names.includes(n.name) ? n.shown : n.unshown)).join('');
+  return update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+};
+const prompts = {};
+for (let k = 0; k < Math.pow(2, quotable.length); k++) {
+  const names = quotable.filter((n, i) => Math.floor(k / Math.pow(2, i)) % 2 === 1).map((n) => n.name).sort();
+  prompts[names.join(',')] = taskQuoting(names);
+}
+// The task in which no note is quoted is the one a run gets unless Prepare run finds the scan of its notes clean.
+const prompt = taskQuoting([]);
 // Everything it is told comes from the issue as Linear gives it now, which the gate reads in this execution, and from the
 // runner. The branch is the one the Run log says the loop opened the pull request from. No text of the pull request is used.
 const settleValues = update ? {
@@ -1523,6 +1565,8 @@ return [{ json: {
   no_criteria: noCriteria,
   tests_not_agreed: testsNotAgreed,
   tests_not_agreed_said: testsNotAgreedSaid,
+  attempts_used: attemptsUsed,
+  attempts_used_said: attemptsUsedSaid,
   attempt,
   attempts_max: most,
   may_return: mayReturn,
@@ -1550,8 +1594,12 @@ return [{ json: {
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
   run_body: runBody,
+  earlier_notes: quotable.map((n) => ({ name: n.name, text: n.shown })),
+  prompts,
+  notes_scan: { terms: config.identity_terms, texts: Object.fromEntries(quotable.map((n) => [n.name, n.shown])) },
   mark_in_progress: {
-    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    // Linear's answer names the state the issue is in afterwards, which is what takes it out of the ready queue.
+    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
@@ -1559,14 +1607,14 @@ return [{ json: {
   }
 });
 
-const testsAgreed = ifElse({
+const mayStart = ifElse({
   version: 2.2,
   config: {
-    name: 'Tests agreed?', position: at('Tests agreed?'),
+    name: 'Agreed and under the cap?', position: at('Agreed and under the cap?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -1934,11 +1982,15 @@ const hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours
 const now = Date.parse(base.started_at);
 const at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);
 const live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);
+// Only a row that shows the classifier really answered is a source: its own word was allow, and it carries the classifier's
+// tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from
+// reads back empty, and an answer lasts reuse_hours from the execution that asked for it.
+const answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);
 // Rows that cannot be read leave nothing to reuse.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
-  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0)
-  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
+  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)
+  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
   && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
   .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
 const reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;
@@ -2012,9 +2064,15 @@ const weighTheEarlierAnswer = node({
 const res = $input.first().json;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
 const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
-// The rules allow the issue now, and the policy and the question are those of the allow that may be reused.
+// The hash of what else decides in the control service: its compiled code, the schema files it reads, the version of node
+// and its manifest, which pins the exact version of each package the service names. The manifest is its package.json. A new
+// image with other code, schemas, pins or node gives another, and an answer without one is never matched. The hash does not
+// read the installed packages, nor the root package-lock.json, which alone pins what those packages depend on in turn, so an
+// image rebuilt with only such a package changed gives the same hash.
+const service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';
+// The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.
 const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
-const hash = policy ? compose.input_sha + ':' + policy : '';
+const hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';
 const reuse = allows && hash !== '' && hash === compose.reuse_hash;
 // What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
 return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? b.rules.map(String).join(',').slice(0, 500) : '' } }];`
@@ -2192,7 +2250,10 @@ if (decided) {
     return rule ? rule + at : '';
   }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
   gate.policy = String(v.policy_sha256 || '').slice(0, 12);
-  gate.hash = typeof v.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(v.policy_sha256) ? compose.input_sha + ':' + v.policy_sha256 : '';
+  // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later
+  // execution can reuse the answer.
+  const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);
+  gate.hash = hex(v.policy_sha256) && hex(v.service_sha256) ? compose.input_sha + ':' + v.policy_sha256 + ':' + v.service_sha256 : '';
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
 } else {
@@ -2361,6 +2422,67 @@ const markInProgress = node({
   }
 });
 
+// Nothing is made or started for an issue that Linear did not take out of the ready queue: with it still there, the next
+// execution would take it again while this one's writer runs, under the same number. The budget and the gate come first,
+// since the gate decides before an issue is marked (D-041). The run's hold is then closed at nothing.
+const checkTheMark = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the mark', position: at('Check the mark'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const res = $('Mark in progress').first().json || {};
+const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
+const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';
+const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
+let detail = '';
+if (!ok) {
+  const said = res.errors ? 'errors ' + JSON.stringify(res.errors).slice(0, 200)
+    : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));
+  detail = 'Linear did not confirm the issue In Progress: ' + said;
+}
+return [{ json: { ok, cause: ok ? '' : 'mark_not_taken', detail } }];`
+    }
+  }
+});
+
+const marked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Marked?', position: at('Marked?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The notes of earlier attempts as the writer would get them, read by the runner's scan before anything is made. Prepare run
+// quotes a note only when this answered and found nothing in it.
+const scanTheEarlierNotes = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the earlier notes', position: at('Scan the earlier notes'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.notes_scan) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
 const createWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -2389,7 +2511,8 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
@@ -2413,6 +2536,17 @@ const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
 // The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
 // holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
 const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
+// A note of an earlier attempt is quoted to the writer only when the runner's scan read it word for word as it is quoted, in
+// Scan the earlier notes, and found nothing in it. A scan that gave no answer that can be read, or a finding that names no
+// note, leaves every note out, and the writer is told that what was found is not available.
+const notes = Array.isArray(pick.earlier_notes) ? pick.earlier_notes : [];
+const scanRes = notes.length > 0 && ran('Scan the earlier notes') ? ($('Scan the earlier notes').first().json || {}) : null;
+const scanBody = scanRes && scanRes.statusCode === 200 && scanRes.body && typeof scanRes.body === 'object' ? scanRes.body : null;
+const scanned = scanBody !== null && Array.isArray(scanBody.findings) && Array.isArray(scanBody.mixed_script);
+const flagged = scanned ? scanBody.findings.concat(scanBody.mixed_script).map((f) => (f && typeof f.name === 'string' ? f.name : '')) : [];
+const quoted = scanned && !flagged.includes('') ? notes.map((n) => n.name).filter((n) => !flagged.includes(n)).sort() : [];
+const notesLeftOut = notes.filter((n) => !quoted.includes(n.name)).map((n) => n.name + (scanned ? ': the scan found something in it' : ': the scan gave no answer'));
+const task = pick.prompts && typeof pick.prompts[quoted.join(',')] === 'string' ? pick.prompts[quoted.join(',')] : (pick.run_body || {}).prompt;
 const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
 delete caps.cost_usd;
 const maxFiles = pick.run_body && pick.run_body.policy ? pick.run_body.policy.max_files : null;
@@ -2425,6 +2559,12 @@ else if (asked && otherBranch) {
   detail = typeof m.default_branch === 'string' ? 'the runner merged ' + JSON.stringify(m.default_branch).slice(0, 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
 }
 else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
+// A writer starts only from the commit of the agreed tests, which its row keeps in base_sha and by which its attempt is
+// counted. A workspace whose start commit is not given, or is another, ends the attempt before a run is asked for.
+else if (pick.stage === 'write' && !(sha(body.base_sha) && body.base_sha === pick.tests_sha)) {
+  cause = 'workspace_not_at_tests';
+  detail = (sha(body.base_sha) ? 'the workspace starts at ' + body.base_sha.slice(0, 12) : 'the runner gave no start commit') + ', and the agreed tests are at ' + String(pick.tests_sha || 'no commit').slice(0, 12);
+}
 // A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
 else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
 // A settling run may change no more files than its policy allows, so a conflict in more of them could never be settled. It
@@ -2451,7 +2591,8 @@ return [{ json: {
   review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
   // The same check as a written change gets, for an update that has nothing else.
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
-  start_body: ok && !update ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
+  start_body: ok && !update ? { ...pick.run_body, prompt: task, caps, reservation_ref: hold.ref } : null,
+  notes_left_out: notesLeftOut,
 } }];`
     }
   }
@@ -3284,7 +3425,7 @@ text = text
   .replace(/\\u001b[\\]PX^_][^\\u0007\\u001b]{0,4000}(\\u0007|\\u001b\\\\)?/g, '')
   .replace(/\\u001b[ -\\/]*[0-~]?/g, '')
   .replace(/\\r\\n/g, '\\n')
-  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '')
+  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u00ad\\u034f\\u0600-\\u0605\\u061c\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '')
   .replace(/\\s+$/, '');
 const most = 4000;
 if (text.length > most) {
@@ -3360,6 +3501,15 @@ let verifyOutput = '';
 if (typeof kept.check_output === 'string' && kept.check_output !== '' && scan.statusCode === 200 && Array.isArray(s.findings) && Array.isArray(s.mixed_script)) {
   const flagged = new Set(s.findings.concat(s.mixed_script).filter((f) => f && f.name === 'check_output').map((f) => f.line));
   verifyOutput = kept.check_output.split('\\n').map((l, i) => (flagged.has(i + 1) ? '[line left out]' : l)).join('\\n');
+}
+// A line left out is longer than a short line, so the bound on what is kept is applied again after the lines are replaced:
+// at most the last 4,000 characters, from the start of a line.
+const most = 4000;
+if (verifyOutput.length > most) {
+  verifyOutput = verifyOutput.slice(verifyOutput.length - most);
+  if (/^[\\udc00-\\udfff]/.test(verifyOutput)) verifyOutput = verifyOutput.slice(1);
+  const line = verifyOutput.indexOf('\\n');
+  if (line >= 0 && line < verifyOutput.length - 1) verifyOutput = verifyOutput.slice(line + 1);
 }
 return [{ json: {
   ok: cause === '',
@@ -4099,6 +4249,7 @@ const config = base.config;
 const pick = $('Pick one issue').first().json;
 const budget = first('Assess the budget');
 const gated = first('Assess the gate');
+const marking = first('Check the mark');
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
@@ -4125,10 +4276,11 @@ const merge = prep && prep.merge ? prep.merge : null;
 
 let cause = '';
 let detail = '';
-for (const step of [budget, gated, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
+for (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
+if (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }
 if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }
 // A settled merge goes out only on a review that passed as the reviewer gave it.
 if (!cause && update && reviewed) {
@@ -4199,6 +4351,9 @@ const reasons = {
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
+  attempts_used: 'the loop has made as many attempts at it as it makes',
+  workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
+  mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
@@ -4215,10 +4370,12 @@ const mergeWhy = {
   merge_closed_path: 'a file in conflict is one that no writer may change',
   // More files than are settled here: the runner's own limit, or the most files a settling run may change.
   merge_too_many_conflicts: 'too many files are in conflict',
-  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 1 MiB at most',
+  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 512 KiB at most',
   merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
-  merge_time_limit: 'the merge as a whole took longer than it may',
-  merge_output_too_large: "git's account of the merge, or a list of the paths it concerns, was too long",
+  // One merge or check of a settling runs at a time on the runner, and the limit counts the wait for the one before.
+  merge_time_limit: 'the merge, with the wait for another merge on the runner to finish, took longer than it may',
+  merge_output_too_large: "git's account of the merge, a list of the paths it concerns, or the list of changed paths was too long",
+  merge_git_failed: 'git failed on the content of the repository',
   merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',
   merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',
   merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',
@@ -4261,7 +4418,8 @@ const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attem
 const made = attempts - (note && note.started ? 0 : 1);
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
-// The branches that reviews of earlier attempts failed are named whenever the issue leaves the queue, as they stay on GitHub.
+// The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
+// issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.
 const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];
 const keptSaid = leftList.length === 0 ? ''
   : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
@@ -4277,7 +4435,7 @@ if (returned) {
       body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
         + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')
         + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '
-        + (cause === 'review_blocking' ? 'what the review asked for.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
+        + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
     },
   };
 } else if (outcome === 'pull_request') {
@@ -4285,7 +4443,7 @@ if (returned) {
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText + keptSaid },
   };
 } else if (outcome === 'planned') {
   // The label stays, so the next execution finds the issue again and starts a writer from the tag.
@@ -4302,6 +4460,13 @@ if (returned) {
       label: config.linear.label_ready,
       body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
     },
+  };
+} else if (cause === 'mark_not_taken') {
+  // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,
+  // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.
+  report = {
+    query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['Todo'] },
   };
 } else if (gateAway || budgetAway) {
   // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
@@ -4346,7 +4511,7 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {
@@ -4356,8 +4521,12 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: cause === 'tests_not_agreed'
-        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag. The issue is back in the backlog and is no longer marked as ready.'
+      body: cause === 'attempts_used'
+        ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '
+          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
+          + ' The issue is back in the backlog and is no longer marked as ready.'
+        : cause === 'tests_not_agreed'
+        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'
         : (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
@@ -4368,7 +4537,7 @@ if (returned) {
   };
   // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
   // that makes the comment and not the move is not asked for the comment at every execution.
-  if (cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) {
+  if ((cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) || (cause === 'attempts_used' && pick.attempts_used_said === true)) {
     report = {
       query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
       variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
@@ -4407,7 +4576,8 @@ const row = {
   branch: pick.branch,
   // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the
   // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.
-  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : ''),
+  // A write that ended at the cap made no workspace, and keeps the commit of the tests it was for, as the tag gave it.
+  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : (cause === 'attempts_used' ? pick.tests_sha : '')),
   head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),
   pr_number: pr ? pr.number : (update && pull ? pull.number : null),
   pr_url: pr ? pr.url : (update && pull ? pull.url : ''),
@@ -4471,7 +4641,7 @@ const row = {
   config_sha: base.config_sha,
   execution_id: String($execution.id),
 };
-return [{ json: { outcome, cause, report, row } }];`
+return [{ json: { outcome, cause, report, returned, row } }];`
     }
   }
 });
@@ -4496,42 +4666,43 @@ const reportOnIssue = node({
   }
 });
 
-// An update's row is what keeps the look from handing its pull request back again, so it is written before anything of
-// the update is said in Linear. The other stages are guarded by the state of their issue in Linear, and their rows keep
-// Linear's answer to the report, so they report first.
-const updateRowFirst = ifElse({
+// An update's row is what keeps the look from handing its pull request back again, and the row of an attempt that sends
+// its issue round is what counts that attempt, so each is written before anything is said in Linear. Until then the issue
+// is In Progress with its label, out of the queue, and keeps the loop from taking another. The other stages are guarded
+// by the state of their issue in Linear, and their rows keep Linear's answer to the report, so they report first.
+const rowFirst = ifElse({
   version: 2.2,
   config: {
-    name: 'Update row first?', position: at('Update row first?'),
+    name: 'Row first?', position: at('Row first?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
   }
 });
 
-const reportTheUpdate = ifElse({
+const reportAfterTheRow = ifElse({
   version: 2.2,
   config: {
-    name: 'Report the update?', position: at('Report the update?'),
+    name: 'Report after the row?', position: at('Report after the row?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true) && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
   }
 });
 
-const reportOnTheUpdate = node({
+const reportAfterRow = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report on the update', position: at('Report on the update'),
+    name: 'Report after the row', position: at('Report after the row'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -4547,8 +4718,8 @@ const reportOnTheUpdate = node({
   }
 });
 
-// The table answers an insert with the row it took, under the id it gave it. An update whose row is not there says
-// nothing in Linear: the execution stops, and the issue is left as the update found it.
+// The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
+// issue round, whose row is not there says nothing in Linear: the execution stops, and the issue is left In Progress.
 const checkTheRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4567,27 +4738,36 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const res = ran('Report on the issue') ? ($('Report on the issue').first().json || {}) : null;
   const data = res && res.data && typeof res.data === 'object' ? res.data : null;
   const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  const record = $('Build the record').first().json;
   const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
-    : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'));
+    : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
-  const what = ['the outcome ' + (row.outcome || 'not known')];
+  const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
   if (row.pr_number) what.push('pull request ' + row.pr_number);
   if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
+  // A writer's row is what counts its attempt, names its branch and keeps its tests, so the fields those rest on are given
+  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps.
+  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'started_at', 'execution_id'];
+  const enter = {};
+  for (const k of keep) enter[k] = row[k] === undefined ? null : row[k];
+  enter.detail = 'entered by hand: the Run log did not take this row';
   throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
     + linear
-    + ' The answer: ' + JSON.stringify(written).slice(0, 200));
+    + ' The answer: ' + JSON.stringify(written).slice(0, 200) + '.'
+    + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
 }
 return $input.all();`
     }
   }
 });
 
-// An update's report comes after its row and the workspace is removed either way. A report that Linear did not take
-// leaves the issue as the update found it, In Progress with the ready label, and that keeps the loop from taking another.
-// The execution then ends in an error, so that a notice says so.
+// The report of an update, or of an attempt that sends its issue round, comes after its row, and the workspace is removed
+// either way. A report that Linear did not take leaves the issue In Progress with the ready label, and that keeps the loop
+// from taking another. The execution then ends in an error, so that a notice says so.
 const checkTheReport = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4597,12 +4777,13 @@ const checkTheReport = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
-if (ran('Report on the update')) {
-  const res = $('Report on the update').first().json || {};
+if (ran('Report after the row')) {
+  const res = $('Report after the row').first().json || {};
   const data = res.data && typeof res.data === 'object' ? res.data : null;
   const ok = !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
   if (!ok) {
-    throw new Error('Linear did not take all of the report of the update of ' + $('Pick one issue').first().json.issue.key
+    const pick = $('Pick one issue').first().json;
+    throw new Error('Linear did not take all of the report of the ' + (pick.stage === 'update' ? 'update of ' : 'attempt at ') + pick.issue.key
       + '. Its row is in the Run log. The issue may still be In Progress with the ready label, which keeps the loop from taking another. Linear: '
       + (res.errors ? JSON.stringify(res.errors) : 'no answer').slice(0, 200));
   }
@@ -4891,12 +5072,13 @@ const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
   anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
-// An update's row comes before its report. Every other stage reports first, and its row keeps Linear's answer.
+// The row of an update, or of an attempt that sends its issue round, comes before its report. Every other stage reports
+// first, and its row keeps Linear's answer.
 const report = readTheSettles.to(
-  updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
+  rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
 );
 const afterRow = runLogRow.to(writeRunLog).to(checkTheRow).to(
-  reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace)
+  reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace)
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
@@ -5014,7 +5196,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .to(readThePlannedTests)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(testsAgreed.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
   .add(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)
@@ -5024,7 +5206,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)
   .add(afterGate)
-  .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(scanTheEarlierNotes).onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))
+  .add(scanTheEarlierNotes).to(createWorkspace)
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady

@@ -9,6 +9,7 @@ import { silentLogger } from '../src/log.js';
 import { compilePolicy, loadPolicy, type Issue, type Policy } from '../src/policy.js';
 import { loadSchemas, type Schemas } from '../src/schemas.js';
 import { createControlServer, type ServerLimits } from '../src/server.js';
+import { serviceShaFor } from '../src/service-hash.js';
 import { StopSwitch } from '../src/stop.js';
 
 /** The repository root, found from this file upwards by its schemas directory. */
@@ -58,6 +59,8 @@ export function monthAsTotal(b: Budget): Budget {
 
 export const budget: Budget = monthAsTotal(loadBudget(FIXTURE_BUDGET_PATH));
 export const schemas: Schemas = loadSchemas(SCHEMA_DIR);
+/** The hash of what decides for the compiled service beside these tests, as main computes it. */
+export const SERVICE_SHA: string = serviceShaFor(path.resolve(import.meta.dirname, '../src'), SCHEMA_DIR);
 export const policySchema: unknown = JSON.parse(readFileSync(POLICY_SCHEMA_PATH, 'utf8'));
 
 export function policyFromText(text: string): Policy {
@@ -93,7 +96,7 @@ export async function startControl(dataDir = tempDir(), limits: ServerLimits = {
   // A fresh test directory has no journal, so the test server may create one
   // unless the test says otherwise.
   const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
-  const server = createControlServer({ policy, schemas, stop, ledger, log: silentLogger, ...limits });
+  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, log: silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {
