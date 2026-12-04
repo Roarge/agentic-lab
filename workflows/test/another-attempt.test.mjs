@@ -579,4 +579,29 @@ const quotedBlock = /-----BEGIN OUTPUT \S+-----\n([\s\S]*?)\n-----END OUTPUT/.ex
 ok('and what is quoted to the next writer is held to the same bound, from the start of a line, whatever the row holds', quotedBlock !== null && quotedBlock[1].length <= 4000
   && quotedBlock[1].endsWith('line 1999 [line left out]') && /^line \d+ /.test(quotedBlock[1]), quotedBlock && String(quotedBlock[1].length));
 
+// ---------------------------------------------------------------- a writer starts only at the commit of the agreed tests
+
+// The count rests on base_sha being the tag's commit, so a write whose workspace gives no start commit, or another one,
+// does not start, and ends as a failure with nothing spent on a run.
+const writeHolds = [{ kind: 'run', ref: 'e1-run', provider: 'anthropic', usd: 1 }];
+const madeAt = (b) => ({ statusCode: 201, body: { workspace_id: 'w1', deps: { status: 'ready' }, ...(b === undefined ? {} : { base_sha: b }),
+  merge: { outcome: 'merged', default_branch: first.default_branch, default_sha: sha('d'), head_sha: sha('e'), conflicts: [], appended: [] } } });
+const prepareAt = (p, b) => run(code('Prepare run'), { 'Pick one issue': p, 'Plan the spend': writeHolds }, madeAt(b))[0].json;
+ok('a write whose workspace is at the commit of the agreed tests starts', prepareAt(first, commitOf(TAG)).ok === true && prepareAt(first, commitOf(TAG)).start_body !== null);
+for (const [label, b] of [['no start commit', undefined], ['an empty one', ''], ['another commit', sha('9')], ['the commit in capitals', commitOf(TAG).toUpperCase()], ['the commit with a space', commitOf(TAG) + ' ']]) {
+  const prep = prepareAt(first, b);
+  ok('a write whose workspace has ' + label + ' does not start', prep.ok === false && prep.cause === 'workspace_not_at_tests' && prep.start_body === null, JSON.stringify([prep.ok, prep.cause]));
+}
+const notAt = rec(first, { 'Prepare run': prepareAt(first, undefined) });
+ok('and ends as a failure that counts no attempt, with the issue out of the queue for a person', notAt.outcome === 'failed' && notAt.cause === 'workspace_not_at_tests' && notAt.row.run_id === '' && goesBack(notAt)
+  && notAt.report.variables.body.includes('the workspace was not made at the commit of the agreed tests') && plain(notAt.report.variables.body), notAt.report.variables.body);
+const fiveNoBase = [plannedRow()];
+for (let k = 0; k < 5; k++) {
+  const q = pickWith({ rows: fiveNoBase });
+  const r5 = rec(q, { ...checkFailed(), 'Prepare run': prepareAt(q, undefined), 'Note the run': undefined, 'Assess run': undefined, 'Assess checks': undefined });
+  fiveNoBase.push({ ...r5.row, id: 300 + k });
+}
+ok('the runbook says a writer starts only at the commit of the agreed tests', counting.includes('`workspace_not_at_tests`'));
+ok('so a runner that gives no start commit can never start writer after writer at attempt 1', fiveNoBase.slice(1).every((r) => r.run_id === '' && r.cause === 'workspace_not_at_tests'));
+
 end();

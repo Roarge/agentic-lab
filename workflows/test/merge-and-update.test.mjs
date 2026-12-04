@@ -717,7 +717,10 @@ ok('and a ledger that does not answer still stops it', budget.ok === false && bu
 const answer = (outcome, extra = {}) => ({ statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: extra.base || TAG, deps: { status: 'ready' },
   merge: { outcome, default_branch: 'main', default_sha: MAIN, head_sha: outcome === 'merged' ? MERGED : (extra.base || TAG), conflicts: outcome === 'conflict' ? ['src/a.ts', 'docs/b.md'] : [], appended: extra.appended || [], marker_size: outcome === 'conflict' ? 8 : 7 } } });
 const refusal = (code, paths = ['src/a.ts']) => ({ statusCode: 409, body: { error: 'the merge cannot be made', code, paths } });
-const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': pick, 'Plan the spend': holds }, res)[0].json;
+// A writer starts only at the commit of its agreed tests. The runner's answers here make the workspace at TAG, so the tag
+// of a write is taken to point at TAG.
+const atTag = (pick) => (pick.stage === 'write' ? { ...pick, tests_sha: TAG } : pick);
+const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': atTag(pick), 'Plan the spend': holds }, res)[0].json;
 const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
   'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file',
   'merge_too_many_shared_paths', 'merge_rename_limit', 'merge_check_failed', 'merge_too_much_to_read', 'merge_path_refused', 'merge_too_many_lines', 'merge_too_many_changed_paths',

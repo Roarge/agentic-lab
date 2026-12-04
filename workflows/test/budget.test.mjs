@@ -18,7 +18,7 @@ const config = {
 };
 const base = { config, started_at: '2026-12-04T10:52:43.597Z' };
 const issue = { issue: { title: 'A title', text: 'Some text' } };
-const pickWrite = (model) => ({ stage: 'write', ask_gate: true, model_id: model, provider: models[model].provider, issue: { key: 'ROA-5' }, replay: false,
+const pickWrite = (model) => ({ stage: 'write', ask_gate: true, model_id: model, provider: models[model].provider, issue: { key: 'ROA-5' }, replay: false, tests_sha: 'ab'.repeat(20),
   run_body: { model, effort: 'medium', caps: { cost_usd: 1, requests: 200, max_in_flight: 2, wall_clock_s: 1800, max_turns: 100 } } });
 const planned = (pick) => run(code('Plan the spend'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': issue }, {}).map((i) => i.json);
 
@@ -35,7 +35,7 @@ holds = planned({ ...pickWrite('hy4-flash'), stage: 'gate', model_id: 'claude-ha
 ok('a replay of the gate alone holds no run', holds.length === 1 && holds[0].kind === 'requests');
 
 // ---- the body that starts the run
-const made = { statusCode: 201, body: { workspace_id: 'w1', base_sha: 'abc' } };
+const made = { statusCode: 201, body: { workspace_id: 'w1', base_sha: 'ab'.repeat(20) } };
 holds = planned(pickWrite('hy4-flash'));
 let prep = run(code('Prepare run'), { 'Pick one issue': pickWrite('hy4-flash'), 'Plan the spend': holds }, made)[0].json;
 ok('the start names the run\'s reservation and sends no cost cap', prep.ok === true && prep.start_body.reservation_ref === holds.find((h) => h.kind === 'run').ref && !('cost_usd' in prep.start_body.caps) && prep.start_body.caps.requests === 200 && prep.start_body.model === 'hy4-flash');

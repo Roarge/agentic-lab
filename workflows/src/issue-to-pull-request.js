@@ -2466,6 +2466,12 @@ else if (asked && otherBranch) {
   detail = typeof m.default_branch === 'string' ? 'the runner merged ' + JSON.stringify(m.default_branch).slice(0, 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
 }
 else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
+// A writer starts only from the commit of the agreed tests, which its row keeps in base_sha and by which its attempt is
+// counted. A workspace whose start commit is not given, or is another, ends the attempt before a run is asked for.
+else if (pick.stage === 'write' && !(sha(body.base_sha) && body.base_sha === pick.tests_sha)) {
+  cause = 'workspace_not_at_tests';
+  detail = (sha(body.base_sha) ? 'the workspace starts at ' + body.base_sha.slice(0, 12) : 'the runner gave no start commit') + ', and the agreed tests are at ' + String(pick.tests_sha || 'no commit').slice(0, 12);
+}
 // A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
 else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
 // A settling run may change no more files than its policy allows, so a conflict in more of them could never be settled. It
@@ -4251,6 +4257,7 @@ const reasons = {
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
   attempts_used: 'the loop has made as many attempts at it as it makes',
+  workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
