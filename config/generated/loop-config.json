@@ -1,10 +1,11 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "bfc577d4975394796681ba1a97a50d31459cdbaedd7a8fbe806f87fdb0a4346b",
+  "inputs_sha256": "099a18499ddaad2325ef415267c02bdda7039659c3221e0a090a1f8d738d71ad",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
     "branch_prefix": "issue/",
+    "app_login": "n8n-nodes-metno[bot]",
     "required_check": "Lint, type check, build and test"
   },
   "linear": {

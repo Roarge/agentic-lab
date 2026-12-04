@@ -20,7 +20,9 @@ may be a writer's pseudonym.
 
 The merge section gives the runner what it needs to merge a default branch
 into a branch (D-063), in the forms the runner accepts, with the paths closed
-to every writer taken from change_limits.forbidden_paths.
+to every writer taken from change_limits.forbidden_paths. target.app_login
+names the GitHub App's account, by which the workflow tells the loop's own
+pull requests from those of anyone else.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
@@ -103,6 +105,17 @@ MAX_APPEND_ONLY = 20
 MAX_CLOSED = 200
 # The acceptance tests are closed to every writer, so no merge may leave them in conflict.
 ACCEPTANCE_TESTS = "test/acceptance/**"
+# The account GitHub gives an App: its slug, then [bot].
+APP_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,98}\[bot\]")
+
+
+def app_login(target):
+    """The account of the loop's GitHub App. The workflow takes a pull
+    request for the loop's only when this account opened it."""
+    value = target.get("app_login") if isinstance(target, dict) else None
+    if not isinstance(value, str) or not APP_LOGIN.fullmatch(value):
+        fail("loop.yaml: target.app_login must be the account of the loop's GitHub App, a name that ends in [bot]")
+    return value
 
 
 def exact_path_problem(path):
@@ -477,6 +490,7 @@ def build():
         fail("loop.yaml: the planner's name contains an identity term")
     taken = set(seen_names) | {e["pseudonym"]["email"] for e in out_models.values()} | {author["name"], author["email"]}
     merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
+    app_login(loop["target"])
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")

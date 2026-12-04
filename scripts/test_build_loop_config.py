@@ -398,5 +398,27 @@ class MergeSection(unittest.TestCase):
         self.assertEqual(len(self.merge(forbidden=[f"d{i}/**" for i in range(199)])["closed"]), 200)
 
 
+
+class AppLogin(unittest.TestCase):
+    """The workflow takes a pull request for the loop's only when the account
+    named in target.app_login opened it."""
+
+    def refused(self, target):
+        with self.assertRaises(SystemExit) as caught:
+            build.app_login(target)
+        self.assertIn("target.app_login must be the account of the loop's GitHub App", str(caught.exception.code))
+
+    def test_takes_the_configured_account(self):
+        target = yaml.safe_load((HERE.parent / "config" / "loop.yaml").read_text())["target"]
+        self.assertEqual(build.app_login(target), "n8n-nodes-metno[bot]")
+
+    def test_refuses_anything_but_an_app_account(self):
+        for value in (None, "", "n8n-nodes-metno", "someone", "[bot]", "-x[bot]", "a b[bot]", "x[bot] ", "x[bot]\n", 7, ["x[bot]"]):
+            with self.subTest(value=value):
+                self.refused({"app_login": value})
+        self.refused({})
+        self.refused(None)
+
+
 if __name__ == "__main__":
     unittest.main()

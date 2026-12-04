@@ -6,6 +6,12 @@ target:
   repository: Roarge/n8n-nodes-metno
   default_branch: main
   branch_prefix: issue/
+  # The account of the GitHub App that pushes the loop's branches and opens
+  # its pull requests, as GitHub names it. A pull request counts as the
+  # loop's only when this account opened it and the Run log holds the
+  # attempt that did. records/pull-requests/sources.yaml names the same
+  # account for the results page.
+  app_login: "n8n-nodes-metno[bot]"
   # The check that has to pass on a pushed branch before a pull request is opened.
   required_check: Lint, type check, build and test
 

@@ -23,27 +23,27 @@ const BANDS = [
     },
     {
       title: 'Open pull requests',
-      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
         [],
-        ['Look at open pull requests?', 'List open pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Hand back the issue', 'Note the hand-back', 'Write the hand-back']
+        ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Hand back the issue', 'Note the hand-back', 'Write the hand-back']
       ]
     }
   ],
   [
     {
       title: 'Budget',
-      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds nothing here. A month that is spent is told of once.',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once.',
       rows: [
-        ['Plan the spend', 'Anything to hold?', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
+        ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
         ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?'],
         [null, null, null, 'Write the month notice']
       ]
     },
     {
       title: 'Gate',
-      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is not put to the gate, since it acts on no new text of the issue.',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now.',
       rows: [
         ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
         [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries']
@@ -68,7 +68,7 @@ const BANDS = [
   [
     {
       title: 'Update',
-      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. A merge without a conflict is checked and pushed with no model asked and nothing held. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue and pushed. The push only moves the branch forward. No second pull request is opened, and its title and description stay as they are.',
+      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. It starts after the gate. A merge without a conflict is checked and pushed with no model asked beyond the gate. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue as the gate read it and pushed. Nothing of the pull request\'s own text is given to a model. The push only moves the branch forward. No second pull request is opened, and its title and description stay as they are.',
       rows: [
         ['Bring up to date?', 'Merged?', null, null, null, null, 'Verify the update', 'Assess the update', 'Update verified?', 'Review the update?', 'Push the update', 'Check the update push'],
         [null, 'In conflict?', 'Plan the settling spend', 'Reserve the settling budget', 'Assess the settling budget', 'Settling budget held?'],
@@ -453,6 +453,31 @@ const listOpenPullRequests = node({
   }
 });
 
+// The rows of the attempts in which the loop opened a pull request. A pull request is the loop's only when one of them
+// opened it, so a pull request another app opens on a branch of the same shape is never taken for the loop's.
+const readTheOpenedPullRequests = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the opened pull requests', position: at('Read the opened pull requests'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'source', condition: 'eq', keyValue: 'loop' },
+        { keyName: 'stage', condition: 'eq', keyValue: 'write' },
+        { keyName: 'outcome', condition: 'eq', keyValue: 'pull_request' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
 const readTheOpenPullRequests = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -465,28 +490,37 @@ const readTheOpenPullRequests = node({
 // A stored configuration from before the merge section stops here, before anything is asked or changed.
 const m = config.merge;
 if (!m || typeof m.open_pull_requests !== 'number' || !m.author || !Array.isArray(m.append_only) || !Array.isArray(m.closed)) throw new Error('the configuration has no merge section');
-const res = $input.first().json;
+if (typeof config.target.app_login !== 'string' || config.target.app_login === '') throw new Error('the configuration has no target.app_login');
+const res = $('List open pull requests').first().json;
 const listed = res.statusCode === 200 && Array.isArray(res.body);
 if (!listed) return [{ json: { none: true, known: false, detail: 'GitHub did not list the open pull requests: status ' + res.statusCode, all: [], count: null } }];
-// The loop's pull requests: opened by the GitHub App, in the target repository, from a branch the loop names after an issue of its team.
+// Without the rows nothing can be told for the loop's, and nothing is known.
+const rowItems = $input.all().map((i) => i.json || {});
+if (rowItems.some((r) => r.error !== undefined)) return [{ json: { none: true, known: false, detail: 'the Run log could not be read', all: [], count: null } }];
+const opened = rowItems.filter((r) => r.source === 'loop' && r.stage === 'write' && r.outcome === 'pull_request');
 const esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');
 const pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');
 const repo = String(config.target.repository).toLowerCase();
+const app = config.target.app_login.toLowerCase();
 const all = [];
 for (const p of res.body) {
   if (!p || typeof p !== 'object' || p.state !== 'open' || !p.head || !p.base || !p.user) continue;
   if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;
-  if (p.user.type !== 'Bot' || typeof p.head.ref !== 'string' || typeof p.number !== 'number') continue;
+  // Opened by the loop's own GitHub App, from a branch the loop names after an issue of its team.
+  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || typeof p.number !== 'number') continue;
   const hit = pattern.exec(p.head.ref);
   if (!hit) continue;
+  const key = config.linear.team_key + '-' + Number(hit[1]);
+  // And the Run log holds the attempt that opened it: this number, from this branch, for this issue.
+  if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;
+  // Nothing of the pull request's own text is kept. Anyone who may write to the repository can change it.
   all.push({
-    key: config.linear.team_key + '-' + Number(hit[1]),
+    key,
     number: p.number,
     url: String(p.html_url || ''),
     head_ref: p.head.ref,
     head_sha: String(p.head.sha || ''),
     draft: p.draft === true,
-    title: String(p.title || ''),
   });
 }
 // A list of 100 may have more behind it. The count is then at least that, which is all the limit needs.
@@ -913,12 +947,12 @@ const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in value
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
 // A writer who settles a merge gets its task once the files in conflict are known, after the workspace is made.
 const prompt = update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
-// The title it is told is the one the pull request was opened with, which passed the gate then. The issue's title may have changed.
-const suffix = ' (' + issue.key + ')';
+// Everything it is told comes from the issue as Linear gives it now, which the gate reads in this execution, and from the
+// runner. The branch is the one the Run log says the loop opened the pull request from. No text of the pull request is used.
 const settleValues = update ? {
   branch,
   issue_key: issue.key,
-  issue_title: pull.title.endsWith(suffix) ? pull.title.slice(0, -suffix.length) : pull.title,
+  issue_title: issue.title,
   default_branch: config.target.default_branch,
   max_turns: caps.max_turns,
   wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
@@ -955,13 +989,12 @@ if (model.long_prompt) runBody.long_prompt = model.long_prompt;
 return [{ json: {
   issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url, updated_at: issue.updated_at || '' },
   stage,
-  // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
-  // An update acts on no new text of the issue: a writer who settles a merge is told the files in conflict and the title
-  // the pull request was opened with, so the gate is not asked for it.
-  ask_gate: (replay === null && !update) || stage === 'gate',
+  // The gate is asked in a live run, an update included, and in a replay of the gate. A replay of a writer starts from an
+  // issue its operator chose.
+  ask_gate: replay === null || stage === 'gate',
   no_criteria: noCriteria,
   branch,
-  pr_title: update ? pull.title : issue.title + ' (' + issue.key + ')',
+  pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
   settle_values: settleValues,
   workspace_body: workspaceBody,
@@ -1063,23 +1096,9 @@ const holds = groups.map((group) => {
     source: pick.replay === true ? 'replay' : 'loop',
   };
 });
-// An execution that asks no model, such as an update whose merge needs no writer, holds nothing and asks the ledger nothing.
-if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', kind: 'requests', provider: '', usd: 0, parts: [], model: 'other', issue_key: pick.issue.key, source: 'loop' });
+// An update holds the gate's request here and nothing more. A writer who settles a merge, and the review of what it settled,
+// are held for once the merge is known to be in conflict.
 return holds.map((h) => ({ json: h }));`
-    }
-  }
-});
-
-const anythingToHold = ifElse({
-  version: 2.2,
-  config: {
-    name: 'Anything to hold?', position: at('Anything to hold?'),
-    parameters: {
-      conditions: {
-        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ Array.isArray($json.parts) && $json.parts.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
-        combinator: 'and'
-      }
     }
   }
 });
@@ -1113,20 +1132,15 @@ const assessTheBudget = node({
       language: 'javaScript',
       jsCode: `// Every reservation has to be held. One that is refused, or not answered, ends the attempt before anything is spent.
 const holds = $('Plan the spend').all().map((i) => i.json);
-const filled = (h) => Array.isArray(h.parts) && h.parts.length > 0;
-// The ledger answered for each hold that has something in it, in order. A hold with nothing in it was never sent.
-const answers = holds.some(filled) ? $input.all().map((i) => i.json) : [];
+const answers = $input.all().map((i) => i.json);
 const held = [];
 const lost = [];
 const refused = [];
 const away = [];
 const months = [];
 let totals = 0;
-let asked = 0;
-holds.forEach((h) => {
-  if (!filled(h)) { held.push(h); return; }
-  const a = answers[asked] && typeof answers[asked] === 'object' ? answers[asked] : {};
-  asked += 1;
+holds.forEach((h, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
   const b = a.body && typeof a.body === 'object' ? a.body : {};
   if (a.statusCode === 200 && b.allowed === true && b.ref === h.ref && b.provider === h.provider) {
     held.push(h);
@@ -2099,8 +2113,8 @@ return [{ json: {
   }
 });
 
-// The update (D-063). The branch of an open pull request is brought up to date with the default branch. A merge without
-// a conflict is checked and pushed and asks no model. A conflict is settled by one writer, under a hold made for it once
+// The update (D-063). The branch of an open pull request is brought up to date with the default branch, after the gate has
+// read the issue as it is now. A merge without a conflict is checked and pushed and asks no model beyond the gate. A conflict is settled by one writer, under a hold made for it once
 // the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
 // forward, and the pull request keeps its title and description.
 const isUpdate = (name) => ifElse({
@@ -2167,7 +2181,8 @@ const add = (what, modelId, usd) => {
 };
 add('run', pick.model_id, pick.run_body.caps.cost_usd);
 add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
-// The refs follow the scheme of Plan the spend. That node held nothing for an update, so no ref is used twice.
+// The refs follow the scheme of Plan the spend. That node held the gate's request under the provider's ref, so the review
+// here has a ref of its own. The run's ref is free, since an update holds no run before its merge is known.
 const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
 const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
 const groups = [...new Set(parts.map(groupOf))].sort();
@@ -2175,7 +2190,7 @@ return groups.map((group) => {
   const mine = parts.filter((x) => groupOf(x) === group);
   const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
   return { json: {
-    ref: 'e' + $execution.id + '-' + stamp + '-' + group,
+    ref: 'e' + $execution.id + '-' + stamp + (group === 'run' ? '-run' : '-settle-' + group),
     kind: group === 'run' ? 'run' : 'requests',
     provider: mine[0].provider,
     usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
@@ -3411,6 +3426,29 @@ if (outcome === 'pull_request') {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
+} else if (gateGaveUp) {
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '. It is back in the backlog and is no longer marked as ready.',
+    },
+  };
+} else if (gateAway || budgetAway) {
+  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
+} else if (!replay && gateStopped) {
+  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',
+    },
+  };
 } else if (update) {
   // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose
   // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway.
@@ -3427,29 +3465,6 @@ if (outcome === 'pull_request') {
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states[pull.draft ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
-  };
-} else if (gateGaveUp) {
-  report = {
-    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: {
-      id: pick.issue.id,
-      state: config.linear.states['Backlog'],
-      label: config.linear.label_ready,
-      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '. It is back in the backlog and is no longer marked as ready.',
-    },
-  };
-} else if (gateAway || budgetAway) {
-  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
-} else if (!replay && gateStopped) {
-  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
-  report = {
-    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: {
-      id: pick.issue.id,
-      state: config.linear.states['Backlog'],
-      label: config.linear.label_ready,
-      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',
-    },
   };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
@@ -3642,8 +3657,7 @@ const spent = (part) => {
   return part.usd;
 };
 const list = (x, key) => (x && Array.isArray(x[key]) ? x[key] : []);
-// A hold with nothing in it was never made, and there is nothing to close.
-const held = list(budget, 'held').concat(list(settling, 'held')).filter((h) => h.provider !== '' && Array.isArray(h.parts) && h.parts.length > 0);
+const held = list(budget, 'held').concat(list(settling, 'held'));
 const lost = list(budget, 'lost').concat(list(settling, 'lost'));
 const closing = (h, usd) => ({ none: false, ref: h.ref, provider: h.provider, usd, model: h.model, issue_key: h.issue_key, source: h.source });
 const out = held.map((h) => closing(h, Math.ceil(h.parts.reduce((sum, part) => sum + spent(part), 0) * 1e9) / 1e9))
@@ -3886,7 +3900,7 @@ const afterReview = assessTheReview.to(
 
 // The look at the loop's open pull requests, in a live run, before an issue is taken.
 const lookLane = lookAtOpenPullRequests
-  .onTrue(listOpenPullRequests.to(readTheOpenPullRequests).to(
+  .onTrue(listOpenPullRequests.to(readTheOpenedPullRequests).to(readTheOpenPullRequests).to(
     anyToLookAt
       .onTrue(getEachPullRequest.to(getTheDefaultBranchHead).to(findTheirIssues).to(readEarlierUpdates).to(chooseAHandBack))
       .onFalse(chooseAHandBack)
@@ -3969,8 +3983,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .to(findTheTestsTag)
   .to(pickOneIssue)
   .to(planTheSpend)
-  .to(anythingToHold.onTrue(reserveTheBudget.to(assessTheBudget)).onFalse(assessTheBudget))
-  .add(assessTheBudget)
+  .to(reserveTheBudget)
+  .to(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord)).onFalse(buildTheRecord)))
     .onFalse(buildTheRecord)))
