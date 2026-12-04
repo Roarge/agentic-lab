@@ -389,6 +389,23 @@ describe('the merge of the default branch', () => {
     );
   });
 
+  it('hands a writer a rename on one side against a different file added at the new name on the other, as git reports it: two files added at one path', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `line ${String(i)}\n`).join('');
+    const b = build({ 'q.txt': body }, { 'p.txt': body }, { 'q.txt': body, 'p.txt': 'other\ncontent\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    assert.deepEqual(out.conflicts, ['p.txt']);
+    // No base version between the marks, and the old name is gone, as the ref renamed it.
+    assert.equal(b.p.show(out.conflict_commit, 'p.txt').toString(), `<<<<<<< ${b.ref}\n${body}||||||| ${b.p.git(['rev-parse', '--short', b.base])}\n=======\nother\ncontent\n>>>>>>> ${b.def}\n`);
+    assert.deepEqual([...entries(b.p, out.conflict_commit).keys()], ['p.txt']);
+    // The same the other way round.
+    const back = build({ 'q.txt': body }, { 'q.txt': body, 'p.txt': 'other\ncontent\n' }, { 'p.txt': body });
+    const other = await mergeDefault(input(back));
+    assert.equal(other.outcome, 'conflict');
+    if (other.outcome === 'conflict') assert.deepEqual(other.conflicts, ['p.txt']);
+  });
+
   it('leaves a file in conflict when it is not listed, though the rule would hold', async () => {
     const b = build({ 'NEWS.md': 'a\n' }, { 'NEWS.md': 'a\nr\n' }, { 'NEWS.md': 'a\nd\n' });
     const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
