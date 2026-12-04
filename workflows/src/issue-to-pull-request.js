@@ -68,9 +68,9 @@ const BANDS = [
   [
     {
       title: 'Update',
-      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. It starts after the gate. A merge without a conflict is checked and pushed with no model asked beyond the gate. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue as the gate read it and pushed. Nothing of the pull request\'s own text is given to a model. The push only moves the branch forward. No second pull request is opened, and its title and description stay as they are.',
+      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. It starts after the gate. A merge without a conflict is checked and pushed with no model asked beyond the gate. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue as the gate read it and pushed. Nothing of the pull request\'s own text is given to a model. The push only moves the branch forward, and the repository\'s CI is awaited after it. No second pull request is opened, and its title and description stay as they are.',
       rows: [
-        ['Bring up to date?', 'Merged?', null, null, null, null, 'Verify the update', 'Assess the update', 'Update verified?', 'Review the update?', 'Push the update', 'Check the update push'],
+        ['Bring up to date?', 'Merged?', null, null, null, null, 'Verify the update', 'Assess the update', 'Update verified?', 'Review the update?', 'Push the update', 'Check the update push', 'Update pushed?'],
         [null, 'In conflict?', 'Plan the settling spend', 'Reserve the settling budget', 'Assess the settling budget', 'Settling budget held?'],
         ['Settling a merge?', 'Read the settled workspace', 'Check the settling', 'Settled?', null, null, null, null, null, 'An update?', 'Review passed?']
       ]
@@ -82,7 +82,7 @@ const BANDS = [
       text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
       rows: [
         ['Verify change', 'Scan texts', 'Assess checks', 'Checks passed?', 'Publish the change?'],
-        ['Push branch', 'Check push', 'Pushed?', 'Wait for CI', 'Get check runs', 'Read CI', 'CI finished?']
+        ['Push branch', 'Check push', 'Pushed?', 'Wait for CI', 'Get check runs', 'Read CI', 'CI finished?', 'CI of an update?']
       ]
     },
     {
@@ -2498,6 +2498,20 @@ return [{ json: {
   }
 });
 
+const updatePushed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Update pushed?', position: at('Update pushed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
 const verifyChange = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -2665,7 +2679,8 @@ const getCheckRuns = node({
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
-      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Check push").first().json.sha }}/check-runs'),
+      // The commit that was pushed: a written change's, or the one an update moved the branch to.
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Pick one issue").first().json.stage === "update" ? $("Check the update push").first().json.sha : $("Check push").first().json.sha }}/check-runs'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'githubAppApi',
       sendHeaders: true,
@@ -2711,6 +2726,9 @@ const ciFinished = ifElse({
     }
   }
 });
+
+// After an update's push, CI is awaited as after a written change's, and then the update ends. Nothing more is reviewed.
+const ciOfAnUpdate = isUpdate('CI of an update?');
 
 const getTheChangeForReview = node({
   type: 'n8n-nodes-base.httpRequest',
@@ -2783,8 +2801,9 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.pla
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
 // With no names to look for, both scans would pass anything.
 if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
-// A change whose CI did not pass is not sent to review, whatever else is the matter. An update is reviewed before it is
-// pushed, so no CI has run on it. The check on a clean copy has passed for it, as for every change that reaches here.
+// A change whose CI did not pass is not sent to review, whatever else is the matter. A replay pushes nothing, and a settled
+// update is reviewed before it is pushed, so no CI has run on either. The check on a clean copy has passed for both, on the
+// commit that is reviewed, as for every change that reaches here. An update's CI is awaited after its push and recorded.
 const ciPassed = pick.replay === true || pick.stage === 'update' || (ci !== null && ci.conclusion === 'success');
 if (!ciPassed) { cause = ''; detail = ''; }
 const sendable = cause === '' && ciPassed;
@@ -3451,20 +3470,23 @@ if (outcome === 'pull_request') {
   };
 } else if (update) {
   // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose
-  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway.
+  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway. An update whose CI did
+  // not pass is pushed already, and it goes to the backlog for a person as well.
   const lead = 'The pull request ' + pull.url;
   const check = tick + 'npm run check' + tick;
+  const ciPassed = ci !== null && ci.conclusion === 'success';
+  const ciText = outcome !== 'updated' ? '' : (ciPassed ? ' CI passed.' : ' CI ended as ' + (ci ? ci.conclusion : 'not_started') + ', so the issue is back in the backlog for a person to look at.');
   let body;
   if (outcome === 'up_to_date') body = lead + ' is up to date with the default branch ' + main + ' already, so nothing was changed.';
   else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'
-    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.';
-  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.';
+    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.' + ciText;
+  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;
   else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
     + (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
     + ' A person has to bring it up to date. The loop does not try again until the branch or ' + main + ' has moved.';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states[pull.draft ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
+    variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
   };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
@@ -3924,7 +3946,7 @@ const updateChecks = verifyTheUpdate.to(assessTheUpdate).to(
     .onTrue(reviewTheUpdate.onTrue(getTheChangeForReview).onFalse(pushTheUpdate))
     .onFalse(buildTheRecord)
 );
-const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(buildTheRecord);
+const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(updatePushed.onTrue(waitForCi).onFalse(buildTheRecord));
 
 // The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
 const gateLane = composeTheGate.to(
@@ -3936,8 +3958,9 @@ const afterGate = combineTheGate.to(assessTheGate).to(
     .onFalse(goOn.onTrue(liveRun).onFalse(buildTheRecord))
 );
 
+// A written change is reviewed once its CI has finished. An update ends there, with what CI said in its record.
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
-  ciFinished.onTrue(reviewLane).onFalse(waitForCi)
+  ciFinished.onTrue(ciOfAnUpdate.onTrue(buildTheRecord).onFalse(reviewLane)).onFalse(waitForCi)
 );
 
 const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(

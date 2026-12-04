@@ -38,7 +38,7 @@ export function run(code, ran, input, { runIndex = 0, executionId = 501 } = {}) 
   const $ = (name) => {
     if (!(name in ran)) throw new Error('not run: ' + name);
     const out = items(ran[name]);
-    return { isExecuted: true, first: () => out[0], all: () => out };
+    return { isExecuted: true, first: () => out[0], last: () => out[out.length - 1], all: () => out };
   };
   const given = items(input);
   return new Function('$', '$input', '$execution', '$runIndex', code)($, { first: () => given[0], all: () => given }, { id: executionId }, runIndex);

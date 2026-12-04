@@ -480,22 +480,31 @@ ok('the label goes and the issue goes back to In Review', sendsBack(r, 'In Revie
 ok('the row carries the pull request, the two heads and the merge', r.row.stage === 'update' && r.row.pr_number === 7 && r.row.pr_url === pullUrl && r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN
   && r.row.merge_outcome === 'up_to_date' && r.row.merge_conflicts === '' && r.row.merge_appended === '' && r.row.branch === 'issue/ROA-30-old-title');
 
-const mergedSteps = (extra = {}) => ({ 'Prepare run': prepare(update, answer('merged', { base: HEAD, ...extra })), 'Assess the update': { ok: true, head_sha: MERGED, verify_exit: 0, verify_ms: 1200, settled: false }, 'Check the update push': { ok: true, sha: MERGED } });
+const ciSaid = (conclusion) => ({ 'Read CI': { done: true, conclusion, url: 'https://github.com/x/runs/1', polls: 3 } });
+const mergedSteps = (extra = {}, ci = 'success') => ({ 'Prepare run': prepare(update, answer('merged', { base: HEAD, ...extra })), 'Assess the update': { ok: true, head_sha: MERGED, verify_exit: 0, verify_ms: 1200, settled: false },
+  'Check the update push': { ok: true, sha: MERGED }, ...ciSaid(ci) });
 r = record(update, mergedSteps());
 ok('merged and pushed: updated, with no model and no review', r.outcome === 'updated' && r.cause === '' && r.row.head_sha === MERGED && r.row.verify_exit === 0 && r.row.review_outcome === '' && r.row.model === update.model_id);
-ok('the comment says it was brought up to date without a conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main`, which merged without a conflict. `npm run check` passed on the result.' && plain(comment(r)), comment(r));
+ok('the row has what CI said of the pushed commit', r.row.ci_conclusion === 'success');
+ok('the comment says it was brought up to date without a conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main`, which merged without a conflict. `npm run check` passed on the result. CI passed.' && plain(comment(r)), comment(r));
 ok('and the issue goes back to In Review without the label', sendsBack(r, 'In Review'));
+for (const conclusion of ['failure', 'not_finished', 'cancelled']) {
+  r = record(update, mergedSteps({}, conclusion));
+  ok('CI that ended as ' + conclusion + ' after the push: updated all the same, and the issue goes to the backlog for a person', r.outcome === 'updated' && r.row.ci_conclusion === conclusion && sendsBack(r, 'Backlog')
+    && comment(r).endsWith('`npm run check` passed on the result. CI ended as ' + conclusion + ', so the issue is back in the backlog for a person to look at.') && plain(comment(r)), comment(r));
+}
+ok('the check runs read after an update are those of the commit it pushed', /commits\/\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.stage === "update" \? \$\("Check the update push"\)\.first\(\)\.json\.sha : \$\("Check push"\)\.first\(\)\.json\.sha \}\}\/check-runs/.test(SOURCE));
 r = record(update, mergedSteps({ appended: ['CHANGELOG.md'] }));
 ok('the files the append-only rule settled are named, and the row keeps them', comment(r).includes('Both sides had added lines at the same place in `CHANGELOG.md`, and all of them were kept.') && r.row.merge_appended === '["CHANGELOG.md"]' && plain(comment(r)), comment(r));
 
 const settledSteps = (review, push = { ok: true, sha: SETTLED }) => ({
   'Prepare run': conflictPrep, 'Assess the settling budget': { ok: true, held: settleHolds, reserved_usd: 1.3 }, 'Note the run': { started: true, run_id: 'r1' }, 'Assess run': assessRunOk,
   'Check the settling': { ok: true, head_sha: SETTLED }, 'Assess the update': { ok: true, head_sha: SETTLED, verify_exit: 0, verify_ms: 900, settled: true },
-  'Assess the review': review, ...(push ? { 'Check the update push': push } : {}),
+  'Assess the review': review, ...(push ? { 'Check the update push': push } : {}), ...(push && push.ok ? ciSaid('success') : {}),
 });
 r = record(update, settledSteps(reviewOf('pass')));
 ok('a conflict settled, checked, reviewed and pushed: updated', r.outcome === 'updated' && r.cause === '' && r.row.head_sha === SETTLED && r.row.run_id === 'r1' && r.row.review_outcome === 'pass');
-ok('the comment names the files that were in conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main` after a conflict in `src/a.ts`, `docs/b.md`. The conflict was settled, `npm run check` passed on the result, and a review of it against the issue passed.' && plain(comment(r)), comment(r));
+ok('the comment names the files that were in conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main` after a conflict in `src/a.ts`, `docs/b.md`. The conflict was settled, `npm run check` passed on the result, and a review of it against the issue passed. CI passed.' && plain(comment(r)), comment(r));
 ok('the row keeps the files in conflict', r.row.merge_outcome === 'conflict' && r.row.merge_conflicts === '["src/a.ts","docs/b.md"]');
 r = record(update, settledSteps(reviewOf('fail'), null));
 ok('a review that did not pass: nothing pushed, and the update failed', r.outcome === 'failed' && r.cause === 'review_blocking');
