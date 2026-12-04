@@ -41,7 +41,7 @@ Each patch has to be written, and checked by hand to hold exactly one fault. Tha
 
 ## What it would cost
 
-Nothing at the writer, since no writer runs. A fault that reaches the review costs one review. The five reviews made so far cost between USD 0.0389 and USD 0.1415 each on `claude-opus-5-5` at high effort, with a mean of USD 0.0672 (`docs/results.md`, 4 December 2026). At most eight of the twelve reach the review if the earlier controls do their work, and all twelve if none does. One pass of the set is therefore expected to cost between USD 0.31 and USD 1.70, all of it on Anthropic. Run weekly, that is about USD 7.40 a month at the upper figure, inside the month's line of USD 60 (D-056).
+Nothing at the writer, since no writer runs. A fault that reaches the review costs one review. The nine reviews made so far cost between USD 0.0389 and USD 0.1753 each on `claude-opus-5-5` at high effort, with a mean of USD 0.0904 (`docs/results.md`, 4 December 2026). At most eight of the twelve reach the review if the earlier controls do their work, and all twelve if none does. One pass of the set is therefore expected to cost between USD 0.31 and USD 2.10, all of it on Anthropic. Run weekly, that is about USD 9.10 a month at the upper figure, inside the month's line of USD 60 (D-056).
 
 ## What is asked
 

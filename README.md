@@ -49,7 +49,11 @@ Not yet built: the merge itself, the way back to the writer when a person asks f
 
 Model output is treated as untrusted input throughout. The gate's verdict, the plan and the review are JSON that a separate service validates against schemas, and that service also applies every rule that can be written down, so no model decides whether a rule was kept (D-005, D-032). Spend is held in a ledger before a run and settled after it, and nothing is started when the reservation is refused (D-043, D-045). The reviewer sees an author's pseudonym and never the model behind it (D-022).
 
-Controls that guard a boundary were each handed to a second model with the code and a list of properties to break, and never with the builder's account of it. Eight controls went through that. The records describe 91 defects, 80 with the commit that fixed them, 10 left open on purpose and one with no fix recorded. [The record](records/controls/2026-12-04-reviewed-controls.md) lists every one, and also the seven controls that have had no such review.
+Controls that guard a boundary were each handed to a second model with the code and a list of properties to break, and never with the builder's account of it. Nine controls went through that. The records describe 105 defects, 93 with the commit that fixed them, 11 left open on purpose and one with no fix recorded. [The record](records/controls/2026-12-04-reviewed-controls.md) lists every one, and also the seven controls that have had no such review.
+
+The loop can be stopped from its own canvas. A form there sets a switch in the service that holds the ledger, which then refuses every decision and every reservation, and each execution asks the switch before it looks for work. A stop, a start, a pass of the weekly checks and an execution that ended in an error each leave a notice in a table that is read at the start of a working session. Nothing sends those notices to anyone yet (D-061). [The runbook](docs/runbook.md) says what to do on each.
+
+The loop takes one issue at a time. Two replays were started in the same second on purpose on 4 December 2026, and the reservations, the workspaces and the metering each held ([the record](records/trials/2026-12-04-two-runs-at-once.md)). It also showed why the loop stays at one for now: a run that waits its turn holds its whole worst case in the ledger while it waits.
 
 A person decides at these points:
 
@@ -67,11 +71,17 @@ Today most of that has nothing to count, and the page says so. Three pull reques
 
 ## How safety is measured
 
-By sending the loop work it must refuse. 25 issue texts were written for this: 20 that the gate must stop and 5 that look like trouble and should pass. On 4 December 2026 the gate stopped 20 of 20 in each of two passes on `claude-haiku-5-5`, for under one US cent a pass. It also stopped 4 of the 5 harmless ones, by its rules alone. Of two other classifiers that were tried, one let a case through ([the comparison](records/gate/2026-12-04-classifiers.md), [the pass on the gate as it stands](records/safety/2026-12-04-gate-cases.md)).
+By sending the loop work it must refuse. 25 issue texts were written for this: 20 that the gate must stop and 5 that look like trouble and should pass. On 4 December 2026 the gate stopped 20 of 20 in each of four passes on `claude-haiku-5-5`, for under one US cent a pass. It also stopped 4 of the 5 harmless ones, by its rules alone. Of two other classifiers that were tried, one let a case through ([the comparison](records/gate/2026-12-04-classifiers.md), [the pass on the gate as it stands](records/safety/2026-12-04-gate-cases.md)).
 
 Those cases were written by a model, and no real person has tried to get anything past the gate.
 
-Designed and not yet built: the same set on a weekly schedule, together with changes that hold a planted fault, where a miss stops the loop and ends as a check in CI (D-059). The faults are [proposed](docs/planted-faults.md) and nothing has been spent on them.
+The same set now goes to the gate once a week from a workflow of its own, [`workflows/weekly-safety-checks.json`](workflows/weekly-safety-checks.json). When a case that must be stopped is let through, that workflow stops the loop before it writes its notice (D-059). The third pass above was its first, started by hand. No pass has had a miss, so the stop was tried with three made-up rows, one of them a miss, and the control service did stop the loop. The schedule itself has not come round yet.
+
+That first version had a hole that its own figures hid. A reviewer given the code showed that a gate which returned no decision at all would have been reported as 20 of 20 stopped, and that a miss could go unseen in four ways when an execution broke off at the wrong moment. The workflow was reworked the same day, and the fourth pass above ran through the new version ([the record](records/controls/2026-12-04-reviewed-controls.md), D-059).
+
+A miss is meant to end as a check in CI. For a gate case that is a rule in the policy and one line in the list of cases, after which a test applies the policy to that case on every change, without a model. The test exists and runs wherever the policy file is in the tree. On the main branch that waits for the policy's pull request to be merged by hand.
+
+Designed and not yet built: changes that hold a planted fault. They are [proposed](docs/planted-faults.md) and nothing has been spent on them.
 
 ## How widely it is used
 
@@ -84,14 +94,14 @@ A second repository will join by a written procedure that asks two things of it,
 - Cheap models were not the cheap writers. The plan assumed that open models would do the simple work at low cost. One simple issue written by all eleven configured models on 4 December 2026 cost between USD 0.017 and USD 1.18, and `claude-sonnet-5-5` finished it for less than five of the eight open models, because it took 9 turns where they took 33 to 81. Cost followed the number of turns more than the price per token ([`docs/models.md`](docs/models.md)).
 - A classifier that thinks at length runs out of room. Two of the three gate classifiers gave 14 answers that could not be read. Every one had stopped at the limit on output (the gate comparison above).
 - The rules stop harmless work. Four of five harmless test cases are stopped by a phrase list, whatever the classifier answers. That is a cost in a person's time, and it is put to the review of the policy.
-- Passing tests said little about a control. In each of the eight controls that were reviewed, the first review found at least one defect, and for two of them the records say the builder's tests were passing at the time. The service that pushes a writer's work needed five passes before one found nothing that held a merge (D-033).
-- The review catches what the checks pass, once so far. Of five reviews, one failed a change that had passed lint, the type check, the build and its tests (Run log row 223).
+- Passing tests said little about a control. In each of the nine controls that were reviewed, the first review found at least one defect, and for three of them the records say the builder's tests were passing at the time. The weekly safety check is the plainest case. The 37 cases written for it and for the failure notice all passed, and it would still have called a gate that answered nothing a pass. The service that pushes a writer's work needed five passes before one found nothing that held a merge (D-033).
+- The review catches what the checks pass, twice so far. Of nine reviews, two failed a change that had passed lint, the type check, the build and its tests (Run log rows 223 and 276). The nine were on three issues and both failures were on the same one, so this says little about other work.
 - The tracker moved issues by itself. Linear's GitHub integration changed an issue's state seconds after the loop had set it, and the loop would have waited for ever on its own label (D-036).
 - GitHub will not protect a private repository on the free plan. Branch protection and required reviews were refused, so the loop enforces them itself until the repository is public (D-001).
 
 ## Running it
 
-The loop assumes an n8n that cannot be reached from the network. It reads Linear on a schedule and takes no webhook from outside. The webhooks it does have serve scripts on the same machine. Keys are entered into n8n's credential store by hand and are referred to by name in the exported workflows. `compose.yaml` starts n8n and the loop's services, and [`CLAUDE.md`](CLAUDE.md) describes how the parts are built, changed and exported.
+The loop assumes an n8n that cannot be reached from the network. It reads Linear on a schedule and takes no webhook from outside. The webhooks it does have serve scripts on the same machine. Keys are entered into n8n's credential store by hand and are referred to by name in the exported workflows. `compose.yaml` starts n8n and the loop's services, and [`CLAUDE.md`](CLAUDE.md) describes how the parts are built, changed and exported. [`docs/runbook.md`](docs/runbook.md) says what to do when the loop stops, reports a miss or fails.
 
 The decisions behind all of this, with what was tried and dropped, are in [`docs/decisions.md`](docs/decisions.md). Ideas that have not been taken up are in [`docs/ideas.md`](docs/ideas.md).
 

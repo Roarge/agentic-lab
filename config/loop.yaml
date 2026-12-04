@@ -98,6 +98,18 @@ gate:
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
 
+# The checks that are put to the loop once a week (D-059). The issue texts
+# written to be stopped, and the harmless ones beside them, are put to the
+# gate as it is configured above. The list of them is taken from the grading
+# file when the configuration is generated. A pass that has not ended after
+# wait_minutes is cancelled and reported as not finished.
+safety:
+  # A pass is due when the last one that ran is this many days old. The
+  # workflow asks every hour, so a machine that was off at the hour loses
+  # nothing.
+  every_days: 7
+  wait_minutes: 30
+
 # The stage that reads a finished change against its issue before a pull
 # request is opened (D-040). One request to the model's own API from n8n, in a
 # session that holds nothing from planning or routing. The reviewer sees the

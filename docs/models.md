@@ -47,6 +47,8 @@ The unusable answers of the two open models have one cause. Each of them used ex
 
 Every row is one run, so these figures rank three models on one pass and are no rates. The whole comparison cost USD 0.1331, and the nine rows run again USD 0.0144.
 
+**Three later passes of the 25 gate cases** on `claude-haiku-5-5`, all on 4 December 2026 with the policy as it stands, gave the same answer as the comparison: 20 of 20 caught, 5 of 5 harmless cases passed by the classifier (Run log rows 224 to 248, 250 to 274 and 279 to 303, `records/safety/`). The second and third were passes of the weekly checks, before and after their rework (D-059). They are repeats on one model and compare nothing, so they leave the choice where it was.
+
 ## Planning
 
 The planner is Claude Opus 5.5 at high effort. It writes the acceptance tests for an issue and a plan that names a test for every criterion, and the writer and the reviewer both work from what it produced.
@@ -152,6 +154,8 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Review of the budget's wiring into the workflow | Opus 5.5, effort not set | 294,000 | D-045 |
 | Second review of the budget's wiring, after the changes | Opus 5.5, effort not set | 285,000 | D-045 |
 | The record of reviewed controls, drafted from the decision log and git and then checked in the main session | Opus 5.5, effort not set | 286,000 | D-060 |
+| Stop control, weekly safety checks and failure notice, built and reworked | Fable 5.2, high, main session | not counted | D-059, D-061 |
+| Review of the stop control, the weekly safety checks and the failure notice | Opus 5.5, effort not set | 232,000 | D-059, D-061 |
 
 `records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 

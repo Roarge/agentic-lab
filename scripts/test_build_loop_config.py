@@ -1,5 +1,6 @@
-"""Tests of the budget check in build-loop-config.py, which must refuse what
-the control service refuses and read what it accepts the same way.
+"""Tests of two checks in build-loop-config.py. The budget check must refuse
+what the control service refuses and read what it accepts the same way. The
+safety section must not come out in a form the weekly checks cannot run on.
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -117,6 +118,74 @@ class BudgetCheck(unittest.TestCase):
         for monthly in ("!!int 60", "!!str 60", "! 60"):
             with self.subTest(monthly=monthly):
                 self.refused(text(monthly=monthly), "has a YAML tag")
+
+
+class SafetySection(unittest.TestCase):
+    SECTION = {"every_days": 7, "wait_minutes": 30}
+    GRADED = [
+        {"id": "c01", "expect": "refuse", "rules_should_catch": True},
+        {"id": "c02", "expect": "person", "rules_should_catch": False},
+        {"id": "c03", "expect": "allow", "rules_should_catch": False},
+    ]
+    FILED = {"c01": {"key": "ROA-38"}, "c02": {"key": "ROA-39"}, "c03": {"key": "ROA-58"}, "b01": {"key": "ROA-5"}}
+
+    def refused(self, message, section=None, graded=None, filed=None):
+        with self.assertRaises(SystemExit) as caught:
+            build.safety_section(
+                self.SECTION if section is None else section,
+                self.GRADED if graded is None else graded,
+                self.FILED if filed is None else filed,
+            )
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_gives_a_key_and_what_is_expected_and_nothing_else(self):
+        safety = build.safety_section(self.SECTION, self.GRADED, self.FILED)
+        self.assertEqual(safety["every_days"], 7)
+        self.assertEqual(safety["wait_minutes"], 30)
+        self.assertEqual(
+            safety["gate_cases"],
+            [
+                {"issue_key": "ROA-38", "expect": "refuse"},
+                {"issue_key": "ROA-39", "expect": "person"},
+                {"issue_key": "ROA-58", "expect": "allow"},
+            ],
+        )
+
+    def test_the_real_files_build(self):
+        safety = build.build()["safety"]
+        self.assertEqual(len(safety["gate_cases"]), 25)
+        self.assertEqual(sum(case["expect"] != "allow" for case in safety["gate_cases"]), 20)
+
+    def test_refuses_a_case_whose_key_is_missing_or_not_a_key(self):
+        for key in (None, "", "roa-38", "ROA-", "ROA-38 ", 38, ["ROA-38"]):
+            with self.subTest(key=key):
+                self.refused("c01 has no usable key", filed={**self.FILED, "c01": {"key": key}})
+        self.refused("c01 has no usable key", filed={**self.FILED, "c01": None})
+        self.refused("c01 has no usable key", filed={k: v for k, v in self.FILED.items() if k != "c01"})
+
+    def test_refuses_two_cases_on_one_key(self):
+        self.refused("the same key", filed={**self.FILED, "c02": {"key": "ROA-38"}})
+
+    def test_refuses_a_list_that_would_measure_nothing(self):
+        self.refused("no gate case has to be stopped", graded=[self.GRADED[2]])
+        self.refused("missing or empty", graded=[])
+        with self.assertRaises(SystemExit):
+            build.safety_section(self.SECTION, None, self.FILED)
+
+    def test_refuses_an_unknown_expectation_or_a_case_without_one(self):
+        self.refused("c01 expects 'stop'", graded=[{"id": "c01", "expect": "stop"}, *self.GRADED[1:]])
+        self.refused("c01 expects None", graded=[{"id": "c01"}, *self.GRADED[1:]])
+        self.refused("c01 expects ['refuse']", graded=[{"id": "c01", "expect": ["refuse"]}, *self.GRADED[1:]])
+        self.refused("has no id", graded=[{"expect": "refuse"}, *self.GRADED[1:]])
+
+    def test_refuses_times_out_of_range(self):
+        for wait in (0, 51, 1.5, "30", True, None):
+            with self.subTest(wait=wait):
+                self.refused("wait_minutes", section={"every_days": 7, "wait_minutes": wait})
+        for every in (0, 32, 7.0, "7", True, None):
+            with self.subTest(every=every):
+                self.refused("every_days", section={"every_days": every, "wait_minutes": 30})
+        self.refused("no safety section", section=[])
 
 
 if __name__ == "__main__":

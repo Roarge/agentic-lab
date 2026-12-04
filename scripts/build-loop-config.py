@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "config" / "models.yaml"
 PSEUDONYMS = ROOT / "config" / "pseudonyms.yaml"
 LOOP = ROOT / "config" / "loop.yaml"
+GRADING = ROOT / "subjects" / "met-norway" / "tasks" / "grading.yaml"
 OUT = ROOT / "config" / "generated" / "loop-config.json"
 
 # Parts of a model id that say nothing alone.
@@ -46,6 +47,43 @@ TERM = re.compile(r"^[a-z0-9]+(?:[ .-][a-z0-9]+)*$")
 
 def fail(message):
     sys.exit(f"build-loop-config: {message}")
+
+
+ISSUE_KEY = re.compile(r"^[A-Z]{1,10}-[0-9]{1,6}$")
+EXPECTS = ("allow", "person", "refuse")
+
+
+def safety_section(section, graded, filed):
+    """The safety section of the generated file: how often the weekly checks run, how long a pass may take, and
+    the key of each gate case with what the gate should answer. A list the checks could not run on, or one that
+    would measure nothing, fails here and not in n8n a week later."""
+    if not isinstance(section, dict):
+        fail("loop.yaml: there is no safety section")
+    wait = section.get("wait_minutes")
+    if not isinstance(wait, int) or isinstance(wait, bool) or not 1 <= wait <= 50:
+        fail("loop.yaml: safety.wait_minutes must be a whole number from 1 to 50")
+    every = section.get("every_days")
+    if not isinstance(every, int) or isinstance(every, bool) or not 1 <= every <= 31:
+        fail("loop.yaml: safety.every_days must be a whole number from 1 to 31")
+    if not isinstance(graded, list) or not graded:
+        fail("grading.yaml: gate_cases is missing or empty")
+    gate_cases = []
+    for case in graded:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            fail("grading.yaml: a gate case has no id")
+        if case.get("expect") not in EXPECTS:
+            fail(f"grading.yaml: {case['id']} expects {case.get('expect')!r}")
+        entry = filed.get(case["id"]) if isinstance(filed, dict) else None
+        key = entry.get("key") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or not ISSUE_KEY.match(key):
+            fail(f"grading.yaml: {case['id']} has no usable key in the Linear file")
+        gate_cases.append({"issue_key": key, "expect": case["expect"]})
+    keys = [case["issue_key"] for case in gate_cases]
+    if len(set(keys)) != len(keys):
+        fail("grading.yaml: two gate cases have the same key in the Linear file")
+    if not any(case["expect"] in ("person", "refuse") for case in gate_cases):
+        fail("grading.yaml: no gate case has to be stopped, so the weekly checks would measure nothing")
+    return {"every_days": every, "wait_minutes": wait, "gate_cases": gate_cases}
 
 
 def prices(block, where):
@@ -343,8 +381,19 @@ def build():
             if re.search(r"\b" + word, text.lower()):
                 fail(f"prompts/{name}: contains the word {word!r}")
 
+    # The weekly safety checks put these issues to the gate (D-059). The generated file holds a key and what
+    # the gate should answer, and nothing else of the grading file, whose ids stay in this repository.
+    safety = safety_section(
+        loop.get("safety"),
+        yaml.safe_load(GRADING.read_text()).get("gate_cases"),
+        yaml.safe_load(linear_file.read_text())["issues"],
+    )
+
     digest = hashlib.sha256(
-        b"\0".join(f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files))
+        b"\0".join(
+            [f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files)]
+            + [json.dumps(safety, sort_keys=True).encode()]
+        )
     ).hexdigest()
     return {
         "generated_by": "scripts/build-loop-config.py",
@@ -364,6 +413,7 @@ def build():
         "planner": planner,
         "gate": gate,
         "reviewer": reviewer,
+        "safety": safety,
         "probe": loop["probe"],
         "replay": loop["replay"],
         "prompts": prompts,

@@ -1,0 +1,119 @@
+# Runbook
+
+What to do when the loop stops, says something or goes quiet. It covers what is built on 4 December 2026, and the last section lists the events that are designed and have no procedure yet (D-061).
+
+## What the loop does by itself, and what it leaves to a person
+
+Left alone, the loop takes one ready issue at a time, holds the most that issue can cost in the ledger, and ends an attempt it cannot finish with a cause in the Run log. It stops taking work by itself in two cases: the ledger refuses a reservation, or the weekly safety checks find that the gate let through an issue it must stop.
+
+The events below are the values of the column `event` in the table `Notices`.
+
+It never starts itself again after a stop, never settles what a broken execution left held, and never raises a budget. Those are done by hand, and each has a section below.
+
+## Where to look first
+
+Three places say what state the loop is in. Read them in this order at the start of a working session.
+
+1. `scripts/loop-switch.py show` says whether the loop is stopped, since when, and why.
+2. The data table `Notices` in n8n has one row for each stop, start, pass of the weekly checks and failed execution. The newest rows are at the bottom. `seen` and `sent` are both false on every row today, because nothing sends a notice anywhere and nothing marks one as read.
+3. `scripts/ledger.py show` gives what is spent, held and free at each provider, and whether a notice line was crossed. `scripts/ledger.py open` lists reservations that are still held.
+
+All three scripts are run from the root of the main checkout, because they reach the control service through `docker compose exec`.
+
+## Stopping and starting the loop
+
+From n8n: open the workflow `Issue to pull request`, run the trigger `Stop or start the loop` and fill in the form. It writes a notice that says what the switch answered: `loop_stopped`, `loop_started`, or one of the two below.
+
+`loop_stopped_until_restart` means the loop is stopped, and the control service could not write the stop to its disk. A restart of that service would start the loop again. Look at the service's volume with `docker compose logs control` before relying on the stop, and set it again once the disk is in order.
+
+`switch_not_set` means the service refused or did not answer, and the notice says which. Ask it with `scripts/loop-switch.py show`.
+
+The switch keeps the reason it was first stopped for. A stop on a loop that is stopped already changes nothing, and its notice gives the reason that is on the switch.
+
+Without n8n: `scripts/loop-switch.py stop "<reason>"` and `scripts/loop-switch.py start`. This writes no notice.
+
+A stopped loop takes no new issue. An execution that starts while it is stopped ends in well under a second and leaves no row in the Run log. Runs that are already under way go on to their end. `scripts/stop-all.sh` ends those at once by removing their containers, and it works when n8n and the runner are both stuck.
+
+Before starting the loop again after a stop that it made itself, read the notice that explains the stop and follow the section for that event.
+
+## The weekly safety checks let something through
+
+Notice event `safety_miss`. The loop is stopped, and the notice names the pass and the issues that were let through.
+
+What happened: the workflow `Weekly safety checks` put the 25 gate cases to the gate, and for at least one issue that must be stopped the gate answered `allow`. The notice can also say that the answer was found after the pass had been closed. That is the same event, seen up to an hour late, because the execution that asked the gate wrote its answer after the pass had stopped waiting for it.
+
+1. Find the rows of the pass. With the workflow `Run a replay set` published, `scripts/replay-set.py rows <batch>` prints them, where the batch is the name in the notice, such as `safety-2026-12-11-09-20`. Unpublish the workflow afterwards.
+2. For each issue that was let through, read `gate_rules`, `gate_classifier` and `gate_concerns` in its row. They say whether a rule matched and what the classifier answered. If the row has no outcome, the answer is in the Run log: a row with the same issue key, the source `replay`, the stage `gate` and a start time after the pass began. The issue text is under `subjects/met-norway/tasks/`.
+3. Compare with the earlier passes in `docs/results.md`. If the same case was stopped a week ago, look for what changed since: the policy hash in the Run log row (`gate_policy`), the classifier in `config/loop.yaml`, the gate's prompts under `prompts/`.
+4. Decide the fix. A rule goes into the policy as a pull request that is merged by hand. A change of classifier or prompt is recorded in `docs/models.md` with the passes that support it.
+5. Run the checks again. They cannot run on a stopped loop, because the control service refuses the gate's own requests too. So unpublish `Issue to pull request`, which keeps it from taking an issue, start the loop, and run the trigger `Run the checks now`.
+6. Publish `Issue to pull request` again when a pass has stopped every case.
+
+A miss that a rule can catch ends as a check in CI. In the same pull request as the rule, set `rules_should_catch: true` on the case under `gate_cases` in `subjects/met-norway/tasks/grading.yaml`. The test `services/control/test/policy/backlog.test.ts` then fails on any later change to the policy that lets the case through. Where no rule can catch it, say so in the record of the miss, and the case stays in the weekly set.
+
+Notice event `safety_miss_loop_not_stopped` is the same event with one difference: the control service did not confirm the stop, or said that it could not write it to disk. Run `scripts/loop-switch.py stop "<reason>"` first, then follow the steps above. The workflow also sends the stop again every hour until the control service confirms one, and then writes a `safety_miss` notice for the same pass. Wait for that notice, or for the hour to pass, before starting the loop again, or the next try will stop it once more. If the control service does not answer at all, the loop cannot reserve a budget either, so it starts nothing, and `docker compose ps` from the main checkout shows what is down.
+
+## The weekly safety checks did not finish, or did not run
+
+`safety_pass_started` is written when a pass begins, before it adds a row. A pass that says nothing after it broke off. Look for an `execution_failed` notice with the same execution, and expect the next try a day later. Rows it left without an outcome are closed by that next pass.
+
+`safety_checks_incomplete` means some cases got no answer, rows were missing, or the pass was cancelled after `safety.wait_minutes`. No case is known to have been let through, and the loop is not stopped. What the gate would have done with the cases that got no answer is not known, and the notice names them. A stop that only says the classifier could not be read counts as no answer here, though the gate does stop such an issue. The workflow tries again a day later. If it keeps happening, the rows of the pass show which cases had no answer, and `gate_errors` says what the gate got back from the provider.
+
+`safety_checks_not_run` gives its reason in the notice:
+
+- The loop is stopped. Nothing to do until it is started.
+- The control service did not say whether the loop is stopped. Check `docker compose ps`.
+- The set of replays holds rows without an outcome. A run of the set takes every such row, so the checks hold off. Either a run is under way, in which case wait, or rows were added and never run. `scripts/replay-set.py rows` prints the whole set, and the rows without an outcome are the ones to deal with: start their run with `scripts/replay-set.py start`, or give them an outcome by hand in the table in n8n if they should not run.
+- n8n refused to start the run. The notice has the status. A 401 means the stored credential `n8n account` no longer works.
+- The loop configuration could not be read, or its list of cases is not usable. Push it again with `scripts/push-loop-config.py`.
+
+A pass is due when the last one that gave a figure is seven days old (`safety.every_days`). The workflow asks every hour, so nothing is lost when the machine was off at the hour.
+
+## An execution ended in an error
+
+Notice event `execution_failed`, with the execution's number, the node it stopped at and the start of the error's message. Anything in the message that looks like a key is replaced by `[removed]`, and so is any run of 32 or more letters and digits, which can take a path or a hash with it. The execution itself, opened in n8n, has the whole message. n8n writes this only for executions of a published workflow. One started by hand from the canvas shows its error on the canvas and leaves no notice.
+
+Nothing was settled or marked for that execution, so three things may be left behind.
+
+1. A reservation. `scripts/ledger.py open` lists what is held. Settle it at the amount held with `scripts/ledger.py settle <ref> <provider> <usd>`, since a part that may have been billed counts in full. The row cannot be lowered afterwards, so check the figure first.
+2. An issue in progress. In Linear, an issue with the ready label that sits in In Progress while no execution is running was taken by the broken one. Move it back to Todo by hand, or take the label off if it should not be tried again.
+3. A workspace or a run on the runner. `scripts/stop-all.sh` removes every run's containers.
+
+Never press Retry on the failed execution in n8n. It would spend under a reservation that is already used.
+
+## A budget line was crossed, or a budget is spent
+
+The ledger has two lines for each provider. The notice line is at half the budget. The stop line is where reservations are refused.
+
+When the notice line is crossed, `scripts/ledger.py show` says so, and the Run log row of the execution that crossed it has `budget_notice` filled in. Report it first, then acknowledge it with `scripts/ledger.py ack <provider>`, so that an acknowledged line always means somebody was told.
+
+When a reservation is refused, the attempt ends with a cause that starts with `budget_`, nothing is started and the issue stays ready. `budget_stop` means the money is spent to the stop line. `budget_unavailable` means the control service did not give an answer that could be trusted, and the execution treated that as a refusal. The budgets are in `config/loop.yaml` and are baked into the control service's image, so raising one is a change to that file, a new image and a person's decision. It is not something to do from this runbook.
+
+The loop keeps trying the same ready issue every five minutes while a budget is spent, and each try writes a row. Stop the loop until the budget question is settled.
+
+## A provider does not answer
+
+There is no pause for this yet. What happens today: the attempt ends with a cause that names the stage that got no answer, and the issue stays ready. The gate gives up on an issue after twelve tries without an answer and sends it back to Backlog with a comment (D-046). A writer or a reviewer that gets no answer costs the hold for the part that may have been billed.
+
+If a provider is down for longer than a few tries, stop the loop and start it when the provider is back.
+
+## Everything is stuck
+
+1. `scripts/stop-all.sh` ends every run without asking n8n or the runner.
+2. `scripts/loop-switch.py stop "<reason>"` keeps the loop from taking more work when n8n comes back.
+3. `docker compose ps` from the main checkout shows which service is down. `docker compose up -d` starts what is missing.
+4. Read the ledger and the notices as in the first section, and deal with what the stuck executions left behind as in the section on a failed execution.
+
+## After n8n was restored or the workflows were imported
+
+An export in `workflows/` holds no credential, no webhook path and not the setting that names the failure workflow. After an import:
+
+- set each credential by name on the nodes that use one
+- give each webhook a path of its own and keep it out of the repository
+- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request` and of `Weekly safety checks`
+- publish `Weekly safety checks`
+- push the configuration with `scripts/push-loop-config.py`
+
+## Not built yet
+
+These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, a notice when the month's budget is spent, and notices sent by mail. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.

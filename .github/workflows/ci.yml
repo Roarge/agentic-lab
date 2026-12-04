@@ -41,6 +41,9 @@ jobs:
         run: npm run lint
       - name: Test
         run: npm test
+      # The code of the workflows' Code nodes, taken from the sources under workflows/src/ and run with made-up inputs.
+      - name: Test the code inside the workflows
+        run: node --test "workflows/test/*.test.mjs"
       # The safety policy is merged by hand, so the tree may not hold it.
       # The service's own tests above run without it. These hold the policy
       # to account and run only when it is there.
