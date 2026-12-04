@@ -19,6 +19,8 @@ export class GitError extends Error {
     readonly reason?: 'timeout' | 'output',
     /** The signal that ended git, when the runner did not send it. */
     readonly signal?: string,
+    /** What git wrote to its standard error, the last 800 bytes of it at most. */
+    readonly stderr = '',
   ) {
     super(message);
   }
@@ -38,6 +40,8 @@ export interface GitOptions {
   input?: string | Buffer;
   maxBuffer?: number;
   timeoutMs?: number;
+  /** With BOUNDED_SETTINGS and BOUNDED_ENV, as the merge and the check of a settling run ask for. */
+  bounded?: boolean;
 }
 
 // Settings on every call. Repository settings cannot turn these back on,
@@ -62,6 +66,24 @@ export const SAFE_SETTINGS = [
 ];
 
 /**
+ * Settings that bound what git holds beside what it reads, however a fetch
+ * stored the objects: at most 1 MiB of delta bases kept for reuse, and at
+ * most 8 MiB of pack files mapped, in windows of 1 MiB. A version stored as
+ * a delta against a larger one is read by building the larger one first,
+ * which git would otherwise keep, and a pack holding a long history would
+ * otherwise be mapped whole.
+ */
+export const BOUNDED_SETTINGS = ['core.deltaBaseCacheLimit=1m', 'core.packedGitLimit=8m', 'core.packedGitWindowSize=1m'];
+
+/**
+ * Has the C library give back to the system every buffer of 128 KiB or more
+ * that git frees, such as the larger version a delta was applied to, rather
+ * than keep the space for reuse, where small buffers made since could hold
+ * it.
+ */
+export const BOUNDED_ENV: Readonly<Record<string, string>> = { GLIBC_TUNABLES: 'glibc.malloc.mmap_threshold=131072' };
+
+/**
  * An identity for git commands that record one without making a commit,
  * such as git am --abort, which writes a reflog entry and fails without
  * one. The reflogs of the clean clone are emptied after every apply.
@@ -82,7 +104,7 @@ export function basicAuthHeader(token: Secret): string {
   return `Authorization: Basic ${Buffer.from(`x-access-token:${token.reveal()}`).toString('base64')}`;
 }
 
-export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string, string> {
+export function gitEnv(options: Pick<GitOptions, 'env' | 'auth' | 'bounded'>): Record<string, string> {
   const env: Record<string, string> = {
     PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
     HOME: '/nonexistent',
@@ -91,6 +113,7 @@ export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
+    ...(options.bounded === true ? BOUNDED_ENV : {}),
     ...options.env,
   };
   if (options.auth !== undefined) {
@@ -99,6 +122,17 @@ export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string
     env['GIT_CONFIG_VALUE_0'] = basicAuthHeader(options.auth.token);
   }
   return env;
+}
+
+/**
+ * The program the runner starts as git. Only tests change it, to put in a
+ * stand-in that fails as git can fail on what a repository holds, whatever
+ * the version of git on the machine.
+ */
+export const gitProgram = { file: 'git' };
+
+function settingsFor(options: Pick<GitOptions, 'bounded'>): readonly string[] {
+  return options.bounded === true ? [...SAFE_SETTINGS, ...BOUNDED_SETTINGS] : SAFE_SETTINGS;
 }
 
 export function git(args: string[], options: GitOptions): Promise<string> {
@@ -115,10 +149,10 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
  * conflicts. Any other status rejects with a GitError.
  */
 export function gitStatus(args: string[], options: GitOptions, accept: readonly number[]): Promise<{ code: number; stdout: Buffer }> {
-  const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
+  const full = [...settingsFor(options).flatMap((s) => ['-c', s]), ...args];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      'git',
+      gitProgram.file,
       full,
       {
         cwd: options.cwd,
@@ -146,7 +180,7 @@ export function gitStatus(args: string[], options: GitOptions, accept: readonly 
           const b64 = Buffer.from(`x-access-token:${options.auth.token.reveal()}`).toString('base64');
           detail = options.auth.token.redact(detail, b64);
         }
-        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal));
+        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal, detail));
       },
     );
     if (options.input !== undefined) child.stdin?.end(options.input);
@@ -173,10 +207,10 @@ export function timeLeft(deadline: number, now: () => number = Date.now): number
  * that onField throws ends git and is passed on.
  */
 export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'maxBuffer'> & { maxField?: number }, onField: (field: Buffer) => void): Promise<void> {
-  const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
+  const full = [...settingsFor(options).flatMap((s) => ['-c', s]), ...args];
   const maxField = options.maxField ?? 1024 * 1024;
   return new Promise((resolve, reject) => {
-    const child = spawn('git', full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(gitProgram.file, full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
     let carry = Buffer.alloc(0);
     let stderr = '';
     let reason: 'timeout' | 'output' | undefined;
@@ -227,7 +261,7 @@ export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'ma
     child.on('close', (code, signal) => {
       if (thrown !== undefined) return finish(thrown.err);
       if (reason !== undefined) return finish(new GitError(`git ${commandOf(args)} failed`, code, reason));
-      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined));
+      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined, stderr.trim()));
       try {
         if (carry.length > 0) onField(carry);
       } catch (err) {

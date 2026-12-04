@@ -3,16 +3,17 @@
 // merge itself on repositories built from objects alone.
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { deflateSync } from 'node:zlib';
 
 import { loadConfig } from '../src/config.js';
-import { ATTRIBUTE_RESET } from '../src/git.js';
+import { ATTRIBUTE_RESET, GitError, gitProgram } from '../src/git.js';
+import type { LogValue } from '../src/log.js';
 import {
   appendBoth,
   checkFailed,
@@ -28,6 +29,7 @@ import {
   MAX_MARKER_SIZE,
   MERGE_MAX_FILE_BYTES,
   MERGE_REFUSALS,
+  SETTLE_MAX_FILE_BYTES,
   mergeAttributes,
   mergeDefault,
   type MergeInput,
@@ -42,7 +44,7 @@ import {
   shownLines,
   splitLines,
 } from '../src/merge.js';
-import { byteTree, commitOf, type Files, plumb, type Plumb } from './plumbing.js';
+import { byteTree, commitOf, type Files, PLAIN_ENV, plumb, type Plumb } from './plumbing.js';
 
 const roots: string[] = [];
 after(() => {
@@ -336,6 +338,61 @@ function deepTree(p: Plumb, depth: number): string {
 /** The tree of a commit with a directory d added that holds a tree depth directories deep. */
 function withDeep(p: Plumb, commit: string, depth: number): string {
   return p.git(['mktree'], `${p.git(['ls-tree', `${commit}^{tree}`])}\n040000 tree ${deepTree(p, depth)}\td\n`);
+}
+
+/** Whether the git on this machine reads both trees to compare them, as the runner's diff-tree must. */
+function gitReads(p: Plumb, from: string, to: string): boolean {
+  return spawnSync('git', ['diff-tree', '-r', '-z', '--name-only', from, to, '--'], { cwd: p.dir, env: PLAIN_ENV, maxBuffer: 1 << 24 }).status === 0;
+}
+
+/**
+ * How git fails on a tree it will not read: git 2.43 ends with status 128 and
+ * a fatal line on one more than 2,048 directories deep, and git 2.39.5 is
+ * ended by SIGSEGV on one of 50,000.
+ */
+const GIT_FAILURES = [
+  { how: "echo 'fatal: exceeded maximum allowed tree depth' >&2\n  exit 128", ending: 'ended with status 128' },
+  { how: 'ulimit -c 0\n  kill -SEGV $$', ending: 'was ended by SIGSEGV' },
+] as const;
+
+/** Runs work with the shell script body as git, which may pass a command on to git with exec git "$@". */
+async function withGit<T>(body: string, work: () => Promise<T>): Promise<T> {
+  const file = path.join(temp(), 'git');
+  writeFileSync(file, `#!/bin/sh\n${body}`, { mode: 0o755 });
+  gitProgram.file = file;
+  try {
+    return await work();
+  } finally {
+    gitProgram.file = 'git';
+  }
+}
+
+/**
+ * Runs work with a stand-in for git that passes every command to git but
+ * diff-tree, which fails as how says, so that the failure is the same
+ * whatever the version of git on the machine.
+ */
+function withFailingDiffTree<T>(how: string, work: () => Promise<T>): Promise<T> {
+  return withFailing('diff-tree', how, work);
+}
+
+/** As withFailingDiffTree, for the git command named. */
+function withFailing<T>(command: string, how: string, work: () => Promise<T>): Promise<T> {
+  const args = 'skip=\ncmd=\nfor a in "$@"; do\n  if [ -n "$skip" ]; then skip=; continue; fi\n  case "$a" in\n    -c) skip=1 ;;\n    -*) ;;\n    *) cmd=$a; break ;;\n  esac\ndone\n';
+  return withGit(`${args}if [ "$cmd" = ${command} ]; then\n  ${how}\nfi\nexec git "$@"\n`, work);
+}
+
+/** A log that keeps what it is given. */
+function keptLog(): { log: (event: string, fields?: Record<string, LogValue>) => void; events: { event: string; fields: Record<string, LogValue> }[] } {
+  const events: { event: string; fields: Record<string, LogValue> }[] = [];
+  return { log: (event, fields = {}) => events.push({ event, fields }), events };
+}
+
+/** Runs work with git, and gives each git command it ran as a line: the C library's tunables, then the arguments. */
+async function recordingGit(work: () => Promise<unknown>): Promise<string[]> {
+  const log = path.join(temp(), 'git.log');
+  await withGit(`printf '%s\\n' "[$GLIBC_TUNABLES] $*" >> '${log}'\nexec git "$@"\n`, work);
+  return readFileSync(log, 'utf8').split('\n').filter((l) => l !== '');
 }
 
 function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
@@ -797,20 +854,135 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
   });
 
-  it('refuses a merge that git fails on, such as one with a tree deeper than git reads, with a code of its own', async () => {
-    const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
-    const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
-    const err = await mergeDefault(input({ ...b, def })).then(
+  it('refuses a merge with merge_git_failed when git fails on what it reads, by its status or by a signal, whatever the version of git', async () => {
+    for (const { how, ending } of GIT_FAILURES) {
+      const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+      const err = await withFailingDiffTree(how, () => mergeDefault(input(b))).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      assert.ok(err instanceof MergeRefused, JSON.stringify(err));
+      assert.equal(err.code, 'merge_git_failed');
+      assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ${ending}`);
+      assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+    }
+  });
+
+  it('answers a fault of the clone itself, not of its content, as an error of the runner, and logs what git wrote', async () => {
+    const faults: { name: string; spoil: (b: Built) => void; wrote: RegExp }[] = [
+      {
+        name: 'a lock a killed git left',
+        spoil: (b) => {
+          const refs = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'refs/runner']));
+          mkdirSync(refs, { recursive: true });
+          writeFileSync(path.join(refs, 'conflict.lock'), '');
+        },
+        wrote: /cannot lock ref/,
+      },
+      {
+        name: 'an object damaged on disk',
+        spoil: (b) => {
+          const blob = b.p.git(['rev-parse', `${b.def}:f.txt`]);
+          const file = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', `objects/${blob.slice(0, 2)}/${blob.slice(2)}`]));
+          chmodSync(file, 0o644);
+          truncateSync(file, 5);
+        },
+        wrote: /too long|corrupt|unable to/,
+      },
+      {
+        name: 'object directories git may not open',
+        spoil: (b) => {
+          const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+          for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o000);
+        },
+        wrote: /Permission denied/,
+      },
+    ];
+    for (const fault of faults) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+      fault.spoil(b);
+      const { log, events } = keptLog();
+      let err: unknown;
+      try {
+        err = await mergeDefault(input(b, { log })).then(
+          (o) => o,
+          (e: unknown) => e,
+        );
+      } finally {
+        // The modes back, so that the test's own clean-up can remove the clone.
+        for (const d of readdirSync(objects).filter((n) => /^[0-9a-f]{2}$/.test(n))) chmodSync(path.join(objects, d), 0o755);
+      }
+      assert.ok(err instanceof GitError && !(err instanceof MergeRefused), `${fault.name}: ${JSON.stringify(err)}`);
+      assert.equal(events.length, 1, fault.name);
+      assert.equal(events[0]?.event, 'merge_git_error', fault.name);
+      assert.match(String(events[0]?.fields['stderr']), fault.wrote, fault.name);
+    }
+    // A full disk and a full quota, as git says them, by a stand-in for git.
+    for (const said of ["fatal: sha1 file '.git/objects/pack/tmp_pack_x' write error. Out of diskspace", 'error: unable to write file: No space left on device', 'fatal: unable to write new index file: Disk quota exceeded']) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      const { log, events } = keptLog();
+      const err = await withFailing('merge-tree', `echo "${said}" >&2\n  exit 128`, () => mergeDefault(input(b, { log }))).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      assert.ok(err instanceof GitError, said);
+      assert.deepEqual(events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_error', said]]);
+    }
+    // What content causes is still refused, and logged too.
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const { log, events } = keptLog();
+    const err = await withFailingDiffTree(GIT_FAILURES[0].how, () => mergeDefault(input(b, { log }))).then(
       (o) => o,
       (e: unknown) => e,
     );
-    assert.ok(err instanceof MergeRefused, JSON.stringify(err));
-    assert.equal(err.code, 'merge_git_failed');
-    assert.equal(err.message, `${MERGE_REFUSALS.merge_git_failed}: git diff-tree ended with status 128`);
-    assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
-    // A tree within git's depth merges.
-    const shallow = commitOf(b.p, withDeep(b.p, b.def, 100), [b.base], 'Not so deep');
-    assert.equal((await mergeDefault(input({ ...b, def: shallow }))).outcome, 'conflict');
+    assert.ok(err instanceof MergeRefused && err.code === 'merge_git_failed', JSON.stringify(err));
+    assert.deepEqual(events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
+  });
+
+  it('bounds what git holds beside what it reads in every git command of a merge and of the check of a settling run', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    let out: MergeOutcome | undefined;
+    const merging = await recordingGit(async () => {
+      out = await mergeDefault(input(b));
+    });
+    assert.equal(out?.outcome, 'conflict');
+    if (out?.outcome !== 'conflict') return;
+    const conflict = out;
+    const from = b.p.git(['rev-parse', `${conflict.conflict_commit}^{tree}`]);
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    const settle = { conflicts: conflict.conflicts, markerSize: conflict.marker_size, parents: [b.ref, b.def] as const };
+    const checking = await recordingGit(() => settleFindings(b.p.dir, from, to, settle, 1 << 20));
+    // At most 1 MiB of delta bases and 8 MiB of mapped packs, and freed buffers of 128 KiB or more given back.
+    for (const line of [...merging, ...checking]) {
+      assert.ok(line.startsWith('[glibc.malloc.mmap_threshold=131072] '), line);
+      for (const setting of ['core.deltaBaseCacheLimit=1m', 'core.packedGitLimit=8m', 'core.packedGitWindowSize=1m']) assert.ok(line.includes(`-c ${setting} `), `${setting}: ${line}`);
+    }
+    // The merge read the files in conflict, and the check the settled file, so both ran cat-file as well.
+    assert.ok(merging.some((l) => l.includes(' merge-tree ')) && merging.some((l) => l.includes(' cat-file ')));
+    assert.ok(checking.some((l) => l.includes(' diff-tree ')) && checking.some((l) => l.includes(' cat-file ')));
+  });
+
+  it('merges a tree 2,100 directories deep where this git reads it, and refuses it with merge_git_failed where it does not', async () => {
+    // git 2.43 will not read such a tree and git 2.39.5 reads it. A higher
+    // core.maxTreeDepth in the repository stands for a git that reads it, so
+    // both answers are tried where git is 2.43.
+    for (const maxTreeDepth of [null, '100000']) {
+      const b = build({ 'a.txt': 'a\n' }, { 'a.txt': 'ref\n' }, { 'a.txt': 'main\n' });
+      if (maxTreeDepth !== null) b.p.git(['config', 'core.maxTreeDepth', maxTreeDepth]);
+      const def = commitOf(b.p, withDeep(b.p, b.def, 2100), [b.base], 'Deep');
+      const got = await mergeDefault(input({ ...b, def })).then(
+        (o) => o,
+        (e: unknown) => e,
+      );
+      if (gitReads(b.p, b.base, def)) {
+        assert.equal((got as MergeOutcome).outcome, 'conflict', got instanceof Error ? got.message : '');
+      } else {
+        assert.ok(got instanceof MergeRefused, got instanceof Error ? got.message : JSON.stringify(got));
+        assert.equal(got.code, 'merge_git_failed');
+        assert.match(got.message, /: git diff-tree (ended with status \d+|was ended by SIG[A-Z]+)$/);
+      }
+    }
   });
 
   it('counts the paths each side changed before it reads them, and refuses a side that changed more than the cap', async () => {
@@ -869,9 +1041,13 @@ describe('the merge of the default branch', () => {
     const err = await refusedAs(b, 'merge_too_many_lines', { maxLines: 98 });
     assert.deepEqual(err.paths, ['a.txt', 'b.txt', 'c.txt']);
     assert.equal((await mergeDefault(input(b, { maxLines: 99 }))).outcome, 'conflict');
-    // Every byte that can end a line under either reading counts.
+    // Each line ending an editor may show counts once, a line feed after a carriage return included, and so each line git reads.
     assert.equal(lineCount(B('')), 1);
-    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 10);
+    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 9);
+    assert.equal(lineCount(B('a\r\nb\r\n')), 3);
+    // Letters whose last byte in UTF-8 is that of an ending, and those bytes alone, are no line ending.
+    assert.equal(lineCount(B('Åéè'.repeat(1000))), 1);
+    assert.equal(lineCount(Buffer.from([0x61, 0x85, 0x62, 0xa8, 0x80, 0xa9])), 1);
   });
 
   it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
@@ -1145,16 +1321,80 @@ describe('paths that are not strict UTF-8', () => {
     assert.ok(Date.now() - started < 30_000);
   });
 
-  it('gives a finding of its own when git fails on a settling change, such as one that adds a tree deeper than git reads', async () => {
+  it('gives the check of a settling change a finding of merge_git_failed when git fails on what it reads, by its status or by a signal, whatever the version of git', async () => {
     const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
     const out = await mergeDefault(input(b));
     assert.equal(out.outcome, 'conflict');
     if (out.outcome !== 'conflict') return;
     const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
     const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
-    const findings = await settleFindings(b.p.dir, from, withDeep(b.p, out.conflict_commit, 2100), settle, 1 << 20);
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    for (const { how, ending } of GIT_FAILURES) {
+      const findings = await withFailingDiffTree(how, () => settleFindings(b.p.dir, from, to, settle, 1 << 20));
+      assert.deepEqual(
+        findings.map((f) => [f.rule, f.detail]),
+        [['merge_git_failed', `the check of the settled files could not be made: git diff-tree ${ending}`]],
+      );
+    }
+  });
+
+  it('answers a fault of the clone itself in the check of a settling change as an error of the runner, and logs what git wrote', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const to = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+    const full = keptLog();
+    const err = await withFailingDiffTree("echo 'fatal: unable to write new index file: No space left on device' >&2\n  exit 128", () =>
+      settleFindings(b.p.dir, from, to, settle, 1 << 20, { log: full.log }),
+    ).then(
+      (o) => o,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, JSON.stringify(err));
+    assert.deepEqual(full.events.map((e) => e.event), ['merge_git_error']);
+    // What content causes is a finding, and logged too.
+    const deep = keptLog();
+    const findings = await withFailingDiffTree(GIT_FAILURES[0].how, () => settleFindings(b.p.dir, from, to, settle, 1 << 20, { log: deep.log }));
     assert.deepEqual(findings.map((f) => f.rule), ['merge_git_failed']);
-    assert.match(findings[0]?.detail ?? '', /git diff-tree ended with status 128$/);
+    assert.deepEqual(deep.events.map((e) => [e.event, e.fields['stderr']]), [['merge_git_failed', 'fatal: exceeded maximum allowed tree depth']]);
+  });
+
+  it('reads at most 1 MiB of a settled file, whatever the file limit is set to, and finds a larger one too large', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    const settled = (size: number): string => b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'x\n'.repeat(size / 2))}\tf.txt\n`);
+    // Two versions of the largest size the merge reads, in full, fit.
+    assert.equal(SETTLE_MAX_FILE_BYTES, 2 * MERGE_MAX_FILE_BYTES);
+    assert.deepEqual(await settleFindings(b.p.dir, from, settled(SETTLE_MAX_FILE_BYTES), settle, 16 << 20), []);
+    const findings = await settleFindings(b.p.dir, from, settled(SETTLE_MAX_FILE_BYTES + 2), settle, 16 << 20);
+    assert.deepEqual(findings, [{ rule: 'file_too_large', path: 'f.txt', detail: `larger than ${String(SETTLE_MAX_FILE_BYTES)} bytes, the most the check reads of a settled file, so it cannot be read for marks` }]);
+    // A lower file limit still holds.
+    assert.equal((await settleFindings(b.p.dir, from, settled(4096), settle, 1024))[0]?.detail, 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks');
+  });
+
+  it('checks a settling change that adds a tree 2,100 directories deep where this git reads it, and gives merge_git_failed where it does not', async () => {
+    // As for the merge, a higher core.maxTreeDepth stands for a git that reads the tree.
+    for (const maxTreeDepth of [null, '100000']) {
+      const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+      if (maxTreeDepth !== null) b.p.git(['config', 'core.maxTreeDepth', maxTreeDepth]);
+      const out = await mergeDefault(input(b));
+      assert.equal(out.outcome, 'conflict');
+      if (out.outcome !== 'conflict') return;
+      const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+      const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+      // f.txt settled, and the deep tree added beside it, which is outside the conflicts.
+      const settled = b.p.git(['mktree'], `100644 blob ${b.p.git(['hash-object', '-w', '--stdin'], 'settled\n')}\tf.txt\n`);
+      const to = withDeep(b.p, settled, 2100);
+      const rules = (await settleFindings(b.p.dir, from, to, settle, 1 << 20)).map((f) => f.rule);
+      assert.deepEqual(rules, gitReads(b.p, from, to) ? ['merge_path_not_in_conflict'] : ['merge_git_failed'], String(maxTreeDepth));
+    }
   });
 
   it('runs one merge or check at a time, and a request that waits for its turn spends its own time limit', { timeout: 60_000 }, async () => {

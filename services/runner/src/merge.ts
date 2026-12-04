@@ -18,6 +18,7 @@ import { compileGlobs } from './glob.js';
 import { ATTRIBUTE_RESET, git, gitBuffer, GitError, type GitOptions, gitStatus, timeLeft } from './git.js';
 import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
 import { CappedFindings, type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
+import type { Logger } from './log.js';
 import { pathLimitProblem, pathProblem } from './patch.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
@@ -63,10 +64,19 @@ export const DEFAULT_MERGE_READ_BYTES = 16 * 1024 * 1024;
  * MB and 391 MB. See the README.
  */
 export const MERGE_MAX_FILE_BYTES = 512 * 1024;
+
+/**
+ * The most the check of a settling run reads of one settled file, whatever
+ * RUNNER_MAX_FILE_BYTES is: two versions of the largest the merge reads, in
+ * full. A larger settled file is found too large, so the check's memory and
+ * its longest stretch without a turn for the event loop are the same at any
+ * file limit.
+ */
+export const SETTLE_MAX_FILE_BYTES = 2 * MERGE_MAX_FILE_BYTES;
 /**
  * The most lines the runner reads in one merge, over the three versions of
- * every file git left in conflict, counted by lineCount, which counts every
- * byte that can end a line under either reading. A file the rule settles
+ * every file git left in conflict, counted by lineCount, which counts each
+ * line an editor may show and so never fewer than git reads. A file the rule settles
  * has fewer lines than its two sides together, so it adds no more than that.
  * Two files of the largest size the merge reads, MERGE_MAX_FILE_BYTES, in
  * lines of one byte fit, with their three versions.
@@ -181,15 +191,25 @@ const EMPTY = Buffer.alloc(0);
 // 600 MB. splitLines and shownLines, which do, are kept for the tests.
 
 /**
- * An upper bound on the lines of a file as git reads them and as an editor
- * shows them: one for each line feed, carriage return, form feed, vertical
- * tab and byte that ends U+0085, U+2028 or U+2029 in UTF-8, and one more.
+ * The lines of a file as an editor may show them, eachShownLine's endings
+ * counted and one more, which is never fewer than the lines git reads, since
+ * every line feed ends one. A byte that ends U+0085, U+2028 or U+2029 counts
+ * only after the bytes that start it, so a letter such as é, whose last byte
+ * is the same, does not.
  */
 export function lineCount(data: Buffer): number {
   let n = 1;
   for (let i = 0; i < data.length; i++) {
     const c = data[i] ?? 0;
-    if (c <= 0x0d ? c >= 0x0a : c === 0x85 || c === 0xa8 || c === 0xa9) n++;
+    if (c > 0x0d && c < 0x85) continue;
+    if (c === 0x0a || c === 0x0b || c === 0x0c) n++;
+    else if (c === 0x0d) {
+      if (data[i + 1] !== 0x0a) n++;
+    } else if (c === 0x85) {
+      if (data[i - 1] === 0xc2) n++;
+    } else if (c === 0xa8 || c === 0xa9) {
+      if (data[i - 1] === 0x80 && data[i - 2] === 0xe2) n++;
+    }
   }
   return n;
 }
@@ -564,6 +584,8 @@ export interface MergeInput {
   maxLines?: number;
   /** For tests: the most paths a side may have changed, MAX_CHANGED_PATHS unless given. */
   maxChangedPaths?: number;
+  /** Where what git wrote is logged when a git command of the merge failed. */
+  log?: Logger;
 }
 
 export type MergeOutcome =
@@ -694,6 +716,7 @@ export async function mergedTreeProblem(
     options.deadline !== undefined ? { timeoutMs: timeLeft(options.deadline, options.clock) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
   const out = await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', gitTree, tree, '--'], {
     cwd: repo,
+    bounded: true,
     env: { GIT_NO_REPLACE_OBJECTS: '1' },
     maxBuffer: options.maxListing ?? MAX_LISTING_OUTPUT,
     ...limits(),
@@ -711,7 +734,7 @@ export async function mergedTreeProblem(
     repo,
     [...differs.values()].map((d) => d.newOid),
     Number.MAX_SAFE_INTEGER,
-    options.deadline !== undefined ? { deadline: options.deadline, ...(options.clock === undefined ? {} : { clock: options.clock }) } : limits(),
+    { bounded: true, ...(options.deadline !== undefined ? { deadline: options.deadline, ...(options.clock === undefined ? {} : { clock: options.clock }) } : limits()) },
   );
   for (const [key, file] of settledKeys) {
     // A turn for the event loop between files, and the time limit checked.
@@ -770,7 +793,7 @@ class Merger {
 
   async #gitBuffer(args: string[], input?: string | Buffer, env: Record<string, string> = {}, maxBuffer?: number): Promise<Buffer> {
     try {
-      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), bounded: true, timeoutMs: this.#left(), ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
     } catch (err) {
       throw limitRefusal(err) ?? err;
     }
@@ -821,7 +844,7 @@ class Merger {
       const res = await gitStatus(
         // git writes its messages after the conflicts whenever there are conflicts, and none for a clean merge.
         [...this.#settings, 'merge-tree', '--write-tree', '-z', this.#o.refSha, this.#o.defaultSha],
-        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
+        { cwd: this.#o.repo, env: this.#env(), bounded: true, timeoutMs: this.#left(), maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
         [0, 1],
       );
       try {
@@ -894,8 +917,10 @@ class Merger {
   /** The merge, in its turn: the wait for it counts against the merge's one time limit. */
   run(): Promise<MergeOutcome> {
     return inTurn(this.#deadline, this.#clock, () => this.#merge()).catch((err: unknown) => {
-      const failed = gitFailure(err);
-      throw limitRefusal(err) ?? (failed === undefined ? err : new MergeRefused('merge_git_failed', [], failed));
+      const limit = limitRefusal(err);
+      if (limit !== undefined) throw limit;
+      const failed = gitFailure(err, this.#o.log, 'merge');
+      throw failed === undefined ? err : new MergeRefused('merge_git_failed', [], failed);
     });
   }
 
@@ -1022,7 +1047,7 @@ class Merger {
 
     const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
     // Both of its commands share what is left of the merge's one time limit.
-    const blobs = await readBlobs(o.repo, oids, fileCap, { deadline: this.#deadline, clock: this.#clock }).catch((err: unknown) => {
+    const blobs = await readBlobs(o.repo, oids, fileCap, { deadline: this.#deadline, clock: this.#clock, bounded: true }).catch((err: unknown) => {
       throw limitRefusal(err) ?? err;
     });
     const tooLarge = paths.filter((p) => {
@@ -1175,18 +1200,34 @@ async function inTurn<T>(deadline: number, clock: () => number, work: () => Prom
 }
 
 /**
- * What failed, when err is a git command that ran and failed on what it read,
- * such as git 2.43 on a tree more than 2,048 directories deep. A failure that
- * content cannot cause stays an error: git that could not be started, git
- * killed with SIGKILL, as the kernel does when memory runs out, and a full
- * disk. The answer names the command and its status, and never a path.
+ * What git writes when the clone itself fails it, and not what the clone
+ * holds: a lock a killed git left, a file or a directory git may not open or
+ * write, an object damaged on disk, and a full disk or quota. Objects a fetch
+ * delivered were checked whole as they came, so one that cannot be read was
+ * damaged afterwards. git gives the system's own words for an errno, such as
+ * Permission denied, and its own for the rest.
  */
-function gitFailure(err: unknown): string | undefined {
-  if (!(err instanceof GitError) || err.reason !== undefined || /No space left on device/.test(err.message)) return undefined;
-  const command = /^git (\S+) failed/.exec(err.message)?.[1] ?? '';
-  if (err.code !== null) return `git ${command} ended with status ${String(err.code)}`;
-  if (err.signal !== undefined && err.signal !== 'SIGKILL') return `git ${command} was ended by ${err.signal}`;
-  return undefined;
+const CLONE_FAULT =
+  /\.lock': File exists|cannot lock ref|Permission denied|insufficient permission|Operation not permitted|Read-only file system|No space left on device|Disk quota exceeded|Out of diskspace|File too large|Input\/output error|is corrupt|too long, exceeds|unable to unpack|inflate:|unable to read [0-9a-f]{40}|bad packed object|cannot be accessed|Not a valid (object|commit) name|bad object/;
+
+/**
+ * Sorts a git command of the merge or of the check of a settling run that
+ * ran and failed. One that failed on what the repository holds, such as git
+ * 2.43 on a tree more than 2,048 directories deep, gives what failed, which
+ * names the command and how it ended and never a path, for merge_git_failed.
+ * One the clone itself failed, by CLONE_FAULT, one that could not be started,
+ * and one killed with SIGKILL, as the kernel does when memory runs out, give
+ * undefined and stay errors of the runner, and so does anything that is not
+ * a failed git command. What git wrote is logged for both kinds. A failure
+ * that matches neither is taken as the content's.
+ */
+function gitFailure(err: unknown, log: Logger | undefined, during: 'merge' | 'check'): string | undefined {
+  if (!(err instanceof GitError) || err.reason !== undefined) return undefined;
+  const command = `git ${/^git (\S+) failed/.exec(err.message)?.[1] ?? ''}`;
+  const ending = err.code !== null ? `ended with status ${String(err.code)}` : err.signal !== undefined ? `was ended by ${err.signal}` : 'could not be run';
+  const content = !CLONE_FAULT.test(err.stderr) && (err.code !== null || (err.signal !== undefined && err.signal !== 'SIGKILL'));
+  log?.(content ? 'merge_git_failed' : 'merge_git_error', { during, command, ending, stderr: err.stderr });
+  return content ? `${command} ${ending}` : undefined;
 }
 
 function limitRefusal(err: unknown): MergeRefused | undefined {
@@ -1231,7 +1272,9 @@ export interface SettleInput {
  * seconds unless given, and each listing a cap on its length, maxListing.
  * Past either the change is refused with a finding of its own,
  * merge_time_limit or merge_output_too_large, as nothing could be checked,
- * and so is a change on which a git command fails, with merge_git_failed.
+ * and so is a change on which a git command fails on what it read, with
+ * merge_git_failed. A fault of the clone itself is thrown, as gitFailure sorts
+ * them, and what git wrote is logged to log for either.
  * The lines of each path's files are counted before they are read for marks,
  * and past maxLines in all, MAX_SETTLE_LINES unless given, the change is
  * refused with merge_too_many_lines alone. The event loop has a turn between
@@ -1243,7 +1286,7 @@ export async function settleFindings(
   toTree: string,
   settle: SettleInput,
   readLimit: number,
-  options: { timeoutMs?: number; maxListing?: number; maxLines?: number } = {},
+  options: { timeoutMs?: number; maxListing?: number; maxLines?: number; log?: Logger } = {},
 ): Promise<Finding[]> {
   const timeoutMs = options.timeoutMs ?? MERGE_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
@@ -1253,14 +1296,14 @@ export async function settleFindings(
   } catch (err) {
     if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
     if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
-    const failed = gitFailure(err);
+    const failed = gitFailure(err, options.log, 'check');
     if (failed !== undefined) return [{ rule: 'merge_git_failed', path: '', detail: `the check of the settled files could not be made: ${failed}` }];
     throw err;
   }
 }
 
 async function settleCheck(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number, deadline: number, maxListing: number, maxLines: number): Promise<Finding[]> {
-  const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
+  const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, bounded: true, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
   const run = (args: string[]): Promise<Buffer> => gitBuffer(args, opts());
   // Paths are compared by their bytes, never by a decoding of them.
   const conflicts = new Set(settle.conflicts.map((p) => byteKey(pathBytes(p))));
@@ -1294,10 +1337,11 @@ async function settleCheck(repo: string, fromTree: string, toTree: string, settl
       const v = side.get(key);
       return v !== undefined && v.type === 'blob' ? [v.oid] : [];
     });
-    const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline });
+    const blobs = await readBlobs(repo, [e.oid, ...versionIds], Math.min(readLimit, SETTLE_MAX_FILE_BYTES), { deadline, bounded: true });
     const data = blobs.get(e.oid)?.data ?? null;
     if (data === null) {
-      findings.add({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
+      const detail = readLimit <= SETTLE_MAX_FILE_BYTES ? 'larger than RUNNER_MAX_FILE_BYTES' : `larger than ${String(SETTLE_MAX_FILE_BYTES)} bytes, the most the check reads of a settled file`;
+      findings.add({ rule: 'file_too_large', path: p, detail: `${detail}, so it cannot be read for marks` });
       continue;
     }
     const versions = versionIds.flatMap((oid) => blobs.get(oid)?.data ?? []);

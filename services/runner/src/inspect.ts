@@ -240,20 +240,21 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
  * may take that long, and with deadline, a time in milliseconds since the
  * epoch as clock reads it, both together must end before it: each has what
  * is left when it starts. A command that takes longer fails with a GitError
- * whose reason is timeout.
+ * whose reason is timeout. bounded runs both as the merge runs git.
  */
 export async function readBlobs(
   repo: string,
   ids: string[],
   maxBytes: number,
-  options: { timeoutMs?: number; deadline?: number; clock?: () => number } = {},
+  options: { timeoutMs?: number; deadline?: number; clock?: () => number; bounded?: boolean } = {},
 ): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
   const deadline = options.deadline;
+  const bounded = options.bounded === true ? { bounded: true } : {};
   const limit = (): { timeoutMs?: number } => (deadline !== undefined ? { timeoutMs: Math.min(timeLeft(deadline, options.clock), options.timeoutMs ?? Infinity) } : options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs });
-  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...limit() }))
+  const sizes = (await git(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'], { cwd: repo, input: `${unique.join('\n')}\n`, ...bounded, ...limit() }))
     .split('\n')
     .filter((l) => l !== '');
   const wanted: string[] = [];
@@ -265,7 +266,7 @@ export async function readBlobs(
     if (n <= maxBytes) wanted.push(id);
   }
   if (wanted.length === 0) return result;
-  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...limit() });
+  const out = await gitBuffer(['cat-file', '--batch'], { cwd: repo, input: `${wanted.join('\n')}\n`, maxBuffer: 1024 * 1024 * 1024, ...bounded, ...limit() });
   let offset = 0;
   while (offset < out.length) {
     const nl = out.indexOf(0x0a, offset);
