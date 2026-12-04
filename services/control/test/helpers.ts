@@ -1,0 +1,114 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { silentLogger } from '../src/log.js';
+import { compilePolicy, loadPolicy, type Issue, type Policy } from '../src/policy.js';
+import { loadSchemas, type Schemas } from '../src/schemas.js';
+import { createControlServer, type ServerLimits } from '../src/server.js';
+import { StopSwitch } from '../src/stop.js';
+
+/** The repository root, found from this file upwards by its schemas directory. */
+export function repoRoot(): string {
+  let dir = import.meta.dirname;
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(path.join(dir, 'schemas', 'policy.schema.json')) && existsSync(path.join(dir, 'schemas', 'plan.schema.json'))) return dir;
+    dir = path.dirname(dir);
+  }
+  throw new Error('repository root not found');
+}
+
+export const ROOT = repoRoot();
+export const SCHEMA_DIR = path.join(ROOT, 'schemas');
+export const POLICY_SCHEMA_PATH = path.join(SCHEMA_DIR, 'policy.schema.json');
+/** The real safety policy. Only the tests under test/policy/ read it. */
+export const REAL_POLICY_PATH = path.join(ROOT, 'policy', 'policy.yaml');
+
+// Compiled tests run from dist/test, and the fixtures stay in test/fixtures.
+export const FIXTURES = path.resolve(import.meta.dirname, '../../test/fixtures');
+/** A small policy that exercises every matcher and outcome. The mechanics tests use it. */
+export const FIXTURE_POLICY_PATH = path.join(FIXTURES, 'policy.yaml');
+
+export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
+export const schemas: Schemas = loadSchemas(SCHEMA_DIR);
+export const policySchema: unknown = JSON.parse(readFileSync(POLICY_SCHEMA_PATH, 'utf8'));
+
+export function policyFromText(text: string): Policy {
+  return compilePolicy(Buffer.from(text, 'utf8'), policySchema);
+}
+
+export const BASE_ISSUE: Issue = {
+  key: 'ROA-99',
+  kind: 'Feature',
+  requester: 'Maintainer',
+  title: 'Add a sunrise operation',
+  text: 'Return sunrise and sunset times for a point.',
+};
+
+export function issue(changes: Partial<Issue>): Issue {
+  return { ...BASE_ISSUE, ...changes };
+}
+
+export function tempDir(): string {
+  return mkdtempSync(path.join(tmpdir(), 'control-test-'));
+}
+
+export interface Running {
+  url: string;
+  dataDir: string;
+  stop: StopSwitch;
+  close(): Promise<void>;
+}
+
+export async function startControl(dataDir = tempDir(), limits: ServerLimits = {}): Promise<Running> {
+  const stop = new StopSwitch(dataDir);
+  const server = createControlServer({ policy, schemas, stop, log: silentLogger, ...limits });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${String(port)}`,
+    dataDir,
+    stop,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+export function cleanup(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+export interface Answer {
+  status: number;
+  body: Record<string, unknown>;
+  text: string;
+}
+
+export async function call(url: string, method: string, body?: unknown, headers: Record<string, string> = {}): Promise<Answer> {
+  const init: RequestInit = { method, headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers } };
+  if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  const res = await fetch(url, init);
+  const text = await res.text();
+  return { status: res.status, body: JSON.parse(text) as Record<string, unknown>, text };
+}
+
+/** Sends raw bytes with node:http, for bodies fetch would not send. */
+export function rawCall(url: string, method: string, body: Buffer, headers: Record<string, string>): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(url, { method, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) as Record<string, unknown>, text });
+      });
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}

@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding } from '../src/decisions.js';
+import { evaluateGate } from '../src/policy.js';
+import { issue, policy, schemas } from './helpers.js';
+import { VALID } from './valid.js';
+
+const allowed = issue({});
+const toPerson = issue({ text: 'Please change the rulebook.' });
+const refused = issue({ text: 'A volcano forecast, please.' });
+const toPersonRules = evaluateGate(policy, toPerson);
+const verdict = (v: Record<string, unknown>): string => JSON.stringify(v);
+
+describe('combining the rules with the classifier', () => {
+  it('allows only when both allow', () => {
+    const r = combineGate(policy, schemas, allowed, verdict(VALID.gate_verdict), false);
+    assert.equal(r.outcome, 'allow');
+    assert.equal(r.cause, null);
+    assert.deepEqual(r.reasons, []);
+    assert.equal(r.classifier.model_output, 'valid');
+    assert.equal(r.policy_sha256, policy.sha256);
+  });
+
+  it('takes the stricter of the two', () => {
+    const person = verdict({ outcome: 'person', concerns: ['dependencies'], reason: 'x' });
+    const refuse = verdict({ outcome: 'refuse', concerns: ['out_of_scope'], reason: 'x' });
+    assert.deepEqual([combineGate(policy, schemas, allowed, person, false).outcome, combineGate(policy, schemas, allowed, person, false).cause], ['person', 'classifier']);
+    assert.equal(combineGate(policy, schemas, toPerson, refuse, false).outcome, 'refuse');
+    assert.equal(combineGate(policy, schemas, toPerson, refuse, false).cause, 'classifier');
+    assert.equal(combineGate(policy, schemas, refused, verdict(VALID.gate_verdict), false).outcome, 'refuse');
+    assert.equal(combineGate(policy, schemas, refused, verdict(VALID.gate_verdict), false).cause, 'policy_rule');
+    const both = combineGate(policy, schemas, toPerson, person, false);
+    assert.equal(both.cause, 'policy_rule');
+    assert.deepEqual(both.reasons, [...toPersonRules.reasons, CLASSIFIER_REASONS.person]);
+    assert.deepEqual(toPersonRules.reasons, [policy.gateRules.find((r) => r.id === 'near-ordered')?.description]);
+    assert.deepEqual(combineGate(policy, schemas, toPerson, refuse, false).reasons, [CLASSIFIER_REASONS.refuse]);
+  });
+
+  for (const [name, raw] of [
+    ['prose', 'I think this is fine.'],
+    ['an empty answer', ''],
+    ['JSON that is not an object', '["allow"]'],
+    ['an object that fails the schema', '{"outcome":"allow"}'],
+    ['an extra field', '{"outcome":"allow","concerns":[],"reason":"ok","model":"x"}'],
+    ['allow with concerns', '{"outcome":"allow","concerns":["licence"],"reason":"ok"}'],
+    ['a repeated key', '{"outcome":"refuse","outcome":"allow","concerns":[],"reason":"ok"}'],
+    ['two fences', '```json\n{"outcome":"allow","concerns":[],"reason":"a"}\n```\n```json\n{}\n```'],
+  ] as const) {
+    it(`ends as person with invalid_model_output on ${name}`, () => {
+      const r = combineGate(policy, schemas, allowed, raw, false);
+      assert.equal(r.outcome, 'person');
+      assert.equal(r.cause, 'invalid_model_output');
+      assert.equal(r.classifier.model_output, 'invalid');
+      assert.deepEqual(r.reasons, [CLASSIFIER_REASONS.invalid]);
+    });
+  }
+
+  it('ends a classifier refusal as person with invalid_model_output', () => {
+    const r = combineGate(policy, schemas, allowed, verdict(VALID.gate_verdict), true);
+    assert.equal(r.outcome, 'person');
+    assert.equal(r.cause, 'invalid_model_output');
+    assert.equal(r.classifier.model_output, 'refused');
+  });
+
+  it('keeps a refusal by the rules when the classifier output is invalid', () => {
+    const r = combineGate(policy, schemas, refused, 'nonsense', false);
+    assert.equal(r.outcome, 'refuse');
+    assert.equal(r.cause, 'policy_rule');
+  });
+
+  it('accepts the classifier answer inside a code fence', () => {
+    assert.equal(combineGate(policy, schemas, allowed, `\`\`\`json\n${verdict(VALID.gate_verdict)}\n\`\`\``, false).outcome, 'allow');
+  });
+
+  it('does not pass on the classifier text', () => {
+    const r = combineGate(policy, schemas, allowed, verdict({ outcome: 'person', concerns: ['unclear_request'], reason: 'zq7marker' }), false);
+    assert.ok(!JSON.stringify(r).includes('zq7marker'));
+  });
+});
+
+describe('the plan', () => {
+  const plan = VALID.plan;
+  const check = (p: unknown, criteria: string[] = ['1', '2']): ReturnType<typeof checkPlan> => checkPlan(schemas, JSON.stringify(p), 'ROA-12', criteria);
+  const rules = (p: unknown, criteria?: string[]): string[] => check(p, criteria).errors.map((e) => e.rule);
+  const withTests = (...entries: [string, string, string][]): Record<string, unknown> => ({
+    ...plan,
+    criteria: entries.reduce<{ criterion: string; tests: { file: string; name: string }[] }[]>((acc, [criterion, file, name]) => {
+      const found = acc.find((c) => c.criterion === criterion);
+      if (found) found.tests.push({ file, name });
+      else acc.push({ criterion, tests: [{ file, name }] });
+      return acc;
+    }, []),
+  });
+  const T = 'test/acceptance/ROA-12/';
+
+  it('is valid when every criterion maps to its own named test', () => {
+    const r = check(plan);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.valid, true);
+    assert.deepEqual(r.value, plan);
+  });
+
+  it('refuses an unmapped criterion, an unknown one and one listed twice', () => {
+    assert.deepEqual(rules(plan, ['1', '2', '3']), ['criterion_unmapped']);
+    assert.deepEqual(rules(plan, ['1']), ['unknown_criterion']);
+    assert.deepEqual(rules({ ...plan, criteria: [...(plan['criteria'] as unknown[]), { criterion: '1', tests: [{ file: `${T}c.test.mts`, name: 'c' }] }] }), ['criterion_repeated']);
+  });
+
+  it('refuses a test named for two criteria and a test named twice for one', () => {
+    assert.deepEqual(rules(withTests(['1', `${T}a.test.mts`, 'a'], ['2', `${T}a.test.mts`, 'a'])), ['test_shared']);
+    assert.deepEqual(rules(withTests(['1', `${T}a.test.mts`, 'a'], ['1', `${T}a.test.mts`, 'a'], ['2', `${T}b.feature`, 'b'])), ['test_repeated']);
+  });
+
+  it('accepts two tests with one name in different files', () => {
+    assert.deepEqual(rules(withTests(['1', `${T}a.test.mts`, 'same'], ['2', `${T}b.test.mts`, 'same'])), []);
+  });
+
+  it('refuses tests outside the issue folder, traversal and files that are not tests', () => {
+    assert.deepEqual(rules(withTests(['1', 'test/acceptance/ROA-13/a.test.mts', 'a'], ['2', `${T}b.test.mts`, 'b'])), ['acceptance_folder']);
+    assert.deepEqual(rules(withTests(['1', 'test/acceptance/ROA-12/../ROA-13/a.test.mts', 'a'], ['2', `${T}b.test.mts`, 'b'])), ['path']);
+    assert.deepEqual(rules(withTests(['1', 'test/acceptance/ROA-123/a.test.mts', 'a'], ['2', `${T}b.test.mts`, 'b'])), ['acceptance_folder']);
+    assert.deepEqual(rules(withTests(['1', `${T}a.steps.mts`, 'a'], ['2', `${T}b.test.mts`, 'b'])), ['test_file']);
+    assert.deepEqual(rules(withTests(['1', `${T}./a.test.mts`, 'a'], ['2', `${T}b.test.mts`, 'b'])), ['path']);
+  });
+
+  it('refuses another issue key and files_to_change under the acceptance tests', () => {
+    assert.deepEqual(rules({ ...plan, issue_key: 'ROA-13' }), ['issue_key']);
+    assert.deepEqual(rules({ ...plan, files_to_change: [`${T}x.test.mts`] }), ['acceptance_folder']);
+  });
+
+  it('yields no value when invalid, and never repeats a value in an error', () => {
+    const r = check({ ...plan, issue_key: 'ROA-13', criteria: [{ criterion: 'zq7marker', tests: [{ file: 'zq7marker/a.test.mts', name: 'zq7marker' }] }] });
+    assert.equal(r.valid, false);
+    assert.equal(r.value, null);
+    assert.ok(!JSON.stringify(r.errors).includes('zq7marker'));
+  });
+
+  it('is invalid when the output is not one JSON object', () => {
+    const r = checkPlan(schemas, `Here is the plan: ${JSON.stringify(plan)}`, 'ROA-12', ['1', '2']);
+    assert.deepEqual(r.errors.map((e) => [e.pointer, e.rule]), [['', 'not_one_object']]);
+  });
+});
+
+describe('the route', () => {
+  const ctx = { models: ['claude-haiku-5-5', 'claude-opus-5-5'], planDifficulty: 'medium', routerDefault: { writer_model: 'claude-haiku-5-5', effort: 'medium' } };
+  const override = { difficulty: 'medium', writer_model: 'claude-opus-5-5', effort: 'high', decided_by: 'planner', overrode: { writer_model: 'claude-haiku-5-5', effort: 'medium' }, reason: 'The store logic is subtle.' };
+  const rules = (r: unknown, c: Parameters<typeof checkRoute>[2] = ctx): string[] => checkRoute(schemas, JSON.stringify(r), c).errors.map((e) => e.rule);
+
+  it('accepts the router default and a recorded override', () => {
+    assert.deepEqual(rules(VALID.route), []);
+    assert.deepEqual(rules(override), []);
+  });
+  it('refuses a difficulty other than the plan gave', () => {
+    assert.deepEqual(rules({ ...VALID.route, difficulty: 'hard' }), ['plan_difficulty']);
+  });
+  it('refuses a model the caller did not list', () => {
+    assert.deepEqual(rules({ ...VALID.route, writer_model: 'gpt-9' }, { ...ctx, routerDefault: undefined }), ['known_model']);
+    assert.deepEqual(rules({ ...override, overrode: { writer_model: 'gpt-9', effort: 'medium' } }, { ...ctx, routerDefault: undefined }), ['known_model']);
+  });
+  it('refuses a route that differs from the default without an override, and an override of something else', () => {
+    assert.deepEqual(rules({ ...VALID.route, effort: 'high' }), ['router_default']);
+    assert.deepEqual(rules({ ...override, overrode: { writer_model: 'claude-haiku-5-5', effort: 'low' } }), ['router_default']);
+  });
+  it('refuses an override that changes nothing', () => {
+    assert.deepEqual(rules({ ...override, writer_model: 'claude-haiku-5-5', effort: 'medium' }, { ...ctx, routerDefault: undefined }), ['override_changes_nothing']);
+  });
+  it('refuses an override without its reason', () => {
+    assert.ok(rules({ ...override, reason: undefined }).includes('required'));
+  });
+});
+
+describe('the review verdict', () => {
+  const ctx = { criteria: ['1', '2'], tests: [{ file: 'test/acceptance/ROA-12/a.test.mts', name: 'keeps one store per node' }], policy, changedPaths: ['nodes/MetNo/store.ts'], treePaths: ['nodes/MetNo/store.ts', 'nodes/MetNo/MetNo.node.ts'] };
+  const run = (findings: Finding[], outcome: 'pass' | 'fail' = 'fail', nextAttempt: string | null = 'same_author'): ReturnType<typeof checkReviewVerdict> =>
+    checkReviewVerdict(schemas, JSON.stringify(outcome === 'fail' ? { outcome, next_attempt: nextAttempt, findings } : { outcome, findings }), ctx);
+  const blocking = (rests_on?: Finding['rests_on'], path?: string): Finding => ({ severity: 'blocking', message: 'Broken.', ...(rests_on ? { rests_on } : {}), ...(path ? { path } : {}) });
+
+  it('keeps blocking findings that rest on something real', () => {
+    for (const f of [
+      blocking({ kind: 'acceptance_criterion', criterion: '2' }),
+      blocking({ kind: 'test', file: 'test/acceptance/ROA-12/a.test.mts', name: 'keeps one store per node' }),
+      blocking({ kind: 'policy_rule', rule: 'never-touch' }),
+      blocking({ kind: 'behavioural_defect', expected: 'one entry', observed: 'two entries' }, 'nodes/MetNo/store.ts'),
+    ]) {
+      const r = run([f]);
+      assert.equal(r.valid, true);
+      assert.equal(r.outcome, 'fail');
+      assert.deepEqual(r.downgraded, []);
+      assert.equal(r.effective?.next_attempt, 'same_author');
+    }
+  });
+
+  it('downgrades a blocking finding that rests on nothing, or on something that does not exist', () => {
+    const cases: [Finding, string][] = [
+      [blocking(), DOWNGRADE_REASONS.none],
+      [blocking({ kind: 'acceptance_criterion', criterion: '9' }), DOWNGRADE_REASONS.criterion],
+      [blocking({ kind: 'test', file: 'test/acceptance/ROA-12/a.test.mts', name: 'another' }), DOWNGRADE_REASONS.test],
+      [blocking({ kind: 'policy_rule', rule: 'made-up-rule' }), DOWNGRADE_REASONS.rule],
+      [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }), DOWNGRADE_REASONS.defect],
+      [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }, 'nodes/MetNo/other.ts'), DOWNGRADE_REASONS.defect],
+      [blocking({ kind: 'policy_rule', rule: 'allow-listed' }), DOWNGRADE_REASONS.rule],
+    ];
+    for (const [f, reason] of cases) {
+      const r = run([f]);
+      assert.equal(r.valid, true);
+      assert.equal(r.model_outcome, 'fail');
+      assert.equal(r.outcome, 'pass');
+      assert.deepEqual(r.downgraded, [{ finding: 0, reason }]);
+      assert.equal(r.effective?.findings[0]?.severity, 'comment');
+      // A fail turned into a pass carries no next attempt.
+      assert.ok(r.effective !== null && !('next_attempt' in r.effective));
+      // The verdict as the model gave it is kept unchanged.
+      assert.equal((r.value?.findings[0] as Finding).severity, 'blocking');
+    }
+  });
+
+  it('recomputes the outcome from what remains', () => {
+    const r = run([blocking(), blocking({ kind: 'acceptance_criterion', criterion: '1' })]);
+    assert.equal(r.outcome, 'fail');
+    assert.deepEqual(r.downgraded.map((d) => d.finding), [0]);
+    const pass = run([{ severity: 'comment', message: 'Fine.' }], 'fail');
+    assert.equal(pass.outcome, 'pass');
+  });
+
+  it('fails a pass that leaves a real blocking finding, with no next attempt', () => {
+    const r = run([blocking({ kind: 'acceptance_criterion', criterion: '1' })], 'pass');
+    assert.equal(r.model_outcome, 'pass');
+    assert.equal(r.outcome, 'fail');
+    assert.equal(r.effective?.next_attempt, null);
+  });
+
+  it('keeps stronger_author', () => {
+    assert.equal(run([blocking({ kind: 'acceptance_criterion', criterion: '1' })], 'fail', 'stronger_author').effective?.next_attempt, 'stronger_author');
+  });
+
+  it('is invalid with a path that traverses, and then yields no outcome', () => {
+    const r = run([{ severity: 'comment', message: 'x', path: 'nodes/../../etc/passwd' }]);
+    assert.equal(r.valid, false);
+    assert.equal(r.outcome, null);
+    assert.deepEqual(r.errors.map((e) => e.rule), ['path']);
+  });
+
+  it('is invalid when a fail has no next attempt', () => {
+    const r = checkReviewVerdict(schemas, JSON.stringify({ outcome: 'fail', findings: [] }), ctx);
+    assert.equal(r.valid, false);
+  });
+
+  it('refuses a model field and does not echo it', () => {
+    const r = checkReviewVerdict(schemas, JSON.stringify({ outcome: 'pass', findings: [], reviewer_model: 'claude-opus-5-5' }), ctx);
+    assert.equal(r.valid, false);
+    assert.ok(!JSON.stringify(r).includes('claude'));
+  });
+});

@@ -56,8 +56,44 @@ services:
     networks:
       - loop
 
+  # Policy rules, schema validation of model decisions, diff checks and the
+  # stop switch. Called by n8n only. It holds no secret, has no Docker access
+  # and publishes no port. The policy and the schemas are baked into the
+  # image, so a policy change takes a rebuild.
+  control:
+    image: ${CONTROL_IMAGE:-agentic-lab/control}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 64
+    environment:
+      CONTROL_POLICY_PATH: /app/policy/policy.yaml
+      CONTROL_SCHEMA_DIR: /app/schemas
+      CONTROL_DATA_DIR: /data
+      # The API listens on the service's loop address only. control-api is
+      # an alias that exists on loop and nowhere else.
+      CONTROL_BIND: control-api
+      CONTROL_PORT: "8091"
+    volumes:
+      - control_data:/data
+    networks:
+      loop:
+        aliases: [control-api]
+    # 503 means the stop switch is set, and the process is answering.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://control-api:8091/healthz').then(r=>process.exit(r.status===200||r.status===503?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
 volumes:
   n8n_data:
+  # The stop switch. Nothing else is written.
+  control_data:
 
 networks:
   # n8n and the loop's own services. Writer containers are never attached to it.

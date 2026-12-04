@@ -1,0 +1,17 @@
+# The build context is the repository root. Only what the image and its tests need is let in.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!eslint.config.js
+!compose.yaml
+!policy/policy.yaml
+!schemas/policy.schema.json
+!schemas/gate-verdict.schema.json
+!schemas/plan.schema.json
+!schemas/route.schema.json
+!schemas/review-verdict.schema.json
+!subjects/met-norway/issues/
+!services/control/
+services/control/dist/
+**/node_modules/

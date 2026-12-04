@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:schema:plan:1",
+  "title": "Plan",
+  "description": "The plan for one issue: which named acceptance test checks each acceptance criterion, which files the change is expected to touch, and the steps of the change.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["issue_key", "difficulty", "difficulty_reason", "criteria", "steps"],
+  "properties": {
+    "issue_key": {
+      "description": "The key of the issue, such as ROA-12.",
+      "type": "string",
+      "maxLength": 20,
+      "pattern": "^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$"
+    },
+    "difficulty": {
+      "description": "Your own estimate of how hard the task is.",
+      "enum": ["simple", "medium", "hard"]
+    },
+    "difficulty_reason": {
+      "description": "Why, in one or two plain sentences.",
+      "$ref": "#/$defs/reason"
+    },
+    "criteria": {
+      "description": "One entry for every acceptance criterion of the issue, each with the tests that check it.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["criterion", "tests"],
+        "properties": {
+          "criterion": { "$ref": "#/$defs/criterion_id" },
+          "tests": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": { "$ref": "#/$defs/test" }
+          }
+        }
+      }
+    },
+    "files_to_change": {
+      "description": "Files the change is expected to add or modify, outside the acceptance tests.",
+      "type": "array",
+      "maxItems": 60,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/path" }
+    },
+    "steps": {
+      "description": "The steps of the change, in order, in plain sentences.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/line" }
+    }
+  },
+  "$defs": {
+    "criterion_id": {
+      "description": "The id of an acceptance criterion as the issue numbers it, such as 3.",
+      "type": "string",
+      "maxLength": 32,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "path": {
+      "description": "A path relative to the repository root, with forward slashes.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[A-Za-z0-9._][A-Za-z0-9._/@+-]*$"
+    },
+    "test": {
+      "description": "A named test: the file under test/acceptance/<issue-key>/ and the name of the test or scenario in it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "name"],
+      "properties": {
+        "file": { "$ref": "#/$defs/path" },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "line": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]+$"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]+$"
+    }
+  }
+}

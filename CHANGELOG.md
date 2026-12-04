@@ -4,6 +4,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-04
 
+### Added
+
+- `services/control`, the loop's deterministic checks as an HTTP service on the loop network: the safety policy applied to issues and diffs, validation of the gate verdict, plan, route and review verdict against JSON Schemas with the plan's criterion-to-test mapping and the review's downgrade rule, and a stop switch that survives a restart. The policy's schema and the four decision schemas under `schemas/`, and a first draft of `policy/policy.yaml` for the node repository, which the owner merges separately. `npm test` runs without the policy on a fixture of its own, and `npm run test:policy --workspace services/control` tests the policy when it is present. In the image's test stage on Node 24, 304 service tests and 226 policy tests pass. The draft policy allows 32 of the 33 backlog issues and sends the release settings issue to a person. Its host rule applies to issues from requesters other than a Maintainer.
+
 ### Changed
 
 - The paths a change for an issue must never touch now cover every name a tool would load in place of a protected configuration file, in every folder, and the files that choose the Node.js version or steer the package manager (D-031). The pull request guard in the node's repository and `change_limits.forbidden_paths` in `config/loop.yaml` both carry them.
