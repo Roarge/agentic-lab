@@ -2064,11 +2064,11 @@ const weighTheEarlierAnswer = node({
 const res = $input.first().json;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
 const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
-// The hash of what else decides in the control service: its compiled code, its package.json, which pins the exact version
-// of each package it names, the schema files it reads and the version of node. A new image with other code, schemas, pins or
-// node gives another, and an answer without one is never matched. The hash does not read the installed packages, nor the
-// root package-lock.json, which alone pins what those packages depend on in turn, so an image rebuilt with only such a
-// package changed gives the same hash.
+// The hash of what else decides in the control service: its compiled code, the schema files it reads, the version of node
+// and its manifest, which pins the exact version of each package the service names. The manifest is its package.json. A new
+// image with other code, schemas, pins or node gives another, and an answer without one is never matched. The hash does not
+// read the installed packages, nor the root package-lock.json, which alone pins what those packages depend on in turn, so an
+// image rebuilt with only such a package changed gives the same hash.
 const service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';
 // The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.
 const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);

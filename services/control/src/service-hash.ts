@@ -4,9 +4,10 @@
 // computed once at start. The answers of /gate/rules and /gate/combine carry
 // it, beside the policy's own hash, so that a caller that keeps an earlier
 // answer can tell when a service built from other code or schemas could
-// decide otherwise. It does not read the installed packages, nor the root
-// package-lock.json, which alone pins what those packages depend on in turn,
-// so a rebuild in which only such a package changed gives the same hash.
+// decide otherwise. It does not read the installed packages, nor the
+// repository's root lockfile, which alone pins what those packages depend on
+// in turn, so a rebuild in which only such a package changed gives the same
+// hash.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';

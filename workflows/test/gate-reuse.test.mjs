@@ -187,10 +187,11 @@ ok('the runbook says what is compared, how long an answer lasts and how a reused
   const readme = CONTROL_README.slice(CONTROL_README.indexOf('`service_sha256` is a SHA-256'), CONTROL_README.indexOf('A service that cannot compute it does not start.'));
   const hashHead = HASH_SRC.slice(0, HASH_SRC.indexOf('import '));
   const gateRunbook = RUNBOOK.slice(RUNBOOK.indexOf('`service_sha256` is the control service'), RUNBOOK.indexOf('A rebuild from the same files gives the same.'));
-  ok('the hash reads neither the installed packages nor a lockfile', !/package-lock|node_modules/.test(HASH_SRC.replace(/^\s*(\/\/|\*|\/\*\*).*$/gm, '')));
+  ok('the hash reads neither the installed packages nor a lockfile, and its source names neither', !/package-lock|node_modules/.test(HASH_SRC));
+  ok('the first sentence of what Weigh the earlier answer says the hash covers is whole', /^\/\/ The hash of what else decides in the control service: [^.]*\.(\s|$)/.test(weighNote) && !/^[^.]*package\./.test(weighNote), weighNote.slice(0, 200));
   for (const [where, text] of [['Weigh the earlier answer', weighNote], ['the control README', readme], ['service-hash.ts', hashHead], ['the runbook', gateRunbook]]) {
     ok(where + ' says what the hash does not cover: the installed packages and what the pinned packages depend on, pinned only by the root lockfile', text.length > 0
-      && /installed packages/.test(text) && /package-lock\.json/.test(text) && /depend on/.test(text) && !/its code, its schemas and its dependencies/.test(text)
+      && /installed packages/.test(text) && /package-lock\.json|root lockfile/.test(text) && /depend on/.test(text) && !/its code, its schemas and its dependencies/.test(text)
       && !/which pins its dependencies/.test(text), text.slice(0, 300));
   }
 }
