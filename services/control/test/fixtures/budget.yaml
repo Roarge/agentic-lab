@@ -1,8 +1,12 @@
-# The budget the service's tests run on. The figures are those of
+# The budget the service's tests run on. The totals are those of
 # config/loop.yaml, so the lines the tests cross are the real ones: a stop
 # line of USD 228 and a notice line of USD 120 on anthropic, and USD 39.90
-# and USD 21 on fireworks. The section beside it is there to show that the
-# service reads the budget section and nothing else.
+# and USD 21 on fireworks. A month must be below the total, so the months
+# here are those of config/loop.yaml too. The tests of the totals lift each
+# month's lines onto its total's (monthAsTotal in test/helpers.ts), so that
+# they cross the total's lines alone. The month's own lines are tested on the
+# budget of config/loop.yaml, in test/month.test.ts. The section beside it is
+# there to show that the service reads the budget section and nothing else.
 other:
   ignored: true
 
@@ -12,5 +16,7 @@ budget:
   providers:
     anthropic:
       usd: 240
+      monthly_usd: 60
     fireworks:
       usd: 42
+      monthly_usd: 10

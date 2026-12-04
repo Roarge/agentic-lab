@@ -18,15 +18,17 @@ that a new model is covered the day it is added.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
-budget. It is not copied into the generated file: the control service reads
-it from the loop.yaml baked into its image, and the ledger is the one place
-that answers what is spent.
+budget, a total and one for each calendar month whose stop and notice lines
+are below the total's. It is not copied into the generated file: the control
+service reads it from the loop.yaml baked into its image, and the ledger is
+the one place that answers what is spent.
 """
 import hashlib
 import json
+import math
 import re
 import sys
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path
 
 import yaml
@@ -86,11 +88,19 @@ def safety_section(section, graded, filed):
 
 
 def prices(block, where):
+    """A model's prices in USD a million tokens. Input and output must cost
+    something, since a price of 0 lets a run spend without counting. A cache
+    price may be 0. PyYAML reads .inf and .nan as numbers, and neither is a
+    price."""
     if sorted(block) != sorted(PRICE_KEYS):
         fail(f"{where}: prices must have exactly {', '.join(PRICE_KEYS)}")
     for key, value in block.items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-            fail(f"{where}: price {key} is not a number of zero or more")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        if key in ("input", "output"):
+            if not number or value <= 0:
+                fail(f"{where}: price {key} is not a finite number above zero")
+        elif not number or value < 0:
+            fail(f"{where}: price {key} is not a finite number of zero or more")
     return {key: block[key] for key in PRICE_KEYS}
 
 
@@ -99,6 +109,21 @@ def prices(block, where):
 # differently or not at all. A plain decimal means the same to both.
 PLAIN_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
 PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+# YAML 1.1, which PyYAML reads, takes these three for line breaks, and YAML
+# 1.2, which the control service reads, takes them for characters of a line.
+# The two would read a file that holds one differently.
+YAML_11_BREAKS = re.compile("[\u0085\u2028\u2029]")
+
+
+def loop_text(text):
+    """The text of loop.yaml, refused before anything parses it when it holds
+    a character the two YAML readers take differently."""
+    found = YAML_11_BREAKS.search(text)
+    if found:
+        fail(f"loop.yaml: holds U+{ord(found.group()):04X}, which YAML 1.1 reads as a line break and YAML 1.2 does not")
+    return text
 
 
 def plain_yaml(text):
@@ -175,7 +200,20 @@ def plain_number(node, where):
 def check_budget_text(text, providers):
     """The budget section of loop.yaml, with the rules loadBudget applies in
     services/control/src/ledger.ts, read from the text as written. Every
-    provider in models.yaml must have a budget, and no other may."""
+    provider in models.yaml must have a budget, and no other may.
+
+    The arithmetic is done with a precision of 100 digits. The default of 28
+    rounds a figure written with more digits, such as a month of
+    0.0000000019999999999999999999999999999, up to a whole nano-dollar the
+    service does not reach. No figure is longer than 40 characters, so 100
+    digits hold every product here exactly, as the service's integers do."""
+    text = loop_text(text)
+    with localcontext() as context:
+        context.prec = 100
+        return _check_budget_text(text, providers)
+
+
+def _check_budget_text(text, providers):
     root = plain_yaml(text)
     budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
     if not isinstance(budget, yaml.MappingNode):
@@ -204,17 +242,44 @@ def check_budget_text(text, providers):
     out = {}
     for name in names:
         entry = child(entries, name)
-        if not isinstance(entry, yaml.MappingNode) or keys_of(entry) != ["usd"]:
-            fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
-        usd = plain_number(child(entry, "usd"), f"budget.providers.{name}.usd")
-        if not 0 < usd <= 1_000_000:
-            fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
-        # Nano-dollars, rounded down, as the service draws its lines.
-        budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
-        if int((budget_nano * fractions["notice_fraction"]).to_integral_value(rounding=ROUND_FLOOR)) < 1:
-            fail(f"loop.yaml: budget.providers.{name}.usd is too small to draw a line in nano-dollars")
-        out[name] = usd
+        if not isinstance(entry, yaml.MappingNode) or set(keys_of(entry)) != {"usd", "monthly_usd"}:
+            fail(f"loop.yaml: budget.providers.{name} must have usd and monthly_usd and nothing else")
+        where = f"budget.providers.{name}"
+
+        def amount(key):
+            value = plain_number(child(entry, key), f"{where}.{key}")
+            if not 0 < value <= 1_000_000:
+                fail(f"loop.yaml: {where}.{key} must be a finite number above 0 and at most 1000000")
+            return value
+
+        # In the order the service checks them, so that both name the same fault first.
+        usd = amount("usd")
+        stop_line, notice_line = (line_nano(usd, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if notice_line < 1:
+            fail(f"loop.yaml: {where}.usd is too small to draw a line in nano-dollars")
+        monthly = amount("monthly_usd")
+        # The lines themselves are compared, as the service draws them. A month
+        # as large as the total, or below it by less than the rounding takes
+        # away, draws a line where the total's is and never refuses before it.
+        month_stop, month_notice = (line_nano(monthly, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if month_stop >= stop_line or month_notice >= notice_line:
+            fail(f"loop.yaml: {where}.monthly_usd must be below {where}.usd by enough to draw its stop and notice lines below the total's")
+        if month_notice < 1:
+            fail(f"loop.yaml: {where}.monthly_usd is too small to draw a line in nano-dollars")
+        out[name] = {"usd": usd, "monthly_usd": monthly}
     return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
+
+
+def nano_floor(usd):
+    """An amount in whole nano-dollars, rounded down as the service rounds a budget."""
+    return int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def line_nano(usd, fraction):
+    """A line of a budget in whole nano-dollars, drawn as the service draws
+    it: the budget rounded down to nano-dollars, times the fraction, rounded
+    down again."""
+    return int((nano_floor(usd) * fraction).to_integral_value(rounding=ROUND_FLOOR))
 
 
 def id_terms(model_id):
@@ -286,7 +351,8 @@ def build():
         if clash:
             fail(f"pseudonym {entry['pseudonym']['name']} contains an identity term")
 
-    loop = yaml.safe_load(LOOP.read_text())
+    loop_source = loop_text(LOOP.read_text(encoding="utf-8"))
+    loop = yaml.safe_load(loop_source)
     linear_file = ROOT / loop["linear"]["workspace_file"]
     workspace = yaml.safe_load(linear_file.read_text())["workspace"]
     for limit in ("max_files", "max_changed_lines"):
@@ -294,7 +360,7 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
-    check_budget_text(LOOP.read_text(), providers)
+    check_budget_text(loop_source, providers)
 
     if not loop["control"]["url"].startswith("http://control-api:"):
         fail("loop.yaml: the control service is reached by its name on the loop network only")

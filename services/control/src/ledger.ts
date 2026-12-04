@@ -23,11 +23,20 @@
 // The check and the change happen in one synchronous step with no await
 // between them, so two requests cannot both pass a check that only one of
 // them fits.
+//
+// Each provider also has a budget for the calendar month, counted in UTC,
+// with lines drawn by the same fractions. Every line of the journal already
+// carries its time, so the month of a spend is read from the line that
+// records it: a settle counts in the month it was settled, and a correction
+// adds what it adds in the month it was made. A hold that is still open
+// counts against the month in which a new reservation is asked, whichever
+// month it was made in, because its settle will land in that month or a
+// later one. Nothing new is written to the journal for the month.
 
 import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
 
-import { isScalar, parseDocument } from 'yaml';
+import { isMap, isNode, isPair, isScalar, isSeq, parseDocument } from 'yaml';
 
 import { isRecord, parseJsonText } from './json.js';
 import { isIssueKey } from './paths.js';
@@ -118,6 +127,11 @@ export interface ProviderBudget {
   budgetNano: bigint;
   stopLineNano: bigint;
   noticeLineNano: bigint;
+  /** The budget of one calendar month in UTC, below the total. */
+  monthlyUsd: number;
+  monthNano: bigint;
+  monthStopLineNano: bigint;
+  monthNoticeLineNano: bigint;
 }
 
 export interface Budget {
@@ -178,20 +192,31 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
     if (!PROVIDER_NAME.test(name)) throw new BudgetError('budget.providers has a name that is not accepted');
     const where = `budget.providers.${name}`;
     if (!isRecord(entry)) throw new BudgetError(`${where} must be a mapping`);
-    onlyKeys(entry, where, ['usd']);
-    const usd = entry['usd'];
-    if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0 || usd > MAX_BUDGET_USD) {
-      throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
-    }
-    const usdText = writtenAs(usd, ['budget', 'providers', name, 'usd'], sourceOf);
-    if (compareDecimal(usdText, '0') <= 0 || compareDecimal(usdText, String(MAX_BUDGET_USD)) > 0) {
-      throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
-    }
-    const budgetNano = usdToNano(usdText, 'down');
+    onlyKeys(entry, where, ['usd', 'monthly_usd']);
+    const amount = (key: 'usd' | 'monthly_usd'): { value: number; text: string } => {
+      const value = entry[key];
+      const range = `${where}.${key} must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_BUDGET_USD) throw new BudgetError(range);
+      const text = writtenAs(value, ['budget', 'providers', name, key], sourceOf);
+      if (compareDecimal(text, '0') <= 0 || compareDecimal(text, String(MAX_BUDGET_USD)) > 0) throw new BudgetError(range);
+      return { value, text };
+    };
+    const usd = amount('usd');
+    const budgetNano = usdToNano(usd.text, 'down');
     const stopLineNano = fractionOf(budgetNano, stop.text);
     const noticeLineNano = fractionOf(budgetNano, notice.text);
     if (noticeLineNano < 1n) throw new BudgetError(`${where}.usd is too small to draw a line in nano-dollars`);
-    providers.set(name, { usd, budgetNano, stopLineNano, noticeLineNano });
+    const monthly = amount('monthly_usd');
+    const monthNano = usdToNano(monthly.text, 'down');
+    const monthStopLineNano = fractionOf(monthNano, stop.text);
+    const monthNoticeLineNano = fractionOf(monthNano, notice.text);
+    // The lines themselves are compared, as drawn in nano-dollars and rounded down. A month as large as the total, or
+    // below it by less than the rounding takes away, draws a line where the total's is and never refuses before it.
+    if (monthStopLineNano >= stopLineNano || monthNoticeLineNano >= noticeLineNano) {
+      throw new BudgetError(`${where}.monthly_usd must be below ${where}.usd by enough to draw its stop and notice lines below the total's`);
+    }
+    if (monthNoticeLineNano < 1n) throw new BudgetError(`${where}.monthly_usd is too small to draw a line in nano-dollars`);
+    providers.set(name, { usd: usd.value, budgetNano, stopLineNano, noticeLineNano, monthlyUsd: monthly.value, monthNano, monthStopLineNano, monthNoticeLineNano });
   }
   return { stopFraction: stop.value, noticeFraction: notice.value, providers };
 }
@@ -210,9 +235,20 @@ export function loadBudget(file: string): Budget {
   } catch {
     throw new BudgetError('the budget file is not valid UTF-8');
   }
+  // YAML 1.1, which scripts/build-loop-config.py reads with, takes these three for line breaks, and YAML 1.2 takes
+  // them for characters of a line. The script refuses them anywhere in the file, and so does the service.
+  const odd = /[\u0085\u2028\u2029]/.exec(text);
+  if (odd !== null) {
+    const name = `U+${odd[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+    throw new BudgetError(`the budget file holds ${name}, which YAML 1.1 reads as a line break and YAML 1.2 does not`);
+  }
   const doc = parseDocument(text, { schema: 'core', uniqueKeys: true, stringKeys: true, prettyErrors: false });
   if (doc.errors.length > 0) throw new BudgetError(`the budget file is not valid YAML: ${doc.errors[0]?.code ?? 'error'}`);
   if (doc.warnings.length > 0) throw new BudgetError(`the budget file has a YAML warning: ${doc.warnings[0]?.code ?? 'warning'}`);
+  // A tag on a key or a mapping is refused anywhere in the section, as the configuration script refuses it.
+  // A tagged number is refused below, where its text is read.
+  const tagged = taggedIn(doc.get('budget', true), 'budget');
+  if (tagged !== undefined) throw new BudgetError(`${tagged} has a YAML tag, which is not accepted`);
   let data: unknown;
   try {
     data = doc.toJS({ maxAliasCount: 0 });
@@ -228,6 +264,27 @@ export function loadBudget(file: string): Budget {
     return isScalar(node) && node.type === 'PLAIN' && node.tag === undefined && typeof node.source === 'string' ? node.source : undefined;
   };
   return budgetFromData(data, sourceOf);
+}
+
+/**
+ * Where under a node of the budget section a key or a collection carries an
+ * explicit tag, named as the configuration script names it: a tagged key by
+ * the mapping it is in. Undefined when there is none.
+ */
+function taggedIn(node: unknown, where: string): string | undefined {
+  if (!isMap(node) && !isSeq(node)) return undefined;
+  if (node.tag !== undefined) return where;
+  for (const [i, item] of node.items.entries()) {
+    if (isPair(item)) {
+      if (isNode(item.key) && item.key.tag !== undefined) return where;
+      const found = taggedIn(item.value, `${where}.${isScalar(item.key) ? String(item.key.value) : '?'}`);
+      if (found !== undefined) return found;
+    } else {
+      const found = taggedIn(item, `${where}[${String(i)}]`);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
 }
 
 /** A whole small file, read with the same care as the journal: no link followed, a regular file only. */
@@ -275,6 +332,8 @@ export interface LedgerRequest extends LedgerNotes {
   usd: number | string;
   /** On a settle: true when this amount corrects one already settled under the ref. */
   correction?: boolean;
+  /** On a reserve: `run` when the reservation is a run's own, the one thing the runner starts a run under. */
+  kind?: 'run';
 }
 
 export interface LedgerAnswer {
@@ -285,7 +344,9 @@ export interface LedgerAnswer {
 export const LEDGER_TEXT = {
   unknownProvider: 'body.provider is not a configured provider',
   refused: 'the reservation would take the provider past its stop line',
-  reservedOtherwise: 'the ref already holds a reservation with another amount or provider',
+  refusedMonth: "the reservation would take the provider past this month's stop line",
+  unknownRef: 'nothing is recorded under this ref',
+  reservedOtherwise: 'the ref already holds a reservation with another amount, provider or kind',
   closed: 'the ref is closed, because it was settled or released',
   settledOtherwise: 'the ref was already settled with another amount or provider',
   nothingToCorrect: 'there is no settled amount under this ref to correct',
@@ -302,6 +363,7 @@ export const LEDGER_TEXT = {
   nearlyFull: 'the ledger journal is nearly full, so it accepts only the settle or release of a reservation already held, and acknowledgements',
   tooManyOpen: 'too many reservations are open, so no new reservation is accepted until one is settled or released',
   lowerCorrection: 'a correction must be higher than the amount already settled, because a settled amount is never lowered',
+  clockBehind: 'the clock is more than an hour behind the latest time in the ledger journal, so no reservation is made until the clock has caught up',
   outcomeUnknown: 'a write to the ledger journal failed and could not be taken back, so whether it was recorded is not known, and the ledger accepts no change until the service restarts',
 } as const;
 
@@ -325,6 +387,8 @@ export const MAX_JOURNAL_BYTES = 8 * 1024 * 1024;
 export const RESERVE_HEADROOM_BYTES = 512 * 1024;
 /** No line the ledger writes is longer than this. A test writes the longest one. */
 export const MAX_LINE_BYTES = 512;
+/** How far the clock may be behind the latest time in the journal before reservations are refused. */
+export const CLOCK_BEHIND_MS = 60 * 60 * 1000;
 
 export interface FileState {
   dev: number;
@@ -388,11 +452,35 @@ export const REAL_LEDGER_FS: LedgerFs = {
 
 type Entry =
   | { op: 'created'; at: string }
-  | ({ op: 'reserve' | 'settle' | 'correct'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
+  // Only a reserve carries a kind. A journal from before kinds has none, which means "not a run".
+  | ({ op: 'reserve'; ref: string; provider: string; nano: bigint; at: string; kind?: 'run' } & LedgerNotes)
+  | ({ op: 'settle' | 'correct'; ref: string; provider: string; nano: bigint; at: string } & LedgerNotes)
   | { op: 'release'; ref: string; at: string }
   | { op: 'ack'; provider: string; line: bigint; at: string };
 
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+/**
+ * Whether a journal time is one the ledger could have written. Every time it
+ * writes comes from toISOString, so a time that does not come back from it
+ * unchanged was not written here. Date.parse takes 2026-11-31 for 1 December
+ * and 24:00 for midnight of the next day, while the month is read from the
+ * text, so such a line would count in one month and date in another.
+ */
+function isWrittenTime(at: string): boolean {
+  if (!TIME.test(at)) return false;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === at;
+}
+
+/**
+ * The calendar month in UTC of a time in the form the ledger writes, as
+ * 2026-12. Every time in the journal has passed isWrittenTime, and the
+ * ledger's own times come from toISOString, which is always in UTC.
+ */
+export function monthOf(at: string): string {
+  return at.slice(0, 7);
+}
 const NANO = /^(0|[1-9][0-9]{0,29})$/;
 const JOURNAL_LIMITS = { maxDepth: 1, maxTokens: 64 };
 
@@ -406,7 +494,8 @@ function serialise(entry: Entry): string {
     case 'settle':
     case 'correct': {
       const notes = { ...(entry.model === undefined ? {} : { model: entry.model }), ...(entry.issue_key === undefined ? {} : { issue_key: entry.issue_key }), ...(entry.source === undefined ? {} : { source: entry.source }) };
-      return JSON.stringify({ op: entry.op, ref: entry.ref, provider: entry.provider, at: entry.at, ...notes, nano: entry.nano.toString() });
+      const kind = entry.op === 'reserve' && entry.kind !== undefined ? { kind: entry.kind } : {};
+      return JSON.stringify({ op: entry.op, ref: entry.ref, provider: entry.provider, at: entry.at, ...notes, ...kind, nano: entry.nano.toString() });
     }
     case 'release':
       return JSON.stringify({ op: entry.op, ref: entry.ref, at: entry.at });
@@ -424,14 +513,14 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
   const has = (keys: readonly string[], optional: readonly string[] = []): boolean =>
     keys.every((k) => Object.hasOwn(v, k)) && Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
   const at = text('at');
-  if (at === undefined || !TIME.test(at) || !Number.isFinite(Date.parse(at))) return 'no valid time';
+  if (at === undefined || !isWrittenTime(at)) return 'no valid time';
   const op = v['op'];
   if (op === 'created') {
     if (!has(['op', 'at'])) return 'fields not as written';
     return { op, at };
   }
   if (op === 'reserve' || op === 'settle' || op === 'correct') {
-    if (!has(['op', 'ref', 'provider', 'nano', 'at'], ['model', 'issue_key', 'source'])) return 'fields not as written';
+    if (!has(['op', 'ref', 'provider', 'nano', 'at'], op === 'reserve' ? ['model', 'issue_key', 'source', 'kind'] : ['model', 'issue_key', 'source'])) return 'fields not as written';
     const ref = text('ref');
     const provider = text('provider');
     const nano = text('nano');
@@ -440,7 +529,12 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
     if (nano === undefined || !NANO.test(nano)) return 'no valid amount';
     const amount = BigInt(nano);
     if ((op === 'reserve' || op === 'correct') && amount === 0n) return `a ${op === 'reserve' ? 'reservation' : 'correction'} of nothing`;
-    const entry: Entry = { op, ref, provider, nano: amount, at };
+    const entry: Extract<Entry, { nano: bigint }> = { op, ref, provider, nano: amount, at };
+    if (Object.hasOwn(v, 'kind')) {
+      // A reserve may say it is a run's, with that one word. Nothing else is written with a kind.
+      if (entry.op !== 'reserve' || v['kind'] !== 'run') return 'no valid kind';
+      entry.kind = 'run';
+    }
     const model = text('model');
     const issueKey = text('issue_key');
     const source = text('source');
@@ -491,24 +585,28 @@ const optional = (parts: Part[]): Part => ({ any: [parts, []] });
 
 function lineGrammar(providers: readonly string[]): Part[][] {
   const provider: Part = { any: providers.map((p) => [{ lit: p }]) };
+  // A reserve, a settle and a correction share their fields, and only a reserve may say it is a run's.
+  const spend = (ops: string[], kind: boolean): Part[] => [
+    { lit: '{"op":"' },
+    { any: ops.map((op) => [{ lit: op }]) },
+    { lit: '","ref":"' },
+    REF_PART,
+    { lit: '","provider":"' },
+    provider,
+    { lit: '","at":"' },
+    ...TIME_PARTS,
+    { lit: '"' },
+    optional([{ lit: ',"model":"' }, { run: [/[a-z0-9]/, /[a-z0-9./_-]/, 1, 100] }, { lit: '"' }]),
+    optional([{ lit: ',"issue_key":"' }, { run: [/[A-Z]/, /[A-Z0-9]/, 1, 19] }, { lit: '-' }, { run: [/[0-9]/, /[0-9]/, 1, 18] }, { lit: '"' }]),
+    optional([{ lit: ',"source":"' }, { run: [/[a-z]/, /[a-z0-9_-]/, 1, 32] }, { lit: '"' }]),
+    ...(kind ? [optional([{ lit: ',"kind":"run"' }])] : []),
+    { lit: ',"nano":"' },
+    NANO_PART,
+    { lit: '"}' },
+  ];
   return [
-    [
-      { lit: '{"op":"' },
-      { any: [[{ lit: 'reserve' }], [{ lit: 'settle' }], [{ lit: 'correct' }]] },
-      { lit: '","ref":"' },
-      REF_PART,
-      { lit: '","provider":"' },
-      provider,
-      { lit: '","at":"' },
-      ...TIME_PARTS,
-      { lit: '"' },
-      optional([{ lit: ',"model":"' }, { run: [/[a-z0-9]/, /[a-z0-9./_-]/, 1, 100] }, { lit: '"' }]),
-      optional([{ lit: ',"issue_key":"' }, { run: [/[A-Z]/, /[A-Z0-9]/, 1, 19] }, { lit: '-' }, { run: [/[0-9]/, /[0-9]/, 1, 18] }, { lit: '"' }]),
-      optional([{ lit: ',"source":"' }, { run: [/[a-z]/, /[a-z0-9_-]/, 1, 32] }, { lit: '"' }]),
-      { lit: ',"nano":"' },
-      NANO_PART,
-      { lit: '"}' },
-    ],
+    spend(['reserve'], true),
+    spend(['settle', 'correct'], false),
     [{ lit: '{"op":"release","ref":"' }, REF_PART, { lit: '","at":"' }, ...TIME_PARTS, { lit: '"}' }],
     [{ lit: '{"op":"ack","provider":"' }, provider, { lit: '","line":"' }, NANO_PART, { lit: '","at":"' }, ...TIME_PARTS, { lit: '"}' }],
   ];
@@ -559,8 +657,9 @@ function isTornLine(tail: Buffer, providers: readonly string[]): boolean {
 
 // ------------------------------------------------------------------ ledger
 
+// `run` says whether the ref was reserved with the kind run. It stays with the ref once it is settled or released.
 type RefState =
-  | { state: 'reserved'; provider: string; nano: bigint; since: string }
+  | { state: 'reserved'; provider: string; nano: bigint; since: string; run: boolean }
   | {
       state: 'settled';
       provider: string;
@@ -571,11 +670,14 @@ type RefState =
       afterRelease: boolean;
       /** The amounts this ref held before its corrections, oldest first: the settle, then each correction but the latest. */
       earlier: bigint[] | undefined;
+      run: boolean;
     }
-  | { state: 'released'; provider: string; nano: bigint };
+  | { state: 'released'; provider: string; nano: bigint; run: boolean };
 
 interface Totals {
   spent: bigint;
+  /** Spend by the calendar month, in UTC, of the line that recorded it, as 2026-12. */
+  months: Map<string, bigint>;
   reserved: bigint;
   open: number;
   crossedAt: string | undefined;
@@ -635,6 +737,12 @@ export class Ledger {
   private seen: FileState | undefined;
   private size = 0;
   private entries = 0;
+  /**
+   * The latest time of any line in the journal, read at start and moved on by
+   * every write. A line counts in the month of the later of its own time and
+   * this, so the month never goes back when the clock does.
+   */
+  private latest: string | undefined;
   private open = 0;
   private started = false;
 
@@ -652,7 +760,7 @@ export class Ledger {
     this.maxOpen = Math.floor(headroom / MAX_LINE_BYTES);
     this.onProblem = options.onProblem;
     for (const name of budget.providers.keys()) {
-      this.totals.set(name, { spent: 0n, reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n, corrections: 0, correctedNano: 0n });
+      this.totals.set(name, { spent: 0n, months: new Map(), reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n, corrections: 0, correctedNano: 0n });
     }
     this.load();
     this.started = true;
@@ -811,7 +919,10 @@ export class Ledger {
     const entry = readEntry(text, this.budget.providers);
     if (typeof entry === 'string') return entry;
     if (first !== (entry.op === 'created')) return first ? 'the journal does not begin with the line that says it was created' : 'a second line saying the journal was created';
-    if (entry.op === 'created') return undefined;
+    if (entry.op === 'created') {
+      this.noteTime(entry.at);
+      return undefined;
+    }
     const problem = this.apply(entry).problem;
     if (problem === undefined) this.entries += 1;
     return problem;
@@ -855,10 +966,12 @@ export class Ledger {
   }
 
   private writeFirstLine(fd: number): void {
-    const line = Buffer.from(`${serialise({ op: 'created', at: this.at() })}\n`, 'utf8');
+    const at = this.at();
+    const line = Buffer.from(`${serialise({ op: 'created', at })}\n`, 'utf8');
     this.fs.write(fd, line);
     this.fs.fsync(fd);
     this.size = line.length;
+    this.noteTime(at);
   }
 
   /**
@@ -891,6 +1004,8 @@ export class Ledger {
 
   /** Applies an entry to the state in memory. A problem means the entry could not have been written by this ledger. */
   private apply(entry: Exclude<Entry, { op: 'created' }>): { problem?: string; releasedNano?: bigint; crossedNow?: boolean; afterRelease?: boolean; correctedFromNano?: bigint } {
+    // The same at start as when the line was written: the later of its time and every time before it.
+    const month = monthOf(this.noteTime(entry.at));
     if (entry.op === 'ack') {
       const t = this.totals.get(entry.provider);
       const b = this.budget.providers.get(entry.provider);
@@ -909,7 +1024,7 @@ export class Ledger {
       if (t === undefined) return { problem: 'a provider that is not configured' };
       if (existing !== undefined) return { problem: 'a ref reserved twice' };
       if (this.open >= this.maxOpen) return { problem: 'more reservations open at once than the ledger allows' };
-      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at });
+      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at, run: entry.kind === 'run' });
       t.reserved += entry.nano;
       t.open += 1;
       this.open += 1;
@@ -923,7 +1038,7 @@ export class Ledger {
       t.reserved -= existing.nano;
       t.open -= 1;
       this.open -= 1;
-      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano });
+      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano, run: existing.run });
       return { releasedNano: existing.nano };
     }
     const t = this.totals.get(entry.provider);
@@ -939,6 +1054,7 @@ export class Ledger {
       if (entry.nano <= existing.nano) return { problem: 'a correction that does not raise the settled amount' };
       const added = entry.nano - existing.nano;
       t.spent += added;
+      addToMonth(t, month, added);
       t.corrections += 1;
       t.correctedNano += added;
       if (existing.afterRelease) t.lateNano += added;
@@ -964,8 +1080,9 @@ export class Ledger {
       }
     }
     t.spent += entry.nano;
+    addToMonth(t, month, entry.nano);
     const crossedNow = cross();
-    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined });
+    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined, run: existing?.run ?? false });
     return { releasedNano, crossedNow, afterRelease };
   }
 
@@ -1076,11 +1193,37 @@ export class Ledger {
     return this.now().toISOString();
   }
 
-  private summary(name: string): Record<string, unknown> {
+  /** Moves the latest time in the journal on to a line's time when that is later. */
+  private noteTime(at: string): string {
+    // Every time has passed TIME, so times compare as text.
+    if (this.latest === undefined || at > this.latest) this.latest = at;
+    return this.latest;
+  }
+
+  /** The month a line written at this time counts in: that of the later of the time and the latest time in the journal. */
+  private monthAt(at: string): string {
+    return monthOf(this.latest !== undefined && this.latest > at ? this.latest : at);
+  }
+
+  /** True while the clock reads more than CLOCK_BEHIND_MS before the latest time in the journal. */
+  private clockBehind(at: string): boolean {
+    return this.latest !== undefined && Date.parse(this.latest) - Date.parse(at) > CLOCK_BEHIND_MS;
+  }
+
+  /**
+   * A provider's state, with the month given beside the totals. `free_usd`
+   * is the most a new reservation may hold under both lines, so a caller
+   * that reads only it after a refusal is told the truth whichever line
+   * refused. `total_free_usd` and `month.free_usd` give each line's own.
+   */
+  private summary(name: string, month: string): Record<string, unknown> {
     const b = this.budget.providers.get(name);
     const t = this.totals.get(name);
     if (b === undefined || t === undefined) return {};
-    const used = t.spent + t.reserved;
+    const below = (line: bigint, used: bigint): bigint => (used >= line ? 0n : line - used);
+    const totalFree = below(b.stopLineNano, t.spent + t.reserved);
+    const monthSpent = spentIn(t, month);
+    const monthFree = below(b.monthStopLineNano, monthSpent + t.reserved);
     return {
       budget_usd: nanoToUsd(b.budgetNano),
       stop_fraction: this.budget.stopFraction,
@@ -1089,7 +1232,21 @@ export class Ledger {
       notice_line_usd: nanoToUsd(b.noticeLineNano),
       spent_usd: nanoToUsd(t.spent),
       reserved_usd: nanoToUsd(t.reserved),
-      free_usd: nanoToUsd(used >= b.stopLineNano ? 0n : b.stopLineNano - used),
+      free_usd: nanoToUsd(totalFree < monthFree ? totalFree : monthFree),
+      total_free_usd: nanoToUsd(totalFree),
+      month: {
+        month,
+        budget_usd: nanoToUsd(b.monthNano),
+        stop_line_usd: nanoToUsd(b.monthStopLineNano),
+        notice_line_usd: nanoToUsd(b.monthNoticeLineNano),
+        spent_usd: nanoToUsd(monthSpent),
+        // Every open hold, whichever month it was made in, since its settle lands in this month or a later one.
+        reserved_usd: nanoToUsd(t.reserved),
+        free_usd: nanoToUsd(monthFree),
+        over_stop_line: monthSpent > b.monthStopLineNano,
+        // A figure to read, reached as the total's notice line is crossed. The month has no notice of its own to acknowledge.
+        notice_line_reached: monthSpent >= b.monthNoticeLineNano,
+      },
       open_reservations: t.open,
       over_stop_line: t.spent > b.stopLineNano,
       settled_after_release: t.lateSettles,
@@ -1111,7 +1268,12 @@ export class Ledger {
     return out;
   }
 
-  /** Holds the most a run can cost, or refuses. A refusal records nothing. */
+  /**
+   * Holds the most a run can cost, or refuses. A refusal records nothing and
+   * says in `line` which line refused it: `total` when the provider's total
+   * would be passed, which waiting for the next month does not mend, and
+   * `month` when only the month's would be.
+   */
   reserve(r: LedgerRequest): LedgerAnswer {
     const refused = this.check();
     if (refused !== undefined) return refused;
@@ -1119,21 +1281,31 @@ export class Ledger {
     const t = this.totals.get(r.provider);
     if (b === undefined || t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
+    // One reading of the clock decides the month that is checked and the time the line is written with.
+    const at = this.at();
+    const month = this.monthAt(at);
     const existing = this.refs.get(r.ref);
     if (existing !== undefined) {
       if (existing.state !== 'reserved') return { status: 409, body: { error: LEDGER_TEXT.closed } };
-      if (existing.provider !== r.provider || existing.nano !== nano) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
-      return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider) } };
+      // A repeat must be the same reservation, its kind included, or a ref could be marked a run's after the fact.
+      if (existing.provider !== r.provider || existing.nano !== nano || existing.run !== (r.kind === 'run')) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
+      return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
     }
-    if (t.spent + t.reserved + nano > b.stopLineNano) {
-      return { status: 409, body: { error: LEDGER_TEXT.refused, allowed: false, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider) } };
-    }
+    // A clock this far behind the journal is wrong, or the journal was written by one that ran ahead. Which month it is
+    // is not known, so nothing new is held until the clock has caught up. No command lifts this.
+    if (this.clockBehind(at)) return { status: 503, body: { error: LEDGER_TEXT.clockBehind, code: 'clock_behind' } };
+    const refusal = (line: 'total' | 'month'): LedgerAnswer => ({
+      status: 409,
+      body: { error: line === 'total' ? LEDGER_TEXT.refused : LEDGER_TEXT.refusedMonth, allowed: false, line, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider, month) },
+    });
+    if (t.spent + t.reserved + nano > b.stopLineNano) return refusal('total');
+    if (spentIn(t, month) + t.reserved + nano > b.monthStopLineNano) return refusal('month');
     if (this.open >= this.maxOpen) return { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } };
-    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r), ...(r.kind === 'run' ? { kind: 'run' as const } : {}) };
     const failed = this.persist(entry, 'reserve');
     if (failed !== undefined) return failed;
     this.apply(entry);
-    return { status: 200, body: { allowed: true, duplicate: false, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider) } };
+    return { status: 200, body: { allowed: true, duplicate: false, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
   }
 
   /**
@@ -1148,6 +1320,8 @@ export class Ledger {
     const t = this.totals.get(r.provider);
     if (t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
+    // The spend counts in the month of this time, which the line is written with.
+    const at = this.at();
     const existing = this.refs.get(r.ref);
     const answer = (state: Extract<RefState, { state: 'settled' }>, duplicate: boolean, crossedNow: boolean): LedgerAnswer => ({
       status: 200,
@@ -1166,7 +1340,7 @@ export class Ledger {
         corrected_from_usd: state.earlier === undefined ? null : nanoToUsd(state.earlier.at(-1) ?? 0n),
         // A repeat says the line was crossed only while that is still news.
         notice_crossed_now: duplicate ? state.crossed && t.acknowledgedAt === undefined : crossedNow,
-        ledger: this.summary(r.provider),
+        ledger: this.summary(r.provider, this.monthAt(at)),
       },
     });
     let entry: Entry;
@@ -1179,13 +1353,13 @@ export class Ledger {
         if (corrections.includes(nano)) return answer(existing, true, false);
         return { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } };
       }
-      entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+      entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
     } else if (existing?.state === 'settled') {
       if (existing.provider === r.provider && (nano === existing.nano || existing.earlier?.includes(nano) === true)) return answer(existing, true, false);
       return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
     } else {
       if (existing?.state === 'reserved' && existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.otherProvider } };
-      entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+      entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
     }
     const failed = this.persist(entry, entry.op === 'settle' && existing?.state === 'reserved' ? 'closing' : 'other');
     if (failed !== undefined) return failed;
@@ -1202,14 +1376,15 @@ export class Ledger {
     const existing = this.refs.get(ref);
     if (existing === undefined) return { status: 409, body: { error: LEDGER_TEXT.notReserved } };
     if (existing.state === 'settled') return { status: 409, body: { error: LEDGER_TEXT.alreadySettled } };
+    const at = this.at();
     if (existing.state === 'released') {
-      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider) } };
+      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider, this.monthAt(at)) } };
     }
-    const entry: Entry = { op: 'release', ref, at: this.at() };
+    const entry: Entry = { op: 'release', ref, at };
     const failed = this.persist(entry, 'closing');
     if (failed !== undefined) return failed;
     const applied = this.apply(entry);
-    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider) } };
+    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider, this.monthAt(at)) } };
   }
 
   /** Records that the crossing of the notice line has been passed on. */
@@ -1220,12 +1395,33 @@ export class Ledger {
     const t = this.totals.get(provider);
     if (b === undefined || t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     if (t.crossedAt === undefined) return { status: 409, body: { error: LEDGER_TEXT.notCrossed } };
-    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider) } };
-    const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at: this.at() };
+    const at = this.at();
+    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider, this.monthAt(at)) } };
+    const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at };
     const failed = this.persist(entry, 'ack');
     if (failed !== undefined) return failed;
     this.apply(entry);
-    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider) } };
+    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider, this.monthAt(at)) } };
+  }
+
+  /**
+   * One ref as the ledger holds it. The runner asks this before it starts a
+   * run, and starts it only under a reservation that is held, for the
+   * provider the run spends at, with the amount held as the run's cost cap.
+   * `reserved_nano` is that amount exactly, as a string of digits. A ref the
+   * ledger has never seen is 404 with the code `unknown_ref`, so that a
+   * route that is not there, on an older image, is not taken for it.
+   */
+  reservation(ref: string): LedgerAnswer {
+    const refused = this.check();
+    if (refused !== undefined) return refused;
+    const s = this.refs.get(ref);
+    if (s === undefined) return { status: 404, body: { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' } };
+    // `run` when the ref was reserved for a run's own spend, null otherwise and for every reservation from before kinds.
+    const kind = s.run ? 'run' : null;
+    if (s.state === 'reserved') return { status: 200, body: { ref, provider: s.provider, state: 'reserved', kind, reserved_usd: nanoToUsd(s.nano), reserved_nano: s.nano.toString(), since: s.since } };
+    if (s.state === 'released') return { status: 200, body: { ref, provider: s.provider, state: 'released', kind, released_usd: nanoToUsd(s.nano) } };
+    return { status: 200, body: { ref, provider: s.provider, state: 'settled', kind, spent_usd: nanoToUsd(s.nano) } };
   }
 
   /** The state of every provider, the open reservations and the journal. */
@@ -1238,8 +1434,10 @@ export class Ledger {
       const refused = this.check();
       if (refused !== undefined) return refused;
     }
+    const at = this.at();
+    const month = this.monthAt(at);
     const providers: Record<string, unknown> = {};
-    for (const name of this.budget.providers.keys()) providers[name] = this.summary(name);
+    for (const name of this.budget.providers.keys()) providers[name] = this.summary(name, month);
     const reservations: Record<string, unknown>[] = [];
     for (const [ref, s] of this.refs) {
       if (s.state !== 'reserved') continue;
@@ -1262,10 +1460,23 @@ export class Ledger {
           max_open_reservations: this.maxOpen,
           torn_bytes_dropped: this.tornBytesDropped,
           line_break_added: this.lineBreakAdded,
+          latest_at: this.latest ?? null,
+          clock_behind: this.clockBehind(at),
         },
       },
     };
   }
+}
+
+/** Counts spend in a month: that of the line that records it, or a later one already in the journal. */
+function addToMonth(t: Totals, month: string, nano: bigint): void {
+  if (nano === 0n) return;
+  t.months.set(month, (t.months.get(month) ?? 0n) + nano);
+}
+
+/** What was settled in a month, corrections made in it included. */
+function spentIn(t: Totals, month: string): bigint {
+  return t.months.get(month) ?? 0n;
 }
 
 /** The same file, unchanged: device, inode, size and both times. */
