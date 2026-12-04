@@ -468,10 +468,30 @@ export class Runner {
     await fs.access(repo);
     await resetAttributes(repo);
     await abortAm(repo);
+    // A merge cut short leaves the index file it wrote the merged tree with,
+    // and a git command killed in its middle leaves its lock files, which make
+    // every later command fail. Nothing runs git in the clean clone now.
+    const gitDir = path.join(repo, '.git');
+    for (const name of await fs.readdir(gitDir)) {
+      if (/^runner-merge-\d+\.index$/.test(name) || name.endsWith('.lock')) await fs.rm(path.join(gitDir, name), { force: true });
+    }
+    for (const name of await fs.readdir(path.join(gitDir, 'refs'), { recursive: true })) {
+      if (name.endsWith('.lock')) await fs.rm(path.join(gitDir, 'refs', name), { force: true });
+    }
     await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: repo });
+    // Under refs/runner only what the record accounts for stays, where it says: the commit
+    // with the marks while the merge waits for a run to settle it, and the runner's merge commit.
+    const kept = new Map<string, string>();
+    if (ws.merge?.status === 'conflict' && ws.merge.conflict_sha !== null) kept.set(CONFLICT_REF, ws.merge.conflict_sha);
+    if (ws.merge?.status === 'merged' && ws.merge.commit !== null) kept.set(MERGED_REF, ws.merge.commit);
+    const runnerRefs = (await git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/runner/'], { cwd: repo })).split('\n').filter((l) => l !== '');
+    for (const line of runnerRefs) {
+      const [ref = '', sha = ''] = line.split(' ');
+      const want = kept.get(ref);
+      if (want === undefined) await git(['update-ref', '-d', ref], { cwd: repo });
+      else if (want !== sha) await git(['update-ref', ref, want], { cwd: repo });
+    }
     const scratch = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/scratch/'], { cwd: repo })).split('\n').filter((l) => l !== '');
-    // The commit with the marks is kept only while the merge waits for a run to settle it.
-    if (ws.merge?.status !== 'conflict') scratch.push(CONFLICT_REF);
     const branches = [...scratch, ...crashedRuns.map((id) => `refs/heads/run/${id}`)];
     for (const ref of branches) {
       const sha = await git(['rev-parse', '--verify', '-q', ref], { cwd: repo }).catch(() => '');

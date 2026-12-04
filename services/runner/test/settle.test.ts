@@ -8,14 +8,14 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import { type Config, loadConfig } from '../src/config.js';
 import type { Docker } from '../src/docker.js';
-import { markLines } from '../src/merge.js';
+import { CONFLICT_REF, markLines, MERGED_REF } from '../src/merge.js';
 import type { ReservationAnswer, Reservations } from '../src/reservation.js';
 import { MERGE_UNSETTLED, Runner, RunnerError } from '../src/runner.js';
 import { EXPORT_SCRIPT } from '../src/sandbox.js';
@@ -499,6 +499,38 @@ describe('a workspace made with a merge of the default branch', () => {
     await s.runner.recover();
     assert.equal(g(base, ['for-each-ref', 'refs/runner/']), '');
     assert.equal(exists(base, marked), false);
+  });
+
+  it('leaves after a restart only the refs under refs/runner that the record accounts for, no index of the merge\'s own and an index that matches the head', async () => {
+    const s = await setup();
+    const inConflict = s.runner.workspace((await s.runner.createWorkspace(request(conflictRemote()), token())).workspace_id);
+    const merged = s.runner.workspace((await s.runner.createWorkspace(request(remoteWith({ 'a.txt': 'a\n', 'b.txt': 'b\n' }, { 'a.txt': 'a ref\n', 'b.txt': 'b\n' }, { 'a.txt': 'a\n', 'b.txt': 'b main\n' })), token())).workspace_id);
+    assert.deepEqual([inConflict.merge?.status, merged.merge?.status], ['conflict', 'merged']);
+    const marked = inConflict.merge?.conflict_sha ?? '';
+    for (const ws of [inConflict, merged]) {
+      const base = baseDir(s, ws.id);
+      // As a crash in the middle of a merge or an apply would leave them.
+      g(base, ['update-ref', 'refs/runner/stray', ws.head_sha]);
+      g(base, ['update-ref', ws === merged ? CONFLICT_REF : MERGED_REF, ws.head_sha]);
+      writeFileSync(path.join(base, '.git', 'runner-merge-999.index'), 'junk');
+      g(base, ['checkout', '-q', '-f', '--detach', ws === merged ? ws.base_sha : marked]);
+      g(base, ['update-index', '--add', '--cacheinfo', `100644,${g(base, ['hash-object', '-w', '--stdin'], 'staged\n')},staged.txt`]);
+      // Locks that a git command killed in its middle leaves.
+      writeFileSync(path.join(base, '.git', 'index.lock'), '');
+      writeFileSync(path.join(base, '.git', 'HEAD.lock'), '');
+      writeFileSync(path.join(base, '.git', 'refs', 'heads', 'main.lock'), '');
+    }
+    await s.runner.recover();
+    const refs = (ws: WorkspaceRecord): string => g(baseDir(s, ws.id), ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/runner/']);
+    assert.equal(refs(inConflict), `${CONFLICT_REF} ${marked}`);
+    assert.equal(refs(merged), `${MERGED_REF} ${merged.merge?.commit ?? ''}`);
+    for (const ws of [inConflict, merged]) {
+      const base = baseDir(s, ws.id);
+      assert.deepEqual(readdirSync(path.join(base, '.git')).filter((f) => f.endsWith('.index') || f.endsWith('.lock')), []);
+      assert.deepEqual(readdirSync(path.join(base, '.git', 'refs', 'heads')).filter((f) => f.endsWith('.lock')), []);
+      assert.equal(spawnSync('git', ['diff-index', '--cached', '--quiet', 'HEAD', '--'], { cwd: base, env: PLAIN_ENV }).status, 0, ws.id);
+      assert.equal(g(base, ['rev-parse', 'HEAD']), ws.head_sha);
+    }
   });
 });
 
