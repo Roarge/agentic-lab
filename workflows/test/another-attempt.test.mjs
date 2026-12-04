@@ -3,6 +3,7 @@
 // next writer is told what ended the earlier attempt. The check's output comes from code a writer wrote, so the cases also
 // follow where it may go and where it must not. Each body sent to the runner is put through the runner's own validator,
 // and each scan is answered by the runner's own scan, which `npm test` compiles under dist/.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodes, run } from './lib.mjs';
 
@@ -106,5 +107,39 @@ ok('a row without a check has the column, empty', r.row.verify_output === '');
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says what the column holds and what is taken out of it', section.includes('`verify_output`') && section.includes('`Read the check output`') && section.includes('4,000 characters')
   && section.includes('`[line left out]`'));
+
+// ---------------------------------------------------------------- the count of attempts
+
+const commitOf = (tag) => createHash('sha1').update(tag).digest('hex');
+const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((x) => ({ ref: 'refs/tags/' + x, object: { sha: commitOf(x), type: 'commit' } })) });
+const TAG = 'tests/ROA-11/v1';
+const issueOf = (key = 'ROA-11', title = 'Read the forecast') => ({ id: 'uuid-' + key, key, title, url: 'https://linear.app/x/' + key, text: '### 1. It works\n### 2. It is fast', labels: ['Feature', 'Maintainer'], updated_at: '2026-12-01T00:00:00Z' });
+const plannedRow = (tag = TAG) => ({ id: 1, source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: 'ROA-11', tests_tag: tag, head_sha: commitOf(tag), run_id: 'rplan', started_at: '2026-12-04T08:00:00.000Z' });
+// The row of an earlier attempt at writing, as the Run log holds it.
+let nextId = 10;
+const attemptRow = (extra = {}) => ({ id: nextId++, source: 'loop', stage: 'write', outcome: 'failed', cause: 'check_failed', detail: 'exit 1', issue_key: 'ROA-11', tests_tag: TAG,
+  run_id: 'r' + nextId, branch: 'issue/ROA-11-read-the-forecast', head_sha: sha('1'), pr_number: null, ci_conclusion: '', verify_output: 'FAIL test/a.test.ts', review_outcome: '',
+  review_next_attempt: '', review_findings: '', started_at: '2026-12-04T09:00:00.000Z', ...extra });
+const pickWith = ({ rows = [], tags = tagsOf(TAG), b = base, cfg = config, issue = issueOf(), pull = null } = {}) => run(code('Pick one issue'), {
+  'Parse configuration': { ...b, config: cfg }, 'Choose the issue': { issue, pull_request: pull }, 'Read the planned tests': rows.length > 0 ? rows : [{}],
+}, tags)[0].json;
+const replayBase = { ...base, replay: { issue_key: 'ROA-11', model: config.without_router.writer_model, stage: 'write', effort: '', cost_cap_usd: 0, set: false, expect: '' } };
+
+let pick = pickWith({ rows: [plannedRow()] });
+ok('a first attempt at writing is attempt 1', pick.stage === 'write' && pick.attempt === 1, String(pick.attempt));
+pick = pickWith({ rows: [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking' })] });
+ok('each earlier write of the loop for the issue and the tag in which a run was started counts', pick.attempt === 3, String(pick.attempt));
+for (const [label, row] of [['a row in which no run was started', attemptRow({ run_id: '', cause: 'workspace_failed' })], ['a row whose run id is missing', attemptRow({ run_id: null, cause: 'gate_person' })],
+  ['a row of a replay', attemptRow({ source: 'replay' })], ['a row of a probe', attemptRow({ source: 'probe' })], ['a row for another tag', attemptRow({ tests_tag: 'tests/ROA-11/v2' })],
+  ['a row of another issue', attemptRow({ issue_key: 'ROA-12' })], ['a row of the planning', attemptRow({ stage: 'plan', outcome: 'planned' })], ['a row of an update', attemptRow({ stage: 'update' })]]) {
+  ok(label + ' does not count', pickWith({ rows: [plannedRow(), row] }).attempt === 1);
+}
+ok('a replay is attempt 1 whatever the Run log holds', pickWith({ rows: [plannedRow(), attemptRow(), attemptRow()], b: replayBase }).attempt === 1);
+ok('so is a planning', pickWith({ rows: [attemptRow({ tests_tag: '' })], tags: tagsOf() }).attempt === 1);
+const recordOf = (p) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': p, 'Assess the budget': { ok: false, cause: 'budget_stop', held: [] } }, {}, { executionId: 901 })[0].json;
+ok('the row carries the count', recordOf(pickWith({ rows: [plannedRow(), attemptRow(), attemptRow()] })).row.attempt === 3);
+ok('and a row of another stage is attempt 1', recordOf(pickWith({ rows: [], tags: tagsOf() })).row.attempt === 1);
+const counting = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
+ok('the runbook says what counts', counting.includes('`attempt`') && counting.includes('in which a run was started') && counting.includes('`run_id`'));
 
 end();

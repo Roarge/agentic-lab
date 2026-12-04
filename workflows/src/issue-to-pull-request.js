@@ -1374,6 +1374,11 @@ const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
 // The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
 const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
   && !String(r.detail || '').includes('linear: not run'));
+// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue and the
+// tag in which a run was started. This attempt is the next one. A replay and every other stage count as a first attempt.
+const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
+  && r.tests_tag === testsTag && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
+const attempt = earlier.length + 1;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1451,6 +1456,7 @@ return [{ json: {
   no_criteria: noCriteria,
   tests_not_agreed: testsNotAgreed,
   tests_not_agreed_said: testsNotAgreedSaid,
+  attempt,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
@@ -4121,7 +4127,8 @@ const row = {
   // When Linear says the issue last changed, as read at the start. The count of tries without an answer goes by it.
   issue_updated_at: pick.issue.updated_at || '',
   stage: pick.stage,
-  attempt: 1,
+  // A writer's attempt at the issue against its tests, counted from the Run log. Every other stage is attempt 1.
+  attempt: Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1,
   model: pick.model_id,
   pseudonym: pick.pseudonym,
   effort: pick.effort,
