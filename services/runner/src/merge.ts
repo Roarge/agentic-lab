@@ -88,7 +88,7 @@ export const MERGE_REFUSALS = {
   merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
   merge_too_many_shared_paths: `more than ${String(MAX_SHARED_PATHS)} paths were changed on both sides`,
   merge_rename_limit: `one side added and deleted more than ${String(RENAME_LIMIT)} paths, which git would all compare to find renames, while the other side changed the tree`,
-  merge_file_too_large: 'a version of a file that either side added, deleted or changed, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
+  merge_file_too_large: 'a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES',
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
   merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
@@ -641,25 +641,40 @@ class Merger {
     const submodules = [...new Set(touched.filter((c) => c.oldMode === '160000' || c.newMode === '160000').map((c) => c.path))];
     if (submodules.length > 0) throw new MergeRefused('merge_submodule', submodules.slice(0, MAX_CONFLICTS));
 
-    // Before git merges anything. When both sides changed the tree, git may
-    // read any version that a side added, deleted or changed: the paths both
-    // sides changed, each in its own way, to merge them, and every path a
-    // side added or deleted, to look for renames, after which it merges a
-    // renamed file with the other side's change. So the number of each is
-    // capped, and the size of every such version is checked as git records
-    // it, without reading a blob. When a side left the tree as it was, there
-    // is nothing to merge, and git reads nothing.
+    // Before git merges anything, the versions git may read are measured from
+    // the size git records, without reading a blob. git reads a file to merge
+    // it where both sides changed it, each in its own way, and to look for
+    // renames on a side that both adds and deletes paths: every path that
+    // side added or deleted is a candidate, and a pair it finds is merged
+    // with the other side's version of the old path. A directory rename found
+    // on that side also moves the files the other side added in the old
+    // directory, and one that lands on a file the renaming side added is
+    // merged with it. A file one side changed in place, added without
+    // deleting anything or deleted without adding anything, or that both
+    // changed alike, git takes as it is without reading it. When a side left
+    // the tree as it was, there is nothing to merge.
     if (toRef.length > 0 && toDefault.length > 0) {
       const fromDefault = new Map(toDefault.map((c) => [byteKey(c.bytes), c]));
-      const shared = toRef.filter((r) => {
+      const fromRef = new Map(toRef.map((c) => [byteKey(c.bytes), c]));
+      const shared = toRef.flatMap((r) => {
         const d = fromDefault.get(byteKey(r.bytes));
-        return d !== undefined && (d.newMode !== r.newMode || d.newOid !== r.newOid);
+        return d !== undefined && (d.newMode !== r.newMode || d.newOid !== r.newOid) ? [{ path: r.path, oids: [r.oldOid, r.newOid, d.newOid] }] : [];
       });
       if (shared.length > MAX_SHARED_PATHS) throw new MergeRefused('merge_too_many_shared_paths');
-      const candidates = (changes: readonly Change[]): number => changes.filter((c) => c.oldMode === ABSENT_MODE || c.newMode === ABSENT_MODE).length;
-      if (candidates(toRef) > RENAME_LIMIT || candidates(toDefault) > RENAME_LIMIT) throw new MergeRefused('merge_rename_limit');
-      const sizes = await this.#sizes(touched.flatMap((c) => [c.oldOid, c.newOid]));
-      const tooLarge = touched.filter((c) => [c.oldOid, c.newOid].some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map((c) => c.path);
+      const added = (changes: readonly Change[]): Change[] => changes.filter((c) => c.oldMode === ABSENT_MODE);
+      const deleted = (changes: readonly Change[]): Change[] => changes.filter((c) => c.newMode === ABSENT_MODE);
+      if (added(toRef).length + deleted(toRef).length > RENAME_LIMIT || added(toDefault).length + deleted(toDefault).length > RENAME_LIMIT) throw new MergeRefused('merge_rename_limit');
+      const renaming = (side: readonly Change[], other: readonly Change[], otherByPath: ReadonlyMap<string, Change>): { path: string; oids: string[] }[] => {
+        if (added(side).length === 0 || deleted(side).length === 0) return [];
+        return [
+          ...added(side).map((c) => ({ path: c.path, oids: [c.newOid] })),
+          ...deleted(side).map((c) => ({ path: c.path, oids: [c.oldOid, otherByPath.get(byteKey(c.bytes))?.newOid ?? ''] })),
+          ...added(other).map((c) => ({ path: c.path, oids: [c.newOid] })),
+        ];
+      };
+      const measured = [...shared, ...renaming(toRef, toDefault, fromDefault), ...renaming(toDefault, toRef, fromRef)];
+      const sizes = await this.#sizes(measured.flatMap((m) => m.oids));
+      const tooLarge = measured.filter((m) => m.oids.some((oid) => (sizes.get(oid) ?? 0) > o.maxFileBytes)).map((m) => m.path);
       if (tooLarge.length > 0) throw new MergeRefused('merge_file_too_large', [...new Set(tooLarge)].sort().slice(0, MAX_CONFLICTS));
     }
 

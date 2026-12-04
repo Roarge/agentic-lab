@@ -579,11 +579,11 @@ describe('the merge of the default branch', () => {
     // The two sides change lines far apart, so git would merge the file without a conflict.
     const b = build({ 'f.txt': `a\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a ref\n${big}\nz\n`, 'g.txt': 'g\n' }, { 'f.txt': `a\n${big}\nz main\n`, 'g.txt': 'g\n' });
     assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
-    // A large file only one side changed, or both changed the same way, is refused too while both sides changed the tree.
+    // A large file only one side changed, or both changed the same way, is git's to take without reading it.
     const one = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nref\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\n`, 'g.txt': 'g main\n' });
-    assert.deepEqual((await refusedAs(one, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
+    assert.equal((await mergeDefault(input(one, { maxFileBytes: 200 }))).outcome, 'merged');
     const same = build({ 'f.txt': `${big}\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g\n' }, { 'f.txt': `${big}\nboth\n`, 'g.txt': 'g main\n' });
-    assert.deepEqual((await refusedAs(same, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
+    assert.equal((await mergeDefault(input(same, { maxFileBytes: 200 }))).outcome, 'merged');
   });
 
   it('refuses a large file one side renames and grows while the other changes it, which git pairs by rename detection and merges', async () => {
@@ -599,17 +599,33 @@ describe('the merge of the default branch', () => {
     assert.equal(b.p.git(['cat-file', 'blob', `${merged.commit ?? ''}:p.txt`]), renamed.replace('line 00', 'line 00 main').trim());
   });
 
-  it('refuses a large file either side adds, deletes or changes while the other side changed the tree, and merges it when the other side left the tree alone', async () => {
+  it('merges a large file that one side changes in place, adds without deleting anything, or deletes without adding anything, while the other side changes another file', async () => {
     const big = `${'x'.repeat(300)}\n`;
+    const changed = build({ 'a.txt': 'a\n', 'big.txt': big }, { 'a.txt': 'a\n', 'big.txt': `${big}ref\n` }, { 'a.txt': 'a main\n', 'big.txt': big });
     const added = build({ 'a.txt': 'a\n' }, { 'a.txt': 'a\n', 'big.txt': big }, { 'a.txt': 'a main\n' });
-    assert.deepEqual((await refusedAs(added, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt']);
     const deleted = build({ 'a.txt': 'a\n', 'big.txt': big }, { 'a.txt': 'a ref\n', 'big.txt': big }, { 'a.txt': 'a\n' });
-    assert.deepEqual((await refusedAs(deleted, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt']);
+    // The default branch's large file changed in place, beside a change of the ref's own.
+    const mainOnly = build({ 'a.txt': 'a\n', 'package-lock.json': big }, { 'a.txt': 'a ref\n', 'package-lock.json': big }, { 'a.txt': 'a\n', 'package-lock.json': `${big}main\n` });
+    for (const b of [changed, added, deleted, mainOnly]) assert.equal((await mergeDefault(input(b, { maxFileBytes: 200 }))).outcome, 'merged');
+  });
+
+  it('refuses a large file on a side that both adds and deletes paths, which rename detection may read, and the other side\'s added files, which a directory rename may move', async () => {
+    const big = `${'x'.repeat(300)}\n`;
+    // The ref renames a small file and adds a large one, the default branch changes the small one.
+    const renamedBeside = build({ 'q.txt': 'q\nq\nq\n', 'k.txt': 'k\n' }, { 'p.txt': 'q\nq\nq\n', 'big.txt': big, 'k.txt': 'k\n' }, { 'q.txt': 'q main\nq\nq\n', 'k.txt': 'k\n' });
+    assert.deepEqual((await refusedAs(renamedBeside, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt']);
+    // The ref deletes a large file and adds another, the default branch changes something else.
+    const swapped = build({ 'big.txt': big, 'k.txt': 'k\n' }, { 'other.txt': `${big}more\n`, 'k.txt': 'k\n' }, { 'big.txt': big, 'k.txt': 'k main\n' });
+    assert.deepEqual((await refusedAs(swapped, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['big.txt', 'other.txt']);
+    // The ref renames dir to newdir and adds newdir/new.txt. The default branch adds a large dir/new.txt, which git
+    // moves to newdir/new.txt by the directory rename and merges with the ref's file there.
+    const moved = build({ 'dir/a.txt': 'a\n', 'k.txt': 'k\n' }, { 'newdir/a.txt': 'a\n', 'newdir/new.txt': 'small\n', 'k.txt': 'k\n' }, { 'dir/a.txt': 'a\n', 'dir/new.txt': big, 'k.txt': 'k\n' });
+    assert.deepEqual((await refusedAs(moved, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['dir/new.txt']);
     // The default branch's commit has the base's tree, so there is nothing of its side to merge.
     const p = plumb(path.join(temp(), 'clone'));
-    const base = p.commit({ 'a.txt': 'a\n' }, [], 'Base');
+    const base = p.commit({ 'a.txt': 'a\n', 'q.txt': 'q\n' }, [], 'Base');
     const ref = p.commit({ 'a.txt': 'a\n', 'big.txt': big }, [base], 'On the ref');
-    const def = p.commit({ 'a.txt': 'a\n' }, [base], 'On main, with the same tree');
+    const def = p.commit({ 'a.txt': 'a\n', 'q.txt': 'q\n' }, [base], 'On main, with the same tree');
     p.git(['checkout', '-q', '--detach', ref]);
     assert.equal((await mergeDefault(input({ p, base, ref, def }, { maxFileBytes: 200 }))).outcome, 'merged');
   });
