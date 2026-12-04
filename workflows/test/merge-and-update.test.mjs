@@ -505,15 +505,31 @@ ok('an insert that returned no item gives the check one empty item, which is a f
 // What a person needs after a row that was not taken: the error says it, the notice of the failed execution keeps it, and
 // the runbook says what to do with it.
 const describeFailure = codeNodes('when-the-loop-fails.js')('Describe the failure');
-const rowError = (stage, row) => {
-  try { run(code('Check the row'), { 'Pick one issue': pickFor(stage), 'Build the record': { row } }, {}); return ''; } catch (e) { return e.message; }
+const rowError = (stage, row, extra = {}) => {
+  try { run(code('Check the row'), { 'Pick one issue': pickFor(stage), 'Build the record': { row }, ...extra }, {}); return ''; } catch (e) { return e.message; }
 };
 const PUSHED = sha('d');
-const lostWrite = rowError('write', { outcome: 'pull_request', cause: '', pr_number: 40, workspace_id: 'w0123456789abcdef', head_sha: sha('7') });
+const TOOK = { data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } };
+const lostWrite = rowError('write', { outcome: 'pull_request', cause: '', pr_number: 40, workspace_id: 'w0123456789abcdef', head_sha: sha('7') }, { 'Report on the issue': TOOK });
 const lostUpdate = rowError('update', { outcome: 'updated', cause: '', pr_number: 12, workspace_id: 'w0123456789abcdef', head_sha: PUSHED });
 ok('the error of a write row not taken names the issue, the stage, the outcome, the pull request and the workspace', lostWrite.startsWith('The Run log did not take the row of this write of ROA-30, with the outcome pull_request, pull request 40 and workspace w0123456789abcdef.'), lostWrite);
 ok('the error of an update row not taken names the head it pushed as well', lostUpdate.startsWith('The Run log did not take the row of this update of ROA-30, with the outcome updated, pull request 12, head ' + PUSHED.slice(0, 12) + ' and workspace w0123456789abcdef.')
   && lostUpdate.includes('Nothing of the update was said in Linear'), lostUpdate);
+// Linear was told before the row only when the report went and Linear took all of it.
+ok('a write whose report Linear took says Linear was told before the row', lostWrite.includes(' Linear was told before the row.'), lostWrite);
+const writeRow = { outcome: 'pull_request', cause: '', pr_number: 40, workspace_id: 'w0123456789abcdef' };
+for (const [label, extra, said] of [
+  ['no report at all', {}, ' Nothing was said in Linear about this attempt.'],
+  ['a report Linear refused', { 'Report on the issue': { errors: [{ message: 'x' }] } }, ' Linear was asked before the row and did not confirm all of the report.'],
+  ['a report Linear took in part', { 'Report on the issue': { data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } }, errors: [{ message: 'x' }] } }, ' Linear was asked before the row and did not confirm all of the report.'],
+  ['a report with no answer', { 'Report on the issue': { error: { message: 'timeout' } } }, ' Linear was asked before the row and did not confirm all of the report.'],
+]) {
+  const said1 = rowError('write', writeRow, extra);
+  ok('a write row not taken after ' + label + ' says so, and not that Linear was told', said1.includes(said) && !said1.includes('Linear was told'), said1);
+}
+const lostGate = (() => { try { run(code('Check the row'), { 'Pick one issue': { stage: 'gate', issue: { key: 'ROA-30' }, replay: true }, 'Build the record': { row: { outcome: 'gate_allow' } } }, {}); return ''; } catch (e) { return e.message; } })();
+ok('and an attempt that reports nothing, whatever its stage, says nothing was said', lostGate.includes(' Nothing was said in Linear about this attempt.') && !lostGate.includes('Linear was told')
+  && rowError('plan', { outcome: 'failed', cause: 'gate_unavailable' }).includes(' Nothing was said in Linear about this attempt.'), lostGate);
 const failedAt = (message) => run(describeFailure, {}, [{ execution: { id: 902, lastNodeExecuted: 'Check the row', error: { message } }, workflow: { name: 'Issue to pull request' } }])[0].json;
 let failure = failedAt(lostUpdate);
 ok('the failed execution reaches the notice of When the loop fails, at Check the row, with all of that kept', failure.event === 'execution_failed' && failure.text.includes('at the node Check the row')
@@ -530,6 +546,9 @@ ok('the look reads five fields of a row, which the runbook has a person enter by
 ok('the runbook names each of them, with where its value is found', lookFields.every((f) => new RegExp('`' + f + '`: ').test(rowStep)), lookFields.filter((f) => !new RegExp('`' + f + '`: ').test(rowStep)).join());
 ok('and says how to remove the workspace, what to do with an update\'s issue, and that the execution reaches When the loop fails',
   /DELETE/.test(rowStep) && /runner-api:8090\/workspaces\//.test(rowStep) && /In Progress with the ready label/.test(rowStep) && /When the loop fails/.test(rowStep));
+ok('the runbook says Linear was told only when the error says so, and that an update that ended before it was marked leaves the issue in Todo with the label',
+  !/After a write, Linear was told before the row\./.test(rowStep) && /Linear was told before the row/.test(rowStep) && /did not confirm all of the report/.test(rowStep)
+  && /Nothing was said in Linear about this attempt/.test(rowStep) && /in Todo with the ready label/.test(rowStep) && !/still In Progress with the ready label/.test(rowStep));
 const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true

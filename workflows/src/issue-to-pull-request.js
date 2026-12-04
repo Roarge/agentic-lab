@@ -4202,11 +4202,18 @@ const checkTheRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
   const row = $('Build the record').first().json.row;
+  // Linear was told before the row only when the report went and Linear confirmed every part of it.
+  const res = ran('Report on the issue') ? ($('Report on the issue').first().json || {}) : null;
+  const data = res && res.data && typeof res.data === 'object' ? res.data : null;
+  const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
+    : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
   const what = ['the outcome ' + (row.outcome || 'not known')];
@@ -4215,7 +4222,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
   throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
-    + (pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.' : ' Linear was told before the row.')
+    + linear
     + ' The answer: ' + JSON.stringify(written).slice(0, 200));
 }
 return $input.all();`
