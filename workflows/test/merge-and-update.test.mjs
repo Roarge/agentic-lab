@@ -1,0 +1,497 @@
+// The merge of the default branch (D-063) on the loop's side: the look at the loop's open pull requests and the
+// hand-back of one that no longer merges, the limit on open pull requests, a writer that starts from the default branch
+// merged into its tests, and the update that brings an open pull request up to date. Each body sent to the runner or
+// the control service is put through that service's own validator, which `npm test` compiles under dist/.
+import { readFileSync } from 'node:fs';
+import { cases as counter, codeNodes, run } from './lib.mjs';
+
+const code = codeNodes('issue-to-pull-request.js');
+const { ok, end } = counter();
+
+const load = async (relative) => {
+  try {
+    return await import(new URL(relative, import.meta.url));
+  } catch (e) {
+    console.log('FAIL the services are not compiled, so their validators cannot be loaded: run npm test first (' + e.message + ')');
+    process.exit(1);
+  }
+};
+const runnerCheck = await load('../../services/runner/dist/src/validate.js');
+const controlCheck = await load('../../services/control/dist/src/validate.js');
+const controlJson = await load('../../services/control/dist/src/json.js');
+
+const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
+const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-04T10:52:43.597Z', replay: null };
+const states = config.linear.states;
+const tick = String.fromCharCode(96);
+const sha = (c) => c.repeat(40);
+const HEAD = sha('a');
+const MAIN = sha('b');
+const MERGED = sha('c');
+const SETTLED = sha('d');
+const TAG = sha('e');
+
+// What the service would do with a body: true when its validator takes it, the error's text when it does not.
+const takes = (parse) => { try { parse(); return true; } catch (e) { return e.message; } };
+const providers = new Set(Object.values(config.models).map((m) => m.provider));
+const isProvider = (name) => providers.has(name);
+const hosts = new Set(Object.values(config.models).map((m) => new URL(m.upstream).host));
+// The control service reads money as the text it was sent, so a body is parsed as the service parses it.
+const asSent = (body) => {
+  const parsed = controlJson.parseJsonText(JSON.stringify(body), { maxDepth: 32, maxTokens: 200000 }, { numberSource: true });
+  if (!parsed.ok) throw new Error('not JSON: ' + parsed.problem);
+  return parsed.value;
+};
+// The body an HTTP node sends, from its expression in the source, for one input item.
+const jsonBodyOf = (name, json, nodes = {}) => {
+  const at = SOURCE.indexOf("name: '" + name + "'");
+  if (at < 0) throw new Error('no node ' + name);
+  const m = /jsonBody: expr\('\{\{ (.*) \}\}'\)/.exec(SOURCE.slice(at, at + 2500));
+  if (!m) throw new Error('no body for ' + name);
+  const $ = (n) => ({ first: () => ({ json: nodes[n] }) });
+  return JSON.parse(new Function('$json', '$', 'return ' + m[1])(json, $));
+};
+// Text that a person reads in Linear: plain words, no dash or semicolon of the kind the project leaves out, and nothing
+// that says the work is measured.
+const plain = (text) => typeof text === 'string' && text.length > 0 && !/[\u2014;]/.test(text)
+  && !/\b(evaluation|calibration|canary|replay|demo|benchmark|the owner)\b/i.test(text);
+
+// ---------------------------------------------------------------- the look at the loop's open pull requests
+
+const repo = config.target.repository;
+const pr = (n, ref, extra = {}) => ({
+  number: n, state: 'open', draft: false, html_url: 'https://github.com/' + repo + '/pull/' + n, title: 'Read the forecast (ROA-' + n + ')',
+  user: { type: 'Bot', login: 'loop[bot]' }, head: { ref, sha: HEAD, repo: { full_name: repo } }, base: { ref: 'main' }, ...extra,
+});
+const listing = [
+  pr(12, 'issue/ROA-12-read-the-forecast'),
+  pr(13, 'issue/ROA-13'),
+  pr(14, 'issue/ROA-14-a-draft', { draft: true }),
+  pr(15, 'issue/ROA-15-by-a-person', { user: { type: 'User', login: 'someone' } }),
+  pr(16, 'issue/ROA-16-from-a-fork', { head: { ref: 'issue/ROA-16-from-a-fork', sha: HEAD, repo: { full_name: 'someone/n8n-nodes-metno' } } }),
+  pr(17, 'feature/ROA-17-other'),
+  pr(18, 'issue/ROAX-18-other-team'),
+  pr(19, 'issue/ROA-19-other-base', { base: { ref: 'release' } }),
+  pr(20, 'issue/ROA-20-deleted-fork', { head: { ref: 'issue/ROA-20-deleted-fork', sha: HEAD, repo: null } }),
+];
+const readOpen = (res, cfg = config) => run(code('Read the open pull requests'), { 'Parse configuration': { ...base, config: cfg } }, res).map((i) => i.json);
+let read = readOpen({ statusCode: 200, body: listing });
+ok('only the pull requests the GitHub App opened in the repository, against the default branch, from a branch named after an issue of the team',
+  read[0].known === true && read[0].all.map((p) => p.number).join() === '12,13,14' && read[0].count === 3, JSON.stringify(read[0].all.map((p) => p.number)));
+ok('the issue key comes from the branch, a branch without a title part included', read[0].all.map((p) => p.key).join() === 'ROA-12,ROA-13,ROA-14');
+ok('a draft is counted and is not looked at', read.length === 2 && read.every((i) => i.pr.draft === false) && read[0].all.find((p) => p.number === 14).draft === true);
+ok('one query for the issues of those looked at, by their numbers in the team',
+  /issues\(first: 100, filter: \{ team: \{ id: \{ eq: \$team \} \}, number: \{ in: \$numbers \} \}\)/.test(read[0].issues_query.query)
+  && read[0].issues_query.variables.team === config.linear.team_id && read[0].issues_query.variables.numbers.join() === '12,13');
+read = readOpen({ statusCode: 200, body: [pr(14, 'issue/ROA-14-a-draft', { draft: true })] });
+ok('drafts alone: counted, nothing to look at', read.length === 1 && read[0].none === true && read[0].known === true && read[0].count === 1);
+read = readOpen({ statusCode: 502, body: { message: 'x' } });
+ok('GitHub did not list them: nothing is known', read.length === 1 && read[0].none === true && read[0].known === false && read[0].count === null);
+ok('a configuration from before the merge section stops the execution there', takes(() => readOpen({ statusCode: 200, body: [] }, { ...config, merge: undefined })) !== true);
+const many = Array.from({ length: 70 }, (_, i) => pr(100 + i, 'issue/ROA-' + (100 + i) + '-x'));
+read = readOpen({ statusCode: 200, body: many });
+ok('at most 50 are looked at in one execution, the oldest first, and all are counted', read.length === 50 && read[0].pr.number === 100 && read[0].count === 70);
+
+const lookedAt = readOpen({ statusCode: 200, body: listing });
+const detail = (n, mergeable, head = HEAD) => ({ statusCode: 200, body: { number: n, state: 'open', mergeable, head: { sha: head } } });
+const inReview = (n, state = states['In Review']) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, state: { id: state, type: 'started' } });
+const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statusCode: 200, body: { object: { sha: MAIN } } }, issues = [inReview(12), inReview(13)], rows = [{}], limit = 0, looked = lookedAt, readError = false } = {}) => {
+  const cfg = { ...config, merge: { ...config.merge, open_pull_requests: limit } };
+  const ran = { 'Parse configuration': { ...base, config: cfg }, 'Read the open pull requests': looked };
+  if (looked[0].none !== true) {
+    Object.assign(ran, {
+      'Get each pull request': details,
+      'Get the default branch head': ref,
+      'Find their issues': issues === null ? { errors: [{ message: 'x' }] } : { data: { issues: { nodes: issues } } },
+      'Read earlier updates': readError ? [{ error: 'the table could not be read' }] : rows,
+    });
+  }
+  return run(code('Choose a hand-back'), ran, looked[0])[0].json;
+};
+let look = choose();
+ok('a pull request that no longer merges, whose issue waits in review, is handed back', look.hand_back !== null && look.hand_back.number === 12 && look.hand_back.key === 'ROA-12'
+  && look.hand_back.head_sha === HEAD && look.hand_back.default_sha === MAIN && look.hand_back.branch === 'issue/ROA-12-read-the-forecast');
+const hb = look.hand_back.mutation;
+ok('the hand-back comments, marks the issue ready and puts it in Todo, all on the issue Linear named',
+  /commentCreate\(input: \{ issueId: \$id, body: \$body \}\)/.test(hb.query) && /issueAddLabel\(id: \$id, labelId: \$label\)/.test(hb.query) && /issueUpdate\(id: \$id, input: \{ stateId: \$state \}\)/.test(hb.query)
+  && hb.variables.id === 'uuid-12' && hb.variables.state === states['Todo'] && hb.variables.label === config.linear.label_ready);
+ok('the hand-back comment names the pull request, says it no longer merges and that the loop will bring it up to date',
+  hb.variables.body === 'The pull request https://github.com/' + repo + '/pull/12 no longer merges with the default branch ' + tick + 'main' + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.' && plain(hb.variables.body), hb.variables.body);
+ok('every open pull request of the loop is passed on by its issue, with the default branch head', look.pull_requests.map((p) => p.key).join() === 'ROA-12,ROA-13,ROA-14' && look.pull_requests.every((p) => p.default_sha === MAIN) && look.known === true);
+look = choose({ details: [detail(12, null), detail(13, null)] });
+ok('GitHub has not worked out whether they merge: nothing is handed back, and they are looked at next time', look.hand_back === null && look.not_known.join() === '12,13');
+look = choose({ details: [{ statusCode: 502 }, detail(13, false)], issues: [inReview(12), inReview(13)] });
+ok('a pull request GitHub did not answer for is looked at next time, and the next one can still go back', look.hand_back.number === 13 && look.not_known.join() === '12');
+look = choose({ details: [detail(12, true), detail(13, true)] });
+ok('every one merges: nothing is handed back', look.hand_back === null && look.not_known.length === 0);
+look = choose({ details: [detail(12, false), detail(13, false)] });
+ok('at most one hand-back in one execution, the oldest first', look.hand_back.number === 12);
+const handedBack = { stage: 'update', outcome: 'handed_back', cause: '', pr_number: 12, base_sha: HEAD, merge_default_sha: MAIN };
+look = choose({ rows: [handedBack] });
+ok('handed back already for this head and this head of the default branch: not again', look.hand_back === null);
+look = choose({ rows: [{ ...handedBack, pr_number: '12' }] });
+ok('the number is compared as a number, however the table gives it', look.hand_back === null);
+look = choose({ rows: [{ ...handedBack, outcome: 'failed', cause: 'merge_closed_path' }] });
+ok('an update that failed for these two heads is not handed back again', look.hand_back === null);
+look = choose({ rows: [{ ...handedBack, outcome: 'failed', cause: 'hand_back_failed' }] });
+ok('a hand-back that Linear did not take is tried again', look.hand_back !== null && look.hand_back.number === 12);
+look = choose({ rows: [{ ...handedBack, merge_default_sha: sha('9') }] });
+ok('the default branch has moved since: handed back again', look.hand_back !== null);
+look = choose({ rows: [{ ...handedBack, base_sha: sha('9') }] });
+ok('the pull request has moved since: handed back again', look.hand_back !== null);
+look = choose({ rows: [{ ...handedBack, stage: 'write' }] });
+ok('a row of another stage does not count', look.hand_back !== null);
+look = choose({ readError: true });
+ok('earlier updates that cannot be read: nothing is handed back, since it could be the second time', look.hand_back === null);
+look = choose({ ref: { statusCode: 404 } });
+ok('without the default branch head there is no pair to note: nothing is handed back', look.hand_back === null);
+look = choose({ issues: null });
+ok('Linear did not give the issues: nothing is handed back', look.hand_back === null);
+for (const [name, state] of [['Todo', states['Todo']], ['In Progress', states['In Progress']], ['Done', states['Done']], ['Backlog', states['Backlog']]]) {
+  look = choose({ issues: [inReview(12, state), inReview(13)] });
+  ok('an issue in ' + name + ' is left where a person put it', look.hand_back === null);
+}
+look = choose({ issues: [inReview(13)] });
+ok('an issue that no longer exists is left alone', look.hand_back === null);
+
+// ---- the limit on open pull requests
+look = choose({ limit: 3 });
+ok('at the limit, drafts counted', look.at_limit === true && look.count === 3 && look.limit === 3);
+look = choose({ limit: 4 });
+ok('below the limit', look.at_limit === false);
+look = choose({ limit: 0 });
+ok('0 is no limit', look.at_limit === false);
+const unknown = readOpen({ statusCode: 500 });
+look = choose({ looked: unknown, limit: 3 });
+ok('with a limit set and no list from GitHub, the loop counts as at its limit', look.at_limit === true && look.known === false && look.pull_requests.length === 0 && look.hand_back === null);
+look = choose({ looked: unknown, limit: 0 });
+ok('without a limit and without the list, nothing is known all the same', look.at_limit === false && look.known === false);
+const draftsOnly = readOpen({ statusCode: 200, body: [pr(14, 'issue/ROA-14-a-draft', { draft: true })] });
+look = choose({ looked: draftsOnly, limit: 1 });
+ok('nothing to look at: the count still holds the limit', look.at_limit === true && look.hand_back === null && look.pull_requests.length === 1);
+
+// ---- the row of a hand-back
+const note = (answer, hand = choose().hand_back) => run(code('Note the hand-back'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand } }, answer, { executionId: 777 })[0].json;
+let row = note({ data: { commentCreate: { success: true }, issueAddLabel: { success: true }, issueUpdate: { success: true } } });
+ok('a hand-back is a row of the update stage with the pull request and the two heads it was for',
+  row.stage === 'update' && row.outcome === 'handed_back' && row.cause === '' && row.issue_key === 'ROA-12' && row.pr_number === 12 && row.base_sha === HEAD && row.merge_default_sha === MAIN
+  && row.pr_url.endsWith('/pull/12') && row.branch === 'issue/ROA-12-read-the-forecast' && row.execution_id === '777' && row.source === 'loop');
+row = note({ errors: [{ message: 'not allowed' }], data: null });
+ok('Linear refused: the row says so and does not count as a hand-back', row.outcome === 'failed' && row.cause === 'hand_back_failed' && row.detail.startsWith('linear: '));
+row = note({ data: { commentCreate: { success: true }, issueAddLabel: { success: false }, issueUpdate: { success: true } } });
+ok('a part that Linear did not do is a failed hand-back', row.outcome === 'failed' && row.cause === 'hand_back_failed');
+row = note({});
+ok('no answer from Linear is a failed hand-back', row.cause === 'hand_back_failed' && row.detail === 'linear: no answer');
+
+// ---------------------------------------------------------------- taking an issue
+
+const readyIssue = (n, extra = {}) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, number: n, title: 'Issue ' + n, description: '### 1. It works', url: 'https://linear.app/x/ROA-' + n, updatedAt: '2026-12-01T00:00:00Z', labels: { nodes: [] }, inverseRelations: { nodes: [] }, ...extra });
+const ready = (nodes, busy = []) => ({ data: { ready: { nodes }, busy: { nodes: busy } } });
+const lookOf = (over = {}) => ({ known: true, at_limit: false, pull_requests: [{ key: 'ROA-30', number: 7, url: 'https://github.com/' + repo + '/pull/7', head_ref: 'issue/ROA-30-old-title', head_sha: HEAD, draft: false, title: 'Old title (ROA-30)', default_sha: MAIN }], ...over });
+const chooseIssue = (answer, lookValue = lookOf(), b = base) => run(code('Choose the issue'), { 'Parse configuration': b, ...(lookValue ? { 'Choose a hand-back': lookValue } : {}) }, answer).map((i) => i.json);
+let chosen = chooseIssue(ready([readyIssue(25), readyIssue(30)]));
+ok('an issue whose pull request waits to be brought up to date goes first', chosen.length === 1 && chosen[0].issue.key === 'ROA-30' && chosen[0].pull_request.number === 7);
+chosen = chooseIssue(ready([readyIssue(25)]));
+ok('an issue without an open pull request is taken as before', chosen[0].issue.key === 'ROA-25' && chosen[0].pull_request === null);
+chosen = chooseIssue(ready([readyIssue(25), readyIssue(30)]), lookOf({ at_limit: true }));
+ok('at the limit only an issue with an open pull request is taken', chosen[0].issue.key === 'ROA-30');
+chosen = chooseIssue(ready([readyIssue(25)]), lookOf({ at_limit: true }));
+ok('at the limit with nothing to bring up to date, nothing is taken', chosen.length === 0);
+chosen = chooseIssue(ready([readyIssue(25)]), lookOf({ known: false }));
+ok('without the list of open pull requests nothing is taken, so that none is written twice', chosen.length === 0);
+chosen = chooseIssue(ready([readyIssue(25)]), null);
+ok('a live run that did not look takes nothing', chosen.length === 0);
+chosen = chooseIssue(ready([readyIssue(30)], [{ identifier: 'ROA-2' }]));
+ok('one attempt at a time, an update included', chosen.length === 0);
+chosen = chooseIssue(ready([readyIssue(30, { inverseRelations: { nodes: [{ type: 'blocks', issue: { identifier: 'ROA-1', state: { type: 'started' } } }] } })]));
+ok('a blocked issue is not taken, with a pull request or without', chosen.length === 0);
+const replayBase = { ...base, replay: { issue_key: 'ROA-30', model: 'claude-haiku-5-5', stage: 'write' } };
+chosen = chooseIssue({ data: { issue: { ...readyIssue(30), team: { id: config.linear.team_id } } } }, null, replayBase);
+ok('a replay takes the issue it names and never an update', chosen[0].issue.key === 'ROA-30' && chosen[0].pull_request === null);
+
+const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((r) => ({ ref: 'refs/tags/' + r })) });
+const issueOf = (key, title = 'Read the forecast') => ({ id: 'uuid-' + key, key, title, url: 'https://linear.app/x/' + key, text: '### 1. It works\n### 2. It is fast', labels: [], updated_at: '2026-12-01T00:00:00Z' });
+const pickWith = ({ pull = null, tags = tagsOf(), b = base, cfg = config, key = 'ROA-30', title } = {}) => run(code('Pick one issue'), {
+  'Parse configuration': { ...b, config: cfg }, 'Choose the issue': { issue: issueOf(key, title), pull_request: pull },
+}, tags)[0].json;
+const openPull = lookOf().pull_requests[0];
+const update = pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), title: 'A title changed since' });
+ok('an issue with an open pull request is brought up to date: not planned, not written', update.stage === 'update' && update.pull_request.number === 7);
+ok('on the branch the pull request was opened from, whatever the title has become', update.branch === 'issue/ROA-30-old-title' && update.ref === 'issue/ROA-30-old-title' && update.workspace_body.ref === 'issue/ROA-30-old-title');
+ok('the workspace is made with a merge, by the configured author, with the files the rule may settle and the closed paths',
+  JSON.stringify(update.workspace_body.merge) === JSON.stringify({ author: config.merge.author, append_only: config.merge.append_only, closed: config.merge.closed }));
+ok('the body that makes the workspace is one the runner takes', takes(() => runnerCheck.parseWorkspaceRequest(update.workspace_body)), JSON.stringify(update.workspace_body).slice(0, 200));
+ok('an update is not put to the gate', update.ask_gate === false);
+ok('the writer the write stage would take, under its own made-up name', update.model_id === config.without_router.writer_model && update.pseudonym === config.models[config.without_router.writer_model].pseudonym.name
+  && update.run_body.git_author.name === update.pseudonym && update.run_body.role === 'writer');
+ok('with the prompts for settling a merge, its task filled in only once the conflict is known', update.run_body.system_prompt === config.prompts.writer_settle_system && update.run_body.prompt === '');
+ok('the title a settling writer is told is the one the pull request was opened with', update.settle_values.issue_title === 'Old title' && update.settle_values.branch === 'issue/ROA-30-old-title'
+  && update.settle_values.default_branch === 'main' && update.settle_values.max_turns === config.run.caps.max_turns && update.settle_values.wall_clock_minutes === Math.floor(config.run.caps.wall_clock_s / 60));
+ok('the newest agreed tests are kept, for the review', update.tests_tag === 'tests/ROA-30/v1');
+const write = pickWith({ tags: tagsOf('tests/ROA-30/v1', 'tests/ROA-30/v2') });
+ok('a writer from agreed tests starts from the default branch merged into them', write.stage === 'write' && write.ref === 'tests/ROA-30/v2' && write.workspace_body.ref === 'tests/ROA-30/v2'
+  && JSON.stringify(write.workspace_body.merge) === JSON.stringify(update.workspace_body.merge) && write.ask_gate === true);
+ok('and that body is one the runner takes', takes(() => runnerCheck.parseWorkspaceRequest(write.workspace_body)));
+const plan = pickWith();
+ok('the planner starts from the default branch, with no merge', plan.stage === 'plan' && plan.workspace_body.ref === 'main' && plan.workspace_body.merge === undefined
+  && takes(() => runnerCheck.parseWorkspaceRequest(plan.workspace_body)));
+const replayWrite = pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase });
+ok('a replay starts from the tag as it was, with no merge, so every model gets the same start', replayWrite.stage === 'write' && replayWrite.workspace_body.ref === 'tests/ROA-30/v1' && replayWrite.workspace_body.merge === undefined);
+ok('a configuration from before the merge section stops before anything is held', takes(() => pickWith({ cfg: { ...config, merge: undefined } })) !== true);
+
+// ---------------------------------------------------------------- the budget of an update
+
+const holdsOf = (pick) => run(code('Plan the spend'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': { issue: issueOf(pick.issue.key) } }, {}).map((i) => i.json);
+const updateHolds = holdsOf(update);
+ok('an update holds nothing before its merge is known', updateHolds.length === 1 && updateHolds[0].parts.length === 0 && updateHolds[0].usd === 0 && updateHolds[0].provider === '');
+let budget = run(code('Assess the budget'), { 'Plan the spend': updateHolds }, updateHolds)[0].json;
+ok('a hold with nothing in it is held without asking the ledger', budget.ok === true && budget.cause === '' && budget.reserved_usd === 0 && budget.held.length === 1 && budget.lost.length === 0);
+const writeHolds = holdsOf(write);
+budget = run(code('Assess the budget'), { 'Plan the spend': writeHolds }, writeHolds.map((h) => ({ statusCode: 200, body: { allowed: true, ref: h.ref, provider: h.provider } })))[0].json;
+ok('a write still asks the ledger for every hold', budget.ok === true && budget.held.length === writeHolds.length && budget.reserved_usd > 0);
+budget = run(code('Assess the budget'), { 'Plan the spend': writeHolds }, writeHolds.map(() => ({ error: 'x' })))[0].json;
+ok('and a ledger that does not answer still stops it', budget.ok === false && budget.cause === 'budget_unavailable');
+
+// ---------------------------------------------------------------- the runner's answer to a merge
+
+const answer = (outcome, extra = {}) => ({ statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: extra.base || TAG, deps: { status: 'ready' },
+  merge: { outcome, default_branch: 'main', default_sha: MAIN, head_sha: outcome === 'merged' ? MERGED : (extra.base || TAG), conflicts: outcome === 'conflict' ? ['src/a.ts', 'docs/b.md'] : [], appended: extra.appended || [], marker_size: outcome === 'conflict' ? 8 : 7 } } });
+const refusal = (code, paths = ['src/a.ts']) => ({ statusCode: 409, body: { error: 'the merge cannot be made', code, paths } });
+const prepare = (pick, res, holds = holdsOf(pick)) => run(code('Prepare run'), { 'Pick one issue': pick, 'Plan the spend': holds }, res)[0].json;
+const CODES = ['merge_no_default_branch', 'merge_no_base', 'merge_several_bases', 'merge_submodule', 'merge_binary', 'merge_not_content', 'merge_closed_path',
+  'merge_too_many_conflicts', 'merge_file_too_large', 'merge_mark_like_content', 'merge_time_limit', 'merge_output_too_large', 'merge_path_not_utf8', 'merge_dependency_file', 'merge_brand_new_reason'];
+
+// ---- at the write
+let prep = prepare(write, answer('merged'));
+ok('a write whose tests merged with the default branch goes on', prep.ok === true && prep.merge.outcome === 'merged' && prep.merge.head_sha === MERGED && prep.base_sha === TAG);
+ok('and its review reads the change from the merge, so the default branch\'s changes are not shown as the writer\'s', prep.review_base === MERGED);
+ok('the run starts under its own reservation and is a body the runner takes', prep.start_body.reservation_ref === writeHolds.find((h) => h.kind === 'run').ref && !('cost_usd' in prep.start_body.caps)
+  && takes(() => runnerCheck.parseRunRequest(prep.start_body, hosts)), String(takes(() => runnerCheck.parseRunRequest(prep.start_body, hosts))));
+prep = prepare(write, answer('up_to_date'));
+ok('a write whose tests are up to date goes on, its review read from where it started', prep.ok === true && prep.merge.outcome === 'up_to_date' && prep.review_base === TAG);
+prep = prepare(write, answer('conflict'));
+ok('a write whose tests do not merge cleanly starts nothing: the cause is merge_conflict and the workspace is known, to be removed',
+  prep.ok === false && prep.cause === 'merge_conflict' && prep.detail === '2 files in conflict' && prep.start_body === null && prep.workspace_id === 'w0123456789abcdef' && prep.merge.conflicts.length === 2);
+for (const c of CODES) {
+  prep = prepare(write, refusal(c, ['src/a.ts', 'src/b.ts']));
+  ok('a write the runner would not merge (' + c + ') ends with that code and the paths', prep.ok === false && prep.cause === c && prep.detail === 'paths: ["src/a.ts","src/b.ts"]' && prep.workspace_id === '' && prep.start_body === null && prep.merge_paths.length === 2);
+}
+prep = prepare(write, refusal('merge_closed_path', Array.from({ length: 30 }, (_, i) => 'p' + i)));
+ok('a long list of paths is cut, and says how many more', prep.detail.endsWith(' and 10 more'));
+prep = prepare(write, { statusCode: 409, body: { error: 'x', code: 'Not_A_Merge' } });
+ok('a 409 that is not a merge code is a workspace that could not be made', prep.cause === 'workspace_failed');
+prep = prepare(write, { statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: TAG } });
+ok('a runner that answers without the merge it was asked for has not made the workspace that was wanted', prep.ok === false && prep.cause === 'workspace_failed' && prep.workspace_id === 'w0123456789abcdef');
+prep = prepare(write, { statusCode: 201, body: { ...answer('merged').body, merge: { ...answer('merged').body.merge, outcome: 'merged_somehow' } } });
+ok('an outcome this workflow does not know is not taken for a merge', prep.ok === false && prep.cause === 'workspace_failed');
+prep = prepare(replayWrite, { statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: TAG } });
+ok('a replay asks for no merge and goes on without one', prep.ok === true && prep.merge === null && prep.review_base === TAG);
+
+// ---- at the update
+prep = prepare(update, answer('merged', { base: HEAD }));
+ok('an update that merged cleanly goes on, with nothing to start', prep.ok === true && prep.merge.outcome === 'merged' && prep.start_body === null && prep.review_base === MAIN);
+ok('its check is the same as a written change\'s, and the runner takes it', JSON.stringify(prep.verify_body) === JSON.stringify({ command: ['npm', 'run', 'check'], timeout_s: 900 })
+  && takes(() => runnerCheck.parseVerifyRequest(prep.verify_body)));
+prep = prepare(update, answer('up_to_date', { base: HEAD }));
+ok('an update that found its branch up to date goes on to its record', prep.ok === true && prep.merge.outcome === 'up_to_date');
+prep = prepare(update, answer('conflict', { base: HEAD }));
+ok('an update in conflict goes on to be settled', prep.ok === true && prep.cause === '' && prep.merge.marker_size === 8 && prep.merge.conflicts.join() === 'src/a.ts,docs/b.md');
+for (const c of CODES) {
+  prep = prepare(update, refusal(c, ['package.json']));
+  ok('an update the runner would not merge (' + c + ') ends with that code and the paths', prep.ok === false && prep.cause === c && prep.detail === 'paths: ["package.json"]');
+}
+for (const size of [6, 200, 7.5, '8', null]) {
+  const bad = answer('conflict', { base: HEAD });
+  bad.body.merge.marker_size = size;
+  prep = prepare(update, bad);
+  ok('a mark length the settling prompt could not state truly (' + size + ') is no merge', prep.ok === false && prep.cause === 'workspace_failed');
+}
+
+// ---------------------------------------------------------------- settling a conflict
+
+const conflictPrep = prepare(update, answer('conflict', { base: HEAD }));
+const settleHolds = run(code('Plan the settling spend'), { 'Parse configuration': base, 'Pick one issue': update }, conflictPrep).map((i) => i.json);
+const settleRun = settleHolds.find((h) => h.kind === 'run');
+ok('the settling run is held at the writer\'s cost cap under a ref of its own', settleRun && settleRun.usd === config.run.caps.cost_usd && settleRun.ref === 'e501-20261204T105243-run' && settleRun.parts[0].what === 'run');
+ok('the review is held at the reviewer\'s provider', settleHolds.some((h) => h.kind === 'requests' && h.parts.some((x) => x.what === 'review') && h.provider === config.models[config.reviewer.model].provider));
+const writeReview = writeHolds.flatMap((h) => h.parts).find((x) => x.what === 'review');
+ok('the review is held at what Plan the spend holds for a review', settleHolds.flatMap((h) => h.parts).find((x) => x.what === 'review').usd === writeReview.usd);
+for (const h of settleHolds) {
+  const body = jsonBodyOf('Reserve the settling budget', h);
+  ok('the reservation for the ' + h.kind + ' hold is one the control service takes', takes(() => controlCheck.parseReserveRequest(asSent(body), isProvider)), JSON.stringify(body));
+  ok('and the ' + h.kind + ' hold says whether it is a run', h.kind === 'run' ? body.kind === 'run' : body.kind === undefined);
+}
+const yes = (h) => ({ statusCode: 200, body: { allowed: true, ref: h.ref, provider: h.provider } });
+const assessSettling = (answers, prepValue = conflictPrep) => run(code('Assess the settling budget'), { 'Parse configuration': base, 'Pick one issue': update, 'Prepare run': prepValue, 'Plan the settling spend': settleHolds }, answers)[0].json;
+let settling = assessSettling(settleHolds.map(yes));
+const sb = settling.start_body;
+ok('with both holds the settling run is built for the workspace and the writer\'s provider', settling.ok === true && settling.workspace_id === 'w0123456789abcdef' && settling.provider === update.provider);
+ok('the settling run is a body the runner takes', takes(() => runnerCheck.parseRunRequest(sb, hosts)), String(takes(() => runnerCheck.parseRunRequest(sb, hosts))));
+ok('it names the settling run\'s reservation and sends no cost cap', sb.reservation_ref === settleRun.ref && !('cost_usd' in sb.caps) && sb.caps.max_turns === config.run.caps.max_turns);
+ok('it has the prompts for settling, as the writer under its own name', sb.system_prompt === config.prompts.writer_settle_system && sb.git_author.name === update.pseudonym && sb.role === 'writer' && sb.policy.forbidden_paths.includes('test/acceptance/**'));
+ok('every placeholder of the settling task is filled', !/\{\{\w+\}\}/.test(sb.prompt), sb.prompt);
+for (const [what, text] of [['branch', '`issue/ROA-30-old-title`'], ['issue', 'ROA-30: Old title'], ['default branch', '`main`'], ['first file', '- `src/a.ts`'], ['second file', '- `docs/b.md`'],
+  ['mark length', 'starts with 8 of one of'], ['turns', 'at most ' + config.run.caps.max_turns + ' turns'], ['minutes', Math.floor(config.run.caps.wall_clock_s / 60) + ' minutes']]) {
+  ok('the settling task names the ' + what, sb.prompt.includes(text), sb.prompt);
+}
+const odd = { ...conflictPrep, merge: { ...conflictPrep.merge, conflicts: ['a`b.md', 'line\nbreak.md'] } };
+settling = assessSettling(settleHolds.map(yes), odd);
+ok('a path that code cannot show as it is is written as a JSON string', settling.start_body.prompt.includes('- "a`b.md"') && settling.start_body.prompt.includes('- "line\\nbreak.md"'), settling.start_body.prompt);
+settling = assessSettling(settleHolds.map((h) => (h.kind === 'run' ? { statusCode: 409, body: { allowed: false, line: 'month', ledger: { free_usd: 0.1 } } } : yes(h))));
+ok('a month that is spent: nothing is started', settling.ok === false && settling.cause === 'budget_month' && settling.start_body === null);
+settling = assessSettling(settleHolds.map((h) => (h.kind === 'run' ? { statusCode: 409, body: { allowed: false, line: 'total' } } : yes(h))));
+ok('a total that is spent', settling.cause === 'budget_stop');
+settling = assessSettling(settleHolds.map(() => ({ error: 'x' })));
+ok('a ledger that does not answer: nothing is started, and what may have been held is closed at the end', settling.cause === 'budget_unavailable' && settling.lost.length === settleHolds.length);
+
+// ---- the end of the budget, with and without a conflict
+const settledRow = { gate_cost_usd: null, review_cost_usd: 0.08, cost_usd: 0.2, requests: 9, requests_unmetered: 0 };
+const closing = run(code('Close the budget'), {
+  'Assess the budget': { held: updateHolds, lost: [] }, 'Assess the settling budget': { held: settleHolds, lost: [] }, 'Build the record': { row: settledRow },
+  'Start writer with the Anthropic key': { statusCode: 202, body: { run_id: 'r1' } }, 'Ask the reviewer': { statusCode: 200 },
+}, {}).map((i) => i.json);
+ok('the settling holds are closed, at the run\'s cost and the review\'s, and the empty hold is not', closing.length === settleHolds.length
+  && closing.find((c) => c.ref === settleRun.ref).usd === 0.2 && closing.some((c) => c.ref !== settleRun.ref && Math.abs(c.usd - 0.08) < 1e-9) && closing.every((c) => c.provider !== ''));
+for (const c of closing) ok('the settle for ' + c.ref + ' is one the control service takes', takes(() => controlCheck.parseSettleRequest(asSent(jsonBodyOf('Settle the budget', c)), isProvider)));
+const nothing = run(code('Close the budget'), { 'Assess the budget': { held: updateHolds, lost: [] }, 'Build the record': { row: {} } }, {}).map((i) => i.json);
+ok('an update that asked no model has nothing to close', nothing.length === 1 && nothing[0].none === true);
+const runLog = (settlingBudget) => run(code('Run log row'), { 'Build the record': { row: {} }, 'Assess the budget': { reserved_usd: 0 }, ...(settlingBudget ? { 'Assess the settling budget': settlingBudget } : {}) }, {})[0].json;
+ok('the row says what was held for settling', runLog({ reserved_usd: 1.25 }).budget_reserved_usd === 1.25 && runLog(null).budget_reserved_usd === 0);
+
+// ---------------------------------------------------------------- after the settling run, the checks and the push
+
+const checkSettling = (res, made = SETTLED) => run(code('Check the settling'), { 'Assess run': { head_sha: made } }, res)[0].json;
+let checked = checkSettling({ statusCode: 200, body: { head_sha: SETTLED, merge: { status: 'settled' } } });
+ok('a merge the run settled, at the commit the run made', checked.ok === true && checked.head_sha === SETTLED);
+checked = checkSettling({ statusCode: 200, body: { head_sha: TAG, merge: { status: 'conflict' } } });
+ok('a merge still in conflict', checked.ok === false && checked.cause === 'merge_unsettled' && checked.detail === 'the merge is conflict');
+checked = checkSettling({ statusCode: 200, body: { head_sha: sha('f'), merge: { status: 'settled' } } });
+ok('a settled head that is not the run\'s commit', checked.cause === 'head_moved');
+checked = checkSettling({ statusCode: 404, body: { error: 'x' } });
+ok('a workspace that cannot be read', checked.cause === 'merge_unsettled' && checked.detail.includes('404'));
+
+const mergedPrep = prepare(update, answer('merged', { base: HEAD }));
+const assessUpdate = (res, settled = null) => run(code('Assess the update'), { 'Pick one issue': update, 'Prepare run': settled ? conflictPrep : mergedPrep, ...(settled ? { 'Check the settling': settled } : {}) }, res)[0].json;
+const passed = (head) => ({ statusCode: 200, body: { exit_code: 0, timed_out: false, duration_ms: 1200, head_sha: head } });
+let au = assessUpdate(passed(MERGED));
+ok('a clean merge that passed its check is pushed from the merge, not forced', au.ok === true && au.settled === false && au.head_sha === MERGED
+  && JSON.stringify(au.push_body) === JSON.stringify({ branch: 'issue/ROA-30-old-title', expect_sha: MERGED }));
+ok('and the runner takes that push', takes(() => runnerCheck.parsePushRequest(au.push_body)) === true && runnerCheck.parsePushRequest(au.push_body).force === false);
+au = assessUpdate(passed(SETTLED), { ok: true, head_sha: SETTLED });
+ok('a settled merge that passed its check goes to review, and then to a push of the settled commit', au.ok === true && au.settled === true && au.push_body.expect_sha === SETTLED);
+au = assessUpdate({ statusCode: 200, body: { exit_code: 1, timed_out: false, head_sha: MERGED } });
+ok('a check that failed', au.ok === false && au.cause === 'check_failed');
+au = assessUpdate({ statusCode: 200, body: { exit_code: null, timed_out: true, head_sha: MERGED } });
+ok('a check that ran out of time', au.cause === 'check_timed_out');
+au = assessUpdate({ statusCode: 409, body: { error: 'x', code: 'merge_unsettled' } });
+ok('a check the runner refused names its code', au.cause === 'verify_error' && au.detail.includes('merge_unsettled'));
+au = assessUpdate(passed(sha('f')));
+ok('a check of another commit than the merge', au.cause === 'head_moved');
+
+const pushedUpdate = (res) => run(code('Check the update push'), { 'Assess the update': { head_sha: MERGED } }, res)[0].json;
+let pushed = pushedUpdate({ statusCode: 200, body: { branch: 'x', sha: MERGED, created: false, forced: false } });
+ok('the branch moved forward to the checked commit', pushed.ok === true && pushed.sha === MERGED);
+pushed = pushedUpdate({ statusCode: 409, body: { error: 'x', code: 'merge_not_fast_forward' } });
+ok('the branch moved on GitHub in the meantime: merge_not_fast_forward', pushed.ok === false && pushed.cause === 'merge_not_fast_forward');
+pushed = pushedUpdate({ statusCode: 502, body: { error: 'x' } });
+ok('a push the remote refused', pushed.cause === 'push_refused');
+pushed = pushedUpdate({ statusCode: 200, body: { sha: sha('f') } });
+ok('another commit pushed', pushed.cause === 'pushed_other_commit');
+const writePush = run(code('Check push'), { 'Assess run': { head_sha: MERGED } }, { statusCode: 409, body: { error: 'x', code: 'merge_not_fast_forward' } })[0].json;
+ok('a write whose branch is on GitHub already with other commits ends with merge_not_fast_forward', writePush.ok === false && writePush.cause === 'merge_not_fast_forward');
+
+// ---- the review of a settled merge
+const change = { statusCode: 200, body: { diff: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', files: [{ status: 'M', path: 'src/a.ts' }], commits: [{ message: 'Settle', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+const planRow = { tests_tag: 'tests/ROA-30/v1', plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-30/a.test.mts', name: 'works' }] }] }) };
+const compose = (pick) => run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change }, planRow)[0].json;
+const composed = compose({ ...update, criteria: ['1', '2'] });
+ok('a settled merge is reviewed without CI, which has not run on it', composed.wanted === true && composed.skipped === '' && composed.request !== null);
+ok('and the reviewer is told the agreed tests may show in the diff as added when they were agreed', composed.request.messages[0].content.includes('Where they appear in the diff, they come from the commit that added them'));
+ok('a written change still waits for CI', compose({ ...write, criteria: ['1'] }).wanted === false);
+ok('the review reads the update against the default branch\'s head', /diff\?for=review&base=\{\{ \$\("Prepare run"\)\.first\(\)\.json\.review_base \}\}/.test(SOURCE));
+
+// ---------------------------------------------------------------- the record and the comment on the issue
+
+const assessRunOk = { ok: true, cause: '', head_sha: SETTLED, metrics: { cost_usd: 0.2 }, findings: '{}', harness: '{}' };
+const reviewOf = (outcome, extra = {}) => ({ ok: outcome === 'pass', cause: outcome === 'pass' ? '' : 'review_blocking', detail: '', note: '',
+  review: { made: true, outcome, overruled: false, findings: [], model: 'claude-opus-5-5', effort: 'high', blocking: outcome === 'pass' ? 0 : 1, comments: 0, ...extra } });
+const record = (pick, steps) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': pick, 'Assess the budget': { ok: true, held: [] }, ...steps }, {}, { executionId: 900 })[0].json;
+const comment = (r) => r.report && r.report.variables.body;
+const sendsBack = (r, state) => /issueRemoveLabel/.test(r.report.query) && r.report.variables.label === config.linear.label_ready && r.report.variables.state === states[state] && r.report.variables.id === 'uuid-ROA-30';
+const pullUrl = 'https://github.com/' + repo + '/pull/7';
+
+let r = record(update, { 'Prepare run': prepare(update, answer('up_to_date', { base: HEAD })) });
+ok('up to date already: the outcome says so', r.outcome === 'up_to_date' && r.cause === '');
+ok('the comment says nothing was changed', comment(r) === 'The pull request ' + pullUrl + ' is up to date with the default branch `main` already, so nothing was changed.' && plain(comment(r)), comment(r));
+ok('the label goes and the issue goes back to In Review', sendsBack(r, 'In Review'));
+ok('the row carries the pull request, the two heads and the merge', r.row.stage === 'update' && r.row.pr_number === 7 && r.row.pr_url === pullUrl && r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN
+  && r.row.merge_outcome === 'up_to_date' && r.row.merge_conflicts === '' && r.row.merge_appended === '' && r.row.branch === 'issue/ROA-30-old-title');
+
+const mergedSteps = (extra = {}) => ({ 'Prepare run': prepare(update, answer('merged', { base: HEAD, ...extra })), 'Assess the update': { ok: true, head_sha: MERGED, verify_exit: 0, verify_ms: 1200, settled: false }, 'Check the update push': { ok: true, sha: MERGED } });
+r = record(update, mergedSteps());
+ok('merged and pushed: updated, with no model and no review', r.outcome === 'updated' && r.cause === '' && r.row.head_sha === MERGED && r.row.verify_exit === 0 && r.row.review_outcome === '' && r.row.model === update.model_id);
+ok('the comment says it was brought up to date without a conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main`, which merged without a conflict. `npm run check` passed on the result.' && plain(comment(r)), comment(r));
+ok('and the issue goes back to In Review without the label', sendsBack(r, 'In Review'));
+r = record(update, mergedSteps({ appended: ['CHANGELOG.md'] }));
+ok('the files the append-only rule settled are named, and the row keeps them', comment(r).includes('Both sides had added lines at the same place in `CHANGELOG.md`, and all of them were kept.') && r.row.merge_appended === '["CHANGELOG.md"]' && plain(comment(r)), comment(r));
+
+const settledSteps = (review, push = { ok: true, sha: SETTLED }) => ({
+  'Prepare run': conflictPrep, 'Assess the settling budget': { ok: true, held: settleHolds, reserved_usd: 1.3 }, 'Note the run': { started: true, run_id: 'r1' }, 'Assess run': assessRunOk,
+  'Check the settling': { ok: true, head_sha: SETTLED }, 'Assess the update': { ok: true, head_sha: SETTLED, verify_exit: 0, verify_ms: 900, settled: true },
+  'Assess the review': review, ...(push ? { 'Check the update push': push } : {}),
+});
+r = record(update, settledSteps(reviewOf('pass')));
+ok('a conflict settled, checked, reviewed and pushed: updated', r.outcome === 'updated' && r.cause === '' && r.row.head_sha === SETTLED && r.row.run_id === 'r1' && r.row.review_outcome === 'pass');
+ok('the comment names the files that were in conflict', comment(r) === 'The pull request ' + pullUrl + ' was brought up to date with the default branch `main` after a conflict in `src/a.ts`, `docs/b.md`. The conflict was settled, `npm run check` passed on the result, and a review of it against the issue passed.' && plain(comment(r)), comment(r));
+ok('the row keeps the files in conflict', r.row.merge_outcome === 'conflict' && r.row.merge_conflicts === '["src/a.ts","docs/b.md"]');
+r = record(update, settledSteps(reviewOf('fail'), null));
+ok('a review that did not pass: nothing pushed, and the update failed', r.outcome === 'failed' && r.cause === 'review_blocking');
+ok('the comment says it could not be brought up to date and why, with the files', comment(r) === 'The pull request ' + pullUrl + ' could not be brought up to date with the default branch `main`: a review of the settled merge against the issue did not pass. The files concerned: `src/a.ts`, `docs/b.md`. A person has to bring it up to date. The loop does not try again until the branch or `main` has moved.' && plain(comment(r)), comment(r));
+r = record(update, settledSteps(reviewOf('pass', { overruled: true }), null));
+ok('a pass the rule made of the reviewer\'s fail does not let a settled merge out', r.outcome === 'failed' && r.cause === 'review_overruled' && plain(comment(r)));
+r = record(update, settledSteps({ ok: false, cause: 'review_error', detail: 'status 529', review: { made: false, findings: [] } }, null));
+ok('no review could be made', r.cause === 'review_error' && comment(r).includes('no review of the settled merge could be made'));
+r = record(update, settledSteps(reviewOf('pass'), { ok: false, cause: 'merge_not_fast_forward', detail: 'status 409 merge_not_fast_forward' }));
+ok('the branch moved on GitHub before the push', r.outcome === 'failed' && r.cause === 'merge_not_fast_forward' && comment(r).includes('the branch moved on GitHub while it was being brought up to date') && plain(comment(r)));
+
+r = record(update, { 'Prepare run': conflictPrep, 'Assess the settling budget': { ok: true, held: settleHolds }, 'Note the run': { started: true, run_id: 'r2' },
+  'Assess run': { ok: false, cause: 'change_not_allowed', detail: '{"merge_mark_left":1,"path_not_utf8":1}', head_sha: '', metrics: {}, findings: '{"merge_mark_left":1,"path_not_utf8":1}', harness: '{}' } });
+ok('a settling run whose change was refused: the cause and the runner\'s findings, a rule this workflow does not know included', r.outcome === 'failed' && r.cause === 'change_not_allowed' && r.row.findings.includes('path_not_utf8') && r.row.detail.includes('merge_mark_left'));
+ok('the comment says the settled files were refused', comment(r).includes('the files as settled were refused before they could be published') && plain(comment(r)), comment(r));
+r = record(update, { 'Prepare run': conflictPrep, 'Assess the settling budget': { ok: true, held: settleHolds }, 'Note the run': { started: true, run_id: 'r3' }, 'Assess run': assessRunOk, 'Check the settling': { ok: false, cause: 'merge_unsettled', detail: 'the merge is conflict', head_sha: '' } });
+ok('a run that left the merge in conflict', r.cause === 'merge_unsettled' && comment(r).includes('the conflict was not settled'));
+r = record(update, { 'Prepare run': conflictPrep, 'Assess the settling budget': { ok: false, cause: 'budget_month', detail: 'anthropic: 1 asked', held: [], lost: [] } });
+ok('no budget for settling: the update ends and says so', r.outcome === 'failed' && r.cause === 'budget_month' && comment(r).includes('no budget could be held for settling the conflict') && sendsBack(r, 'In Review'));
+r = record(update, { 'Prepare run': { ok: false, cause: 'workspace_failed', detail: 'status 502', workspace_id: '', base_sha: '', merge: null, merge_paths: [] } });
+ok('a workspace that could not be made still keeps the two heads the update was for, from GitHub', r.cause === 'workspace_failed' && r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN && comment(r).includes('the repository could not be prepared'));
+for (const c of CODES) {
+  r = record(update, { 'Prepare run': prepare(update, refusal(c, ['package-lock.json', 'src/x.ts'])) });
+  const known = c !== 'merge_brand_new_reason';
+  ok('an update the runner would not merge (' + c + '): failed, with the code and the files' + (known ? '' : ', the code named as it is'),
+    r.outcome === 'failed' && r.cause === c && r.row.detail.includes('package-lock.json') && comment(r).includes('The files concerned: `package-lock.json`, `src/x.ts`.')
+    && (known ? !comment(r).includes(c) : comment(r).includes('the runner refused it with the code `' + c + '`')) && plain(comment(r)) && sendsBack(r, 'In Review'), comment(r));
+}
+r = record({ ...update, pull_request: { ...openPull, draft: true } }, { 'Prepare run': prepare(update, answer('up_to_date', { base: HEAD })) });
+ok('a draft goes back to the backlog, where the loop leaves a draft for a person', sendsBack(r, 'Backlog'));
+r = record(update, { 'Prepare run': prepare(update, answer('merged', { base: HEAD })), 'Assess the update': { ok: true, head_sha: MERGED, settled: false } });
+ok('an update that ends before its push has stopped early', r.cause === 'stopped_early' && r.outcome === 'failed');
+const longList = prepare(update, refusal('merge_closed_path', Array.from({ length: 14 }, (_, i) => 'f' + i + '`x')));
+r = record(update, { 'Prepare run': longList });
+ok('at most ten files are named, a backtick in one cannot close its code', comment(r).includes("`f0'x`") && comment(r).includes(' and 4 more.') && !comment(r).includes('f10'), comment(r));
+
+// ---- at the write
+r = record(write, { 'Prepare run': prepare(write, answer('conflict')), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } } });
+ok('a write whose tests do not merge cleanly ends with merge_conflict, nothing started', r.outcome === 'failed' && r.cause === 'merge_conflict' && r.row.run_id === '' && r.row.merge_outcome === 'conflict' && r.row.merge_conflicts === '["src/a.ts","docs/b.md"]');
+ok('and the issue is told why, with the files, and goes back to the backlog',
+  comment(r) === 'An attempt at this issue ended without a pull request: the default branch `main` could not be merged into the agreed acceptance tests without a conflict. The files concerned: `src/a.ts`, `docs/b.md`. The issue is back in the backlog and is no longer marked as ready.'
+  && plain(comment(r)) && r.report.variables.state === states['Backlog'], comment(r));
+for (const c of CODES) {
+  r = record(write, { 'Prepare run': prepare(write, refusal(c, ['src/a.ts'])), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } } });
+  ok('a write the runner would not merge (' + c + ') ends with the code, the files named on the issue', r.outcome === 'failed' && r.cause === c && comment(r).includes('could not be merged into the agreed acceptance tests: ') && comment(r).includes('`src/a.ts`') && plain(comment(r)), comment(r));
+}
+r = record(write, { 'Prepare run': prepare(write, answer('merged')), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } }, 'Assess run': { ...assessRunOk, head_sha: sha('7') },
+  'Assess checks': { ok: true, verify_exit: 0 }, 'Check push': { ok: false, cause: 'merge_not_fast_forward', detail: 'status 409' } });
+ok('a write refused at its push with merge_not_fast_forward says why', r.cause === 'merge_not_fast_forward' && comment(r).includes('is not pushed over') && r.row.merge_outcome === 'merged' && r.row.base_sha === TAG && r.row.head_sha === sha('7'));
+
+end();

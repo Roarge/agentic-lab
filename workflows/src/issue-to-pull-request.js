@@ -22,22 +22,29 @@ const BANDS = [
       ]
     },
     {
-      title: 'Budget',
-      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. A month that is spent is told of once.',
+      title: 'Open pull requests',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
         [],
-        ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
+        ['Look at open pull requests?', 'List open pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Hand back the issue', 'Note the hand-back', 'Write the hand-back']
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Budget',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds nothing here. A month that is spent is told of once.',
+      rows: [
+        ['Plan the spend', 'Anything to hold?', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
         ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?'],
         [null, null, null, 'Write the month notice']
       ]
     },
     {
       title: 'Gate',
-      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started.',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is not put to the gate, since it acts on no new text of the issue.',
       rows: [
-        [],
-        [],
         ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
         [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries']
       ]
@@ -46,7 +53,7 @@ const BANDS = [
   [
     {
       title: 'Write',
-      text: 'Makes a workspace and starts one run of a planner or a writer in a container that reaches its model through a proxy and nothing else. The agent never holds a key, never pushes and does not judge its own work.',
+      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
         [null, null, null, null, null, null, 'Start writer with the Fireworks key']
@@ -60,6 +67,17 @@ const BANDS = [
   ],
   [
     {
+      title: 'Update',
+      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. A merge without a conflict is checked and pushed with no model asked and nothing held. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue and pushed. The push only moves the branch forward. No second pull request is opened, and its title and description stay as they are.',
+      rows: [
+        ['Bring up to date?', 'Merged?', null, null, null, null, 'Verify the update', 'Assess the update', 'Update verified?', 'Review the update?', 'Push the update', 'Check the update push'],
+        [null, 'In conflict?', 'Plan the settling spend', 'Reserve the settling budget', 'Assess the settling budget', 'Settling budget held?'],
+        ['Settling a merge?', 'Read the settled workspace', 'Check the settling', 'Settled?', null, null, null, null, null, 'An update?', 'Review passed?']
+      ]
+    }
+  ],
+  [
+    {
       title: 'Checks',
       text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
       rows: [
@@ -69,7 +87,7 @@ const BANDS = [
     },
     {
       title: 'Review',
-      text: 'A second model reads the change against the issue and the plan. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.',
+      text: 'A second model reads the change against the issue and the plan. A settled update is read as all that its pull request adds to the default branch. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.',
       rows: [['Get the change for review', 'Read the plan', 'Compose the review', 'Scan the review request', 'Send the review?', 'Ask the reviewer', 'Validate the verdict', 'Scan the verdict', 'Assess the review', 'Open a pull request?']]
     },
     {
@@ -398,6 +416,358 @@ const loopStopped = ifElse({
     }
   }
 });
+// The loop's open pull requests (D-063). Each execution of a live run asks GitHub, before it takes an issue, which of
+// them no longer merge with the default branch, and hands at most one of their issues back to the queue, where it is
+// taken first and brought up to date. The look also counts them against merge.open_pull_requests. A replay skips it.
+const lookAtOpenPullRequests = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Look at open pull requests?', position: at('Look at open pull requests?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay === null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The list holds no answer to whether a pull request merges. That takes a request for each one.
+const listOpenPullRequests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'List open pull requests', position: at('List open pull requests'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/pulls?state=open&base={{ encodeURIComponent($("Parse configuration").first().json.config.target.default_branch) }}&sort=created&direction=asc&per_page=100'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const readTheOpenPullRequests = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the open pull requests', position: at('Read the open pull requests'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+// A stored configuration from before the merge section stops here, before anything is asked or changed.
+const m = config.merge;
+if (!m || typeof m.open_pull_requests !== 'number' || !m.author || !Array.isArray(m.append_only) || !Array.isArray(m.closed)) throw new Error('the configuration has no merge section');
+const res = $input.first().json;
+const listed = res.statusCode === 200 && Array.isArray(res.body);
+if (!listed) return [{ json: { none: true, known: false, detail: 'GitHub did not list the open pull requests: status ' + res.statusCode, all: [], count: null } }];
+// The loop's pull requests: opened by the GitHub App, in the target repository, from a branch the loop names after an issue of its team.
+const esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');
+const pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');
+const repo = String(config.target.repository).toLowerCase();
+const all = [];
+for (const p of res.body) {
+  if (!p || typeof p !== 'object' || p.state !== 'open' || !p.head || !p.base || !p.user) continue;
+  if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;
+  if (p.user.type !== 'Bot' || typeof p.head.ref !== 'string' || typeof p.number !== 'number') continue;
+  const hit = pattern.exec(p.head.ref);
+  if (!hit) continue;
+  all.push({
+    key: config.linear.team_key + '-' + Number(hit[1]),
+    number: p.number,
+    url: String(p.html_url || ''),
+    head_ref: p.head.ref,
+    head_sha: String(p.head.sha || ''),
+    draft: p.draft === true,
+    title: String(p.title || ''),
+  });
+}
+// A list of 100 may have more behind it. The count is then at least that, which is all the limit needs.
+const count = all.length;
+// A draft is left for a person and is never handed back. The others are looked at, the oldest first, at most 50 in one execution.
+const looked = all.filter((p) => !p.draft).slice(0, 50);
+// One query for the issues of all of them, by their numbers in the team. An issue that no longer exists is simply not in the answer.
+const numbers = [...new Set(looked.map((p) => Number(p.key.split('-')[1])))];
+const issuesQuery = {
+  query: 'query Theirs($team: ID!, $numbers: [Float!]) { issues(first: 100, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } } } }',
+  variables: { team: config.linear.team_id, numbers },
+};
+const common = { known: true, all, count, issues_query: issuesQuery };
+if (looked.length === 0) return [{ json: { none: true, ...common } }];
+return looked.map((p) => ({ json: { none: false, ...common, pr: p } }));`
+    }
+  }
+});
+
+const anyToLookAt = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any to look at?', position: at('Any to look at?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// One request for each pull request. GitHub works out whether it merges when it is asked, and says null until it knows.
+const getEachPullRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get each pull request', position: at('Get each pull request'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/pulls/{{ $json.pr.number }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const getTheDefaultBranchHead = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the default branch head', position: at('Get the default branch head'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/git/ref/heads/{{ $("Parse configuration").first().json.config.target.default_branch }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const findTheirIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find their issues', position: at('Find their issues'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Read the open pull requests").first().json.issues_query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The Run log is where a hand-back and every update are recorded, each with the two heads it was for. A table that
+// cannot be read hands nothing back, since a hand-back made twice tells the issue twice.
+const readEarlierUpdates = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read earlier updates', position: at('Read earlier updates'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'stage', condition: 'eq', keyValue: 'update' }] },
+      returnAll: true
+    }
+  }
+});
+
+const chooseAHandBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Choose a hand-back', position: at('Choose a hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const config = $('Parse configuration').first().json.config;
+const read = $('Read the open pull requests').first().json;
+const limit = config.merge.open_pull_requests;
+const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
+// Without the list nothing is known: no issue is handed back, and no new issue is taken while a limit is set.
+const atLimit = limit > 0 && (read.known !== true || read.count >= limit);
+let defaultSha = '';
+let hand = null;
+const notKnown = [];
+if (read.known === true && read.none !== true && ran('Get each pull request')) {
+  const looked = $('Read the open pull requests').all().map((i) => i.json.pr);
+  const details = $('Get each pull request').all().map((i) => i.json);
+  const ref = ran('Get the default branch head') ? $('Get the default branch head').first().json : {};
+  defaultSha = ref.statusCode === 200 && ref.body && ref.body.object && sha(ref.body.object.sha) ? ref.body.object.sha : '';
+  const linear = ran('Find their issues') ? $('Find their issues').first().json : {};
+  const issues = linear && linear.data && linear.data.issues && Array.isArray(linear.data.issues.nodes) ? linear.data.issues.nodes : null;
+  const rowItems = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
+  const rowsRead = rowItems !== null && !rowItems.some((r) => r.error !== undefined);
+  const rows = rowsRead ? rowItems.filter((r) => r.stage === 'update') : [];
+  // A hand-back that Linear did not take is tried again. Any other row of the stage counts, a failed update included.
+  const seen = (number, head) => rows.some((r) => r.cause !== 'hand_back_failed' && Number(r.pr_number) === number && r.base_sha === head && r.merge_default_sha === defaultSha);
+  for (let i = 0; i < looked.length && hand === null; i++) {
+    const p = looked[i];
+    const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
+    const b = d.statusCode === 200 && d.body && typeof d.body === 'object' ? d.body : null;
+    if (!b || b.number !== p.number || b.state !== 'open') { notKnown.push(p.number); continue; }
+    // null is GitHub's way of saying it has not worked it out yet. It is asked again by the next execution.
+    if (b.mergeable === null || b.mergeable === undefined) { notKnown.push(p.number); continue; }
+    if (b.mergeable !== false) continue;
+    const head = b.head && sha(b.head.sha) ? b.head.sha : '';
+    if (!head || !defaultSha || !rowsRead || !issues || seen(p.number, head)) continue;
+    const issue = issues.find((x) => x && x.identifier === p.key);
+    // Only an issue that waits on its pull request goes back. One a person has moved is left where it is.
+    if (!issue || issue.identifier !== p.key || !issue.state || issue.state.id !== config.linear.states['In Review']) continue;
+    const tick = String.fromCharCode(96);
+    hand = {
+      key: p.key,
+      number: p.number,
+      url: p.url,
+      branch: p.head_ref,
+      head_sha: head,
+      default_sha: defaultSha,
+      mutation: {
+        query: 'mutation HandBack($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueAddLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+        variables: {
+          id: issue.id,
+          state: config.linear.states['Todo'],
+          label: config.linear.label_ready,
+          body: 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.',
+        },
+      },
+    };
+  }
+}
+return [{ json: {
+  known: read.known === true,
+  detail: read.detail || '',
+  count: read.count,
+  limit,
+  at_limit: atLimit,
+  default_sha: defaultSha,
+  // Every open pull request of the loop, drafts included, by the key of its issue.
+  pull_requests: read.known === true ? read.all.map((p) => ({ ...p, default_sha: defaultSha })) : [],
+  not_known: notKnown,
+  hand_back: hand,
+} }];`
+    }
+  }
+});
+
+const handBack = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Hand back?', position: at('Hand back?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.hand_back !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const handBackTheIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Hand back the issue', position: at('Hand back the issue'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.hand_back.mutation) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The row that says the pull request was handed back for these two heads. The next execution reads it and does not
+// hand it back again until one of them has moved.
+const noteTheHandBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the hand-back', position: at('Note the hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const h = $('Choose a hand-back').first().json.hand_back;
+const res = $input.first().json || {};
+const data = res.data && typeof res.data === 'object' ? res.data : null;
+const ok = !res.errors && data !== null && ['commentCreate', 'issueAddLabel', 'issueUpdate'].every((k) => data[k] && data[k].success === true);
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: h.key,
+  stage: 'update',
+  attempt: 1,
+  outcome: ok ? 'handed_back' : 'failed',
+  cause: ok ? '' : 'hand_back_failed',
+  detail: ok ? 'GitHub says the pull request no longer merges' : ('linear: ' + (res.errors ? JSON.stringify(res.errors) : 'no answer')).slice(0, 300),
+  branch: h.branch,
+  base_sha: h.head_sha,
+  pr_number: h.number,
+  pr_url: h.url,
+  merge_default_sha: h.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+
+// A row that cannot be written does not keep the execution from taking an issue.
+const writeTheHandBack = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the hand-back', position: at('Write the hand-back'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
 const findReadyIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -425,7 +795,8 @@ const chooseTheIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const base = $('Parse configuration').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
 const config = base.config;
 const res = $input.first().json;
 if (res.errors || !res.data) {
@@ -433,6 +804,7 @@ if (res.errors || !res.data) {
 }
 const replay = base.replay;
 let issue;
+let pull = null;
 if (replay) {
   issue = res.data.issue;
   // A replay takes an issue of the loop's own team and no other.
@@ -440,13 +812,24 @@ if (replay) {
 } else {
   // One attempt at a time.
   if (res.data.busy.nodes.length > 0) return [];
+  // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
+  const look = ran('Choose a hand-back') ? $('Choose a hand-back').first().json : null;
+  if (!look || look.known !== true) return [];
+  const open = new Map(look.pull_requests.map((p) => [p.key, p]));
   const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
+  let ready = res.data.ready.nodes.filter((i) => !blocked(i));
+  // At the limit on open pull requests no new issue is taken, and those that have one are still brought up to date.
+  if (look.at_limit) ready = ready.filter((i) => open.has(i.identifier));
+  // An issue whose pull request waits to be brought up to date goes first.
+  ready.sort((a, b) => (open.has(b.identifier) ? 1 : 0) - (open.has(a.identifier) ? 1 : 0) || a.number - b.number);
   if (ready.length === 0) return [];
   issue = ready[0];
+  pull = open.get(issue.identifier) || null;
 }
 return [{ json: {
   issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  // The open pull request of the loop for this issue, if there is one. The issue is then brought up to date and not written again.
+  pull_request: pull,
   // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
   tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
 } }];`
@@ -483,8 +866,12 @@ const pickOneIssue = node({
 const config = base.config;
 const replay = base.replay;
 const issue = $('Choose the issue').first().json.issue;
+const pull = $('Choose the issue').first().json.pull_request || null;
 const res = $input.first().json;
 if (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);
+// A stored configuration from before the merge section stops here, before anything is held.
+const mc = config.merge;
+if (!mc || !mc.author || !Array.isArray(mc.append_only) || !Array.isArray(mc.closed)) throw new Error('the configuration has no merge section');
 // The newest agreed version of the issue's acceptance tests, if there is one.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
 let version = 0;
@@ -494,7 +881,9 @@ for (const r of res.body) {
 }
 const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
-const stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');
+// An issue with an open pull request of the loop is neither planned nor written again: its branch is brought up to date.
+const stage = replay ? replay.stage : (pull ? 'update' : (testsTag ? 'write' : 'plan'));
+const update = stage === 'update';
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -509,7 +898,8 @@ if (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math
 // The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.
 const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
-const branch = config.target.branch_prefix + issue.key + '-' + slug;
+// An update works on the branch its pull request was opened from, whatever the issue's title has become since.
+const branch = update ? pull.head_ref : config.target.branch_prefix + issue.key + '-' + slug;
 const values = {
   issue_key: issue.key,
   issue_title: issue.title,
@@ -521,7 +911,24 @@ const values = {
 };
 const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
-const prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// A writer who settles a merge gets its task once the files in conflict are known, after the workspace is made.
+const prompt = update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// The title it is told is the one the pull request was opened with, which passed the gate then. The issue's title may have changed.
+const suffix = ' (' + issue.key + ')';
+const settleValues = update ? {
+  branch,
+  issue_key: issue.key,
+  issue_title: pull.title.endsWith(suffix) ? pull.title.slice(0, -suffix.length) : pull.title,
+  default_branch: config.target.default_branch,
+  max_turns: caps.max_turns,
+  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
+} : null;
+// A writer that starts from agreed tests starts from the default branch as it is now, merged into the tests. An update merges
+// the default branch into the pull request's branch. A replay starts from the tag as it was, so that every model it puts to an
+// issue gets the same start.
+const withMerge = update || (stage === 'write' && testsTag !== '' && !replay);
+const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (testsTag || config.target.default_branch) };
+if (withMerge) workspaceBody.merge = { author: mc.author, append_only: mc.append_only, closed: mc.closed };
 // The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
 const policy = stage === 'plan'
   ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }
@@ -535,7 +942,7 @@ const runBody = {
   caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
-  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,
+  system_prompt: stage === 'plan' ? config.prompts.planner_system : (update ? config.prompts.writer_settle_system : config.prompts.writer_system),
   prompt,
   git_author: author,
   effort,
@@ -549,17 +956,22 @@ return [{ json: {
   issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url, updated_at: issue.updated_at || '' },
   stage,
   // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
-  ask_gate: replay === null || stage === 'gate',
+  // An update acts on no new text of the issue: a writer who settles a merge is told the files in conflict and the title
+  // the pull request was opened with, so the gate is not asked for it.
+  ask_gate: (replay === null && !update) || stage === 'gate',
   no_criteria: noCriteria,
   branch,
-  pr_title: issue.title + ' (' + issue.key + ')',
+  pr_title: update ? pull.title : issue.title + ' (' + issue.key + ')',
+  pull_request: pull,
+  settle_values: settleValues,
+  workspace_body: workspaceBody,
   model_id: modelId,
   provider: model.provider,
   pseudonym: author.name,
   effort,
   replay: replay !== null,
-  // A writer starts from the agreed tests when there are any, and the planner from the default branch.
-  ref: testsTag || config.target.default_branch,
+  // A writer starts from the agreed tests when there are any, the planner from the default branch, and an update from its branch.
+  ref: workspaceBody.ref,
   tests_tag: testsTag,
   tag_next: 'tests/' + issue.key + '/v1',
   criteria,
@@ -651,8 +1063,23 @@ const holds = groups.map((group) => {
     source: pick.replay === true ? 'replay' : 'loop',
   };
 });
+// An execution that asks no model, such as an update whose merge needs no writer, holds nothing and asks the ledger nothing.
 if (holds.length === 0) holds.push({ ref: 'e' + $execution.id + '-' + stamp + '-none', kind: 'requests', provider: '', usd: 0, parts: [], model: 'other', issue_key: pick.issue.key, source: 'loop' });
 return holds.map((h) => ({ json: h }));`
+    }
+  }
+});
+
+const anythingToHold = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anything to hold?', position: at('Anything to hold?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ Array.isArray($json.parts) && $json.parts.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -686,15 +1113,20 @@ const assessTheBudget = node({
       language: 'javaScript',
       jsCode: `// Every reservation has to be held. One that is refused, or not answered, ends the attempt before anything is spent.
 const holds = $('Plan the spend').all().map((i) => i.json);
-const answers = $input.all().map((i) => i.json);
+const filled = (h) => Array.isArray(h.parts) && h.parts.length > 0;
+// The ledger answered for each hold that has something in it, in order. A hold with nothing in it was never sent.
+const answers = holds.some(filled) ? $input.all().map((i) => i.json) : [];
 const held = [];
 const lost = [];
 const refused = [];
 const away = [];
 const months = [];
 let totals = 0;
-holds.forEach((h, i) => {
-  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+let asked = 0;
+holds.forEach((h) => {
+  if (!filled(h)) { held.push(h); return; }
+  const a = answers[asked] && typeof answers[asked] === 'object' ? answers[asked] : {};
+  asked += 1;
   const b = a.body && typeof a.body === 'object' ? a.body : {};
   if (a.statusCode === 200 && b.allowed === true && b.ref === h.ref && b.provider === h.provider) {
     held.push(h);
@@ -1219,7 +1651,7 @@ const createWorkspace = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.ref }) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.workspace_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
@@ -1237,20 +1669,52 @@ const prepareRun = node({
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
+const update = pick.stage === 'update';
+const asked = !!(pick.workspace_body && pick.workspace_body.merge);
+const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
+const paths = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
+// The runner's account of the merge it was asked for. One that cannot be read is no merge.
+const m = made && asked && body.merge && typeof body.merge === 'object' ? body.merge : null;
+let merge = null;
+if (m && ['up_to_date', 'merged', 'conflict'].includes(m.outcome) && sha(m.default_sha) && sha(m.head_sha) && paths(m.conflicts) && paths(m.appended)
+  && (m.outcome !== 'conflict' || (Number.isInteger(m.marker_size) && m.marker_size >= 7 && m.marker_size < 200 && m.conflicts.length > 0))) {
+  merge = { outcome: m.outcome, default_branch: String(m.default_branch || ''), default_sha: m.default_sha, head_sha: m.head_sha, conflicts: paths(m.conflicts), appended: paths(m.appended), marker_size: m.outcome === 'conflict' ? m.marker_size : null };
+}
+// A merge the runner refused names its reason in a code of its own, and the paths concerned. Every such code ends the
+// attempt, a code this workflow does not know as well, and nothing is left of the workspace.
+const refusedCode = !made && res.statusCode === 409 && typeof body.code === 'string' && new RegExp('^merge_[a-z0-9_]{1,60}$').test(body.code) ? body.code : '';
+const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
 // The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
 // holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
 const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
 const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
 delete caps.cost_usd;
-const ok = made && hold !== undefined;
+let cause = '';
+let detail = '';
+if (refusedCode) { cause = refusedCode; detail = ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
+else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300); }
+else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
+// A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
+else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
+else if (!update && !hold) { cause = 'run_not_reserved'; detail = 'no reservation was planned for the run'; }
+const ok = cause === '';
 return [{ json: {
   ok,
-  cause: ok ? '' : (made ? 'run_not_reserved' : 'workspace_failed'),
-  detail: ok ? '' : (made ? 'no reservation was planned for the run' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  cause,
+  detail,
   workspace_id: made ? body.workspace_id : '',
+  // The ref's head. After a merge the workspace's head is the merge, and base_sha stays where the ref was.
   base_sha: made ? body.base_sha : '',
   provider: pick.provider,
-  start_body: ok ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
+  merge,
+  merge_paths: refusedPaths,
+  // Where the diff for a review starts. A writer's change is read from where the writer started, the merge when there was
+  // one, so that what the default branch brought is not shown as the writer's. An update is read against the default
+  // branch's head, so that the review sees all that the pull request adds.
+  review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
+  // The same check as a written change gets, for an update that has nothing else.
+  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
+  start_body: ok && !update ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
 } }];`
     }
   }
@@ -1298,7 +1762,8 @@ const startWriterAnthropic = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.start_body) }}'),
+      // The run a writer makes on a new workspace, or the one that settles a merge, as the node before has built it.
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1318,7 +1783,8 @@ const startWriterFireworks = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.start_body) }}'),
+      // The run a writer makes on a new workspace, or the one that settles a merge, as the node before has built it.
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1633,6 +2099,390 @@ return [{ json: {
   }
 });
 
+// The update (D-063). The branch of an open pull request is brought up to date with the default branch. A merge without
+// a conflict is checked and pushed and asks no model. A conflict is settled by one writer, under a hold made for it once
+// the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
+// forward, and the pull request keeps its title and description.
+const isUpdate = (name) => ifElse({
+  version: 2.2,
+  config: {
+    name, position: at(name),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'update' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const bringUpToDate = isUpdate('Bring up to date?');
+const settlingAMerge = isUpdate('Settling a merge?');
+const anUpdate = isUpdate('An update?');
+
+const mergeWas = (name, outcome) => ifElse({
+  version: 2.2,
+  config: {
+    name, position: at(name),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Prepare run").first().json.merge !== null && $("Prepare run").first().json.merge.outcome === "' + outcome + '" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const mergedCleanly = mergeWas('Merged?', 'merged');
+const inConflict = mergeWas('In conflict?', 'conflict');
+
+// What settling the conflict can cost: one writer's run at its cost cap, under a reservation of its own, and one review.
+// Worked out as Plan the spend works out the same two parts of a written change.
+const planTheSettlingSpend = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the settling spend', position: at('Plan the settling spend'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
+const pick = $('Pick one issue').first().json;
+// UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
+const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+const dearest = (modelId, inBytes, outTokens) => {
+  const m = config.models[modelId];
+  if (!m || !m.prices || typeof inBytes !== 'number' || typeof outTokens !== 'number') return NaN;
+  const lists = [m.prices].concat(m.long_prompt ? [m.long_prompt] : []);
+  if (!lists.every((l) => l && typeof l.input === 'number' && typeof l.output === 'number')) return NaN;
+  const top = (keys) => Math.max(...lists.flatMap((l) => keys.map((k) => l[k])).filter((x) => typeof x === 'number' && Number.isFinite(x)));
+  return ((inBytes + 1000) * top(['input', 'cache_write_5m', 'cache_write_1h']) + outTokens * top(['output'])) / 1e6;
+};
+const parts = [];
+const add = (what, modelId, usd) => {
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) throw new Error('no amount to hold for the ' + what);
+  const m = config.models[modelId];
+  parts.push({ what, model: modelId, provider: m && typeof m.provider === 'string' ? m.provider : '', usd: Math.ceil(usd * 1e6) / 1e6 });
+};
+add('run', pick.model_id, pick.run_body.caps.cost_usd);
+add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
+// The refs follow the scheme of Plan the spend. That node held nothing for an update, so no ref is used twice.
+const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
+const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
+const groups = [...new Set(parts.map(groupOf))].sort();
+return groups.map((group) => {
+  const mine = parts.filter((x) => groupOf(x) === group);
+  const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
+  return { json: {
+    ref: 'e' + $execution.id + '-' + stamp + '-' + group,
+    kind: group === 'run' ? 'run' : 'requests',
+    provider: mine[0].provider,
+    usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
+    parts: mine,
+    model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(note) ? note : 'other',
+    issue_key: pick.issue.key,
+    source: 'loop',
+  } };
+});`
+    }
+  }
+});
+
+const reserveTheSettlingBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Reserve the settling budget', position: at('Reserve the settling budget'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/ledger/reserve'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source, kind: $json.kind === "run" ? "run" : undefined }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+// Every hold has to be held, as before the gate. With them, the run that settles the merge is built: the writer the write
+// stage would take, under its own made-up name, with the prompts for settling a merge.
+const assessTheSettlingBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the settling budget', position: at('Assess the settling budget'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const prep = $('Prepare run').first().json;
+const holds = $('Plan the settling spend').all().map((i) => i.json);
+const answers = $input.all().map((i) => i.json);
+const held = [];
+const lost = [];
+const refused = [];
+const away = [];
+let totals = 0;
+holds.forEach((h, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (a.statusCode === 200 && b.allowed === true && b.ref === h.ref && b.provider === h.provider) held.push(h);
+  else if (a.statusCode === 409 && b.allowed === false) {
+    const free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';
+    refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : ''));
+    if (b.line !== 'month') totals += 1;
+  } else {
+    away.push(h.provider + ': ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+    // An answer that never came, or a fault inside the ledger, may hide a reservation that was made. It is closed at the end.
+    if (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200) lost.push(h);
+  }
+});
+const hold = held.find((h) => h.kind === 'run');
+const ok = holds.length > 0 && held.length === holds.length && hold !== undefined;
+let startBody = null;
+if (ok) {
+  const tick = String.fromCharCode(96);
+  // A path is shown as code. One that code cannot show as it is, with a backtick or a control character in it, is written as a JSON string.
+  const shown = (p) => (new RegExp('^[^\\\\u0000-\\\\u001f\\\\u007f' + tick + ']+$').test(p) ? tick + p + tick : JSON.stringify(p));
+  const values = { ...pick.settle_values, conflict_list: prep.merge.conflicts.map((p) => '- ' + shown(p)).join('\\n'), marker_size: prep.merge.marker_size };
+  const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+  const caps = { ...pick.run_body.caps };
+  delete caps.cost_usd;
+  startBody = { ...pick.run_body, caps, system_prompt: config.prompts.writer_settle_system, prompt: fill(config.prompts.writer_settle_task), reservation_ref: hold.ref };
+}
+return [{ json: {
+  ok,
+  cause: ok ? '' : (refused.length > 0 ? (totals === 0 ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
+  detail: ok ? '' : refused.concat(away).join(', ').slice(0, 300),
+  held,
+  lost,
+  reserved_usd: Math.ceil(held.reduce((sum, h) => sum + h.usd, 0) * 1e6) / 1e6,
+  workspace_id: prep.workspace_id,
+  provider: pick.provider,
+  start_body: startBody,
+} }];`
+    }
+  }
+});
+
+const settlingBudgetHeld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settling budget held?', position: at('Settling budget held?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// After a run that settled a merge the workspace says whether the merge is settled. A run whose change was refused leaves it in conflict.
+const readTheSettledWorkspace = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the settled workspace', position: at('Read the settled workspace'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const checkTheSettling = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the settling', position: at('Check the settling'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const made = $('Assess run').first().json.head_sha;
+const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const m = b && b.merge && typeof b.merge === 'object' ? b.merge : null;
+let cause = '';
+let detail = '';
+if (!b) { cause = 'merge_unsettled'; detail = 'the workspace could not be read: status ' + res.statusCode; }
+else if (!m || m.status !== 'settled') { cause = 'merge_unsettled'; detail = 'the merge is ' + (m && typeof m.status === 'string' ? m.status.slice(0, 40) : 'not recorded'); }
+// The head the runner moved to has to be the commit the run made, which is the one that was inspected.
+else if (b.head_sha !== made) { cause = 'head_moved'; detail = 'the settled head is not the commit the run made'; }
+return [{ json: { ok: cause === '', cause, detail, head_sha: cause === '' ? b.head_sha : '' } }];`
+    }
+  }
+});
+
+const settled = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settled?', position: at('Settled?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const verifyTheUpdate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Verify the update', position: at('Verify the update'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/verify'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.verify_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 1000000 }
+    }
+  }
+});
+
+const assessTheUpdate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the update', position: at('Assess the update'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
+const prep = $('Prepare run').first().json;
+const verify = $input.first().json;
+// The head is the runner's merge commit, or the commit that settled the merge.
+const settledBy = ran('Check the settling');
+const head = settledBy ? $('Check the settling').first().json.head_sha : prep.merge.head_sha;
+const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
+let cause = '';
+let detail = '';
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + (typeof v.code === 'string' ? v.code.slice(0, 60) + ' ' : '') + String(v.error || '').slice(0, 300); }
+else if (v.timed_out) { cause = 'check_timed_out'; }
+else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
+else if (v.head_sha !== head) { cause = 'head_moved'; detail = 'checked another commit than the merge'; }
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
+  verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
+  head_sha: head,
+  settled: settledBy,
+  // Never forced. The runner refuses to force a push from a workspace made with a merge in any case.
+  push_body: { branch: pick.branch, expect_sha: head },
+} }];`
+    }
+  }
+});
+
+const updateVerified = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Update verified?', position: at('Update verified?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A merge that git and the runner's rule made alone has nothing in it to review. One a writer settled is reviewed first.
+const reviewTheUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review the update?', position: at('Review the update?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.settled === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// Only a review that passed lets a settled merge out. A pass the rule made of the reviewer's fail does not.
+const reviewPassed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review passed?', position: at('Review passed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true && $json.review.made === true && $json.review.outcome === "pass" && $json.review.overruled !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const pushTheUpdate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Push the update', position: at('Push the update'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Assess the update").first().json.push_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
+    }
+  }
+});
+
+const checkTheUpdatePush = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the update push', position: at('Check the update push'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const res = $input.first().json;
+const expected = $('Assess the update').first().json.head_sha;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const ok = accepted && body.sha === expected;
+let cause = '';
+if (!ok) {
+  // The branch moved on GitHub after the workspace was made. Nothing is forced over it.
+  if (res.statusCode === 409 && body.code === 'merge_not_fast_forward') cause = 'merge_not_fast_forward';
+  else cause = accepted ? 'pushed_other_commit' : 'push_refused';
+}
+return [{ json: {
+  ok,
+  cause,
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? body.code.slice(0, 60) + ' ' : '') + String(body.error || '').slice(0, 300)),
+  sha: ok ? body.sha : '',
+} }];`
+    }
+  }
+});
+
 const verifyChange = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -1760,9 +2610,11 @@ const body = res.body && typeof res.body === 'object' ? res.body : {};
 const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
 // The runner refuses to push any other commit. This is the second check of the same thing.
 const ok = accepted && body.sha === expected;
+// A branch made with a merge is only moved forward. One that is already on GitHub with other commits is not pushed over.
+const behind = res.statusCode === 409 && body.code === 'merge_not_fast_forward';
 return [{ json: {
   ok,
-  cause: ok ? '' : (accepted ? 'pushed_other_commit' : 'push_refused'),
+  cause: ok ? '' : (accepted ? 'pushed_other_commit' : (behind ? 'merge_not_fast_forward' : 'push_refused')),
   detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
   sha: ok ? body.sha : '',
 } }];`
@@ -1853,7 +2705,8 @@ const getTheChangeForReview = node({
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
-      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review'),
+      // From where the work started: the merge a writer started from, or the default branch's head for an update.
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review&base={{ $("Prepare run").first().json.review_base }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1915,8 +2768,9 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.pla
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
 // With no names to look for, both scans would pass anything.
 if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
-// A change whose CI did not pass is not sent to review, whatever else is the matter.
-const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
+// A change whose CI did not pass is not sent to review, whatever else is the matter. An update is reviewed before it is
+// pushed, so no CI has run on it. The check on a clean copy has passed for it, as for every change that reaches here.
+const ciPassed = pick.replay === true || pick.stage === 'update' || (ci !== null && ci.conclusion === 'success');
 if (!ciPassed) { cause = ''; detail = ''; }
 const sendable = cause === '' && ciPassed;
 const tick = String.fromCharCode(96);
@@ -2426,11 +3280,25 @@ const reviewed = first('Assess the review');
 const ci = last('Read CI');
 const prRes = first('Open pull request');
 const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;
+// An update: the branch of an open pull request brought up to date with the default branch.
+const update = pick.stage === 'update';
+const pull = pick.pull_request || null;
+const settleBudget = first('Assess the settling budget');
+const settling = first('Check the settling');
+const updateChecks = first('Assess the update');
+const updatePush = first('Check the update push');
+const merge = prep && prep.merge ? prep.merge : null;
 
 let cause = '';
 let detail = '';
-for (const step of [budget, gated, prep, assess, planCheck, tagCheck, checks, push, reviewed]) {
+for (const step of [budget, gated, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
+}
+// A settled merge goes out only on a review that passed as the reviewer gave it.
+if (!cause && update && reviewed) {
+  const r = reviewed.review || {};
+  if (!r.made) { cause = 'review_error'; detail = 'no review was made'; }
+  else if (r.outcome !== 'pass' || r.overruled === true) { cause = 'review_overruled'; detail = 'the reviewer did not pass it, and no blocking finding rested on something that could be checked'; }
 }
 if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
@@ -2455,9 +3323,12 @@ if (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries
 if (!cause && gateOnly && !gated) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
-if (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = 'stopped_early'; }
+// An update ends when its branch is pushed, or when it found the branch up to date already.
+if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
-const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
+const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
+  : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -2484,6 +3355,47 @@ const reasons = {
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   stopped_early: 'the attempt stopped early',
+  merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
+  merge_unsettled: 'the conflict was not settled',
+};
+// Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.
+const mergeWhy = {
+  merge_no_default_branch: "the repository's default branch could not be found",
+  merge_no_base: 'the two have no commit in common',
+  merge_several_bases: 'the two have more than one latest commit in common, so there is no single one to merge from',
+  merge_submodule: 'a submodule was changed',
+  merge_binary: 'a file in conflict is not text',
+  merge_not_content: 'a conflict is about more than the lines of one file, such as a file deleted, renamed or turned into a folder on one side',
+  merge_closed_path: 'a file in conflict is one that no writer may change',
+  merge_too_many_conflicts: 'too many files are in conflict',
+  merge_file_too_large: 'a file in conflict is too large',
+  merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
+  merge_time_limit: 'the merge took too long',
+  merge_output_too_large: "git's account of the merge was too long",
+  merge_path_not_utf8: 'a path the merge touches is not plain UTF-8',
+  merge_dependency_file: 'the package manifest or a lockfile is in conflict, which only a person settles',
+};
+const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';
+const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
+// The files a failed merge concerns, from git, shown as code on one line each, ten at most.
+const concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);
+const shownPath = (p) => tick + String(p).replace(/[\u0000-\u001f\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick;
+const files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');
+const main = tick + config.target.default_branch + tick;
+const why = (c) => {
+  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests without a conflict';
+  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests: ' + mergeReason(c);
+  return reasons[c];
+};
+// What an update that failed says. The reviewer's own words are not repeated, as on any issue.
+const updateWhy = (c) => {
+  if (refusedMerge(c)) return mergeReason(c);
+  if (c === 'budget_stop' || c === 'budget_month' || c === 'budget_unavailable') return 'no budget could be held for settling the conflict';
+  if (c === 'change_not_allowed') return 'the files as settled were refused before they could be published, because a conflict mark was left, a file that was not in conflict was changed, or another rule was broken';
+  if (c === 'merge_not_fast_forward') return 'the branch moved on GitHub while it was being brought up to date';
+  if (c === 'review_blocking' || c === 'review_overruled') return 'a review of the settled merge against the issue did not pass';
+  if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';
+  return reasons[c] || 'it did not finish';
 };
 let report = null;
 if (outcome === 'pull_request') {
@@ -2498,6 +3410,23 @@ if (outcome === 'pull_request') {
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
+  };
+} else if (update) {
+  // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose
+  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway.
+  const lead = 'The pull request ' + pull.url;
+  const check = tick + 'npm run check' + tick;
+  let body;
+  if (outcome === 'up_to_date') body = lead + ' is up to date with the default branch ' + main + ' already, so nothing was changed.';
+  else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'
+    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.';
+  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.';
+  else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
+    + (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
+    + ' A person has to bring it up to date. The loop does not try again until the branch or ' + main + ' has moved.';
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states[pull.draft ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
   };
 } else if (gateGaveUp) {
   report = {
@@ -2542,7 +3471,9 @@ if (outcome === 'pull_request') {
       label: config.linear.label_ready,
       body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'
-        : 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish')) + '. The issue is back in the backlog and is no longer marked as ready.',
+        : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish')) + '.'
+        + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
+        + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 }
@@ -2575,13 +3506,20 @@ const row = {
   workspace_id: prep ? prep.workspace_id : '',
   run_id: note && note.started ? note.run_id : '',
   branch: pick.branch,
-  base_sha: prep ? prep.base_sha : '',
-  head_sha: assess ? assess.head_sha : '',
-  pr_number: pr ? pr.number : null,
-  pr_url: pr ? pr.url : '',
+  // The ref's head. For an update it is the pull request's head, as GitHub gave it when the runner could not say.
+  base_sha: prep && prep.base_sha ? prep.base_sha : (update && pull ? pull.head_sha : ''),
+  head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),
+  pr_number: pr ? pr.number : (update && pull ? pull.number : null),
+  pr_url: pr ? pr.url : (update && pull ? pull.url : ''),
+  // The merge of the default branch, when one was asked for. With base_sha these are the two heads the update was for,
+  // and the look at open pull requests hands nothing back again for the same two.
+  merge_outcome: merge ? merge.outcome : '',
+  merge_default_sha: merge ? merge.default_sha : (update && pull ? String(pull.default_sha || '') : ''),
+  merge_conflicts: merge && merge.conflicts.length > 0 ? JSON.stringify(merge.conflicts) : '',
+  merge_appended: merge && merge.appended.length > 0 ? JSON.stringify(merge.appended) : '',
   ci_conclusion: ci ? ci.conclusion : '',
-  verify_exit: checks ? checks.verify_exit : null,
-  verify_ms: checks ? checks.verify_ms : null,
+  verify_exit: checks ? checks.verify_exit : (updateChecks ? updateChecks.verify_exit : null),
+  verify_ms: checks ? checks.verify_ms : (updateChecks ? updateChecks.verify_ms : null),
   cost_usd: n(m.cost_usd),
   requests: n(m.requests),
   requests_unmetered: n(m.requests_unmetered),
@@ -2667,6 +3605,8 @@ const closeTheBudget = node({
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const budget = first('Assess the budget');
+// An update that met a conflict held the settling run and its review once the conflict was known.
+const settling = first('Assess the settling budget');
 const row = $('Build the record').first().json.row;
 const paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 // The statuses that say a request was turned away before any work was done on it.
@@ -2701,8 +3641,10 @@ const spent = (part) => {
   }
   return part.usd;
 };
-const held = budget && Array.isArray(budget.held) ? budget.held : [];
-const lost = budget && Array.isArray(budget.lost) ? budget.lost : [];
+const list = (x, key) => (x && Array.isArray(x[key]) ? x[key] : []);
+// A hold with nothing in it was never made, and there is nothing to close.
+const held = list(budget, 'held').concat(list(settling, 'held')).filter((h) => h.provider !== '' && Array.isArray(h.parts) && h.parts.length > 0);
+const lost = list(budget, 'lost').concat(list(settling, 'lost'));
 const closing = (h, usd) => ({ none: false, ref: h.ref, provider: h.provider, usd, model: h.model, issue_key: h.issue_key, source: h.source });
 const out = held.map((h) => closing(h, Math.ceil(h.parts.reduce((sum, part) => sum + spent(part), 0) * 1e9) / 1e9))
   // Nothing was asked of a model under a reservation that was never confirmed, so it is closed at nothing.
@@ -2796,10 +3738,11 @@ const row = { ...record.row };
 if (res && res.errors) row.detail = (row.detail + ' linear: ' + JSON.stringify(res.errors).slice(0, 200)).trim();
 // A report that got no answer leaves the issue as it was in Linear, and somebody has to put that right.
 else if (res && (res.data === undefined || res.data === null)) row.detail = (row.detail + ' linear: no answer').trim();
-// What the ledger held for this execution and what it counted at the end.
+// What the ledger held for this execution and what it counted at the end, the hold for settling a merge included.
 const budget = first('Assess the budget');
+const settling = first('Assess the settling budget');
 const closed = first('Read the settles');
-row.budget_reserved_usd = budget ? budget.reserved_usd : null;
+row.budget_reserved_usd = budget || settling ? Math.round(((budget ? budget.reserved_usd : 0) + (settling ? settling.reserved_usd : 0)) * 1e6) / 1e6 : null;
 row.budget_settled_usd = closed && closed.any ? closed.settled_usd : null;
 // The providers whose spend passed the notice line with this execution.
 row.budget_notice = closed ? closed.notice : '';
@@ -2934,9 +3877,40 @@ const reviewLane = getTheChangeForReview.to(readThePlan).to(composeTheReview).to
     .onTrue(askTheReviewer.to(validateTheVerdict).to(scanTheVerdict).to(assessTheReview))
     .onFalse(assessTheReview)
 );
+// An update that settled a conflict is pushed after its review, and only on a pass. Nothing of it opens a pull request.
 const afterReview = assessTheReview.to(
-  openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord)
+  anUpdate
+    .onTrue(reviewPassed.onTrue(pushTheUpdate).onFalse(buildTheRecord))
+    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord))
 );
+
+// The look at the loop's open pull requests, in a live run, before an issue is taken.
+const lookLane = lookAtOpenPullRequests
+  .onTrue(listOpenPullRequests.to(readTheOpenPullRequests).to(
+    anyToLookAt
+      .onTrue(getEachPullRequest.to(getTheDefaultBranchHead).to(findTheirIssues).to(readEarlierUpdates).to(chooseAHandBack))
+      .onFalse(chooseAHandBack)
+  ))
+  .onFalse(findReadyIssues);
+const afterLook = chooseAHandBack.to(
+  handBack.onTrue(handBackTheIssue.to(noteTheHandBack).to(writeTheHandBack).to(findReadyIssues)).onFalse(findReadyIssues)
+);
+
+// An update. A merge without a conflict goes to its checks. A conflict is held for and settled by a writer first, and the
+// writer's run is followed by the same nodes as any other run. An update that found its branch up to date ends here.
+const updateLane = mergedCleanly
+  .onTrue(verifyTheUpdate)
+  .onFalse(inConflict
+    .onTrue(planTheSettlingSpend.to(reserveTheSettlingBudget).to(assessTheSettlingBudget).to(
+      settlingBudgetHeld.onTrue(anthropicModel).onFalse(buildTheRecord)
+    ))
+    .onFalse(buildTheRecord));
+const updateChecks = verifyTheUpdate.to(assessTheUpdate).to(
+  updateVerified
+    .onTrue(reviewTheUpdate.onTrue(getTheChangeForReview).onFalse(pushTheUpdate))
+    .onFalse(buildTheRecord)
+);
+const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(buildTheRecord);
 
 // The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
 const gateLane = composeTheGate.to(
@@ -2957,18 +3931,25 @@ const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
 );
 
 const afterRun = runUsable
-  .onTrue(planning.onTrue(planLane).onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
-    checksPassed
-      .onTrue(publishTheChange
-        .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
-        .onFalse(reviewLane))
-      .onFalse(buildTheRecord)
-  )))
+  .onTrue(planning.onTrue(planLane).onFalse(settlingAMerge
+    .onTrue(readTheSettledWorkspace.to(checkTheSettling).to(settled.onTrue(verifyTheUpdate).onFalse(buildTheRecord)))
+    .onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
+      checksPassed
+        .onTrue(publishTheChange
+          .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+          .onFalse(reviewLane))
+        .onFalse(buildTheRecord)
+    ))))
   .onFalse(buildTheRecord);
 
 const follow = noteTheRun.to(waitForWriter).to(getRun).to(
   runFinished.onTrue(assessRun.to(afterRun)).onFalse(waitForWriter)
 );
+
+// A writer's run, or the run that settles a merge, starts with the key of its provider.
+const startTheRun = anthropicModel
+  .onTrue(startWriterAnthropic.to(follow))
+  .onFalse(startWriterFireworks.to(follow));
 
 const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(everyFiveMinutes)
@@ -2980,14 +3961,16 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
       .onFalse(clearTheStopSwitch.to(noteTheSwitch)))
     .onFalse(readTheStopSwitch))
   .add(readTheStopSwitch)
-  .to(loopStopped.onFalse(findReadyIssues))
+  .to(loopStopped.onFalse(lookAtOpenPullRequests))
+  .add(lookLane)
+  .add(afterLook)
   .add(findReadyIssues)
   .to(chooseTheIssue)
   .to(findTheTestsTag)
   .to(pickOneIssue)
   .to(planTheSpend)
-  .to(reserveTheBudget)
-  .to(assessTheBudget)
+  .to(anythingToHold.onTrue(reserveTheBudget.to(assessTheBudget)).onFalse(assessTheBudget))
+  .add(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord)).onFalse(buildTheRecord)))
     .onFalse(buildTheRecord)))
@@ -2997,10 +3980,11 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
-    .onTrue(anthropicModel
-      .onTrue(startWriterAnthropic.to(follow))
-      .onFalse(startWriterFireworks.to(follow)))
+    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(anthropicModel))
     .onFalse(buildTheRecord))
+  .add(startTheRun)
+  .add(updateChecks)
+  .add(updatePush)
   .add(runNow)
   .to(readConfiguration)
   .add(replayRequest)
