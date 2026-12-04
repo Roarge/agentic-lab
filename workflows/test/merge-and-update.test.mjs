@@ -149,7 +149,7 @@ ok('a row without the number of a pull request opened nothing', read[0].count ==
 const lookedAt = readOpen({ statusCode: 200, body: listing.filter((x) => x.number !== 26 && x.number !== 27) });
 const detail = (n, mergeable, head = HEAD) => ({ statusCode: 200, body: { number: n, state: 'open', mergeable, head: { sha: head } } });
 const inReview = (n, state = states['In Review']) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, state: { id: state, type: 'started' } });
-const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statusCode: 200, body: { object: { sha: MAIN } } }, issues = [inReview(12), inReview(13)], rows = [{}], limit = 0, looked = lookedAt, readError = false } = {}) => {
+const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statusCode: 200, body: { object: { sha: MAIN } } }, issues = [inReview(12), inReview(13)], rows = [{}], limit = 0, looked = lookedAt, readError = false, notices = [{}] } = {}) => {
   const cfg = { ...config, merge: { ...config.merge, open_pull_requests: limit } };
   const ran = { 'Parse configuration': { ...base, config: cfg }, 'Read the open pull requests': looked };
   if (looked[0].none !== true) {
@@ -158,6 +158,7 @@ const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statu
       'Get the default branch head': ref,
       'Find their issues': issues === null ? { errors: [{ message: 'x' }] } : { data: { issues: { nodes: issues } } },
       'Read earlier updates': readError ? [{ error: 'the table could not be read' }] : rows,
+      'Read the stop notices': notices,
     });
   }
   return run(code('Choose a hand-back'), ran, looked[0])[0].json;
@@ -263,7 +264,7 @@ for (const [label, written] of [['an error', { error: 'the table could not be wr
 }
 const lineOf = (s) => s.replace(/\s+/g, ' ');
 ok('the row is written and checked before Linear is asked, the move goes first, the comment only after it, and the answers go into a second row before an issue is taken',
-  lineOf(SOURCE).includes('handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove))).onFalse(findReadyIssues)')
+  lineOf(SOURCE).includes('handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove))) .onFalse(stoppedUnnoticed')
   && lineOf(SOURCE).includes('readTheMove.to(commentNow.onTrue(commentOnTheHandBack.to(noteWhatLinearDid)).onFalse(noteWhatLinearDid))')
   && lineOf(SOURCE).includes('writeWhatLinearDid.to(checkWhatWasWritten).to(findReadyIssues)'));
 ok('the hand-back moves the issue as the check passed it on', jsonBodyOf('Hand back the issue', checkedRow({ id: 412 })).query === (choose().hand_back.move || NONE).query);
@@ -440,7 +441,50 @@ const checkNotice = (written) => takes(() => run(code('Check the notice'), { 'No
 ok('a notice the table took passes the second row on to be written', checkNotice({ id: 31 }) === true && run(code('Check the notice'), { 'Note the stopped hand-back': notice, 'Note what Linear did': stoppedRow }, { id: 31 })[0].json.cause === 'hand_back_stopped');
 ok('one it did not take stops the execution, and the error carries the notice', checkNotice({}) !== true && String(checkNotice({})).includes('The loop stopped handing back ROA-12'));
 ok('once for two heads: after the row that says the loop stopped, nothing more is asked, so no second notice',
-  choose({ rows: stoppedRows.concat([firstRow(3, ['comment', 'todo'], 683), stoppedRow]) }).hand_back === null);
+  choose({ rows: stoppedRows.concat([firstRow(3, ['comment', 'todo'], 683), stoppedRow]) }).hand_back === null
+  && choose({ rows: stoppedRows.concat([firstRow(3, ['comment', 'todo'], 683), stoppedRow]) }).stopped === null);
+// The third try ended after its first row and before its notice: n8n stopped, or a table did not take a row. The look finds
+// the tries used up with no row that records the stop, and writes the notice itself, once.
+const crashedRows = stoppedRows.concat([firstRow(3, ['comment', 'todo'], 683)]);
+look = choose({ rows: crashedRows });
+ok('tries used up with no row of the stop: nothing more is asked of Linear, and the stop is to be noticed', look.hand_back === null && look.stopped !== null && look.stopped !== undefined
+  && look.stopped.number === 12 && look.stopped.key === 'ROA-12' && look.stopped.attempt === 3 && look.stopped.head_sha === HEAD && look.stopped.default_sha === MAIN
+  && look.stopped.done_before.join() === 'label', JSON.stringify(look.stopped));
+const crashed = look.stopped || { row: {} };
+const lookNotice = takes(() => run(code('Note the stopped hand-back'), { 'Parse configuration': base, 'Choose a hand-back': look }, {}, { executionId: 795 })) === true
+  ? run(code('Note the stopped hand-back'), { 'Parse configuration': base, 'Choose a hand-back': look }, {}, { executionId: 795 })[0].json : {};
+ok('its notice says what Linear confirmed and that the last try ended before its answer was written down', lookNotice.event === 'hand_back_stopped' && lookNotice.execution_id === '795'
+  && lookNotice.text === 'The loop stopped handing back ROA-12 after 3 tries. Its pull request https://github.com/' + repo + '/pull/12 no longer merges with the default branch ' + tick + 'main' + tick
+    + ', with ' + HEAD.slice(0, 12) + ' at the head of the branch and ' + MAIN.slice(0, 12) + ' at the head of the default branch. Linear confirmed the ready label. It did not confirm the move to Todo and the comment on the issue.'
+    + ' The last try ended before what Linear did with it was written down, so more of the hand-back may show on the issue than this says.'
+    + ' The loop asks Linear nothing more for these two heads. Finish the hand-back by hand as the runbook says.' && plain(lookNotice.text), lookNotice.text);
+const lookChecked = takes(() => run(code('Check the notice'), { 'Choose a hand-back': look, 'Note the stopped hand-back': lookNotice }, { id: 32 })) === true
+  ? run(code('Check the notice'), { 'Choose a hand-back': look, 'Note the stopped hand-back': lookNotice }, { id: 32 }).map((i) => i.json) : [];
+const stopRecord = lookChecked.length === 1 ? lookChecked[0] : {};
+ok('once the table took it, a row that records the stop is written, for the same two heads', stopRecord.stage === 'update' && stopRecord.outcome === 'failed' && stopRecord.cause === 'hand_back_stopped'
+  && stopRecord.pr_number === 12 && stopRecord.base_sha === HEAD && stopRecord.merge_default_sha === MAIN && stopRecord.issue_key === 'ROA-12' && stopRecord.source === 'loop' && stopRecord.attempt === 3
+  && JSON.parse(stopRecord.hand_back_parts || '{}').done.join() === 'label', JSON.stringify(stopRecord).slice(0, 300));
+ok('a notice of the stop that the table did not take stops the execution', takes(() => run(code('Check the notice'), { 'Choose a hand-back': look, 'Note the stopped hand-back': lookNotice }, {})) !== true);
+look = choose({ rows: crashedRows.concat([stopRecord]) });
+ok('after that row nothing more is noticed or asked', look.hand_back === null && look.stopped === null);
+const noticeRow = (text) => ({ id: 40, event: 'hand_back_stopped', text, workflow: 'Issue to pull request' });
+look = choose({ rows: crashedRows, notices: [noticeRow(lookNotice.text || 'x')] });
+ok('nor when the notice is in the table and its row is not, so the notice is written once', look.hand_back === null && look.stopped === null);
+look = choose({ rows: crashedRows, notices: [noticeRow(notice.text || 'x')] });
+ok('the notice of the third try counts the same, when the row after it was not written', look.stopped === null);
+look = choose({ rows: crashedRows, notices: [noticeRow(String(lookNotice.text || '').replace(HEAD.slice(0, 12), sha('9').slice(0, 12)))] });
+ok('a notice for another head of the branch does not count', look.stopped !== null);
+look = choose({ rows: crashedRows, notices: [{ error: 'the table could not be read' }] });
+ok('without the notices nothing is noticed now, and the next execution looks again', look.stopped === null && look.hand_back === null);
+ok('an execution that hands back notices nothing besides', choose().stopped === null);
+const readsNotices = SOURCE.slice(SOURCE.indexOf("name: 'Read the stop notices'"), SOURCE.indexOf("name: 'Read the stop notices'") + 700);
+ok('the notices of stopped hand-backs are read once, after the earlier updates, and a table that cannot be read stops nothing',
+  /value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices'/.test(readsNotices) && /keyName: 'event', condition: 'eq', keyValue: 'hand_back_stopped'/.test(readsNotices)
+  && /executeOnce: true/.test(readsNotices) && /onError: 'continueRegularOutput'/.test(readsNotices) && /alwaysOutputData: true/.test(readsNotices)
+  && lineOf(SOURCE).includes('.to(readEarlierUpdates).to(readTheStopNotices).to(chooseAHandBack)'));
+ok('a stop to notice goes through the nodes of the notice of a third try, and its row before an issue is taken',
+  lineOf(SOURCE).includes('.onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(findReadyIssues))')
+  && /\$json\.stopped !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Stopped unnoticed?'"), SOURCE.indexOf("name: 'Stopped unnoticed?'") + 700)));
 
 // ---- the row of an update comes before its report
 ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
