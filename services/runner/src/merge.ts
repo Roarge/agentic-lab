@@ -17,7 +17,7 @@ import path from 'node:path';
 import { compileGlobs } from './glob.js';
 import { ATTRIBUTE_RESET, git, gitBuffer, GitError, type GitOptions, gitStatus, timeLeft } from './git.js';
 import { byteKey, isUtf8Path, pathBytes, pathText, splitZ } from './gitpath.js';
-import { type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
+import { CappedFindings, type Finding, isPackageManagerConfig, LOCKFILES, readBlobs } from './inspect.js';
 import { pathLimitProblem, pathProblem } from './patch.js';
 
 /** The length git gives a conflict mark unless the runner asks for more. */
@@ -57,6 +57,22 @@ export const DEFAULT_MERGE_READ_BYTES = 64 * 1024 * 1024;
  */
 export const MERGE_MAX_FILE_BYTES = 1024 * 1024;
 /** The time each git command of the merge may take. */
+/**
+ * The most lines the runner reads in one merge, over the three versions of
+ * every file git left in conflict, counted by lineCount, which counts every
+ * byte that can end a line under either reading. A file the rule settles
+ * has fewer lines than its two sides together, so it adds no more than that.
+ * One file of the largest size the merge reads, MERGE_MAX_FILE_BYTES, in
+ * lines of one byte fits, with its three versions.
+ */
+export const MAX_MERGE_LINES = 4 * 1024 * 1024;
+
+/**
+ * The most lines one check of a settling change reads: the same versions and
+ * the files the writer wrote, which may hold as many lines as the versions.
+ */
+export const MAX_SETTLE_LINES = 2 * MAX_MERGE_LINES;
+
 export const MERGE_TIMEOUT_MS = 120_000;
 /** The most git merge-tree may write about one merge, and git diff-tree about what one side changed since the merge base. */
 export const MAX_MERGE_OUTPUT = 16 * 1024 * 1024;
@@ -114,6 +130,7 @@ export const MERGE_REFUSALS = {
   merge_rename_limit: `a side that both added and deleted paths added and deleted more than ${String(RENAME_LIMIT)} of them, which git would all compare to find renames, while the other side changed the tree`,
   merge_file_too_large: `a version of a file that git would read to merge it, or that is in conflict, is larger than RUNNER_MAX_FILE_BYTES or than the ${String(MERGE_MAX_FILE_BYTES)} bytes a merge reads of one file`,
   merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
+  merge_too_many_lines: `the versions of the files in conflict hold more than ${String(MAX_MERGE_LINES)} lines in all, more than the runner reads in one merge`,
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
   merge_time_limit: `the git commands of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
   merge_output_too_large: `git's account of the merge or of what a side changed is larger than ${String(MAX_MERGE_OUTPUT)} bytes, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
@@ -144,40 +161,70 @@ export function checkFailed(failure: { problem: string; path?: string }): MergeR
 const MARK_BYTES = [0x3c, 0x7c, 0x3d, 0x3e]; // < | = >
 const EMPTY = Buffer.alloc(0);
 
-/** The lines of a file, each with its line feed. The last one has none when the file does not end in one. */
-export function splitLines(data: Buffer): Buffer[] {
-  const lines: Buffer[] = [];
+// The functions below that the merge and the settle check run read a file
+// by the offsets of its lines and never make a view of each line, since a
+// view of each of a million short lines took the runner's own memory past
+// 600 MB. splitLines and shownLines, which do, are kept for the tests.
+
+/**
+ * An upper bound on the lines of a file as git reads them and as an editor
+ * shows them: one for each line feed, carriage return, form feed, vertical
+ * tab and byte that ends U+0085, U+2028 or U+2029 in UTF-8, and one more.
+ */
+export function lineCount(data: Buffer): number {
+  let n = 1;
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i] ?? 0;
+    if (c <= 0x0d ? c >= 0x0a : c === 0x85 || c === 0xa8 || c === 0xa9) n++;
+  }
+  return n;
+}
+
+/** Calls each with the start and the end of each line as git reads them, the line feed included. */
+function eachLine(data: Buffer, each: (start: number, end: number) => void): void {
   let start = 0;
   while (start < data.length) {
     const nl = data.indexOf(0x0a, start);
     const end = nl === -1 ? data.length : nl + 1;
-    lines.push(data.subarray(start, end));
+    each(start, end);
     start = end;
   }
+}
+
+/** The lines of a file, each with its line feed. The last one has none when the file does not end in one. */
+export function splitLines(data: Buffer): Buffer[] {
+  const lines: Buffer[] = [];
+  eachLine(data, (start, end) => lines.push(data.subarray(start, end)));
   return lines;
 }
 
 const BLANK = /^\s*$/u;
 
-/** True for a line that holds something other than whitespace, as JavaScript's \s reads it, white space of Unicode included. */
-function holdsText(line: Buffer): boolean {
-  return !BLANK.test(LENIENT.decode(line));
+/** True for bytes that hold something other than whitespace, as JavaScript's \s reads it, white space of Unicode included. */
+function holdsText(data: Buffer, start: number, end: number): boolean {
+  let ascii = true;
+  for (let i = start; i < end; i++) {
+    const c = data[i] ?? 0;
+    if (c >= 0x80) ascii = false;
+    else if (c !== 0x20 && (c < 0x09 || c > 0x0d)) return true;
+  }
+  return !ascii && !BLANK.test(LENIENT.decode(data.subarray(start, end)));
 }
 
-/** A line without its line feed and a carriage return before it. */
-function lineBody(line: Buffer): Buffer {
-  let end = line.length;
-  if (line[end - 1] === 0x0a) end--;
-  if (line[end - 1] === 0x0d) end--;
-  return line.subarray(0, end);
+/** The end of a line without its line feed and a carriage return before it. */
+function bodyEnd(data: Buffer, start: number, end: number): number {
+  let e = end;
+  if (e > start && data[e - 1] === 0x0a) e--;
+  if (e > start && data[e - 1] === 0x0d) e--;
+  return e;
 }
 
-/** How many times the first byte of a line repeats at its start, when it is one of < | = >. Otherwise 0. */
-function leadingMarkRun(line: Buffer): number {
-  const first = line[0];
-  if (first === undefined || !MARK_BYTES.includes(first)) return 0;
+/** How many times the byte at start repeats from there, before end, when it is one of < | = >. Otherwise 0. */
+function leadingMarkRun(data: Buffer, start = 0, end = data.length): number {
+  const first = data[start];
+  if (start >= end || first === undefined || !MARK_BYTES.includes(first)) return 0;
   let n = 1;
-  while (line[n] === first) n++;
+  while (start + n < end && data[start + n] === first) n++;
   return n;
 }
 
@@ -191,10 +238,14 @@ function leadingMarkRun(line: Buffer): number {
  * side, and no line a version holds can stand for one.
  */
 export function markerSizeFor(versions: readonly Buffer[]): number {
+  // One pass serves both readings. A line feed ends a line under both, so
+  // every line as git reads it starts where a shown line starts, and its run
+  // ends at a byte that is not a mark, at or before the end of the shown
+  // line. The shown run, which only removes characters outside ASCII, is
+  // never shorter.
   let longest = 0;
   for (const data of versions) {
-    for (const line of splitLines(data)) longest = Math.max(longest, leadingMarkRun(line));
-    for (const line of shownLines(data)) longest = Math.max(longest, shownMarkRun(shownBody(line)));
+    eachShownLine(data, (start, end) => (longest = Math.max(longest, shownMarkRun(data, start, shownBodyEnd(data, start, end)))));
   }
   return Math.max(DEFAULT_MARKER_SIZE, longest + 1);
 }
@@ -209,8 +260,10 @@ export function markerSizeFor(versions: readonly Buffer[]): number {
  */
 export function markLines(data: Buffer, size: number): number[] {
   const found: number[] = [];
-  splitLines(data).forEach((line, i) => {
-    if (leadingMarkRun(line) >= size) found.push(i + 1);
+  let n = 0;
+  eachLine(data, (start, end) => {
+    n++;
+    if (leadingMarkRun(data, start, end) >= size) found.push(n);
   });
   return found;
 }
@@ -222,26 +275,31 @@ export function markLines(data: Buffer, size: number): number[] {
 export const SETTLED_MARK_RUN = 7;
 
 /**
- * A file's lines as an editor may show them: a line ends after a line feed,
- * after a carriage return that no line feed follows, after a form feed or a
- * vertical tab, and after U+0085, U+2028 or U+2029 written in UTF-8. Each
- * line keeps its ending.
+ * Calls each with the start and the end of each line as an editor may show
+ * it: a line ends after a line feed, after a carriage return that no line
+ * feed follows, after a form feed or a vertical tab, and after U+0085,
+ * U+2028 or U+2029 written in UTF-8. Each line keeps its ending.
  */
-export function shownLines(data: Buffer): Buffer[] {
-  const lines: Buffer[] = [];
+function eachShownLine(data: Buffer, each: (start: number, end: number) => void): void {
   let start = 0;
   for (let i = 0; i < data.length; i++) {
     const end = breakAt(data, i);
     if (end === 0) continue;
-    lines.push(data.subarray(start, i + end));
+    each(start, i + end);
     start = i + end;
     i += end - 1;
   }
-  if (start < data.length) lines.push(data.subarray(start));
+  if (start < data.length) each(start, data.length);
+}
+
+/** A file's lines as eachShownLine reads them. */
+export function shownLines(data: Buffer): Buffer[] {
+  const lines: Buffer[] = [];
+  eachShownLine(data, (start, end) => lines.push(data.subarray(start, end)));
   return lines;
 }
 
-/** The length of the line break that starts at i, as shownLines reads them, or 0. A carriage return before a line feed is not one: the line feed is. */
+/** The length of the line break that starts at i, as eachShownLine reads them, or 0. A carriage return before a line feed is not one: the line feed is. */
 function breakAt(data: Buffer, i: number): number {
   const c = data[i];
   if (c === 0x0a || c === 0x0b || c === 0x0c) return 1;
@@ -251,30 +309,34 @@ function breakAt(data: Buffer, i: number): number {
   return 0;
 }
 
-/** A line of shownLines without its ending, a carriage return before a line feed included. */
-function shownBody(line: Buffer): Buffer {
-  let end = line.length;
-  if (end >= 3 && line[end - 3] === 0xe2 && line[end - 2] === 0x80 && (line[end - 1] === 0xa8 || line[end - 1] === 0xa9)) return line.subarray(0, end - 3);
-  if (end >= 2 && line[end - 2] === 0xc2 && line[end - 1] === 0x85) return line.subarray(0, end - 2);
-  const last = line[end - 1];
-  if (last === 0x0b || last === 0x0c || last === 0x0d) return line.subarray(0, end - 1);
-  if (last === 0x0a) end--;
-  if (line[end - 1] === 0x0d) end--;
-  return line.subarray(0, end);
+/** The end of a line of eachShownLine without its ending, a carriage return before a line feed included. */
+function shownBodyEnd(data: Buffer, start: number, end: number): number {
+  const n = end - start;
+  if (n >= 3 && data[end - 3] === 0xe2 && data[end - 2] === 0x80 && (data[end - 1] === 0xa8 || data[end - 1] === 0xa9)) return end - 3;
+  if (n >= 2 && data[end - 2] === 0xc2 && data[end - 1] === 0x85) return end - 2;
+  const last = data[end - 1];
+  if (n >= 1 && (last === 0x0b || last === 0x0c || last === 0x0d)) return end - 1;
+  return bodyEnd(data, start, end);
 }
 
 const LENIENT = new TextDecoder('utf-8', { ignoreBOM: true });
 const HIDDEN = /\p{Default_Ignorable_Code_Point}/gu;
 
 /**
- * The run of one of <, |, = and > that a line starts with as it is shown:
- * every default-ignorable character is removed first, wherever it stands in
- * the line, since an editor shows it as nothing. A byte order mark is one.
+ * The run of one of <, |, = and > that the bytes from start to end begin
+ * with as they are shown: every default-ignorable character is removed
+ * first, wherever it stands, since an editor shows it as nothing. A byte
+ * order mark is one.
  */
-function shownMarkRun(text: Buffer): number {
-  // Every default-ignorable character is outside ASCII.
-  if (!text.some((b) => b >= 0x80)) return leadingMarkRun(text);
-  const shown = LENIENT.decode(text).replace(HIDDEN, '');
+function shownMarkRun(data: Buffer, start: number, end: number): number {
+  // Every default-ignorable character is outside ASCII, so a line that
+  // starts with an ASCII byte other than a mark shows no mark.
+  const first = data[start] ?? 0;
+  if (start >= end || (first < 0x80 && !MARK_BYTES.includes(first))) return 0;
+  let ascii = true;
+  for (let i = start; i < end && ascii; i++) if ((data[i] ?? 0) >= 0x80) ascii = false;
+  if (ascii) return leadingMarkRun(data, start, end);
+  const shown = LENIENT.decode(data.subarray(start, end)).replace(HIDDEN, '');
   const c = shown[0];
   if (c === undefined || !'<|=>'.includes(c)) return 0;
   let n = 1;
@@ -287,17 +349,47 @@ function shownMarkRun(text: Buffer): number {
  * marks: lines that start with markerSize or more of one of <, |, = and >, as
  * shownMarkRun reads them, whatever the versions hold, and lines that start
  * with SETTLED_MARK_RUN or more and are not a line of any of the versions
- * given. Lines are those of shownLines, compared without their endings.
+ * given. Lines are those of eachShownLine, compared without their endings.
+ * Only the lines that could read as a mark are kept as text, the file's and
+ * the versions' alike.
  */
 export function settledMarkLines(data: Buffer, versions: readonly Buffer[], markerSize: number): number[] {
-  const known = new Set(versions.flatMap((v) => shownLines(v).map((l) => byteKey(shownBody(l)))));
   const found: number[] = [];
-  shownLines(data).forEach((line, i) => {
-    const text = shownBody(line);
-    const run = shownMarkRun(text);
-    if (run >= markerSize || (run >= SETTLED_MARK_RUN && !known.has(byteKey(text)))) found.push(i + 1);
+  const doubtful = new Map<string, number[]>();
+  let n = 0;
+  eachShownLine(data, (start, end) => {
+    n++;
+    const body = shownBodyEnd(data, start, end);
+    const run = shownMarkRun(data, start, body);
+    if (run >= markerSize) found.push(n);
+    else if (run >= SETTLED_MARK_RUN) {
+      const key = data.toString('latin1', start, body);
+      const lines = doubtful.get(key);
+      if (lines === undefined) doubtful.set(key, [n]);
+      else lines.push(n);
+    }
   });
-  return found;
+  if (doubtful.size > 0) {
+    for (const v of versions) {
+      eachShownLine(v, (start, end) => {
+        const body = shownBodyEnd(v, start, end);
+        if (shownMarkRun(v, start, body) >= SETTLED_MARK_RUN) doubtful.delete(v.toString('latin1', start, body));
+      });
+    }
+  }
+  for (const lines of doubtful.values()) for (const n of lines) found.push(n);
+  return found.sort((a, b) => a - b);
+}
+
+/** The offset of the start of each line of a file as git reads it, and the file's length last. */
+function lineStarts(data: Buffer): Uint32Array {
+  let count = 0;
+  eachLine(data, () => count++);
+  const starts = new Uint32Array(count + 1);
+  let i = 0;
+  eachLine(data, (start) => (starts[i++] = start));
+  starts[count] = data.length;
+  return starts;
 }
 
 /**
@@ -317,33 +409,49 @@ export function settledMarkLines(data: Buffer, versions: readonly Buffer[], mark
  * carriage return before it, since both sides may then have added the same
  * thing. Blank lines and lines of whitespace are kept from both sides. Moving a
  * run within its range only turns it round, so the lines it holds are the
- * same at every place.
+ * same at every place. Lines are compared by their offsets in each file.
  */
 export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buffer | null {
-  const b = splitLines(base);
-  const o = splitLines(ref);
-  const t = splitLines(defaultSide);
-  const places = (side: Buffer[]): [number, number] | null => {
-    if (side.length < b.length) return null;
+  const b = lineStarts(base);
+  const o = lineStarts(ref);
+  const t = lineStarts(defaultSide);
+  const nb = b.length - 1;
+  const sameLine = (side: Buffer, s: Uint32Array, i: number, j: number): boolean => base.compare(side, s[i], s[i + 1], b[j], b[j + 1]) === 0;
+  const places = (side: Buffer, s: Uint32Array): [number, number] | null => {
+    const ns = s.length - 1;
+    if (ns < nb) return null;
     let prefix = 0;
-    while (prefix < b.length && side[prefix]?.equals(b[prefix] ?? Buffer.alloc(0)) === true) prefix++;
+    while (prefix < nb && sameLine(side, s, prefix, prefix)) prefix++;
     let suffix = 0;
-    while (suffix < b.length && side[side.length - 1 - suffix]?.equals(b[b.length - 1 - suffix] ?? Buffer.alloc(0)) === true) suffix++;
-    if (prefix + suffix < b.length) return null;
-    return [b.length - suffix, prefix];
+    while (suffix < nb && sameLine(side, s, ns - 1 - suffix, nb - 1 - suffix)) suffix++;
+    if (prefix + suffix < nb) return null;
+    return [nb - suffix, prefix];
   };
-  const ro = places(o);
-  const rt = places(t);
+  const ro = places(ref, o);
+  const rt = places(defaultSide, t);
   if (ro === null || rt === null) return null;
   const k = Math.max(ro[0], rt[0]);
   if (k > Math.min(ro[1], rt[1])) return null;
-  const fromDefault = t.slice(k, k + t.length - b.length);
-  const fromRef = o.slice(k, k + o.length - b.length);
-  const seen = new Set(fromDefault.filter(holdsText).map((l) => byteKey(lineBody(l))));
-  if (fromRef.some((l) => holdsText(l) && seen.has(byteKey(lineBody(l))))) return null;
-  const lines = [...b.slice(0, k), ...fromDefault, ...fromRef, ...b.slice(k)];
-  if (lines.slice(0, -1).some((l) => l[l.length - 1] !== 0x0a)) return null;
-  return Buffer.concat(lines);
+  // Each run as its range of lines in its own file.
+  const runD = { data: defaultSide, s: t, from: k, to: k + (t.length - 1) - nb };
+  const runR = { data: ref, s: o, from: k, to: k + (o.length - 1) - nb };
+  // The lines of the shorter run that hold text are kept as text, and the longer run is compared with them.
+  const [few, many] = runD.to - runD.from <= runR.to - runR.from ? [runD, runR] : [runR, runD];
+  const seen = new Set<string>();
+  for (let i = few.from; i < few.to; i++) {
+    const [start = 0, end = 0] = [few.s[i], few.s[i + 1]];
+    if (holdsText(few.data, start, end)) seen.add(few.data.toString('latin1', start, bodyEnd(few.data, start, end)));
+  }
+  if (seen.size > 0) {
+    for (let i = many.from; i < many.to; i++) {
+      const [start = 0, end = 0] = [many.s[i], many.s[i + 1]];
+      if (holdsText(many.data, start, end) && seen.has(many.data.toString('latin1', start, bodyEnd(many.data, start, end)))) return null;
+    }
+  }
+  const parts = [base.subarray(0, b[k]), defaultSide.subarray(t[runD.from], t[runD.to]), ref.subarray(o[runR.from], o[runR.to]), base.subarray(b[k])].filter((x) => x.length > 0);
+  // Only the last line of a file can lack a line feed, so a join can happen only where one part meets the next.
+  if (parts.slice(0, -1).some((x) => x[x.length - 1] !== 0x0a)) return null;
+  return Buffer.concat(parts);
 }
 
 // ------------------------------------------------------------- git's account
@@ -438,6 +546,8 @@ export interface MergeInput {
   clock?: () => number;
   maxOutput?: number;
   maxListing?: number;
+  /** For tests: the most lines the merge reads, MAX_MERGE_LINES unless given. */
+  maxLines?: number;
 }
 
 export type MergeOutcome =
@@ -588,6 +698,9 @@ export async function mergedTreeProblem(
     limits(),
   );
   for (const [key, file] of settledKeys) {
+    // A turn for the event loop between files, and the time limit checked.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    limits();
     const d = differs.get(key);
     const shown = pathText(Buffer.from(key, 'latin1'));
     // git's tree holds marks at every path in conflict, so a settled path the same in both does not hold what the rule wrote.
@@ -614,6 +727,12 @@ class Merger {
     this.#deadline = this.#clock() + (o.timeoutMs ?? MERGE_TIMEOUT_MS);
     this.#listing = o.maxListing ?? MAX_LISTING_OUTPUT;
     this.#settings = MERGE_SETTINGS.flatMap((s) => ['-c', s]);
+  }
+
+  /** Gives the event loop a turn between files, so that other requests are answered, and ends the merge when its time is up. */
+  async #pause(): Promise<void> {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    this.#left();
   }
 
   /** The time left for the next git command, or merge_time_limit when none is. */
@@ -889,6 +1008,18 @@ class Merger {
     });
     if (binary.length > 0) throw new MergeRefused('merge_binary', binary);
 
+    const versionsOf = (p: string): Buffer[] => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)];
+    // Every line the runner reads below is counted first, from the bytes,
+    // so that its own memory and the time it holds the event loop are
+    // bounded whatever the files hold. Each file is read in one go, and the
+    // event loop has a turn between files.
+    let lines = 0;
+    for (const p of paths) {
+      for (const v of versionsOf(p)) lines += lineCount(v);
+      await this.#pause();
+    }
+    if (lines > (o.maxLines ?? MAX_MERGE_LINES)) throw new MergeRefused('merge_too_many_lines', paths.slice(0, MAX_CONFLICTS));
+
     // The rule, only on the paths the request names, and only with a base version.
     const appendOnly = new Set(o.appendOnly);
     const appended = new Map<string, Buffer>();
@@ -897,15 +1028,20 @@ class Merger {
       if (v === undefined || v.base === undefined || !appendOnly.has(p)) continue;
       const result = appendBoth(text(v.base), text(v.ref), text(v.def));
       if (result !== null) appended.set(p, result);
+      await this.#pause();
     }
     const conflicts = paths.filter((p) => !appended.has(p));
 
     // Marks long enough that no line of any version of any file git left in
     // conflict looks like one, the files the rule settled included, so that
     // no line the rule copied from a version can read as a mark either.
-    const versionsOf = (p: string): Buffer[] => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)];
-    const markerSize = markerSizeFor(paths.flatMap(versionsOf));
-    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', paths.filter((p) => markerSizeFor(versionsOf(p)) > MAX_MARKER_SIZE));
+    const sizes = new Map<string, number>();
+    for (const p of paths) {
+      sizes.set(p, markerSizeFor(versionsOf(p)));
+      await this.#pause();
+    }
+    const markerSize = Math.max(DEFAULT_MARKER_SIZE, ...sizes.values());
+    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', paths.filter((p) => (sizes.get(p) ?? 0) > MAX_MARKER_SIZE));
     let merged = first;
     if (markerSize !== DEFAULT_MARKER_SIZE) {
       merged = await this.#mergeTree(markerSize);
@@ -1014,6 +1150,10 @@ export interface SettleInput {
  * seconds unless given, and each listing a cap on its length, maxListing.
  * Past either the change is refused with a finding of its own,
  * merge_time_limit or merge_output_too_large, as nothing could be checked.
+ * The lines of each path's files are counted before they are read for marks,
+ * and past maxLines in all, MAX_SETTLE_LINES unless given, the change is
+ * refused with merge_too_many_lines alone. The event loop has a turn between
+ * paths, and at most MAX_FINDINGS_PER_RULE findings of each rule are kept.
  */
 export async function settleFindings(
   repo: string,
@@ -1021,12 +1161,12 @@ export async function settleFindings(
   toTree: string,
   settle: SettleInput,
   readLimit: number,
-  options: { timeoutMs?: number; maxListing?: number } = {},
+  options: { timeoutMs?: number; maxListing?: number; maxLines?: number } = {},
 ): Promise<Finding[]> {
   const timeoutMs = options.timeoutMs ?? MERGE_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   try {
-    return await settleCheck(repo, fromTree, toTree, settle, readLimit, deadline, options.maxListing ?? MAX_LISTING_OUTPUT);
+    return await settleCheck(repo, fromTree, toTree, settle, readLimit, deadline, options.maxListing ?? MAX_LISTING_OUTPUT, options.maxLines ?? MAX_SETTLE_LINES);
   } catch (err) {
     if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
     if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
@@ -1034,13 +1174,15 @@ export async function settleFindings(
   }
 }
 
-async function settleCheck(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number, deadline: number, maxListing: number): Promise<Finding[]> {
+async function settleCheck(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number, deadline: number, maxListing: number, maxLines: number): Promise<Finding[]> {
   const opts = (): GitOptions => ({ cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1' }, maxBuffer: maxListing, timeoutMs: timeLeft(deadline) });
   const run = (args: string[]): Promise<Buffer> => gitBuffer(args, opts());
   // Paths are compared by their bytes, never by a decoding of them.
   const conflicts = new Set(settle.conflicts.map((p) => byteKey(pathBytes(p))));
   const changed = splitZ(await run(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', fromTree, toTree, '--']));
-  const findings: Finding[] = changed.filter((b) => !conflicts.has(byteKey(b))).map((b) => ({ rule: 'merge_path_not_in_conflict', path: pathText(b) }));
+  // As many findings of each rule as the runner keeps, so that a file of marks is never held as one finding a line.
+  const findings = new CappedFindings();
+  for (const b of changed) if (!conflicts.has(byteKey(b))) findings.add({ rule: 'merge_path_not_in_conflict', path: pathText(b) });
   const entries = await listEntries(toTree, settle.conflicts, run);
   // The merge base had to be one commit for the merge to be made. Should it
   // be anything else now, only the two sides' versions count.
@@ -1053,11 +1195,14 @@ async function settleCheck(repo: string, fromTree: string, toTree: string, settl
   }
   const sides: Map<string, TreeEntry>[] = [];
   for (const c of [...(bases.length === 1 ? bases : []), ...settle.parents]) sides.push(await listEntries(c, settle.conflicts, run));
+  // As in the merge, every line is counted from the bytes before any is
+  // read, over all the files, and the event loop has a turn between files.
+  let lines = 0;
   for (const p of settle.conflicts) {
     const key = byteKey(pathBytes(p));
     const e = entries.get(key);
     if (e === undefined || e.type !== 'blob' || !REGULAR.has(e.mode)) {
-      findings.push({ rule: 'merge_conflict_not_a_file', path: p });
+      findings.add({ rule: 'merge_conflict_not_a_file', path: p });
       continue;
     }
     const versionIds = sides.flatMap((side) => {
@@ -1067,13 +1212,17 @@ async function settleCheck(repo: string, fromTree: string, toTree: string, settl
     const blobs = await readBlobs(repo, [e.oid, ...versionIds], readLimit, { deadline });
     const data = blobs.get(e.oid)?.data ?? null;
     if (data === null) {
-      findings.push({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
+      findings.add({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
       continue;
     }
     const versions = versionIds.flatMap((oid) => blobs.get(oid)?.data ?? []);
-    for (const line of settledMarkLines(data, versions, settle.markerSize)) findings.push({ rule: 'merge_mark_left', path: p, line });
+    lines += lineCount(data) + versions.reduce((n, v) => n + lineCount(v), 0);
+    if (lines > maxLines) return [{ rule: 'merge_too_many_lines', path: '', detail: `the files in conflict and their versions hold more than ${String(maxLines)} lines, more than the runner reads in one check` }];
+    for (const line of settledMarkLines(data, versions, settle.markerSize)) findings.add({ rule: 'merge_mark_left', path: p, line });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    timeLeft(deadline);
   }
-  return findings;
+  return findings.list();
 }
 
 /** The tree of a commit. */

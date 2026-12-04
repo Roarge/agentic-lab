@@ -15,6 +15,7 @@ import {
   checkFailed,
   CONFLICT_REF,
   DEFAULT_MARKER_SIZE,
+  lineCount,
   markerSizeFor,
   markLines,
   MAX_CONFLICTS,
@@ -786,6 +787,29 @@ describe('the merge of the default branch', () => {
     assert.deepEqual((await refusedAs(shared(MERGE_MAX_FILE_BYTES), 'merge_file_too_large', { maxFileBytes: 1000 })).paths, ['f.txt']);
   });
 
+  it('finds every line of a large file that reads as a mark, many of them alike', () => {
+    const n = 200_000;
+    const file = Buffer.from('=======\n'.repeat(n));
+    const found = settledMarkLines(file, [B('x\n')], 8);
+    assert.equal(found.length, n);
+    assert.equal(found[0], 1);
+    assert.equal(found[n - 1], n);
+    assert.deepEqual(settledMarkLines(file, [B('=======\n')], 8), []);
+  });
+
+  it('counts the lines of every version of every file in conflict before it reads any, and refuses more than it reads in one merge', async () => {
+    // Three files in conflict, each version 10 lines, counted as 11 each: 99 in all.
+    const ten = (tag: string): string => Array.from({ length: 10 }, (_, i) => `${tag}${String(i)}\n`).join('');
+    const side = (tag: string): Files => ({ 'a.txt': ten(`a${tag}`), 'b.txt': ten(`b${tag}`), 'c.txt': ten(`c${tag}`) });
+    const b = build(side('o'), side('r'), side('d'));
+    const err = await refusedAs(b, 'merge_too_many_lines', { maxLines: 98 });
+    assert.deepEqual(err.paths, ['a.txt', 'b.txt', 'c.txt']);
+    assert.equal((await mergeDefault(input(b, { maxLines: 99 }))).outcome, 'conflict');
+    // Every byte that can end a line under either reading counts.
+    assert.equal(lineCount(B('')), 1);
+    assert.equal(lineCount(B('a\r\nb\rc\fd\ve\u0085f\u2028g\u2029h\n')), 10);
+  });
+
   it('refuses a merge whose versions git may read add up to more than the budget, counted before git merges anything', async () => {
     const body = 'body line\n'.repeat(9);
     // Two files that both sides changed, each its own way: git reads the base's, the ref's and the default branch's version of each.
@@ -1002,6 +1026,27 @@ describe('paths that are not strict UTF-8', () => {
     assert.deepEqual(await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]), 7), { problem: 'a settled path holds a mark', path: 'f.md' });
     const right = byteTree(p, [['f.md', settled], ['README.md', 'r\n']]);
     assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]]), 7), undefined);
+  });
+
+  it('counts the lines of the settled files and their versions before it reads any, and refuses a change with more than it reads in one check', async () => {
+    const ten = (tag: string): string => Array.from({ length: 10 }, (_, i) => `${tag}${String(i)}\n`).join('');
+    const b = build({ 'a.txt': ten('o') }, { 'a.txt': ten('r') }, { 'a.txt': ten('d') });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const settled = b.p.commit({ 'a.txt': ten('s') }, [b.ref, b.def], 'Settled');
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]).trim();
+    const to = b.p.git(['rev-parse', `${settled}^{tree}`]).trim();
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    // The settled file and three versions, 11 each.
+    assert.deepEqual(await settleFindings(b.p.dir, from, to, settle, 1 << 20, { maxLines: 44 }), []);
+    const f = await settleFindings(b.p.dir, from, to, settle, 1 << 20, { maxLines: 43 });
+    assert.deepEqual(f.map((x) => [x.rule, x.path]), [['merge_too_many_lines', '']]);
+    // A file of marks gives as many findings as the runner keeps of a rule, the last with the count of the rest.
+    const marked = b.p.commit({ 'a.txt': '=======\n'.repeat(150) }, [b.ref, b.def], 'Marked');
+    const marks = await settleFindings(b.p.dir, from, b.p.git(['rev-parse', `${marked}^{tree}`]).trim(), settle, 1 << 20);
+    assert.equal(marks.length, 100);
+    assert.deepEqual([marks[99]?.rule, marks[99]?.line, marks[99]?.more], ['merge_mark_left', 100, 50]);
   });
 
   it('checks a settling change with a cap on each listing, and gives a finding for a listing longer than the cap', async () => {

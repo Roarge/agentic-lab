@@ -371,7 +371,7 @@ export async function treeFindings(repo: string, tree: string, from?: string): P
 }
 
 /** Findings kept as they come, MAX_FINDINGS_PER_RULE of each rule, with what capFindings would give for the whole list. */
-class CappedFindings {
+export class CappedFindings {
   readonly #kept: Finding[] = [];
   readonly #counts = new Map<string, number>();
   readonly #last = new Map<string, number>();
