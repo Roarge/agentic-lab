@@ -561,3 +561,15 @@ Nobody has reviewed the change. The review stage does not exist yet, so the pull
 
 **A point for the subject.** The writer read R-ID-05 literally and refuses MET's three example contacts only as whole values, so the same host with a scheme in front is accepted. It said so in its summary. Whether the requirement should be wider is a question about the specification, and it is noted in `docs/ideas.md`.
 
+## D-037 All eleven models are writers the router may choose
+
+*2026-12-04*
+
+Every configured model passed the harness probe through the runner on 4 December 2026 (`records/probes/2026-12-04-harness-probe.md`), so all eleven have the status `in_use` in `config/models.yaml`. The probe was the only condition the status had, and nothing in it separates the models from each other: each made its commit, none had a request refused, and the dearest run cost USD 0.07.
+
+Leaving a model out at this point would be a judgement of quality made without a measurement of quality. Which of them is worth its price for which kind of issue is what the routing table is for, and a model that does badly there loses its cells by the rules, on its own runs.
+
+The status changes nothing in the loop today. Until the routing rules are merged and the router exists, every issue still goes to the one model named under `without_router` in `config/loop.yaml`.
+
+Two models, `glm-5p3-flash` and `deepseek-v4p1-flash-1017`, put a label before each of the two values the probe asked for. That is noted in the probe record and has no bearing on the status.
+

@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "7095f95f4ed51884ba1a88bd17b26465970a944a624224d3bc3328b0ee68df4c",
+  "inputs_sha256": "398298df8b06529cbe424a85f64202e9384cb453adc62a604fbadf56d89e524c",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -162,7 +162,7 @@
     "claude-opus-5-5": {
       "provider": "anthropic",
       "api_model": "claude-opus-5-5",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.anthropic.com",
       "auth_header": "x-api-key",
       "credential": "Anthropic account",
@@ -187,7 +187,7 @@
     "claude-sonnet-5-5": {
       "provider": "anthropic",
       "api_model": "claude-sonnet-5-5",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.anthropic.com",
       "auth_header": "x-api-key",
       "credential": "Anthropic account",
@@ -212,7 +212,7 @@
     "claude-haiku-5-5": {
       "provider": "anthropic",
       "api_model": "claude-haiku-5-5",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.anthropic.com",
       "auth_header": "x-api-key",
       "credential": "Anthropic account",
@@ -245,7 +245,7 @@
     "kimi-k3": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/kimi-k3",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -270,7 +270,7 @@
     "kimi-k3p1-pro": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/kimi-k3p1-pro",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -295,7 +295,7 @@
     "glm-5p3": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/glm-5p3",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -323,7 +323,7 @@
     "glm-5p3-flash": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/glm-5p3-flash",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -351,7 +351,7 @@
     "deepseek-v4p1-flash-1017": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/deepseek-v4p1-flash-1017",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -375,7 +375,7 @@
     "minimax-m3": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/minimax-m3",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -399,7 +399,7 @@
     "hy4-flash": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/hy4-flash",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
@@ -425,7 +425,7 @@
     "qwen4-max": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/qwen4-max",
-      "status": "candidate",
+      "status": "in_use",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",
