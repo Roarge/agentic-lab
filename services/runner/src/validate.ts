@@ -94,12 +94,22 @@ const REF = (s: string): boolean =>
 export const MAX_APPEND_ONLY = 20;
 const MAX_EXACT_PATH = 1024;
 
+/**
+ * Why a path or glob of a merge request cannot name a path that git holds:
+ * U+FFFD, or a lone surrogate, which UTF-8 can only write as U+FFFD. The
+ * runner refuses a merge that touches a path that is not strict UTF-8 or
+ * holds U+FFFD, so a request that names one stands for no path it merges.
+ */
+function replacementProblem(p: string): string | undefined {
+  return /[\uFFFD]|\p{Cs}/u.test(p) ? 'holds U+FFFD or a lone surrogate, which stand for no path the runner merges' : undefined;
+}
+
 /** Why a string is not an exact path of a file in the repository, if it is not. No glob characters. */
 export function exactPathProblem(p: string): string | undefined {
   if (p.length === 0 || p.length > MAX_EXACT_PATH) return `must be 1 to ${String(MAX_EXACT_PATH)} characters`;
   if (/[\p{Cc}*?[\]\\]/u.test(p)) return 'holds a character that is not allowed in an exact path';
   if (pathProblem(p) !== undefined) return 'is not a path inside the repository';
-  return undefined;
+  return replacementProblem(p);
 }
 
 export function parseWorkspaceRequest(input: unknown): WorkspaceRequest {
@@ -114,7 +124,7 @@ export function parseWorkspaceRequest(input: unknown): WorkspaceRequest {
     request.merge = {
       author: parseAuthor(m['author'], 'body.merge.author'),
       append_only: m['append_only'] === undefined ? [] : stringList(m, 'append_only', 'body.merge', MAX_APPEND_ONLY, exactPathProblem),
-      closed: m['closed'] === undefined ? [] : stringList(m, 'closed', 'body.merge', 200, globProblem),
+      closed: m['closed'] === undefined ? [] : stringList(m, 'closed', 'body.merge', 200, (g) => replacementProblem(g) ?? globProblem(g)),
     };
   }
   return request;

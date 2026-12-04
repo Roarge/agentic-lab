@@ -23,7 +23,7 @@ import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
 import { parseRunRequest, type WorkspaceRequest } from '../src/validate.js';
-import { type Files, PLAIN_ENV, type Plumb, remoteRepo, serveRepos, setBranches } from './plumbing.js';
+import { byteTree, commitOf, type Files, PLAIN_ENV, type Plumb, remoteRepo, serveRepos, setBranches } from './plumbing.js';
 import { testTable } from './table.js';
 
 const roots: string[] = [];
@@ -444,6 +444,21 @@ describe('a workspace made with a merge of the default branch', () => {
     } finally {
       server.close();
     }
+  });
+
+  it('refuses a merge that touches a path that is not UTF-8, with the path escaped, and leaves nothing behind', async () => {
+    const s = await setup();
+    remotes += 1;
+    const name = `repo${String(remotes)}`;
+    const remote = remoteRepo(remoteRoot, name);
+    const FF = Buffer.from([0xff, 0x2e, 0x6d, 0x64]);
+    const base = commitOf(remote, byteTree(remote, [[FF, 'a\n'], ['README.md', 'r\n']]), [], 'Base');
+    const ref = commitOf(remote, byteTree(remote, [[FF, 'a\nfrom the ref\n'], ['README.md', 'r\nref\n']]), [base], 'On the ref');
+    const def = commitOf(remote, byteTree(remote, [[FF, 'a\nfrom main\n'], ['README.md', 'r\n']]), [base], 'On main');
+    setBranches(remote, { main: def, 'issue/x': ref });
+    const err = await refusedWith(s.runner.createWorkspace({ repo: `owner/${name}`, ref: 'issue/x', merge: { author: MERGER, append_only: [], closed: [] } }, token()), 409, 'merge_path_not_utf8');
+    assert.deepEqual(err.paths, ['\\xff.md']);
+    assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
   });
 
   it('keeps the commit with the marks over a restart while the merge waits, and drops it once it is settled', async () => {

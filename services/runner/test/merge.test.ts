@@ -22,12 +22,14 @@ import {
   mergeDefault,
   type MergeInput,
   type MergeOutcome,
+  mergedTreeProblem,
   MergeRefused,
   parseMergeTree,
   refusalOfType,
+  settleFindings,
   splitLines,
 } from '../src/merge.js';
-import { type Files, plumb, type Plumb } from './plumbing.js';
+import { byteTree, commitOf, type Files, plumb, type Plumb } from './plumbing.js';
 
 const roots: string[] = [];
 after(() => {
@@ -543,5 +545,84 @@ describe('a merge that no file of either side steers', () => {
     }
     const dir = build({ 'a/x.txt': body, 'k.txt': 'k\n' }, { 'b/x.txt': body, 'k.txt': 'k\n' }, { 'a/x.txt': body, 'a/added.txt': 'new\n', 'k.txt': 'k\n' });
     await refusedAs(dir, 'merge_not_content');
+  });
+});
+
+// ------------------------------------------------------------- paths that are not UTF-8
+
+describe('paths that are not strict UTF-8', () => {
+  const FF = Buffer.from([0xff, 0x2e, 0x6d, 0x64]); // \xff.md
+  const FE = Buffer.from([0xfe, 0x2e, 0x6d, 0x64]); // \xfe.md
+  const X80 = Buffer.from([0x80, 0x2e, 0x6d, 0x64]); // \x80.md
+  const REPLACEMENT = Buffer.from('�.md'); // valid UTF-8 that holds U+FFFD
+
+  /** A clone whose three commits have top-level files with names given as bytes. */
+  function buildBytes(base: [Buffer | string, string][], ref: [Buffer | string, string][], def: [Buffer | string, string][]): Built {
+    const p = plumb(path.join(temp(), 'clone'));
+    const b = commitOf(p, byteTree(p, base), [], 'Base');
+    const r = commitOf(p, byteTree(p, ref), [b], 'On the ref');
+    const d = commitOf(p, byteTree(p, def), [b], 'On the default branch');
+    p.git(['checkout', '-q', '--detach', r]);
+    return { p, base: b, ref: r, def: d };
+  }
+
+  it('refuses a merge that touches a path that is not strict UTF-8 or holds U+FFFD, in conflict or not, and names it escaped', async () => {
+    const NOT_UTF8 = 'merge_path_not_utf8';
+    // In conflict, and named in append_only by the text a lossy decoder gives it.
+    const conflict = buildBytes([[FF, 'a\n']], [[FF, 'a\nref\n']], [[FF, 'a\nmain\n']]);
+    assert.deepEqual((await refusedAs(conflict, NOT_UTF8, { appendOnly: [FF.toString('utf8')] })).paths, ['\\xff.md']);
+    // Changed on the default branch only, so git would merge it cleanly.
+    const clean = buildBytes([[FE, 'x\n'], ['a.txt', 'a\n']], [[FE, 'x\n'], ['a.txt', 'a ref\n']], [[FE, 'x main\n'], ['a.txt', 'a\n']]);
+    assert.deepEqual((await refusedAs(clean, NOT_UTF8)).paths, ['\\xfe.md']);
+    // Added by the ref with a name that is valid UTF-8 and holds U+FFFD, and deleted by the default branch.
+    const added = buildBytes([[X80, 'x\n'], ['a.txt', 'a\n']], [[X80, 'x\n'], [REPLACEMENT, 'r\n'], ['a.txt', 'a ref\n']], [['a.txt', 'a main\n']]);
+    assert.deepEqual((await refusedAs(added, NOT_UTF8)).paths.sort(), ['\\x80.md', '\\xef\\xbf\\xbd.md']);
+  });
+
+  it('merges as before when such a path is in the base and neither side touches it', async () => {
+    const b = buildBytes([[FF, 'x\n'], ['a.txt', 'a\n'], ['b.txt', 'b\n']], [[FF, 'x\n'], ['a.txt', 'a ref\n'], ['b.txt', 'b\n']], [[FF, 'x\n'], ['a.txt', 'a\n'], ['b.txt', 'b main\n']]);
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'merged');
+  });
+
+  it('checks a merged tree against git\'s by the bytes of each path, so a settled path that is not git\'s path in conflict is refused', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const marked = 'a\n<<<<<<< r\nref\n=======\nmain\n>>>>>>> d\n';
+    const settled = 'a\nmain\nref\n';
+    const versions = ['a\n', 'a\nref\n', 'a\nmain\n'].map(B);
+    const gits = byteTree(p, [[FF, marked], ['README.md', 'r\n']]);
+    // The rule's result written at the bytes of a lossy decoding of the path, beside git's file with its marks.
+    const lossy = byteTree(p, [[FF, marked], [REPLACEMENT, settled], ['README.md', 'r\n']]);
+    assert.match((await mergedTreeProblem(p.dir, gits, lossy, new Map([['\uFFFD.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path is not a file in conflict in git's merge/);
+    // A path outside the settled ones that differs from git's merge.
+    const other = byteTree(p, [[FF, marked], ['README.md', 'changed\n']]);
+    assert.match((await mergedTreeProblem(p.dir, gits, other, new Map(), 7)) ?? '', /^a path that was not settled differs from git's merge: README.md$/);
+    // The settled file with what the runner did not write, or with a mark in it.
+    const named = byteTree(p, [['f.md', marked], ['README.md', 'r\n']]);
+    const wrong = byteTree(p, [['f.md', 'a\nmain\n'], ['README.md', 'r\n']]);
+    assert.match((await mergedTreeProblem(p.dir, named, wrong, new Map([['f.md', { data: B(settled), versions }]]), 7)) ?? '', /^a settled path does not hold what the runner wrote: f.md$/);
+    const withMark = 'a\n<<<<<<< r\nref\n';
+    const kept = byteTree(p, [['f.md', withMark], ['README.md', 'r\n']]);
+    assert.match((await mergedTreeProblem(p.dir, named, kept, new Map([['f.md', { data: B(withMark), versions }]]), 7)) ?? '', /^a settled path holds a mark: f.md$/);
+    const right = byteTree(p, [['f.md', settled], ['README.md', 'r\n']]);
+    assert.equal(await mergedTreeProblem(p.dir, named, right, new Map([['f.md', { data: B(settled), versions }]]), 7), undefined);
+  });
+
+  it('reads a settling change by the bytes of its paths, so a path whose name decodes like the one in conflict stays outside it', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const marked = '<<<<<<< r\nline from the ref\n=======\nline from main\n>>>>>>> d\n';
+    const x = byteTree(p, [[X80, marked], [FE, 'untouched\n']]);
+    // The writer leaves the file in conflict as it is, rewrites a file that was not in conflict and adds one,
+    // and all three names decode to the same text with U+FFFD in place of the byte.
+    const w = byteTree(p, [[X80, marked], [FE, 'rewritten\n'], [FF, 'added\n']]);
+    const findings = await settleFindings(p.dir, x, w, { conflicts: [X80.toString('utf8')], markerSize: 7, parents: ['0'.repeat(40), '1'.repeat(40)] }, 1024 * 1024);
+    assert.deepEqual(
+      findings.map((f) => [f.rule, f.path]),
+      [
+        ['merge_path_not_in_conflict', '\\xfe.md'],
+        ['merge_path_not_in_conflict', '\\xff.md'],
+        ['merge_conflict_not_a_file', '�.md'],
+      ],
+    );
   });
 });

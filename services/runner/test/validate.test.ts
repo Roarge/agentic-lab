@@ -91,6 +91,11 @@ describe('workspace request', () => {
       { author, append_only: ['CHANGELOG.md', 'CHANGELOG.md'] },
       { author, append_only: Array.from({ length: 21 }, (_, i) => `f${String(i)}.md`) },
       { author, closed: ['[a'] },
+      // U+FFFD, or a lone surrogate, which UTF-8 can only write as U+FFFD, stands for a path git holds as other bytes.
+      { author, append_only: ['\uFFFD.md'] },
+      { author, append_only: ['docs/\uD800.md'] },
+      { author, closed: ['\uFFFD/**'] },
+      { author, closed: ['docs/\uDC00*'] },
       { author, closed: Array.from({ length: 201 }, (_, i) => `d${String(i)}/**`) },
       [],
       'merge',

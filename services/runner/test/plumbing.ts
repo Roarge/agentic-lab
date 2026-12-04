@@ -73,6 +73,22 @@ export function plumb(dir: string, bare = false): Plumb {
   return { dir, git, blob, tree, commit, show };
 }
 
+/**
+ * A tree of files at the top level whose names are given as bytes, for paths
+ * that are not UTF-8, which the keys of Files cannot hold.
+ */
+export function byteTree(p: Plumb, entries: readonly (readonly [Buffer | string, string | Buffer])[]): string {
+  const lines = entries.map(([name, data]) => Buffer.concat([Buffer.from(`100644 blob ${p.blob(data)}\t`), Buffer.isBuffer(name) ? name : Buffer.from(name), Buffer.from([0])]));
+  return execFileSync('git', ['mktree', '-z'], { cwd: p.dir, env: PLAIN_ENV, input: Buffer.concat(lines) })
+    .toString()
+    .trim();
+}
+
+/** A commit of a tree, with no author and no committer. */
+export function commitOf(p: Plumb, tree: string, parents: readonly string[], message: string): string {
+  return p.git(['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\n${parents.map((x) => `parent ${x}\n`).join('')}\n${message}\n`);
+}
+
 /** Serves every bare repository under root at baseUrl/<owner>/<name>.git, for reading and for pushing. */
 export async function serveRepos(root: string): Promise<{ baseUrl: string; close(): void }> {
   const server = http.createServer((req, res) => {
