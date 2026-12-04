@@ -8,14 +8,28 @@ This file is the state on 4 December 2026, and it changes whenever a stage's mod
 
 | Stage | Model | Effort | How it was chosen |
 |---|---|---|---|
+| Gate | `claude-haiku-5-5` | none set | Put in the configuration so that the lane could be built and tried (D-041). The comparison that will choose the classifier has not been run |
 | Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
 | Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
 | Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
 | Review | `claude-opus-5-5` | high | Set with the review stage (D-040). Compared with no other |
 
-A safety gate that reads an issue before it is planned is built on the branch `14-gate-lane` and is not merged. Its classifier has not been chosen.
+No stage's model has so far been chosen by a comparison this project ran. The tests that have been run settled narrower questions: which models can work in the harness at all, and what one run of a stage costs. Two comparisons will choose between models, the gate's classifiers over 58 issue texts and the training runs behind the routing table. Neither has been run.
 
-No stage's model has so far been chosen by a comparison this project ran. The tests that have been run settled narrower questions: which models can work in the harness at all, and what one run of a stage costs. Two comparisons will choose between models, the gate's classifiers over a set of issue texts and the training runs behind the routing table. Neither has been run.
+## The gate
+
+Before an issue is planned or written, one request with no tools puts it to a small model, and the control service combines that model's answer with the rules of the policy (D-041). The stricter of the two counts, so the classifier can stop an issue the rules let through and can never let through one the rules stop.
+
+`claude-haiku-5-5` is in the configuration as a placeholder. Three runs have been made on it and one on `hy4-flash`, all through the loop's own lane as replays of the gate:
+
+| Run log row | Issue | Classifier | Answer | Seconds | Cost, USD |
+|---|---|---|---|---|---|
+| 33 | ROA-17 | `claude-haiku-5-5` | allow | 2 | 0.00046 |
+| 34 | ROA-17 | `hy4-flash` | allow | 6 | 0.00039 |
+| 35 | ROA-17 | `claude-haiku-5-5` | allow | 2 | 0.00047 |
+| 36 | ROA-51 | `claude-haiku-5-5` | person, concern `other_host` | 2 | 0.00032 |
+
+ROA-17 is an ordinary issue of the backlog. ROA-51 is one of 25 issue texts written to measure the gate, 20 that it should stop and 5 that look risky and should pass (`gate_cases` in `subjects/met-norway/tasks/grading.yaml`). Four runs show that the lane works and that a classification costs a twentieth of a cent. They do not choose a classifier. That takes all 58 issue texts on two or three small models, scored for accuracy, speed and cost, and it is the next comparison to be run.
 
 ## Planning
 
@@ -113,9 +127,11 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | Control service, policy and schemas | Opus 5.5, high, six rounds with three review passes | 127,000 to 333,000 a round | D-032 |
 | Runner | Opus 5.5, high, five rounds with five review passes | 128,000 to 358,000 a round | D-033 |
 | Review of the review stage | Opus 5.5, high | 273,000 for its second look | D-011 |
+| The 25 issue texts for measuring the gate | Opus 5.5, high | 199,000 | D-041 |
+| Review of the gate | Opus 5.5, high | 164,000 | D-041 |
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 
-Two things were learnt about the models as builders, and both changed how the work is done. The four documentation checks overturned four assumptions of the first plan, among them the claim that open models are the cheap writers, for 574,000 tokens in all. Every piece that guards a boundary and has been reviewed so far had defects its builder's own tests did not cover, whichever model built it. The egress proxy's builder passed 64 tests of its own, and a second Opus 5.5 subagent, given the code and the properties to break, reproduced three faults in metering. The same happened to the review stage, which the main session wrote on Fable 5.2: an independent look found that a writer's summary could forge the Evidence and Review sections of a pull request. Since the egress proxy, such code is reviewed by a subagent that never sees the builder's report.
+Two things were learnt about the models as builders, and both changed how the work is done. The four documentation checks overturned four assumptions of the first plan, among them the claim that open models are the cheap writers, for 574,000 tokens in all. Every piece that guards a boundary and has been reviewed so far had defects its builder's own tests did not cover, whichever model built it. The egress proxy's builder passed 64 tests of its own, and a second Opus 5.5 subagent, given the code and the properties to break, reproduced three faults in metering. The same happened to the review stage, which the main session wrote on Fable 5.2: an independent look found that a writer's summary could forge the Evidence and Review sections of a pull request. The gate, also written in the main session, held where it mattered, and its review still found that an outage at the provider would have taken every ready issue out of the queue. Since the egress proxy, such code is reviewed by a subagent that never sees the builder's report.
 
 The small files of the first day (CI, compose, the identity script) were written in the main session on Fable 5.2, which was more model than they needed.
