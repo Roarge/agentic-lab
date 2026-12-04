@@ -15,6 +15,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **A kill switch on the canvas.** One node at the head of every lane that reads the stop flag, so that the screenshot shows it.
 - **Attention spent per merge.** Time between the pull request opening and the owner's decision, as a metric beside cost.
 - **Evidence for non-engineers.** A first paragraph on every pull request that a product manager can read, tested by asking a small model what the change does and comparing its answer with the issue.
+- **A list of paths a change may touch** in place of the list of paths it must not, in the node repository's guard and in the policy. Stricter against a file name nobody thought of, and it refuses honest work whenever a node needs a new path. Judge it once the first nodes show which paths a normal change needs (D-031).
 
 ## The evaluation
 

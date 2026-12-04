@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-04
+
+### Changed
+
+- The paths a change for an issue must never touch now cover every name a tool would load in place of a protected configuration file, in every folder, and the files that choose the Node.js version or steer the package manager (D-031). The pull request guard in the node's repository and `change_limits.forbidden_paths` in `config/loop.yaml` both carry them.
+
 ## 2026-12-03
 
 ### Added

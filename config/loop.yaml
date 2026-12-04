@@ -62,5 +62,31 @@ change_limits:
     - package-lock.json
     - docs/specification.md
     - docs/requirements.md
+    # Names a tool would load in place of a protected configuration file, in
+    # every folder. eslint.config.mjs at the top stays changeable.
+    - "**/vitest.config.*"
+    - "**/vite.config.*"
+    - "**/vitest.workspace.*"
+    - "**/vitest.projects.*"
+    - "*/**/eslint.config.*"
+    - eslint.config.js
+    - eslint.config.cjs
+    - eslint.config.ts
+    - eslint.config.mts
+    - eslint.config.cts
+    - "**/.eslintrc"
+    - "**/.eslintrc.*"
+    - "**/.eslintignore"
+    # The Node.js version and the package manager's settings.
+    - .npmrc
+    - .nvmrc
+    - .node-version
+    - .tool-versions
+    - .yarnrc
+    - .yarnrc.*
+    - .pnpmfile.cjs
+    - pnpm-workspace.yaml
+    - .gitmodules
+    - .husky/**
   max_files: 40
   max_changed_lines: 4000
