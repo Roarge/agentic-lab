@@ -38,3 +38,4 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **A dashboard** generated from the run log, as a static page.
 - **Dependabot or Renovate on the loop's own services**, with the loop reviewing its own dependency updates under the same policy.
 - **A release checklist as a skill**, covering the switch to public, the rulesets script and the README additions in the node's repository.
+- **A writer that runs out of turns.** On 4 December 2026 `minimax-m3` reached the limit of 80 turns on ROA-5 with its work committed, and the change passed the check, so the attempt went on as if the writer had finished (`records/unit-costs/2026-12-04-writer-roa-5.md`). The same holds for a run stopped by its cost cap. Decide with the review stage whether such an attempt fails, or goes to review with the stop named in the evidence. Until then the `harness` column of the Run log is the only place that shows it.
