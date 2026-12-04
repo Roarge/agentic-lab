@@ -158,10 +158,12 @@ export interface ControlDeps extends ServerLimits {
 
 /**
  * The read of one ref, GET /ledger/reservations/<ref>. The runner asks it
- * before it starts a run. It is the one route with a value in its path, and
- * the path is matched by its prefix and logged by this name, never with the ref.
+ * before it starts a run. It is the one route with a value in its path. The
+ * request target is matched as it was sent, before anything parses it, and
+ * the ref in it must have the form a body's ref has. It is logged by this
+ * name, never with the ref.
  */
-const RESERVATION_PREFIX = '/ledger/reservations/';
+const RESERVATION_TARGET = /^\/ledger\/reservations\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})$/;
 const RESERVATION_ROUTE = '/ledger/reservations/{ref}';
 
 const ROUTES: Record<string, readonly string[]> = {
@@ -188,6 +190,30 @@ const ROUTES: Record<string, readonly string[]> = {
 // then knows what a run spent.
 const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle']);
 
+interface Target {
+  route: string;
+  /** The ref of the reservation route. */
+  ref?: string;
+  query: boolean;
+}
+
+/**
+ * The route a request target names, matched on the target as it was sent.
+ * Nothing is decoded or resolved: a percent-escape, a dot segment, a doubled
+ * or trailing slash, a backslash, a fragment or an absolute URL is no route,
+ * so no spelling reaches a route other than the one it reads as. Only a
+ * query after the path of a fixed route is told apart, to be refused with its
+ * own text. The reservation route takes no query, so one there is no route.
+ */
+function targetOf(raw: string): Target | undefined {
+  const reservation = RESERVATION_TARGET.exec(raw);
+  if (reservation?.[1] !== undefined) return { route: RESERVATION_ROUTE, ref: reservation[1], query: false };
+  const mark = raw.indexOf('?');
+  const route = mark === -1 ? raw : raw.slice(0, mark);
+  if (route === RESERVATION_ROUTE || !Object.hasOwn(ROUTES, route)) return undefined;
+  return { route, query: mark !== -1 };
+}
+
 export function createControlServer(deps: ControlDeps): http.Server {
   const { policy, schemas, stop, ledger } = deps;
   const isProvider = (name: string): boolean => ledger.hasProvider(name);
@@ -196,20 +222,19 @@ export function createControlServer(deps: ControlDeps): http.Server {
   let held = 0;
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse, holding: Holding): Promise<string> => {
-    const url = new URL(req.url ?? '/', 'http://control');
-    const inPath = url.pathname.startsWith(RESERVATION_PREFIX) ? url.pathname.slice(RESERVATION_PREFIX.length) : undefined;
-    const route = inPath === undefined ? url.pathname : RESERVATION_ROUTE;
-    const method = req.method ?? 'GET';
-    const methods = ROUTES[route];
-    if (methods === undefined) {
+    const target = targetOf(req.url ?? '');
+    const methods = target === undefined ? undefined : ROUTES[target.route];
+    if (target === undefined || methods === undefined) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(404, 'no such route');
     }
+    const { route } = target;
+    const method = req.method ?? 'GET';
     if (!methods.includes(method)) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(405, 'the method is not accepted on this route');
     }
-    if (url.search !== '') {
+    if (target.query) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(400, 'no query is accepted');
     }
@@ -320,7 +345,7 @@ export function createControlServer(deps: ControlDeps): http.Server {
         // Closed while the loop is stopped, like every route that lets a run
         // start: the runner starts no run it cannot confirm.
         await drain(req, holding);
-        const ref = parseRefInPath(inPath ?? '');
+        const ref = parseRefInPath(target.ref ?? '');
         return ledgerAnswer(() => ledger.reservation(ref));
       }
       default:

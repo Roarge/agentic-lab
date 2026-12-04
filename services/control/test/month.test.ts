@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -618,13 +619,13 @@ describe('GET /ledger/reservations/{ref}', () => {
     }
   });
 
-  it('refuses a ref that is not in the form a body takes, without repeating it', async () => {
+  it('answers a ref that is not in the form a body takes as no route, without repeating it', async () => {
     const c = await startControl(tempDir(), {}, { budget: real });
     try {
       for (const bad of ['', '-x', `.${MARKER}`, `${MARKER}%41`, `${MARKER}/x`, `${MARKER}${'x'.repeat(60)}`, `${MARKER}%2Fx`, `${MARKER} x`]) {
         const r = await call(`${c.url}/ledger/reservations/${bad}`, 'GET');
-        assert.equal(r.status, 400, bad);
-        assert.equal(r.body['error'], 'the ref in the path is not in the accepted form', bad);
+        assert.equal(r.status, 404, bad);
+        assert.deepEqual(r.body, { error: 'no such route' }, bad);
         assert.ok(!r.text.includes(MARKER), bad);
       }
     } finally {
@@ -638,7 +639,8 @@ describe('GET /ledger/reservations/{ref}', () => {
     try {
       await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'held', provider: A, usd: 1 });
       assert.equal((await call(`${c.url}/ledger/reservations/held`, 'POST', {})).status, 405);
-      assert.equal((await call(`${c.url}/ledger/reservations/held?x=1`, 'GET')).status, 400);
+      // A query is another spelling of the target, and no route.
+      assert.equal((await call(`${c.url}/ledger/reservations/held?x=1`, 'GET')).status, 404);
       assert.equal((await call(`${c.url}/stop`, 'POST', { reason: 'test' })).status, 200);
       const stopped = await call(`${c.url}/ledger/reservations/held`, 'GET');
       assert.deepEqual([stopped.status, stopped.body], [503, STOPPED_BODY]);
@@ -646,6 +648,84 @@ describe('GET /ledger/reservations/{ref}', () => {
       assert.equal((await call(`${c.url}/ledger`, 'GET')).status, 200);
       assert.equal((await call(`${c.url}/stop`, 'DELETE')).status, 200);
       assert.equal((await call(`${c.url}/ledger/reservations/held`, 'GET')).status, 200);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('matches the request target as it was sent, so every other spelling is 404 and reaches no other route', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real });
+    const raw = (method: string, target: string, body?: string): Promise<{ status: number; body: unknown }> =>
+      new Promise((resolve, reject) => {
+        const req = http.request(c.url, { method, path: target, headers: body === undefined ? {} : { 'content-type': 'application/json' } }, (res) => {
+          let text = '';
+          res.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
+          res.on('end', () => {
+            try {
+              // Node's own parser answers a target it cannot read with no body.
+              resolve({ status: res.statusCode ?? 0, body: text === '' ? undefined : (JSON.parse(text) as unknown) });
+            } catch (err) {
+              reject(err instanceof Error ? err : new Error('the answer is not JSON'));
+            }
+          });
+        });
+        req.on('error', reject);
+        req.end(body);
+      });
+    try {
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'Ab1', provider: A, usd: 1 })).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'ab1', provider: A, usd: 2 })).status, 200);
+      // The route, with each ref as it is written.
+      assert.deepEqual([(await raw('GET', '/ledger/reservations/Ab1')).status, ((await raw('GET', '/ledger/reservations/Ab1')).body as Row)['reserved_usd']], [200, 1]);
+      assert.deepEqual(((await raw('GET', '/ledger/reservations/ab1')).body as Row)['reserved_usd'], 2);
+      assert.deepEqual(await raw('GET', '/ledger/reservations/AB1'), { status: 404, body: { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' } });
+      const others = [
+        '/ledger/reservations/%41b1',
+        '/ledger/reservations/A%62%31',
+        '/ledger/reservations/Ab1/',
+        '/ledger/reservations//Ab1',
+        '/ledger/reservations/./Ab1',
+        '/ledger/reservations/x/../Ab1',
+        '/ledger/./reservations/Ab1',
+        '/ledger/x/../reservations/Ab1',
+        '/ledger/reservations/Ab1%00',
+        '/ledger/reservations/Ab1%2F',
+        '/ledger/reservations/Ab1%20',
+        '/ledger/reservations/%E2%80%8BAb1',
+        '/ledger/reservations\\Ab1',
+        '/ledger\\reservations\\Ab1',
+        '/ledger/reservations/Ab1#frag',
+        '/ledger/reservations/Ab1?',
+        '/ledger/reservations/Ab1?x=1',
+        '/ledger/reservations/',
+        '/ledger/reservations',
+        '/ledger/reservations/{ref}',
+        '//ledger/reservations/Ab1',
+        'http://control/ledger/reservations/Ab1',
+        '/ledger/reservations/../../stop',
+        '/ledger/reservations/%2e%2e/%2e%2e/stop',
+        '/ledger/reservations/..%2f..%2fstop',
+        '/ledger/reservations/../../healthz',
+        '/ledger/reservations/../../ledger',
+      ];
+      for (const target of others) assert.deepEqual(await raw('GET', target), { status: 404, body: { error: 'no such route' } }, target);
+      // A stop sent by way of the reservation route sets nothing.
+      assert.deepEqual(await raw('POST', '/ledger/reservations/../../stop', JSON.stringify({ reason: 'test' })), { status: 404, body: { error: 'no such route' } });
+      assert.equal(((await call(`${c.url}/stop`, 'GET')).body)['stopped'], false);
+      // The fixed routes are matched as sent too, so no spelling of one reaches it or another.
+      const hold = JSON.stringify({ ref: 'other-spelling', provider: A, usd: 1 });
+      for (const target of ['/ledger/./reserve', '/ledger//reserve', '/ledger\\reserve', '/ledger/x/../reserve', '/ledger/%72eserve', 'http://control/ledger/reserve', '/ledger/reserve/', '/ledger/reserve#x']) {
+        assert.deepEqual(await raw('POST', target, hold), { status: 404, body: { error: 'no such route' } }, target);
+      }
+      assert.equal((await call(`${c.url}/ledger/reservations/other-spelling`, 'GET')).status, 404);
+      for (const target of ['/./stop', '/ledger/../stop', '/ledger\\..\\stop', 'http://control/stop', '/%73top']) {
+        assert.deepEqual(await raw('POST', target, JSON.stringify({ reason: 'test' })), { status: 404, body: { error: 'no such route' } }, target);
+      }
+      assert.equal(((await call(`${c.url}/stop`, 'GET')).body)['stopped'], false);
+      // A query after a fixed route is still refused with its own text.
+      assert.deepEqual(await raw('GET', '/healthz?x=1'), { status: 400, body: { error: 'no query is accepted' } });
+      assert.deepEqual(await raw('GET', '/healthz?'), { status: 400, body: { error: 'no query is accepted' } });
     } finally {
       await c.close();
       cleanup(c.dataDir);
