@@ -12,6 +12,7 @@ This file is the state on 4 December 2026, and it changes whenever a stage's mod
 | Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
 | Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
 | Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
+| Settle a merge | `claude-haiku-5-5` | medium | The writer's model and effort, set with the update of a pull request (D-068). Compared with no other, and not yet run live |
 | Review | `claude-opus-5-5` | high | Set with the review stage (D-040). Compared with no other |
 
 One stage's model has been chosen by a comparison this project ran: the gate's classifier, from three that were put to all 58 issue texts on 4 December 2026. The other tests settled narrower questions, which models can work in the harness at all and what one run of a stage costs. The comparison behind the routing table has not been run.
@@ -166,6 +167,15 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | The gate's instructions on unclear issues and changes to the specification, sets that ask about each issue several times, and the gate's holds of ordinary issues on the results page | Opus 5.5, effort not recorded | 316,413 in 115 tool uses for the first round, 235,365 in 106 for the second, as reported at the end of each | D-067 |
 | Review of those instructions, with a narrower wording and four issue texts | Opus 5.5, effort not recorded | 162,349 in 36 tool uses | D-067 |
 | The four issue texts filed, the configuration stored in n8n and the adopted instructions measured | Opus 5.5, effort not recorded | 107,715 in 39 tool uses at its last interim figure, final figure not recorded | D-067 |
+| The runner's merge of the default branch and the run that settles it, with its rounds of fixes and the tests of a deep tree | Opus 5.5, effort not recorded | 156,494 for the build, then 285,582, 346,822, 244,088 and 316,945, then 117,887 in 230 tool uses, 165,653 in 19 for the tests of a deep tree and 147,024 in 156, as reported at the end of each round. A last small round of tests was not yet reported | D-068 |
+| First review of the runner's merge | Opus 5.5, effort not recorded | 321,986 | D-068 |
+| Second review of the runner's merge, three passes | Opus 5.5, effort not recorded | 344,248, then 299,246 in 92 tool uses, then 170,253 in 47 | D-068 |
+| The workflow's update of a pull request and its three rounds of fixes | Opus 5.5, effort not recorded | 315,162, 138,764, 362,233 and 267,436, as reported at the end of each | D-068 |
+| The end of an update with more files in conflict than a settling run may change | Opus 5.5, effort not recorded | 350,765 in 53 tool uses | D-068 |
+| Review of the workflow's update, three passes | Opus 5.5, effort not recorded | 131,856, 257,970 and 326,323 | D-068 |
+| The return path for a failed attempt and the reuse of a gate answer, two rounds of fixes and the cap of five | Opus 5.5, effort not recorded | 284,101 in 162 tool uses for the build, 274,793 in 151 and 222,388 in 117 for the fixes, 255,946 in 21 for the cap | D-069, D-070 |
+| Review of the return path and the reuse, two passes | Opus 5.5, effort not recorded | 338,811 in 72 tool uses, then 231,817 in 56 | D-069, D-070 |
+| The branches merged, the images built, git's peaks measured on both versions of git, and the deployment | Opus 5.5, effort not recorded | 126,571 in 53 tool uses, 227,485 in 69 and 285,889 in 36, as reported. Which round each belongs to is not matched, and the deployment's figure was not yet reported | D-068 |
 
 `records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 

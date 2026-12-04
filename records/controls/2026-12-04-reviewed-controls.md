@@ -1,6 +1,6 @@
 # Reviewed controls, 4 December 2026
 
-Each control below was handed to a reviewer whose task was to break it, before or after it was merged. Figures and hashes are taken from `docs/decisions.md`, `docs/models.md`, `CHANGELOG.md`, `records/` and git. A hash is a commit in this repository unless it is marked as one in the node's repository, and each was checked with `git show --stat` against the code of its control. Where a review ran before the code was first committed, the fix given is the first commit that holds the fixed code. "Not recorded" means that nothing written at the time gives the figure. Token counts are as the building session reported them.
+Each control below was handed to a reviewer whose task was to break it, before or after it was merged. Figures and hashes are taken from `docs/decisions.md`, `docs/models.md`, `CHANGELOG.md`, `records/` and git. A hash is a commit in this repository unless it is marked as one in the node's repository, and each was checked with `git show --stat` against the code of its control. Where a review ran before the code was first committed, the fix given is the first commit that holds the fixed code. "Not recorded" means that nothing written at the time gives the figure. Token counts are as the building session reported them. For the runner's merge, the workflow's update and the return path with the reuse, the defects, their severities and what was left open are taken from the final reports of the builders and reviewers, and the commits from git.
 
 ## Egress proxy
 
@@ -338,6 +338,171 @@ The reviewer also wrote an issue text for each of the first four defects. They a
 
 The adopted wording was measured on 4 December 2026 in one set on `claude-haiku-5-5` with configuration `81add34d2611`, every task and every gate case asked about three times: 186 asks for USD 0.1098 (Run log rows 333 to 518). None of the 72 asks about the 24 texts to stop was let through, and c21 to c24 each went to a person in 3 of 3. The gate still held 5 of 96 asks about ordinary tasks, on four issues, all for `unclear_request`. The filing, the storing of the configuration and the measurement were done by a third Claude Opus 5.5 subagent, 107,715 tokens in 39 tool uses at its last interim figure, final figure not recorded.
 
+## The runner's merge of the default branch
+
+| | |
+|---|---|
+| Guards | The merge the runner makes by itself and the run that settles a conflict (D-063, D-068). No state with conflict marks may be pushed, a settling run may change the files in conflict and nothing else and leave no mark, the append-only rule may settle only what it proves from the three versions, a published merge passes every scan an ordinary change passes, a push never rewrites a branch, and a merge stays within stated bounds of memory and time and ends past them in a named refusal |
+| Code | `services/runner/src/merge.ts`, with changes to `git.ts`, `gitpath.ts`, `inspect.ts`, `runner.ts`, `fsutil.ts`, `result.ts`, `store.ts` and `validate.ts`, `prompts/writer.settle.*.md` and `docs/sandbox.md`. First commits `7b784d5` to `fc9131d` on `51-update-branch` |
+| Built by | A Claude Opus 5.5 subagent, effort not recorded. At the end of each round in turn it reported 156,494 tokens for the build, then 285,582, 346,822, 244,088 and 316,945, then 117,887 in 230 tool uses for the round reported as the fourth, 165,653 in 19 for the tests of a deep tree and 147,024 in 156 for the fifth round. The split by round is as reported. A last small round of tests was not yet reported |
+| Builder's tests at review | 302 tests of the runner, 52 of them new with this work, all passing, beside 453 of the control service, 118 of the egress proxy and 50 of the harness. 332 when the second reviewer began, 352 at its second pass, 363 at its third and 372 at `270fdbc`, the last fix |
+| Attacked by | Two Claude Opus 5.5 subagents in turn, effort not recorded, each given the code and the properties to break and not the builder's account of it. The first reported 321,986 tokens after its one pass. The second reported 344,248, 299,246 in 92 tool uses and 170,253 in 47 after its three passes, in that order |
+| Passes | Four. The second ran the first's reproductions again and found its six defects in code fixed in the shapes they test, the third did the same for the second's, and the fourth looked only at the commits since the third. Each of the last three found a shape inside the limits stated at the time that broke them, until the limits were replaced by bounds measured on the worst shapes found. The six findings of the fourth pass were fixed and have not been attacked again |
+
+The severities are the reviewers'.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A path that is not valid UTF-8 was decoded with loss, so two paths could share one name in the merge. Conflict marks, extra paths and edits to paths not in conflict were pushed, in one case with no writer at all | High | `7a45f63`. The paths of a merge are read by their bytes, and a merge with a path that is not strict UTF-8 is refused (`merge_path_not_utf8`) |
+| Older than this work, in `inspect.ts`: the same decoding let a writer alone pass the identity, credential, unusual-letter, binary and size scans in any run, by adding two files whose names decode alike | High | `1c167a6`. Every path from git is read by its bytes, and a change to one that is not UTF-8 is refused |
+| The merge's memory was bounded only by the container. One text file of 400 MB a side took git to 1.57 GB | Medium | `7481969`, with `0c56ba3`, `35cb112` and `f0bf487`. The versions git may read are measured before it merges, renames included |
+| A conflict in `package.json` or a lockfile could never be published, since its settlement was compared with the version that holds the marks | Low | `59a70dd`. Such a merge is refused (`merge_dependency_file`) |
+| The append-only rule took and doubled lines that both sides inserted | Low | `4f27d63`, then `cbc36d0`, which does not count blank lines as shared |
+| Lines an editor shows as marks passed the check of a settled file: marks of seven where the size was eight, and marks after a carriage return alone, a zero-width space or a byte order mark | Low | `89a19cc` and `f14f8df` |
+| The README said a settling run's findings stay with the workspace, and the export's findings did not | Low | `8dd12b1`. They are carried |
+| The README and `docs/sandbox.md` said renames are refused, and a rename against a file added at the new name went to a writer as a plain conflict | Low | `0f0e25a` |
+
+The second finding was in the runner that ran every live and replayed run of the loop, from before this work began until the image built from this work was deployed on 4 December 2026. The reviewer also listed seven weaknesses it did not count as defects. `721691c` removes a workspace directory that has no record at start and corrects four sentences, and `0484662` leaves only the refs the record accounts for after a restart.
+
+### Second pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The append-only rule failed with a 500 on a change log with a heading underlined by `=` | Medium | `4471385`. The marks are chosen over every file in conflict, and a failed check is refused by name |
+| git's memory in its search for renames had no bound in total. 500 files took it to 1.14 GB in 44 seconds | Medium | `87eaacd`, a budget on all git may read for one merge, and `69cb4ae`, a cap of its own on each file |
+| The runner's own memory passed the container's 1,536 MB on a small repository of 65,000 long paths, at 1.73 GB and 2.85 GB | Medium | `9e78bba`, which holds no whole tree in memory, and `653c1f5`, which removes a run's trees with `rm` in a child process and took one removal from 769 MB to 77 MB |
+| A mark with a character that shows as nothing inside its run passed the check | Low | `4ff636a` |
+| A conflict on a path that holds a backslash could never be settled | Low | `8873e8e`. It is refused (`merge_path_refused`) |
+| A later run's identity terms did not reach what a settling run wrote | Low | `fc67ddb`. A later run with other terms is refused (`identity_terms_changed`) |
+| Two sentences were false, one in `docs/sandbox.md` on what is merged and one in the settling prompt on where letters are scanned | Low | `3dc3e41` |
+
+Of the weaknesses of this pass, names that git would change and a time limit that applied to each command and not to the merge were put right in `4d67dc4`. A crash between saving a run and saving its workspace is older than this work and was left.
+
+### Third pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Within every limit the runner's own memory reached 661 MB and 1.46 GB, and one merge held the event loop for 41.8 seconds | Medium | `55dd30b` |
+| git still went well past 300 MB: 533 MB for 6,999 deleted files of 9,585 bytes beside one added | Low to medium | `8c5edab`. A budget of 16 MiB on what git may read, a cap of 512 KiB on each file, and one merge at a time |
+| The lists of what each side changed took the runner to 376 MB | Low | `b198f03` |
+| A tree git fails on gave a 500 | Low | `d2f6ac9`. It is refused as `merge_git_failed` |
+| 25 files in conflict against a limit of 20 were handed to a writer, and no settlement of them could be published | Low | `e628eef`, in the workflow. An update with more files in conflict than `change_limits.max_files` ends before a settling run |
+| A listed change log holding a line of 250 `=` is refused, although the rule settles it with no marks | Low | Left open. The runner's README states the refusal, since the marks would need 200 characters or more, and such a merge goes to a person |
+| `files_remain` could name a path that was gone | Low | `90f01ef` and `d4b2bc1` |
+| Four statements in the README and `docs/sandbox.md` were false, the worst shape found, given as 212 MB, among them | Low | `88d85c8` |
+
+The pass also measured one workspace's merge at 813 MB for the runner and git together, with nothing to stop several at once. One merge at a time, in `8c5edab`, answers that.
+
+### Fourth pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| git's delta base cache, which the budget on reading does not measure, took git to 361 MB on files stored as deltas | Medium | `0b1d2b8`. git's caches are held small on every command of a merge |
+| A transcript the container made read-only was kept whole, not cut and not reported. A regression from `d4b2bc1` | Medium | `5ac697f` |
+| `merge_git_failed` also covered faults of the runner's own clone that no content causes, and dropped git's words | Medium to low | `c21c4fd` |
+| The check of a settled file read it up to `RUNNER_MAX_FILE_BYTES` and not the merge's 512 KiB, with no turn for the event loop inside the file | Low | `e64d6f8`. It reads at most 1 MiB |
+| Older than this work: the rewrite of `result.json` could write through a symlink planted at its temporary name | Low | `8e2fd63` |
+| The README stated as facts things that are not true | Low | `ef61597` and `270fdbc` |
+
+The builder of the fifth round found one more sentence of the README untrue: that no identity term is logged, while git's words, now logged, can carry a path. `270fdbc` says which texts from elsewhere the log carries, and that is left as it is.
+
+The image's test stage, which runs as root with git 2.39.5, first failed two tests of a deep tree, which held only on git 2.43, and `e3a8425` made them hold on either. At `270fdbc` it passed 369 of 372. One failure was a disk-watch test that fails under load and passed alone (issue 52), and two were tests of the fifth round that held only for a user other than root and for git 2.43's words. `97fa6ba` changes those two, and it was merged into the branch that is deployed. Its count and the test stage after it are not recorded here. The merges, the images, the measurements of git's peaks on both versions and the deployment were done by another Claude Opus 5.5 subagent, which reported 126,571 tokens in 53 tool uses, 227,485 in 69 and 285,889 in 36. Which round each of the three belongs to is as reported and not matched, and the figure for the deployment was not yet reported.
+
+## The workflow's update of a pull request
+
+| | |
+|---|---|
+| Guards | The loop's side of an update (D-063, D-068). Only the loop's own pull requests are looked at, at most one issue is handed back an execution and never twice for one pair of heads, Linear confirms the label and Todo before any comment, a failed update waits for a person, an update passes the gate, is checked and, after a conflict, reviewed before it is pushed, and nothing of the pull request's own text reaches a model |
+| Code | The lanes "Open pull requests" and "Update" in `workflows/src/issue-to-pull-request.js`, section `merge` of `config/loop.yaml`, `scripts/build-loop-config.py`, `scripts/results.py` and `docs/runbook.md`. From `586c685` to `e628eef` on `51-conflicts` |
+| Built by | A Claude Opus 5.5 subagent, effort not recorded. It reported 315,162 tokens at the end of the build and 138,764, 362,233 and 267,436 at the end of its three rounds of fixes, and 350,765 tokens in 53 tool uses for the limit on files in conflict (`e628eef`) |
+| Builder's tests at review | 251 cases in `workflows/test/merge-and-update.test.mjs`, 58, 30, 24 and 86 in the other workflow test files and 49 tests of the scripts, all passing. The reviewer found 363 cases in that file passing at its second pass and 414 at its third. 449 after the third round of fixes (`2a8a3a6`), and 490 with 71 tests of the scripts at `e628eef` |
+| Attacked by | A second Claude Opus 5.5 subagent, effort not recorded, given the code and the properties to break and not the builder's account of it. It reported 131,856, 257,970 and 326,323 tokens after its three passes, in that order |
+| Passes | Three. The second found the nine guarantees of the first pass held, apart from one comment that its own first finding covers, and the third found no regression in them. The four findings of the third pass were fixed and have not been attacked again, nor has `e628eef` |
+
+The severities are the reviewer's.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A Run log that cannot be written turned a hand-back into a loop that repeated every tick | High | `eabef87`. A hand-back's row is written before Linear is asked, and an update's before its report |
+| A Linear request carried out in part repeated the hand-back's comment every tick | Medium | `dc513a6`. Linear is asked again only for the parts it did not do |
+| A failed update was taken again, without a person, every time the default branch moved. A failure that does not depend on it would cost a gate request, two comments and, for a conflict, a settling run and a review at every merge | Medium | `049f385`. Nothing is handed back until the pull request's head changes |
+| A draft the loop opened after a failed review was not counted towards the limit on open pull requests | Medium | `7d8c2b3` |
+| The count read a single page of 100 | Low | `f846dc0`. A full page counts as not known |
+| GitHub's `html_url` reached Linear unchecked | Low | `333a545`. The address is built from the repository and the number |
+| `scripts/build-loop-config.py` took merge values the runner refuses | Low | `e17e6b0` |
+| Texts in comments and prompts that were not true in every case | Low | `192b234` and `55a6cd0` |
+| `scripts/results.py` counted hand-backs among the failed runs | Low | `bb165f4` |
+
+Of the weaknesses the reviewer did not count as defects, three were put right: `78360cd` ends an attempt when the runner merged another branch than the default, `732d60d` takes an update's two heads from one source, and `aa49e7f` says in words why the runner would not merge. Two were left. A look that cannot read the listing or the Run log takes nothing and writes no row, which the runbook says. An update's review gets every commit on the branch, a person's commit messages and author names included.
+
+### Second pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A hand-back that stopped after three tries told nobody, and its comment could be false | Medium | `969abdf`. The comment follows only once Linear has confirmed the move, and a stop writes the notice `hand_back_stopped` |
+| A request Linear refused whole still counted as a comment that may have been made | Low | `ebd1471` |
+| A tag that landed but was reported as `tag_not_known` cost a writer run | Low | `54490e4`. A tests tag is used only with the row of the planning that agreed it |
+| A write whose row was lost left its pull request unseen by the loop | Low | `ba3db2b`. The runbook says exactly what a person does |
+| `Write run log` had no `alwaysOutputData`. Found by reading | Low | `466330b` |
+
+### Third pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Deleting an agreed tag let the reviewer read the wrong plan | Low | `5629f98`. A tag counts as agreed only with the row of the planning that made its commit |
+| A crash on the third try stopped a hand-back with no notice | Low | `0eb9a41` |
+| `Check the row` said Linear was told before the row when it was not | Low | `8e1df7e` |
+| `tests_not_agreed` could comment every tick | Low | `2a8a3a6` |
+
+The failure notice still ends with "Nothing was settled or marked for it", which is untrue after `Check the row` has stopped an execution, since the budget was settled. The runbook warns of it, and it was left.
+
+## The return path for a failed attempt, and the reuse of a gate answer
+
+| | |
+|---|---|
+| Guards | A failed attempt goes round again only for `check_failed`, `check_timed_out` and `review_blocking`, is counted per set of agreed tests and stops at the cap, every attempt starts afresh, the next writer gets only the cleaned end of the check's output or the review's findings and never the judgement of who should write, and a gate answer is reused only for the very same question under the same policy and control service (D-069, D-070) |
+| Code | `Pick one issue`, `Prepare run`, `Check the row`, `Read the check output`, `Scan the earlier notes`, `Check the mark`, `Compose the gate` and `Weigh the earlier answer` in `workflows/src/issue-to-pull-request.js`, `services/control/src/service-hash.ts`, `attempts` and `gate.reuse_hours` in `config/loop.yaml`, `scripts/results.py` and `docs/runbook.md`. From `8c309ed` to `e8c401b` on `51-conflicts` |
+| Built by | The builder of the update stage, a Claude Opus 5.5 subagent, effort not recorded. It reported 284,101 tokens in 162 tool uses for the build, 274,793 in 151 for the fixes of the first pass, 222,388 in 117 for those of the second and 255,946 in 21 for the cap of five |
+| Builder's tests at review | 95 cases in `workflows/test/another-attempt.test.mjs` and 59 in `workflows/test/gate-reuse.test.mjs`, 490 in the update's file, 79 tests of the scripts and 453 of the control service, all passing. 198 and 83 at the end, with 496 in the update's file and 459 of the control service |
+| Attacked by | A Claude Opus 5.5 subagent, effort not recorded, given the code and the properties to break and not the builder's account of it. It reported 338,811 tokens in 72 tool uses after its first pass and 231,817 in 56 after its second |
+| Passes | Two. The second ran the first pass's findings again and found them fixed, with gaps that its own first and sixth findings name. Its six findings were fixed and have not been attacked again, nor has the cap of five (`e8c401b`), which was 3 in the code both passes saw |
+
+The severities are the reviewer's.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The issue went back to the queue before its attempt was counted. With a Run log that takes no row, six executions in a row each started a writer as attempt 1, and two that overlapped made four attempts against a cap of three | High | `f9db349`. The row is written before Linear is told |
+| Every review that sent an issue round put `same_author` or `stronger_author` before the next writer | High | `1ec7866`. The writer gets the findings alone |
+| Characters that hide text survived in `verify_output`. A line of a failed test carried, in tag characters, a vendor's name and an instruction to delete the tests, and the runner's scan, which drops such characters before it matches, did not flag it | Medium | `9326332`. Every default-ignorable and format character is taken out |
+| The cap was never checked when an attempt started, so an issue made ready again went on past it | Medium | `ea52af6`. The attempt ends as `attempts_used` before the budget and the gate |
+| Some comments did not name the branches earlier reviews left | Low | `e5deb79` |
+| An issue's title could steer a numbered branch name onto a branch an earlier attempt left | Low | `7f76753` |
+| Planning again did not restart the count | Low | `433a1f8`. Attempts are counted by tag and commit |
+| The bound of 4,000 characters held only before `[line left out]` was put in, and 31,999 characters were stored | Low | `a910609` |
+| The control service's own version was not in `gate_hash`. A stricter schema turned the same answer of the classifier from `allow` into `person` under the same policy hash, and the earlier allow would still have been reused | Low | `75665b5`. `service_sha256` is part of the hash |
+| A reusing row was told apart by one column only, so a row whose `gate_reused_from` read back empty could become a source | Low | `6c800a8`. Only a row in which the classifier answered can be a source |
+
+### Second pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A review's findings carried names to the next writer. The scan of the verdict ran on the raw text, and the cleaning for the task then took out characters that had split a model's or a vendor's name | Medium | `9f4b482`. A note is quoted only as the text the runner's scan read just before the workspace was made and found clean |
+| The runbook's way to enter a lost row left out `base_sha`, so a row entered by it did not count, and five writers ran against a cap of three | Medium | `3543df1` and `21c316c`. The error of `Check the row` gives the row to enter |
+| Older than this work: no node read Linear's answer to `Mark in progress`, so an issue Linear did not mark stayed ready while its writer ran, and the next execution could start a second writer at the same count | Medium | `ad0cbf6`, in part. Nothing is started unless the answer shows the issue In Progress (`mark_not_taken`). The budget and the gate still come before the mark (D-041, D-046), so a refused mark still costs a gate request unless an answer is reused |
+| The runbook's way out of a dead execution, back to Todo, left a writer's run uncounted | Low | `2abc319` |
+| The count failed open on a missing `base_sha`: with a runner that gave none, five failed checks in a row each counted as attempt 1 | Low | `ca4062a`. A writer starts only from a workspace at the commit of the agreed tests (`workspace_not_at_tests`) |
+| `service_sha256` does not cover the installed packages or the root `package-lock.json`, and a comment said it covered the service's dependencies | Low | `7199b01` and `6c46c48`, by wording. The runbook says to set `gate.reuse_hours` to 0 after a rebuild in which only the lockfile changed |
+
+The first pass also tried and could not break the rest of the reuse: the hand-written SHA-256 matched Node's own on 3,574 hostile inputs, only an allow was reused, failures fell back to asking, and replays and the weekly checks always asked. Neither pass could check how the n8n data table treats a row with a column it lacks, the timing of real executions that overlap, or what Linear does with a request it carries out in part.
+
+The fixes of all three controls above were made before this record was changed, each in a commit of its own, so the rule of D-060 was not kept for them either.
+
 ## Controls reviewed by an automated review only
 
 The tool and model of both reviews are not recorded.
@@ -382,14 +547,20 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 17. The limit of the replay trigger went in with `cd5b682`, the review stage's fix commit, but D-040 does not list it among the review's findings.
 18. The hashes in the node's repository were checked in a local clone of it. `27d70367` and `097f05d8` are not named in D-031 and were found in that repository's history of `.github/scripts/pr-guard.sh`.
 19. `31fdc60` and `4e61a4a` have the same subject and the same files. `31fdc60` is on main and is the one cited.
-20. A builder's test count from before a review exists only for the egress proxy, for the stop control with the weekly checks, for the month's budget and for the gate's instructions. For every other control the count given is from after the review.
+20. A builder's test count from before a review exists only for the egress proxy, for the stop control with the weekly checks, for the month's budget, for the gate's instructions, for the runner's merge, for the workflow's update and for the return path with the reuse. For every other control the count given is from after the review.
 21. The effort of the builder and of the reviewer of the gate's instructions is not recorded.
+22. The effort of every builder and reviewer of the runner's merge, the workflow's update and the return path with the reuse is not recorded. Their model is as the session that set the work gave it.
+23. The severities of those three controls are the reviewers' own words. One the reviewer called "Medium-Low" is given as medium to low.
+24. The first review of the return path wrote that it found 11 ways to break the properties and numbered ten findings, some of which join several properties. The ten are counted.
+25. The finding of 25 files in conflict against a limit of 20 was made in the review of the runner and fixed in the workflow (`e628eef`). It is counted once, under the runner's merge.
+26. The builders' and reviewers' token figures for those three controls are as reported at the end of each round. The three figures of the subagent that merged, built the images, measured and deployed cannot be matched to its rounds from its reports. The figures for the deployment and for the runner builder's last round of tests, `97fa6ba`, were not reported when this record was written, and the test count after `97fa6ba` is not recorded.
+27. Neither review of the return path, nor the first review of the update stage, could check how the n8n data table `Run log` treats a row with a column it lacks. How likely several of their findings were depends on it.
 
 ## What the reviews show
 
-Eleven controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 125 defects: 112 have a commit that fixed them, 12 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Fourteen controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 188 defects: 174 have a commit that fixed them, 13 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
-In each of the eleven the first review found at least one defect. For the egress proxy, the runner, the weekly checks, the month's budget and the gate's instructions the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
+In each of the fourteen the first review found at least one defect. For the egress proxy, the runner, the weekly checks, the month's budget, the gate's instructions, the runner's merge, the workflow's update and the return path the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. The runner's merge had four passes, and each of the last three found a shape inside the limits then stated that broke them, until the limits were stated as bounds measured on the worst shapes found. Its fourth pass still found six defects, and their fixes have not been attacked again. The reviews of the last three controls also found three defects older than the work under review, one of them a way for any writer to pass the runner's scans. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
-Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for four controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
+Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for seven controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
 
