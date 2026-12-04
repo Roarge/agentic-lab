@@ -1397,8 +1397,7 @@ const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop'
   && !String(r.detail || '').includes('linear: not run'));
 // What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
 // as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
-// holds. A review that failed a change left that change's branch on GitHub with no pull request. The runner only moves a
-// branch made with a merge forward, so an attempt whose branch name such a review left takes the name with its number added.
+// holds. A review that failed a change left that change's branch on GitHub with no pull request.
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
 const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking');
@@ -1421,7 +1420,16 @@ const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
 // An update works on the branch its pull request was opened from, whatever the issue's title has become since.
 const named = config.target.branch_prefix + issue.key + '-' + slug;
-const branch = update ? pull.head_ref : (left.includes(named) ? named + '-' + attempt : named);
+// Every name an earlier attempt at this issue may have pushed, against any tests: the branch of each of its rows of the stage
+// write in which a run was started, but for a check that did not pass, which comes before any push, and the branch of each
+// row with a pull request. A writer never takes one of them, so its push never meets a branch an earlier attempt left. It
+// takes the plain name when that is free, and otherwise the name with the first free number from its attempt on.
+const used = new Set(planned.filter((r) => r.source === 'loop' && r.issue_key === issue.key && typeof r.branch === 'string' && r.branch !== ''
+  && ((r.stage === 'write' && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && r.cause !== 'check_failed' && r.cause !== 'check_timed_out')
+    || Number(r.pr_number) > 0)).map((r) => r.branch));
+let free = named;
+for (let n = Math.max(attempt, 2); used.has(free); n++) free = named + '-' + n;
+const branch = update ? pull.head_ref : (replay ? named : free);
 const values = {
   issue_key: issue.key,
   issue_title: issue.title,

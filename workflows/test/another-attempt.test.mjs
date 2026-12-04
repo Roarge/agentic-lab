@@ -405,7 +405,7 @@ ok('and it settles what it held, at what it spent', closed.length === heldLater.
 
 const continuing = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says where the next attempt starts, what it is told and which branches stay', !continuing.includes('continues from') && continuing.includes('`writer.earlier-check.md`') && continuing.includes('`writer.earlier-review.md`')
-  && continuing.includes('starts again from the agreed tests') && continuing.includes('its number added'));
+  && continuing.includes('starts again from the agreed tests') && continuing.includes('the first free number from its attempt on'));
 
 // ---------------------------------------------------------------- the row of an attempt that goes round comes first
 
@@ -518,5 +518,31 @@ const usedAnew = pickWith({ rows: oldSet.concat([plannedRow(), { id: 70, source:
 ok('a comment at the cap for the earlier tests does not stand for one at the cap for the new', usedAnew.attempts_used === true && usedAnew.attempts_used_said === false);
 ok('the runbook says a set of agreed tests is known by its tag and its commit', counting.includes('a `base_sha` equal to the tag\'s commit') && counting.includes('at another commit, and that is a new set'));
 ok('the row at the cap keeps the commit of the tests it was for', run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': usedAnew }, {}, { executionId: 907 })[0].json.row.base_sha === commitOf(TAG));
+
+// ---------------------------------------------------------------- a branch name no earlier attempt used
+
+const PLAIN = 'issue/ROA-11-read-the-forecast';
+// A title with a number in it makes a name that a later numbered one would repeat.
+const renamed = [plannedRow(), reviewedRow({ started_at: '2026-12-04T09:00:00.000Z', branch: PLAIN }), reviewedRow({ started_at: '2026-12-04T09:30:00.000Z', branch: PLAIN + '-3' })];
+const third3 = pickWith({ rows: renamed });
+ok('a name an earlier attempt of the issue used is never chosen again, whatever made it', third3.attempt === 3 && third3.branch === PLAIN + '-4', third3.branch);
+ok('nor one used against earlier tests of the issue, under the same tag or another', pickWith({ rows: oldSet.concat([plannedRow()]) }).branch === PLAIN + '-2'
+  && pickWith({ rows: [plannedRow('tests/ROA-11/v2'), reviewedRow({ tests_tag: TAG, base_sha: commitOf(TAG) })], tags: tagsOf(TAG, 'tests/ROA-11/v2') }).branch === PLAIN + '-2');
+ok('nor that of a pull request of the issue, or of an attempt whose push got no answer', pickWith({ rows: [plannedRow(), attemptRow({ cause: 'push_not_known', base_sha: OLD })] }).branch === PLAIN + '-2'
+  && pickWith({ rows: [plannedRow(), { id: 80, source: 'loop', stage: 'update', issue_key: 'ROA-11', branch: PLAIN, pr_number: 7, run_id: '' }] }).branch === PLAIN + '-2');
+ok('the first attempt at an issue, and a replay, take the plain name', pickWith({ rows: [plannedRow()] }).branch === PLAIN && pickWith({ rows: renamed, b: replayBase }).branch === PLAIN
+  && pickWith({ rows: [plannedRow(), attemptRow({ run_id: '', cause: 'budget_stop' })] }).branch === PLAIN);
+let collision = '';
+for (let k = 0; k < 200 && collision === ''; k++) {
+  const title = ['Read the forecast', 'Read the forecast ' + (2 + (k % 5)), 'Read the forecast-' + (k % 7)][k % 3];
+  const rows = [plannedRow()];
+  for (let j = 0; j < (k % 6); j++) rows.push(reviewedRow({ started_at: '2026-12-04T09:' + String(10 + j) + ':00.000Z', branch: PLAIN + (j === 0 ? '' : '-' + (2 + ((j * k) % 6))), base_sha: j % 2 ? OLD : commitOf(TAG) }));
+  const p = pickWith({ rows, issue: issueOf('ROA-11', title) });
+  if (rows.slice(1).some((r) => r.branch === p.branch)) collision = 'case ' + k + ': ' + p.branch;
+}
+ok('across 200 mixes of titles, numbered names and tests, no chosen name is one an earlier attempt used', collision === '', collision);
+const naming = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
+ok('the runbook says how a name is chosen, and no longer that a first attempt against new tests meets an old branch', naming.includes('never takes a name an earlier attempt at the issue may have pushed')
+  && !naming.includes('its push is refused while a branch of that name is there'));
 
 end();
