@@ -59,7 +59,7 @@ const BANDS = [
       text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
-        [null, 'Check the mark', 'Marked?', null, null, null, 'Start writer with the Fireworks key']
+        [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key']
       ]
     },
     {
@@ -1457,6 +1457,9 @@ const markerFor = (texts) => {
   for (let i = 0; i < 20 && (m === '' || texts.some((t) => t.includes(m))); i++) m = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
   return m;
 };
+// Each note has the form that quotes what was found, when there is anything to quote, and the form that says it is not
+// available. The quoting form goes to the runner's scan word for word, in Scan the earlier notes, and Prepare run gives the
+// writer the task in which a note is quoted only when that scan answered and found nothing in it.
 const notes = [];
 if (reviewedRow !== null) {
   // The findings alone. The review's next_attempt is a judgement about who should write next, not a request to the writer,
@@ -1483,8 +1486,8 @@ if (reviewedRow !== null) {
     size += line.length + 1;
   }
   const reviewText = lines.join('\\n');
-  notes.push(lines.length > 0 ? fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) })
-    : config.prompts.writer_earlier_review_unshown.trim());
+  notes.push({ name: 'earlier_review', shown: lines.length > 0 ? fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) }) : null,
+    unshown: config.prompts.writer_earlier_review_unshown.trim() });
 }
 if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
   // Cleaned again and held to the same bound, so that an output an earlier version kept is quoted as one kept now would be:
@@ -1497,13 +1500,23 @@ if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === '
     if (cut >= 0 && cut < output.length - 1) output = output.slice(cut + 1);
   }
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
-  notes.push(output !== ''
-    ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) })
-    : fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }));
+  notes.push({ name: 'earlier_check', shown: output !== '' ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) }) : null,
+    unshown: fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }) });
 }
-values.earlier_note = notes.map((n) => '\\n\\n' + n).join('');
-// A writer who settles a merge gets its task once the files in conflict are known, after the workspace is made.
-const prompt = update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// The task for every choice of the notes to quote, under the names of those quoted, sorted and joined by commas. A writer who
+// settles a merge gets its task once the files in conflict are known, after the workspace is made.
+const quotable = notes.filter((n) => n.shown !== null);
+const taskQuoting = (names) => {
+  values.earlier_note = notes.map((n) => '\\n\\n' + (n.shown !== null && names.includes(n.name) ? n.shown : n.unshown)).join('');
+  return update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+};
+const prompts = {};
+for (let k = 0; k < Math.pow(2, quotable.length); k++) {
+  const names = quotable.filter((n, i) => Math.floor(k / Math.pow(2, i)) % 2 === 1).map((n) => n.name).sort();
+  prompts[names.join(',')] = taskQuoting(names);
+}
+// The task in which no note is quoted is the one a run gets unless Prepare run finds the scan of its notes clean.
+const prompt = taskQuoting([]);
 // Everything it is told comes from the issue as Linear gives it now, which the gate reads in this execution, and from the
 // runner. The branch is the one the Run log says the loop opened the pull request from. No text of the pull request is used.
 const settleValues = update ? {
@@ -1581,6 +1594,9 @@ return [{ json: {
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
   run_body: runBody,
+  earlier_notes: quotable.map((n) => ({ name: n.name, text: n.shown })),
+  prompts,
+  notes_scan: { terms: config.identity_terms, texts: Object.fromEntries(quotable.map((n) => [n.name, n.shown])) },
   mark_in_progress: {
     // Linear's answer names the state the issue is in afterwards, which is what takes it out of the ready queue.
     query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
@@ -2444,6 +2460,26 @@ const marked = ifElse({
   }
 });
 
+// The notes of earlier attempts as the writer would get them, read by the runner's scan before anything is made. Prepare run
+// quotes a note only when this answered and found nothing in it.
+const scanTheEarlierNotes = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the earlier notes', position: at('Scan the earlier notes'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.notes_scan) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
 const createWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -2472,7 +2508,8 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
@@ -2496,6 +2533,17 @@ const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
 // The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
 // holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
 const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
+// A note of an earlier attempt is quoted to the writer only when the runner's scan read it word for word as it is quoted, in
+// Scan the earlier notes, and found nothing in it. A scan that gave no answer that can be read, or a finding that names no
+// note, leaves every note out, and the writer is told that what was found is not available.
+const notes = Array.isArray(pick.earlier_notes) ? pick.earlier_notes : [];
+const scanRes = notes.length > 0 && ran('Scan the earlier notes') ? ($('Scan the earlier notes').first().json || {}) : null;
+const scanBody = scanRes && scanRes.statusCode === 200 && scanRes.body && typeof scanRes.body === 'object' ? scanRes.body : null;
+const scanned = scanBody !== null && Array.isArray(scanBody.findings) && Array.isArray(scanBody.mixed_script);
+const flagged = scanned ? scanBody.findings.concat(scanBody.mixed_script).map((f) => (f && typeof f.name === 'string' ? f.name : '')) : [];
+const quoted = scanned && !flagged.includes('') ? notes.map((n) => n.name).filter((n) => !flagged.includes(n)).sort() : [];
+const notesLeftOut = notes.filter((n) => !quoted.includes(n.name)).map((n) => n.name + (scanned ? ': the scan found something in it' : ': the scan gave no answer'));
+const task = pick.prompts && typeof pick.prompts[quoted.join(',')] === 'string' ? pick.prompts[quoted.join(',')] : (pick.run_body || {}).prompt;
 const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
 delete caps.cost_usd;
 const maxFiles = pick.run_body && pick.run_body.policy ? pick.run_body.policy.max_files : null;
@@ -2540,7 +2588,8 @@ return [{ json: {
   review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
   // The same check as a written change gets, for an update that has nothing else.
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
-  start_body: ok && !update ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
+  start_body: ok && !update ? { ...pick.run_body, prompt: task, caps, reservation_ref: hold.ref } : null,
+  notes_left_out: notesLeftOut,
 } }];`
     }
   }
@@ -5154,7 +5203,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)
   .add(afterGate)
-  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(createWorkspace).onFalse(buildTheRecord))).onFalse(createWorkspace))
+  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(scanTheEarlierNotes).onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))
+  .add(scanTheEarlierNotes).to(createWorkspace)
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
