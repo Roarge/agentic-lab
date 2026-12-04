@@ -1147,3 +1147,30 @@ The workflow `Issue to pull request` has 93 nodes, and before this 21 of them st
 **The weekly checks got the same.** `Weekly safety checks` had 13 nodes on one place. It has four lanes and the same table in its source.
 
 **Checked.** Only places, notes and the removal of the group changed. After the change a replay of the gate on ROA-38 ran through the loop as before (execution 1186), and the weekly workflow was published again.
+
+## D-063 A pull request that stops merging goes back to the loop
+
+*2026-12-04. Asked for on 4 December 2026, after the first merge. Designed, not yet built.*
+
+**What happened.** Pull request 2 in the node's repository was merged at 11:27 UTC on 4 December 2026. Pull requests 3 and 4 then no longer merged with the default branch, and nothing in the loop noticed, because the loop does not look at a pull request after opening it. Both conflicts are in `CHANGELOG.md` and `docs/decisions.md`. `AGENTS.md` in that repository tells every change to add an entry to each, at the end of the same list, so any two open changes collide when one of them is merged. The entries in `docs/decisions.md` are numbered, and both open changes had taken number 16, which the merged one had taken as well. An issue that is planned before a merge and written after it has the same fault waiting, since its writer starts from a tests tag that sits on the old default branch.
+
+**Noticing.** A scheduled check reads the pull requests the loop opened and has not seen decided. GitHub says for each whether it merges with the default branch. An answer that is not worked out yet is asked for again at the next check and is never read as a yes. The same check is where a merge and a close without a merge are seen (D-053).
+
+**Going back.** A pull request that no longer merges returns its own issue to the loop. No new issue is filed. The issue gets a comment that names the pull request and the files in conflict, and it is marked ready again, so the tracker shows why it is back. The loop then makes an attempt of a kind of its own, an update, on the branch the pull request already has.
+
+**How an update is made.** The runner merges the default branch into the branch.
+
+- Where git merges the two without a conflict, the runner makes the merge commit itself and no model is asked anything. The checks run on the result as on any change.
+- Where it does not, a writer gets the merged files with git's conflict marks in them and is asked to settle them. It may change the files that were in conflict and no others, never anything under the acceptance tests, and a file that still holds a conflict mark is refused. The usual limits and scans apply to what it changed.
+
+Either way the runner then makes one commit with two parents, the old head of the branch and the head of the default branch. The state with conflict marks is never part of anything pushed. The branch moves forward and is never pushed over, so the pull request keeps its number and its history, and the tests tag stays an ancestor of the change. After the push the repository's CI is awaited and the change is reviewed again, since what a person is asked to approve has changed.
+
+**The same merge at the start of a write.** A writer that starts from a tests tag gets the default branch merged in first, by the same step. A change written after another was merged is then written on top of it.
+
+**What it counts as.** An update is an attempt, with its own stage in the Run log, and its cost enters the cost of the merged change. It is not rework in the sense of D-051, because no person sent the change back.
+
+**Removing the cause.** A repository in which every change edits the same lines will keep producing these. The node's repository moves to one file for each issue: its change entry and its decisions are written to a file named after the issue's key, and the change log is put together from those at a release. Two changes then share no line. This changes `AGENTS.md` and two sentences of the prompts, and it is made after pull requests 3 and 4 have been updated by the loop, because they are the first two real cases of a conflict and are kept for that.
+
+**Order.** This comes after the month's budget (D-056), whose changes to the runner are under review, and before the rest of part 4.
+
+**Open.** Whether GitHub names the files in conflict through its API has not been checked, and the runner's own merge can name them in any case. Linear's GitHub integration moved ROA-5 to Done by itself two seconds after the merge, which settles one question left open in D-053: the integration is on, and for a merge its move is the one wanted.

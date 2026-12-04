@@ -241,7 +241,7 @@ Not delegated:
 
 Waiting for a person since 4 December 2026:
 
-- A review of pull requests 2, 3 and 4 in the node's repository. No change by the loop has been merged, and cost per merged change, the changes reverted within 14 days and the replays of merged issues have nothing to count until one is.
+- A review of pull requests 3 and 4 in the node's repository, which stopped merging cleanly when pull request 2 was merged on 4 December 2026 (D-063). One change by the loop is merged, so cost per merged change, the changes reverted within 14 days and the replays of merged issues have one case to count.
 - Pull requests 34 (routing rules) and 36 (policy) in this repository, which are merged by hand.
 - An answer to the proposal for training runs (D-042) and to the proposal for planted faults (`docs/planted-faults.md`).
 - The name of the second repository, and the GitHub App installed on it.

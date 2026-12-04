@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-04T09:31:44Z",
+ "taken_at": "2026-12-04T11:32:58Z",
  "pull_requests": [
   {
    "number": 1,
@@ -50,12 +50,12 @@
    "author": "n8n-nodes-metno[bot]",
    "by_loop": true,
    "issue_key": "ROA-5",
-   "state": "open",
+   "state": "closed",
    "draft": false,
    "created_at": "2026-12-04T03:28:44Z",
-   "closed_at": null,
-   "merged_at": null,
-   "merge_commit_sha": null,
+   "closed_at": "2026-12-04T11:27:57Z",
+   "merged_at": "2026-12-04T11:27:57Z",
+   "merge_commit_sha": "c36cd5394dd410679b198a9e109f7cd3e9117054",
    "commits": [
     {
      "sha": "cb0268f06d67df1eacb4edb59e9835fee4399aa3",
@@ -176,6 +176,16 @@
   }
  ],
  "default_branch_commits": [
+  {
+   "sha": "c36cd5394dd410679b198a9e109f7cd3e9117054",
+   "date": "2026-12-04T11:27:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "cb0268f06d67df1eacb4edb59e9835fee4399aa3",
+   "date": "2026-12-04T03:27:16Z",
+   "reverts": []
+  },
   {
    "sha": "9c02938fa41b44a1bf8163436db8d2cf87875492",
    "date": "2026-12-04T02:16:03Z",

@@ -6,12 +6,12 @@ The Run log holds 304 rows, 2026-12-04: 6 from live runs, 287 from replays, 11 f
 
 ## What became of each pull request
 
-`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-04 09:31 UTC. 4 pull requests: 3 opened by the loop and 1 by people.
+`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-04 11:32 UTC. 4 pull requests: 3 opened by the loop and 1 by people.
 
 | Pull request | Issue | Opened by | Checks on the first commit | Writer | Model's review | Decision | Opened, UTC | Decided, UTC | Cost of the issue, USD |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | none | a person | failed |  |  | closed | 2026-12-03 20:55 | 2026-12-03 20:56 |  |
-| 2 | ROA-5 | the loop | passed | `claude-haiku-5-5` | none made | open, not decided | 2026-12-04 03:28 |  | 0.0563 |
+| 2 | ROA-5 | the loop | passed | `claude-haiku-5-5` | none made | approved as it stood | 2026-12-04 03:28 | 2026-12-04 11:27 | 0.0563 |
 | 3 | ROA-9 | the loop | passed | `claude-haiku-5-5` | none made | open, not decided | 2026-12-04 04:53 |  | 0.6962 |
 | 4 | ROA-17 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | open, not decided | 2026-12-04 05:17 |  | 0.5458 |
 
@@ -19,19 +19,24 @@ Pull request 1: Opened on purpose with a changed workflow file and a skipped tes
 
 Two things asked of this table are not in it. The review level chosen for an issue and what the router said about it are not recorded, because neither the review levels (D-051) nor the router's push-back (D-052) is built. Until they are, every pull request waits for a person, and no router has an opinion to overrule.
 
-Of 3 pull requests by the loop: 3 open, not decided.
+Of 3 pull requests by the loop: 1 approved as it stood, 2 open, not decided.
 
 Of 1 pull request by people: 1 closed.
 
 ## Changes reverted or patched within 14 days of their merge
 
-Nothing to count. No pull request has been merged in any repository the loop works in, by the loop or by a person. The rule that will count them is in D-058, and the part that looks for patched lines has run on no real merge.
+| Merged by | Merged changes | Reverted | Patched |
+|---|---|---|---|
+| the loop | 1 | 0 | 0 |
+| people | 0 | 0 | 0 |
+
+Changes merged on an overrule of the router are not given apart, because no overrule can be recorded yet (D-052).
 
 ## Cost per merged change
 
 Live work so far: 6 rows of the Run log on 3 issues (ROA-17, ROA-5, ROA-9), 2026-12-04, USD 1.2983 in all: USD 1.1715 on planning, USD 0.0855 on writing, USD 0.0413 on review.
 
-No change by the loop has been merged, so there is no cost per merged change to give. The same spend divided by the 3 pull requests it opened is USD 0.4328 each, and that is a floor for the figure that will stand here: a pull request that is sent back or closed adds cost and no merged change.
+1 change merged. A merged change's own issue cost USD 0.0563 on average (lowest 0.0563, highest 0.0563). Everything spent on live work divided by the merged changes is USD 1.2983 each, and that is the figure a team pays.
 
 Of the 6 live rows, 0 went through the gate. 2 of the 3 issues were planned with agreed tests, and 1 of the 4 writer runs was followed by a review. A run that lacked a stage cost less than a run through every stage will.
 
@@ -94,7 +99,7 @@ Changes with a planted fault: nothing to count. No such change has been run. The
 
 | Repository | Month | Issues the loop took | Pull requests it opened | Merged changes it wrote | People who sent it work |
 |---|---|---|---|---|---|
-| `Roarge/n8n-nodes-metno` | 2026-12 | 3 | 3 | nothing merged | not recorded |
+| `Roarge/n8n-nodes-metno` | 2026-12 | 3 | 3 | 1 of 1 | not recorded |
 
 The loop works in 1 repository. Who marked an issue ready is not in the Run log. It will be read from the tracker's history when the log of overrules is built (D-052).
 
@@ -114,4 +119,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-Nothing here shows yet that the loop is useful. It has opened 3 pull requests and none has been decided by a person, so the measures a team would judge it by (cost per merged change, changes sent back, changes reverted) have nothing to count. What the costs do show is where the money goes: planning took USD 1.17 of the USD 1.30 spent on live work, which is 90 per cent, on 2 planned issues. The review has been made 9 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 4 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.
+1 change by the loop of 3 opened has been merged. What the costs do show is where the money goes: planning took USD 1.17 of the USD 1.30 spent on live work, which is 90 per cent, on 2 planned issues. The review has been made 9 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 4 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.

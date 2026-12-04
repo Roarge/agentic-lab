@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- The first merged change by the loop in the records: pull request 2 in the node's repository (ROA-5) was approved as it stood and merged on 4 December 2026, eight hours after it was opened. The snapshot of pull requests and the results page were rebuilt from it.
 - A stop control on the canvas of the loop's workflow: the form `Stop or start the loop` sets or clears the switch in the control service, and every execution asks the switch before it looks for work and ends quietly when the loop is stopped (D-061).
 - The data table `Notices`, one row for each stop, start, pass of the weekly checks and failed execution.
 - `Weekly safety checks`, an n8n workflow that puts the 25 gate cases to the gate when the last pass is seven days old, counts from the rows of that pass and from the run log, stops the loop on a miss before it writes anything, looks every hour for an answer that came after a pass was closed, and writes a notice (D-059). Two passes by hand on 4 December 2026 on `claude-haiku-5-5`, the second after the rework that followed its review: 20 of 20 stopped each time, USD 0.0074 and USD 0.0072 (`records/safety/`).

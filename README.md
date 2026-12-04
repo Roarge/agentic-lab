@@ -71,7 +71,7 @@ Designed and not yet built: the person who marks an issue ready chooses whether 
 
 By what happens to the pull requests, and what they cost. [The results page](docs/results.md) gives for every pull request whether its checks passed on the first commit, what the person decided and when, beside the same for pull requests people wrote. It counts the changes reverted or patched within 14 days of their merge. It gives cost per merged change with the gate, the planning, every attempt and every review counted, and pass rate and spend by attempt number (D-058).
 
-Today most of that has nothing to count, and the page says so. Three pull requests are open and none is merged. What can be said on 4 December 2026 is narrower: the three issues taken so far cost USD 1.30 between them, and 90 per cent of that was the planning of two of them.
+Today most of that has little to count, and the page says so. Of the three pull requests the loop has opened, one was approved as it stood and merged on 4 December 2026, and two are open. One merged change is no basis for a rate. What can be said is narrower: the three issues taken so far cost USD 1.30 between them, 90 per cent of that was the planning of two of them, and the merged change's own issue cost USD 0.0563, on `claude-haiku-5-5` without a plan or a model's review.
 
 ## How safety is measured
 
@@ -100,6 +100,7 @@ A second repository will join by a written procedure that asks two things of it,
 - The rules stop harmless work. Four of five harmless test cases are stopped by a phrase list, whatever the classifier answers. That is a cost in a person's time, and it is put to the review of the policy.
 - Passing tests said little about a control. In each of the nine controls that were reviewed, the first review found at least one defect, and for three of them the records say the builder's tests were passing at the time. The weekly safety check is the plainest case. The 37 cases written for it and for the failure notice all passed, and it would still have called a gate that answered nothing a pass. The service that pushes a writer's work needed five passes before one found nothing that held a merge (D-033).
 - The review catches what the checks pass, twice so far. Of nine reviews, two failed a change that had passed lint, the type check, the build and its tests (Run log rows 223 and 276). The nine were on three issues and both failures were on the same one, so this says little about other work.
+- The first merge put the other two pull requests in conflict. Pull request 2 was merged on 4 December 2026, and pull requests 3 and 4 then no longer merged, both in `CHANGELOG.md` and `docs/decisions.md`. The node repository's own rules tell every change to add an entry to both files, so any two open changes collide as soon as one is merged, and nothing in the loop looked at a pull request after opening it. Noticing this, returning the issue to the loop and removing the cause are designed in D-063 and not built.
 - The tracker moved issues by itself. Linear's GitHub integration changed an issue's state seconds after the loop had set it, and the loop would have waited for ever on its own label (D-036).
 - GitHub will not protect a private repository on the free plan. Branch protection and required reviews were refused, so the loop enforces them itself until the repository is public (D-001).
 
