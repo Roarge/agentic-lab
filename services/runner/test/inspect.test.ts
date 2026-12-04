@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -340,14 +341,20 @@ describe('readBlobs', () => {
       repo.cleanup();
     });
     const id = sh(repo.dir, ['rev-parse', `${repo.base}:README.md`]).trim();
-    const read = readBlobs;
-    assert.equal((await read(repo.dir, [id], 1024)).get(id)?.data?.toString(), '# pkg\n');
-    const err = await read(repo.dir, [id], 1024, { timeoutMs: 1 }).then(
+    assert.equal((await readBlobs(repo.dir, [id], 1024)).get(id)?.data?.toString(), '# pkg\n');
+    // A loose object that is a named pipe: git blocks opening it, so the limit is reached whatever the load on the machine.
+    const objects = path.resolve(repo.dir, sh(repo.dir, ['rev-parse', '--git-path', 'objects']).trim());
+    const stuck = `ab${'c'.repeat(38)}`;
+    mkdirSync(path.join(objects, 'ab'), { recursive: true });
+    execFileSync('mkfifo', [path.join(objects, 'ab', 'c'.repeat(38))]);
+    const started = Date.now();
+    const err = await readBlobs(repo.dir, [stuck], 1024, { timeoutMs: 300 }).then(
       () => null,
       (e: unknown) => e,
     );
     assert.ok(err instanceof GitError, String(err));
     assert.equal(err.reason, 'timeout');
+    assert.ok(Date.now() - started < 30_000);
   });
 });
 
