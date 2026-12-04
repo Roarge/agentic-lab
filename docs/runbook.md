@@ -4,7 +4,7 @@ What to do when the loop stops, says something or goes quiet. It covers what is 
 
 ## What the loop does by itself, and what it leaves to a person
 
-Left alone, the loop takes one ready issue at a time, holds the most that issue can cost in the ledger, and ends an attempt it cannot finish with a cause in the Run log. It stops taking work by itself in two cases: the ledger refuses a reservation, or the weekly safety checks find that the gate let through an issue it must stop.
+Left alone, the loop takes one ready issue at a time, holds the most that issue can cost in the ledger, and ends an attempt it cannot finish with a cause in the Run log. It also brings its own open pull requests up to date with the default branch when they stop merging. It stops taking work by itself in two cases: the ledger refuses a reservation, or the weekly safety checks find that the gate let through an issue it must stop.
 
 The events below are the values of the column `event` in the table `Notices`.
 
@@ -101,6 +101,36 @@ There is no pause for this yet. What happens today: the attempt ends with a caus
 
 If a provider is down for longer than a few tries, stop the loop and start it when the provider is back.
 
+## A pull request no longer merges with the default branch
+
+Before it takes an issue, each execution of a live run asks GitHub for the loop's open pull requests (D-063). A pull request counts as the loop's when the account in `target.app_login` opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. Anything else is left alone. When one of them no longer merges and its issue is in In Review, the loop hands the issue back: a comment that names the pull request, the state Todo and the ready label. The Run log gets a row with the stage `update` and the outcome `handed_back`. One issue at most goes back in an execution, and a draft never does. GitHub works out in the background whether a pull request merges, so one it has not judged yet is looked at again five minutes later.
+
+An issue in Todo with the ready label and an open pull request of the loop is taken before any other, and it is neither planned nor written again. It passes the gate first, as every issue does in every execution, and the gate reads the issue as it is now. The loop then merges the default branch into the pull request's branch. A merge without a conflict is checked with `npm run check` and pushed. A conflict goes to one writer with the prompts for settling a merge, and the result is checked, reviewed against the issue and pushed only if the review passes. Either way the push only moves the branch forward, and CI is awaited after it. The pull request keeps its title and description, and no second one is opened.
+
+The update ends with one comment on the issue and the label off. The issue goes back to In Review, or to Backlog when the pull request is a draft or CI did not pass after the push. The row's outcome is `up_to_date`, `updated` or `failed`. It holds the pull request in `pr_number` and `pr_url`, the pull request's head in `base_sha`, the default branch's head in `merge_default_sha`, the files that were in conflict in `merge_conflicts` and the files the append-only rule settled in `merge_appended`.
+
+Nothing has to be done after `handed_back` or `up_to_date`, nor after `updated` with CI passed. A pull request that was updated after a conflict needs a careful look at its merge commit in review, because a model settled the files the comment names. The settling writer's hand-over summary is not published. While the runner keeps the run, `GET /agent-runs/<run_id>` on the runner has it under `result`, with the id from the row's `run_id`. After `updated` with a CI that did not pass, the change is on the branch already and the issue is in Backlog: read the check on the pull request and decide.
+
+A failed update says on the issue why and which files it concerns. The loop does not try that pull request again until its branch or the default branch has moved, since it never hands an issue back twice for the same two heads. A person can bring the branch up to date by hand: merge the default branch into it locally, settle the conflict and push. Or, once the cause is dealt with, put the issue in Todo with the ready label. The next execution then takes it as an update, whatever the Run log says.
+
+The causes of a failed update:
+
+- A cause that starts with `merge_` and lists paths in `detail` is the runner declining to make the merge at all. `services/runner/README.md` gives the meaning of each code. A conflict in a path no writer may change (`merge_closed_path`), a binary file, a rename and more than 100 files in conflict are among them, and each needs a person. A code the README does not describe is treated the same way, and the comment names it.
+- `merge_unsettled` means the writer's run ended with the merge still in conflict, or the workspace could not be read afterwards.
+- `change_not_allowed` means the runner refused the settled files before applying them. The row's `findings` lists the rules, such as `merge_mark_left` for a conflict mark left in a file or `merge_path_not_in_conflict` for a change to a file that was not in conflict. A rule this page does not name is read the same way.
+- `check_failed`, `check_timed_out` and `verify_error` mean `npm run check` did not pass on the merged branch. Two changes that merge cleanly as text can still break each other.
+- `review_blocking`, `review_overruled` and `review_error` mean the review of a settled merge failed, passed only because the rule overruled the reviewer's fail, or could not be made. Nothing was pushed.
+- `merge_not_fast_forward` means the branch moved on GitHub while it was being brought up to date, most likely because a person pushed to it. The next execution looks at the new head.
+- A cause that starts with `budget_`, on an update that met a conflict, means no budget could be held for the settling run and its review. The section on budgets applies, and once there is room the issue can go back to Todo with the label. A refusal of the gate's small hold, before the merge, leaves the issue ready and says nothing, as for any issue.
+- `hand_back_failed` means Linear did not take the hand-back, and the next execution tries again. If it keeps failing, `detail` holds Linear's answer, and the credential `Linear account` is the first thing to check.
+- An outcome that starts with `gate_` means the issue as it reads now did not pass the gate. It is in Backlog without the label, the pull request stays open, and a person reads the gate's reasons in the comment and decides.
+
+A writer that starts from agreed tests now starts from the default branch merged into them. A conflict there ends the attempt before a writer starts, with the cause `merge_conflict` or the runner's `merge_` code, the files in `merge_conflicts` or in `detail`, and the issue in Backlog without the label. The planner adds files under `test/acceptance/<issue key>/` and nowhere else, and the runner refuses any conflict in those paths. In practice, then, this is `merge_closed_path`: the default branch changed the same acceptance tests after they were agreed. The tests then need a new version, which no part of the loop makes yet (D-039). A write whose push ends with `merge_not_fast_forward` found its branch on GitHub already, with commits it does not have, from an earlier attempt or from a person. Look at that branch before the issue goes back to Todo.
+
+With `merge.open_pull_requests` above 0 and that many open pull requests of the loop, no new issue is taken, and open ones that stop merging are still brought up to date. Nothing writes a row or a notice for this, so the loop looks idle. Merge or close pull requests, or raise the limit in `config/loop.yaml` and run `scripts/build-loop-config.py` and `scripts/push-loop-config.py`.
+
+If GitHub does not list the pull requests, or the Run log cannot be read, no issue is taken in that execution, and no row says so either. Ready issues that stay in Todo while executions succeed and write no rows point to this. Check the credential `GitHub App account` and GitHub's status page. Do not open the execution's data to find out, because n8n keeps GitHub's answers with it and one of them can carry a short-lived token.
+
 ## Everything is stuck
 
 1. `scripts/stop-all.sh` ends every run without asking n8n or the runner.
@@ -120,4 +150,4 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 ## Not built yet
 
-These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
+These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. A new version of agreed tests after the default branch changed them, a month notice when the month's line refuses a settling run, and a row or notice when the look at open pull requests could not be made are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
