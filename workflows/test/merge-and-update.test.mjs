@@ -190,6 +190,24 @@ look = choose({ rows: [{ ...handedBack, merge_default_sha: sha('9') }] });
 ok('the default branch has moved since: handed back again', look.hand_back !== null);
 look = choose({ rows: [{ ...handedBack, base_sha: sha('9') }] });
 ok('the pull request has moved since: handed back again', look.hand_back !== null);
+// After a failed update the pull request waits for a person, whatever the default branch does.
+const MAIN2 = sha('f');
+const failedUpdate = (extra = {}) => ({ source: 'loop', stage: 'update', outcome: 'failed', cause: 'merge_not_content', pr_number: 12, base_sha: HEAD, merge_default_sha: MAIN, workspace_id: '', ...extra });
+const moved = (rows) => choose({ rows, ref: { statusCode: 200, body: { object: { sha: MAIN2 } } } });
+look = moved([failedUpdate()]);
+ok('a failed update is not handed back again when only the default branch has moved', look.hand_back === null);
+for (const [label, extra] of [['a gate that refused it', { outcome: 'gate_refuse', cause: 'gate_refuse' }], ['a gate that sent it to a person', { outcome: 'gate_person', cause: 'gate_person' }],
+  ['a gate that gave up after tries without an answer', { cause: 'gate_gave_up' }], ['a refusal of the budget for settling', { cause: 'budget_month', workspace_id: 'w1' }],
+  ['a ledger that did not answer for settling, after which the issue was told and the label taken off', { cause: 'budget_unavailable', workspace_id: 'w1' }], ['a stop before the push', { cause: 'stopped_early', workspace_id: 'w1' }]]) {
+  ok('nor after ' + label, moved([failedUpdate(extra)]).hand_back === null);
+}
+look = moved([failedUpdate({ base_sha: sha('9') })]);
+ok('once the head of the pull request differs from the one the failed update saw, it is handed back', look.hand_back !== null && look.hand_back.number === 12);
+for (const [label, extra] of [['a gate that gave no answer', { cause: 'gate_unavailable' }], ['a ledger that gave no answer before the gate', { cause: 'budget_unavailable' }], ['a budget that refused before the gate', { cause: 'budget_stop' }]]) {
+  ok('after ' + label + ', which left the issue ready, a moved default branch is a new pair as before', moved([failedUpdate(extra)]).hand_back !== null);
+  ok('and the same pair is still not handed back twice (' + label + ')', choose({ rows: [failedUpdate(extra)] }).hand_back === null);
+}
+ok('an update that did not fail does not hold the pull request back once the default branch moves', moved([failedUpdate({ outcome: 'updated', cause: '' })]).hand_back !== null);
 look = choose({ rows: [{ ...handedBack, stage: 'write' }] });
 ok('a row of another stage does not count', look.hand_back !== null);
 look = choose({ readError: true });
@@ -627,7 +645,7 @@ ok('the comment names the files that were in conflict', comment(r) === 'The pull
 ok('the row keeps the files in conflict', r.row.merge_outcome === 'conflict' && r.row.merge_conflicts === '["src/a.ts","docs/b.md"]');
 r = record(update, settledSteps(reviewOf('fail'), null));
 ok('a review that did not pass: nothing pushed, and the update failed', r.outcome === 'failed' && r.cause === 'review_blocking');
-ok('the comment says it could not be brought up to date and why, with the files', comment(r) === 'The pull request ' + pullUrl + ' could not be brought up to date with the default branch `main`: a review of the settled merge against the issue did not pass. The files concerned: `src/a.ts`, `docs/b.md`. A person has to bring it up to date. The loop does not try again until the branch or `main` has moved.' && plain(comment(r)), comment(r));
+ok('the comment says it could not be brought up to date and why, with the files', comment(r) === 'The pull request ' + pullUrl + ' could not be brought up to date with the default branch `main`: a review of the settled merge against the issue did not pass. The files concerned: `src/a.ts`, `docs/b.md`. A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.' && plain(comment(r)), comment(r));
 r = record(update, settledSteps(reviewOf('pass', { overruled: true }), null));
 ok('a pass the rule made of the reviewer\'s fail does not let a settled merge out', r.outcome === 'failed' && r.cause === 'review_overruled' && plain(comment(r)));
 r = record(update, settledSteps({ ok: false, cause: 'review_error', detail: 'status 529', review: { made: false, findings: [] } }, null));

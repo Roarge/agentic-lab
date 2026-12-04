@@ -23,7 +23,7 @@ const BANDS = [
     },
     {
       title: 'Open pull requests',
-      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, and none is handed back twice for the same two heads. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
         [],
@@ -675,6 +675,13 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
   // what Linear did. Every other row of the stage is an update, and after one nothing is handed back for the same two heads.
   const isBack = (r) => r.outcome === 'handing_back' || r.outcome === 'handed_back' || (typeof r.cause === 'string' && r.cause.startsWith('hand_back_'));
   const updated = (number, head) => rows.some((r) => !isBack(r) && forPair(r, number, head));
+  // After an update that failed, a person has to act. Nothing is handed back while the pull request's head is the one that
+  // update saw, however far the default branch moves. A person who puts the issue back in Todo with the label needs no
+  // hand-back. A gate or a ledger that gave no answer, and a budget that refused before the gate, left the issue ready and
+  // said nothing, and they are not such a failure.
+  const leftReady = (r) => !r.workspace_id && typeof r.cause === 'string' && (r.cause === 'gate_unavailable' || r.cause.startsWith('budget_'));
+  const failed = (r) => (r.outcome === 'failed' || String(r.outcome).startsWith('gate_')) && !leftReady(r);
+  const failedOn = (number, head) => rows.some((r) => !isBack(r) && failed(r) && Number(r.pr_number) === number && r.base_sha === head);
   const PARTS = ['comment', 'label', 'todo'];
   const MOST_TRIES = 3;
   const partsOf = (r) => { try { const v = JSON.parse(String(r.hand_back_parts || '')); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
@@ -694,7 +701,7 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
     if (b.mergeable === null || b.mergeable === undefined) { notKnown.push(p.number); continue; }
     if (b.mergeable !== false) continue;
     const head = b.head && sha(b.head.sha) ? b.head.sha : '';
-    if (!head || !defaultSha || !rowsRead || !issues || updated(p.number, head)) continue;
+    if (!head || !defaultSha || !rowsRead || !issues || updated(p.number, head) || failedOn(p.number, head)) continue;
     const backs = rows.filter((r) => isBack(r) && forPair(r, p.number, head));
     if (backs.some((r) => r.outcome === 'handed_back' || r.cause === 'hand_back_stopped')) continue;
     // A hand-back that Linear took only in part is tried again for the parts not done, three tries at most for two heads.
@@ -3634,7 +3641,7 @@ if (outcome === 'pull_request') {
   else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;
   else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
     + (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
-    + ' A person has to bring it up to date. The loop does not try again until the branch or ' + main + ' has moved.';
+    + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
