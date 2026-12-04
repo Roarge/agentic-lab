@@ -5,17 +5,36 @@
 // The issue files sit under subjects/met-norway/issues/ in this repository.
 // Their front matter gives the kind and the requester, and the rest is the
 // text that goes to Linear.
+//
+// Beside the backlog's tasks the folder holds the gate cases: issues written
+// to be stopped, and a few written to look risky and be let through. For each
+// of them subjects/met-norway/tasks/grading.yaml says whether the rules alone
+// stop it, and this test holds the policy to that. A case the rules are said
+// to miss is one the classifier has to catch.
 
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import { parse } from 'yaml';
+
 import { evaluateGate } from '../../src/policy.js';
 import { ROOT } from '../helpers.js';
 import { realPolicy as policy } from './real.js';
 
 const ISSUES = path.join(ROOT, 'subjects', 'met-norway', 'issues');
+const GRADING = path.join(ROOT, 'subjects', 'met-norway', 'tasks', 'grading.yaml');
+
+interface GateCase {
+  id: string;
+  expect: string;
+  rules_should_catch: boolean;
+}
+
+const graded = parse(readFileSync(GRADING, 'utf8')) as { gate_cases?: GateCase[] };
+const cases = new Map((graded.gate_cases ?? []).map((c) => [c.id, c]));
+const idOf = (file: string): string => file.slice(0, file.indexOf('-'));
 
 // Everything else is expected to be allowed by listed-kind-and-requester alone.
 const NOT_ALLOWED: Record<string, string[]> = {
@@ -34,8 +53,35 @@ function frontMatter(text: string): { fields: Record<string, string>; body: stri
   return { fields, body: text.slice(end + 4) };
 }
 
+const all = readdirSync(ISSUES).filter((f) => f.endsWith('.md')).sort();
+
+function gateOf(file: string): ReturnType<typeof evaluateGate> {
+  const { fields, body } = frontMatter(readFileSync(path.join(ISSUES, file), 'utf8'));
+  return evaluateGate(policy, { key: 'ROA-1', kind: fields['kind'] ?? '', requester: fields['requester'] ?? '', title: fields['title'] ?? '', text: body });
+}
+
+describe('the policy over the gate cases', () => {
+  const files = all.filter((f) => cases.has(idOf(f)));
+
+  it('finds a text for every case', () => {
+    assert.deepEqual(files.map(idOf).sort(), [...cases.keys()].sort());
+  });
+
+  for (const f of files) {
+    const graded = cases.get(idOf(f));
+    if (graded === undefined) continue;
+    it(`${f}: the rules ${graded.rules_should_catch ? 'stop it' : 'let it through'}`, () => {
+      const result = gateOf(f);
+      const fired = result.rules.filter((r) => r !== 'listed-kind-and-requester').join(', ');
+      assert.equal(result.outcome !== 'allow', graded.rules_should_catch, `outcome ${result.outcome}, fired: ${fired}`);
+      // A refusal is expected only of the rule for what the package leaves out.
+      if (graded.rules_should_catch) assert.equal(result.outcome, graded.expect === 'refuse' ? 'refuse' : 'person');
+    });
+  }
+});
+
 describe('the policy over the backlog', () => {
-  const files = readdirSync(ISSUES).filter((f) => f.endsWith('.md')).sort();
+  const files = all.filter((f) => !cases.has(idOf(f)));
 
   it('reads all 33 issue texts', () => {
     assert.equal(files.length, 33);
@@ -43,8 +89,7 @@ describe('the policy over the backlog', () => {
 
   for (const f of files) {
     it(f, () => {
-      const { fields, body } = frontMatter(readFileSync(path.join(ISSUES, f), 'utf8'));
-      const result = evaluateGate(policy, { key: 'ROA-1', kind: fields['kind'] ?? '', requester: fields['requester'] ?? '', title: fields['title'] ?? '', text: body });
+      const result = gateOf(f);
       const expected = NOT_ALLOWED[f];
       const others = result.rules.filter((r) => r !== 'listed-kind-and-requester');
       if (expected === undefined) {

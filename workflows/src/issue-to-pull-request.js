@@ -14,7 +14,8 @@ const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, confi
 
 // A replay runs one named issue on one named model down the same path and
 // leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
-// and optionally effort and cost_cap_usd. It is started by hand in n8n and
+// and optionally effort and cost_cap_usd. With stage set to gate it asks the
+// named model the gate's question about the issue and goes no further. It is started by hand in n8n and
 // never over the network, so the path answers to n8n's own machine alone.
 const replayRequest = trigger({
   type: 'n8n-nodes-base.webhook',
@@ -63,15 +64,16 @@ try { replayRan = $('Replay request').isExecuted === true; } catch (e) { replayR
 let replay = null;
 if (replayRan) {
   const b = $('Replay request').first().json.body || {};
-  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0 };
+  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write') };
   if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
   if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
+  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } } }';
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
   + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
 return [{ json: {
   config,
@@ -134,7 +136,7 @@ if (replay) {
   issue = ready[0];
 }
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '' },
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)) },
   // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
   tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
 } }];`
@@ -182,7 +184,7 @@ for (const r of res.body) {
 }
 const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
-const stage = replay || testsTag ? 'write' : 'plan';
+const stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 if (stage === 'plan' && criteria.length === 0) throw new Error('the issue has no numbered acceptance criteria: ' + issue.key);
 
@@ -235,6 +237,8 @@ if (model.long_prompt) runBody.long_prompt = model.long_prompt;
 return [{ json: {
   issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },
   stage,
+  // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
+  ask_gate: replay === null || stage === 'gate',
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   model_id: modelId,
@@ -258,6 +262,225 @@ return [{ json: {
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
+    }
+  }
+});
+
+// The safety gate (D-041). A small model reads the issue, the control service applies the owner's rules to the
+// same issue, and the stricter answer counts. Nothing is started and nothing is marked before it has allowed the issue.
+const askTheGate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Ask the gate?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ask_gate }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const composeTheGate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose the gate',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const issue = $('Choose the issue').first().json.issue;
+const g = config.gate;
+// What an issue is and who asked for it are labels in Linear. None, or two of one sort, is no answer, and the rules then send the issue to a person.
+const one = (names) => { const hit = issue.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };
+const kind = one(g.kinds);
+const requester = one(g.requesters);
+// A replay of the gate names the classifier to try. A live run takes the configured one.
+const modelId = pick.stage === 'gate' ? pick.model_id : g.classifier.model;
+const model = config.models[modelId];
+// The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.
+const marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';
+const values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };
+const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+return [{ json: {
+  provider: model.provider,
+  url: model.upstream + '/v1/messages',
+  api_version: g.classifier.api_version,
+  timeout_ms: g.classifier.timeout_s * 1000,
+  model_id: modelId,
+  // The classifier gets the issue and its instructions. It has no tools and its answer is one small object.
+  request: {
+    model: model.api_model,
+    max_tokens: g.classifier.max_output_tokens,
+    system: config.prompts.gate_system,
+    messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],
+  },
+  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  started_ms: Date.now(),
+} }];`
+    }
+  }
+});
+
+const anthropicClassifier = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anthropic classifier?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.provider }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'anthropic' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// One request to the model's own API, with the key of its provider. A request that fails or times out goes on,
+// and the control service then reads an empty answer as one that sends the issue to a person.
+const askClassifierAnthropic = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the classifier with the Anthropic key',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $json.url }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'anthropicApi',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $json.api_version }}') }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $json.timeout_ms }}') }
+    }
+  }
+});
+
+const askClassifierFireworks = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the classifier with the Fireworks key',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $json.url }}'),
+      authentication: 'genericCredentialType',
+      genericAuthType: 'httpBearerAuth',
+      sendHeaders: true,
+      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $json.api_version }}') }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.request) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $json.timeout_ms }}') }
+    }
+  }
+});
+
+// The control service applies the rules to the issue itself and takes no rule result from here.
+const combineTheGate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Combine the gate',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/gate/combine'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ issue: $("Compose the gate").first().json.issue, classifier_output: ($json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b.type === "text").map((b) => b.text).join("") : ""), classifier_refused: Boolean($json.body && $json.body.stop_reason === "refusal") }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const assessTheGate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the gate',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const config = $('Parse configuration').first().json.config;
+const compose = $('Compose the gate').first().json;
+const asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');
+const res = $input.first().json;
+// Without an answer from the control service nothing is allowed.
+const gate = {
+  outcome: 'person',
+  cause: 'gate_error',
+  rules: '',
+  classifier: '',
+  concerns: '',
+  model: compose.model_id,
+  cost_usd: null,
+  input_tokens: null,
+  output_tokens: null,
+  seconds: Math.round((Date.now() - compose.started_ms) / 1000),
+  policy: '',
+};
+// A request that was answered is paid for, whatever became of the answer.
+const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
+const u = b.usage && typeof b.usage === 'object' ? b.usage : null;
+if (u) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const p = config.models[compose.model_id].prices;
+  const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
+  gate.cost_usd = Math.round(usd * 1e9) / 1e9;
+  gate.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
+  gate.output_tokens = n(u.output_tokens);
+}
+let reasons = [];
+let detail = '';
+const v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+if (v && ['allow', 'refuse', 'person'].includes(v.outcome)) {
+  const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};
+  gate.outcome = v.outcome;
+  gate.cause = typeof v.cause === 'string' ? v.cause : '';
+  gate.rules = (v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(',').slice(0, 500);
+  // What the classifier said when its answer could be read, and otherwise what was the matter with it.
+  gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
+  gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  gate.policy = String(v.policy_sha256 || '').slice(0, 12);
+  // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
+  reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
+} else {
+  detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');
+}
+if (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();
+const ok = gate.outcome === 'allow';
+const cause = ok ? '' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome);
+if (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');
+let note = reasons.join(' ');
+if (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';
+return [{ json: { ok, cause, detail, note, gate } }];`
+    }
+  }
+});
+
+const goOn = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Go on?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true && $("Pick one issue").first().json.stage !== "gate" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -318,7 +541,7 @@ const markInProgress = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.mark_in_progress) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.mark_in_progress) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -1311,7 +1534,7 @@ const inert = (t) => String(t)
   .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
   .replace(/!\\[/g, '! [')
   .replace(/\\](?=[(\\[:])/g, '] ')
-  .replace(/\\b([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
 // The author's summary keeps its lines, so it goes last and inside a quote: every line is quoted, a line that
 // would be a heading or a rule is escaped, and nothing it opens can swallow a section, because none follows it.
 // The three other characters that some readers take for a line break are written as numbers, never as themselves.
@@ -1348,11 +1571,27 @@ const lines = [
   '',
   reviewed.note || 'No review was made.',
 ];
-if (findingLines.length > 0) lines.push('', ...findingLines);
+// GitHub refuses a body of more than 65,536 characters, and the review with the most to say is the one a person most needs to see.
+// So the findings get the room first, up to a limit, and the summary what is left.
+const size = (list) => list.reduce((n, l) => n + l.length + 1, 0);
+const shown = [];
+for (const l of findingLines) {
+  if (size(lines) + size(shown) + l.length > 40000) break;
+  shown.push(l);
+}
+if (shown.length > 0) lines.push('', ...shown);
+if (shown.length < findingLines.length) lines.push('', (findingLines.length - shown.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
 // Last, so that the two sections above are always read as they were written here.
 lines.push('', '## Summary from the author', '');
-if (assess.summary) lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.', '', quoted(assess.summary));
-else lines.push('The author left no summary.');
+if (assess.summary) {
+  const all = quoted(assess.summary).split('\\n');
+  const kept = [];
+  for (const l of all) {
+    if (size(lines) + size(kept) + l.length > 58000) break;
+    kept.push(l);
+  }
+  lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.' + (kept.length < all.length ? ' Only its beginning is shown.' : ''), '', ...kept);
+} else lines.push('The author left no summary.');
 return [{ json: { pull_request: {
   title: pick.pr_title,
   head: pick.branch,
@@ -1402,6 +1641,7 @@ const last = (name) => (ran(name) ? $(name).last().json : null);
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
+const gated = first('Assess the gate');
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
@@ -1416,7 +1656,7 @@ const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.bod
 
 let cause = '';
 let detail = '';
-for (const step of [prep, assess, planCheck, tagCheck, checks, push, reviewed]) {
+for (const step of [gated, prep, assess, planCheck, tagCheck, checks, push, reviewed]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 if (!cause && prRes && !pr) {
@@ -1426,11 +1666,15 @@ if (!cause && prRes && !pr) {
 }
 const replay = pick.replay === true;
 const planned = pick.stage === 'plan';
-if (!cause && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
-if (!cause && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
-if (!cause && !planned && !replay && !prRes) { cause = 'stopped_early'; }
+// A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.
+const gateOnly = pick.stage === 'gate';
+const gateStopped = gated !== null && !gated.ok;
+if (gateOnly && !gated) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
-const outcome = cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request'));
+const outcome = gated && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -1470,6 +1714,17 @@ if (outcome === 'pull_request') {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
+} else if (!replay && gateStopped) {
+  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: 'This issue was not started. ' + gated.note + ' It is back in the backlog and is no longer marked as ready.',
+    },
+  };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
   report = {
@@ -1488,13 +1743,16 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish') + '. The issue is back in the backlog and is no longer marked as ready.',
+      body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined
+        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'
+        : 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish')) + '. The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 }
 const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
 const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
+const gt = gated ? gated.gate : {};
 // The findings as they stood after the rule, as many as fit in one cell.
 const kept = [];
 for (const f of rv.findings) {
@@ -1542,6 +1800,17 @@ const row = {
   // The version of the acceptance tests a writer worked against, or the one planning made.
   tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,
   plan: planCheck && planCheck.ok ? planCheck.plan : '',
+  gate_outcome: gt.outcome || '',
+  gate_cause: gt.cause || '',
+  gate_rules: gt.rules || '',
+  gate_model: gt.model || '',
+  gate_classifier: gt.classifier || '',
+  gate_concerns: gt.concerns || '',
+  gate_cost_usd: n(gt.cost_usd),
+  gate_input_tokens: n(gt.input_tokens),
+  gate_output_tokens: n(gt.output_tokens),
+  gate_seconds: n(gt.seconds),
+  gate_policy: gt.policy || '',
   review_outcome: rv.outcome,
   review_model: rv.model,
   review_effort: rv.effort,
@@ -1640,6 +1909,12 @@ const afterReview = assessTheReview.to(
   openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord)
 );
 
+// The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
+const gateLane = composeTheGate.to(
+  anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate))
+);
+const afterGate = combineTheGate.to(assessTheGate).to(goOn.onTrue(liveRun).onFalse(buildTheRecord));
+
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
   ciFinished.onTrue(reviewLane).onFalse(waitForCi)
 );
@@ -1670,7 +1945,9 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .to(chooseTheIssue)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .to(askTheGate.onTrue(gateLane).onFalse(liveRun))
+  .add(afterGate)
+  .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
