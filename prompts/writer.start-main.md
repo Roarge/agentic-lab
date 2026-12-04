@@ -1,1 +1,0 @@
-Your working branch `work` starts from `main`. When acceptance tests have been agreed for the issue, the commit that added them is on the branch as well, and `main` may have been merged into that commit since, so the branch's last commit can be that merge.

@@ -55,7 +55,7 @@ const BANDS = [
   [
     {
       title: 'Write',
-      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. After a review that failed the change, the next attempt continues from the branch that review left, and the next writer is told what ended the earlier attempt. The agent never holds a key, never pushes and does not judge its own work.',
+      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
         [null, null, null, null, null, null, 'Start writer with the Fireworks key']
@@ -1385,18 +1385,15 @@ const most = config.attempts && Number.isInteger(config.attempts.max) && config.
 if (most === 0) throw new Error('the configuration has no attempts.max');
 // A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
 const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
-// What became of the earlier attempts. A review that failed a change sent the issue round with the change on GitHub, on the
-// issue's branch and with no pull request, and every later attempt continues from that branch, since a branch made with a
-// merge is only ever moved forward. A failed check published nothing, so the attempt after it starts again from the agreed
-// tests. So does one after a try to continue that could not make its workspace, which a branch that went or moved leads to.
+// What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
+// as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
+// holds. A review that failed a change left that change's branch on GitHub with no pull request. The runner only moves a
+// branch made with a merge forward, so an attempt whose branch name such a review left takes the name with its number added.
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
-const stem = config.target.branch_prefix + issue.key;
-const ownBranch = (b) => typeof b === 'string' && (b === stem || (b.startsWith(stem + '-') && /^[a-z0-9-]*$/.test(b.slice(stem.length + 1))));
-const keptRow = latestOf(earlier.filter((r) => r.cause === 'review_blocking' && r.ci_conclusion === 'success' && !(Number(r.pr_number) > 0) && ownBranch(r.branch)));
-const lostSince = keptRow !== null && planned.some((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key && r.tests_tag === testsTag
-  && r.cause === 'workspace_failed' && r.branch === keptRow.branch && order(r, keptRow) > 0);
-const earlierBranch = keptRow !== null && !lostSince ? keptRow.branch : '';
+const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking');
+const left = [...new Set(reviewedRows.map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
+const reviewedRow = latestOf(reviewedRows);
 const lastRow = latestOf(earlier);
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
@@ -1412,9 +1409,9 @@ if (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math
 // The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.
 const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
-// An update works on the branch its pull request was opened from, whatever the issue's title has become since, and an
-// attempt that continues from an earlier one on the branch that attempt published.
-const branch = update ? pull.head_ref : (earlierBranch || config.target.branch_prefix + issue.key + '-' + slug);
+// An update works on the branch its pull request was opened from, whatever the issue's title has become since.
+const named = config.target.branch_prefix + issue.key + '-' + slug;
+const branch = update ? pull.head_ref : (left.includes(named) ? named + '-' + attempt : named);
 const values = {
   issue_key: issue.key,
   issue_title: issue.title,
@@ -1427,9 +1424,8 @@ const values = {
 const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
 const fill = (text) => fillWith(text, values);
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
-values.start_note = fill((earlierBranch ? config.prompts.writer_start_earlier : config.prompts.writer_start_main).trim());
-// What the next writer is told of the earlier attempts: what the review asked for when it continues from a reviewed change,
-// and what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
+// What the next writer is told of the earlier attempts: what the last review that failed a change asked for and found, and
+// what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
 // after they were written, so nothing in them can close a block early, and nothing in them is filled in.
 const tick = String.fromCharCode(96);
 const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]/g, '');
@@ -1440,9 +1436,9 @@ const markerFor = (texts) => {
   return m;
 };
 const notes = [];
-if (keptRow !== null && earlierBranch) {
+if (reviewedRow !== null) {
   let findings = [];
-  try { findings = JSON.parse(keptRow.review_findings || '[]'); } catch (e) { findings = []; }
+  try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
   if (!Array.isArray(findings)) findings = [];
   const basis = (r) => {
     if (!r || typeof r !== 'object') return '';
@@ -1453,7 +1449,7 @@ if (keptRow !== null && earlierBranch) {
     return '';
   };
   const lines = [];
-  const asked = clean(keptRow.review_next_attempt || '').trim().slice(0, 2000);
+  const asked = clean(reviewedRow.review_next_attempt || '').trim().slice(0, 2000);
   if (asked) lines.push(asked, '');
   let size = asked.length;
   for (const f of findings) {
@@ -1492,7 +1488,7 @@ const settleValues = update ? {
 // the default branch into the pull request's branch. A replay starts from the tag as it was, so that every model it puts to an
 // issue gets the same start.
 const withMerge = update || (stage === 'write' && testsTag !== '' && !replay);
-const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (earlierBranch || testsTag || config.target.default_branch) };
+const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (testsTag || config.target.default_branch) };
 if (withMerge) workspaceBody.merge = { author: mc.author, append_only: mc.append_only, closed: mc.closed };
 // The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
 const policy = stage === 'plan'
@@ -1529,8 +1525,8 @@ return [{ json: {
   attempt,
   attempts_max: most,
   may_return: mayReturn,
-  // The branch an earlier attempt published and this one continues from, or nothing when it starts from the agreed tests.
-  earlier_branch: earlierBranch,
+  // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
+  left_branches: left,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
   pull_request: pull,
@@ -2291,9 +2287,7 @@ return [{ json: {
   // Where the diff for a review starts. A writer's change is read from where the writer started, the merge when there was
   // one, so that what the default branch brought is not shown as the writer's. An update is read against the default
   // branch's head, so that the review sees all that the pull request adds.
-  // A change that continues from an earlier attempt's is read against the default branch's head as well, so that the review
-  // sees the whole change and not only this attempt's part of it.
-  review_base: update || pick.earlier_branch ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
+  review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
   // The same check as a written change gets, for an update that has nothing else.
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
   start_body: ok && !update ? { ...pick.run_body, caps, reservation_ref: hold.ref } : null,
@@ -3840,13 +3834,7 @@ const ownTests = touched.filter((t) => isTest(t.path) && !t.path.startsWith('tes
 if (ownTests > 0) open.push('The change adds or edits ' + count(ownTests, 'test file', 'test files') + ' of its own, written by the author of the code.');
 open.push('The checks ran without network, so nothing here has been tried against the live API.');
 open.push('The review was automated. Of what it says, only the basis of a blocking finding is checked.');
-// A change that continues from an earlier attempt's holds that change as well, so its size is counted from its diff, as
-// GitHub shows it. A first attempt's is the size of its run.
-const continued = typeof pick.earlier_branch === 'string' && pick.earlier_branch !== '';
-const sum = (k) => touched.reduce((n, t) => n + t[k], 0);
-const amount = continued ? { files: touched.length, added: sum('added'), deleted: sum('deleted') } : { files: m.files_changed, added: m.lines_added, deleted: m.lines_deleted };
-if (continued) open.push('This change continues from the change of an earlier attempt at the issue, which did not pass its review. The summary below is the last attempt\\'s own.');
-const sizeText = count(amount.files, 'file', 'files') + ' with ' + count(amount.added, 'line', 'lines') + ' added and ' + amount.deleted + ' deleted';
+const sizeText = count(m.files_changed, 'file', 'files') + ' with ' + count(m.lines_added, 'line', 'lines') + ' added and ' + m.lines_deleted + ' deleted';
 const lines = [
   // The first paragraph is for a reader who does not know the code: what the change is for, how large it is, what was run and how it ended.
   'This change is for [' + pick.issue.key + '](' + pick.issue.url + '), ' + plain(pick.issue.title).replace(/[.]+$/, '') + '. It touches ' + sizeText + (folderText ? ': ' + folderText : '') + '. '
@@ -3869,7 +3857,7 @@ const lines = [
   '| ' + tick + 'npm run check' + tick + ' on a clean copy of this branch at ' + tick + push.sha.slice(0, 7) + tick + ', without network | exit ' + checks.verify_exit + ' in ' + Math.round((checks.verify_ms || 0) / 1000) + ' s |',
   '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
   '| Protected paths, dependency changes and size limits | no findings |',
-  '| Size | ' + amount.files + ' files, ' + amount.added + ' lines added, ' + amount.deleted + ' deleted |',
+  '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
   ...(pick.tests_tag ? ['| Acceptance tests agreed before the change was written | tag ' + tick + pick.tests_tag + tick + ', which the author could not change |'] : []),
   '',
   '## Review',
@@ -4088,11 +4076,9 @@ const concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep 
 const shownPath = (p) => tick + String(p).replace(/[\u0000-\u001f\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick;
 const files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');
 const main = tick + config.target.default_branch + tick;
-// An attempt that continued from an earlier one merged the default branch into the branch that attempt published.
-const into = pick.earlier_branch ? 'the branch an earlier attempt left' : 'the agreed acceptance tests';
 const why = (c) => {
-  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into ' + into + ' without a conflict';
-  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into ' + into + ': ' + mergeReason(c);
+  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests without a conflict';
+  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests: ' + mergeReason(c);
   return reasons[c];
 };
 // What an update that failed says. The reviewer's own words are not repeated, as on any issue.
@@ -4114,8 +4100,11 @@ const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attem
 const made = attempts - (note && note.started ? 0 : 1);
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
-// The branch an earlier attempt published, with no pull request, is named whenever the issue leaves the queue without one.
-const keptSaid = !replay && pick.earlier_branch ? ' The branch ' + tick + pick.earlier_branch + tick + ' holds the change of an earlier attempt, which did not pass its review, and has no pull request.' : '';
+// The branches that reviews of earlier attempts failed are named whenever the issue leaves the queue, as they stay on GitHub.
+const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];
+const keptSaid = leftList.length === 0 ? ''
+  : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
+    : ' The branches ' + leftList.map((b) => tick + b + tick).join(', ') + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request.');
 let report = null;
 if (returned) {
   // The label stays, so the next execution finds the issue again.
@@ -4125,9 +4114,9 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Todo'],
       body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
-        + (cause === 'review_blocking' || pick.earlier_branch ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request, and the next attempt continues from it' + (cause === 'review_blocking' ? ' and is told what the review asked for.' : '.') : '')
-        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt'
-        + (cause === 'review_blocking' ? '.' : (checks && checks.verify_output ? ', which is told what the check printed.' : ', which is told how the check ended.')),
+        + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')
+        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '
+        + (cause === 'review_blocking' ? 'what the review asked for.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
     },
   };
 } else if (outcome === 'pull_request') {
