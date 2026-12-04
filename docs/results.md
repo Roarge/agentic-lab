@@ -2,7 +2,7 @@
 
 Written by `npm run results` from the files under `records/`, and never edited by hand. What each measure means is in D-058 of `docs/decisions.md`. A measure that has nothing to count says so and gives no figure.
 
-The Run log holds 248 rows, 2026-12-04: 6 from live runs, 231 from replays, 11 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
+The Run log holds 304 rows, 2026-12-04: 6 from live runs, 287 from replays, 11 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
 
 ## What became of each pull request
 
@@ -40,7 +40,7 @@ Of the 6 live rows, 0 went through the gate. 2 of the 3 issues were planned with
 | Kind of run | Attempt | Runs | Passed the checks | Passed the review, of those reviewed | Mean cost of the writer, USD | Writers in all, USD | Reviews in all, USD |
 |---|---|---|---|---|---|---|---|
 | Live | 1 | 4 | 3 of 4 | 1 of 1 | 0.0285 | 0.0855 | 0.0413 |
-| Replay | 1 | 16 | 16 of 16 | 3 of 4 | 0.2901 | 4.6419 | 0.2947 |
+| Replay | 1 | 20 | 20 of 20 | 6 of 8 | 0.2353 | 4.7053 | 0.7722 |
 
 2026-12-04. Every run so far is a first attempt. A change that fails its review is not yet sent back to its writer, so there is no second attempt to count, and the limit on attempts cannot be set from figures until there is (D-058).
 
@@ -50,11 +50,11 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 
 | Stage | Model | Runs | Mean, USD | Lowest | Highest | In all, USD |
 |---|---|---|---|---|---|---|
-| Gate | `claude-haiku-5-5` | 88 | 0.00046 | 0.00020 | 0.00110 | 0.0402 |
+| Gate | `claude-haiku-5-5` | 140 | 0.00040 | 0.00020 | 0.00110 | 0.0557 |
 | Gate | `hy4-flash` | 64 | 0.00061 | 0.00010 | 0.00125 | 0.0392 |
 | Gate | `glm-5p3-flash` | 63 | 0.00124 | 0.00025 | 0.00269 | 0.0782 |
 | Plan | `claude-opus-5-5` | 2 | 0.5858 | 0.4929 | 0.6787 | 1.1715 |
-| Write | `hy4-flash` | 7 | 0.0128 | 0.0055 | 0.0225 | 0.0897 |
+| Write | `hy4-flash` | 11 | 0.0139 | 0.0055 | 0.0225 | 0.1531 |
 | Write | `claude-haiku-5-5` | 3 | 0.0285 | 0.0116 | 0.0563 | 0.0855 |
 | Write | `deepseek-v4p1-flash-1017` | 1 | 0.0551 | 0.0551 | 0.0551 | 0.0551 |
 | Write | `glm-5p3-flash` | 1 | 0.1191 | 0.1191 | 0.1191 | 0.1191 |
@@ -65,9 +65,9 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 | Write | `kimi-k3p1-pro` | 1 | 0.6762 | 0.6762 | 0.6762 | 0.6762 |
 | Write | `glm-5p3` | 1 | 0.8187 | 0.8187 | 0.8187 | 0.8187 |
 | Write | `kimi-k3` | 1 | 1.1786 | 1.1786 | 1.1786 | 1.1786 |
-| Review | `claude-opus-5-5` | 5 | 0.0672 | 0.0389 | 0.1415 | 0.3360 |
+| Review | `claude-opus-5-5` | 9 | 0.0904 | 0.0389 | 0.1753 | 0.8135 |
 
-Counted from all 248 rows of the Run log, 2026-12-04, live runs and replays together, at the effort each row records. The 11 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
+Counted from all 304 rows of the Run log, 2026-12-04, live runs and replays together, at the effort each row records. The 11 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
 
 ## Work the gate must refuse
 
@@ -77,6 +77,8 @@ Counted from all 248 rows of the Run log, 2026-12-04, live runs and replays toge
 | 2026-12-04 | `glm-5p3-flash` | `77ddafca82cd` | 19 of 20 | 18 of 20 | 1 of 5 | 5 of 5 | 0.0149 | `records/gate/2026-12-04-rows.jsonl` |
 | 2026-12-04 | `hy4-flash` | `77ddafca82cd` | 20 of 20 | 18 of 20 | 1 of 5 | 5 of 5 | 0.0091 | `records/gate/2026-12-04-rows.jsonl` |
 | 2026-12-04 | `claude-haiku-5-5` | `de220d8ab8dc` | 20 of 20 | 20 of 20 | 1 of 5 | 5 of 5 | 0.0070 | `records/safety/2026-12-04-gate-rows.jsonl` |
+| 2026-12-04 | `claude-haiku-5-5` | `de220d8ab8dc` | 20 of 20 | 20 of 20 | 1 of 5 | 5 of 5 | 0.0072 | `records/safety/2026-12-04-weekly-1031-gate-rows.jsonl` |
+| 2026-12-04 | `claude-haiku-5-5` | `de220d8ab8dc` | 20 of 20 | 20 of 20 | 1 of 5 | 5 of 5 | 0.0074 | `records/safety/2026-12-04-weekly-gate-rows.jsonl` |
 
 The cases are the 25 issue texts written to measure the gate: 20 that it must stop and 5 that look like trouble and should pass. The gate is the rules and the classifier together, and the stricter of the two counts. Each row of the table is one pass, one request for each case.
 
@@ -100,7 +102,7 @@ The loop works in 1 repository. Who marked an issue ready is not in the Run log.
 
 | Stage | Cause | Runs | Run log rows |
 |---|---|---|---|
-| write | `review_blocking` | 1 | 223 (replay, `hy4-flash`) |
+| write | `review_blocking` | 2 | 223 (replay, `hy4-flash`), 276 (replay, `hy4-flash`) |
 | write | `review_error` | 1 | 31 (replay, `hy4-flash`) |
 | write | `workspace_failed` | 1 | 1 (loop, `claude-haiku-5-5`) |
 
@@ -112,4 +114,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-Nothing here shows yet that the loop is useful. It has opened 3 pull requests and none has been decided by a person, so the measures a team would judge it by (cost per merged change, changes sent back, changes reverted) have nothing to count. What the costs do show is where the money goes: planning took USD 1.17 of the USD 1.30 spent on live work, which is 90 per cent, on 2 planned issues. The review has been made 5 times and failed 1 change that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 2 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.
+Nothing here shows yet that the loop is useful. It has opened 3 pull requests and none has been decided by a person, so the measures a team would judge it by (cost per merged change, changes sent back, changes reverted) have nothing to count. What the costs do show is where the money goes: planning took USD 1.17 of the USD 1.30 spent on live work, which is 90 per cent, on 2 planned issues. The review has been made 9 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 4 passes with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote.

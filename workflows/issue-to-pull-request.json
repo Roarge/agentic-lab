@@ -269,6 +269,17 @@
         ]
       ]
     },
+    "Clear the stop switch": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Note the switch",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Close the budget": {
       "main": [
         [
@@ -390,6 +401,24 @@
         ]
       ]
     },
+    "From the stop form?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Stop asked?",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Read the stop switch",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Gate away in a live run?": {
       "main": [
         [
@@ -488,6 +517,18 @@
         ]
       ]
     },
+    "Loop stopped?": {
+      "main": [
+        null,
+        [
+          {
+            "index": 0,
+            "node": "Find ready issues",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Mark in progress": {
       "main": [
         [
@@ -505,6 +546,17 @@
           {
             "index": 0,
             "node": "Wait for the writer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Note the switch": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write the notice",
             "type": "main"
           }
         ]
@@ -544,7 +596,7 @@
         [
           {
             "index": 0,
-            "node": "Find ready issues",
+            "node": "From the stop form?",
             "type": "main"
           }
         ]
@@ -716,6 +768,17 @@
           {
             "index": 0,
             "node": "Report to Linear?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the stop switch": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Loop stopped?",
             "type": "main"
           }
         ]
@@ -914,6 +977,17 @@
         ]
       ]
     },
+    "Set the stop switch": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Note the switch",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Settle the budget": {
       "main": [
         [
@@ -942,6 +1016,35 @@
           {
             "index": 0,
             "node": "Note the run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Stop asked?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Set the stop switch",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Clear the stop switch",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Stop or start the loop": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
             "type": "main"
           }
         ]
@@ -1126,7 +1229,7 @@
       "id": "954febd9-b359-4392-b6bf-4805903f02fd",
       "name": "Parse configuration",
       "parameters": {
-        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\n// Which trigger started this execution decides whether it is a replay, and where its request is read from.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nlet from = null;\nif (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };\nelse if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };\nlet replay = null;\nif (from) {\n  const b = from.b;\n  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '' };\n  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');\n  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');\n  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');\n  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');\n}\nconst one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  replay,\n  find_ready: replay\n    ? { query: one, variables: { id: replay.issue_key } }\n    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
+        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\n// Which trigger started this execution decides whether it is a replay, and where its request is read from.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nlet from = null;\nif (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };\nelse if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };\n// The stop form starts an execution that only reaches the switch.\nlet stop_form = null;\nif (ran('Stop or start the loop')) {\n  const f = $('Stop or start the loop').first().json || {};\n  // The form gives a field under its name, and under its label in versions that know no name.\n  const action = f.action !== undefined ? f.action : f['What to do'];\n  // Whatever is typed or pasted, the control service gets a reason on one line that it accepts.\n  const reason = String((f.reason !== undefined ? f.reason : f['Reason']) || '').replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 400);\n  stop_form = { stop: action !== 'Start the loop', reason: reason === '' ? 'Stopped from the canvas, no reason given.' : 'Stopped from the canvas: ' + reason };\n}\nlet replay = null;\nif (from) {\n  const b = from.b;\n  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '' };\n  if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');\n  if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');\n  if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');\n  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');\n}\nconst one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';\nconst query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'\n  + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: [\"backlog\", \"unstarted\"] } } }) {'\n  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'\n  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';\nreturn [{ json: {\n  config,\n  config_sha: row.inputs_sha256,\n  started_at: new Date().toISOString(),\n  stop_form,\n  replay,\n  find_ready: replay\n    ? { query: one, variables: { id: replay.issue_key } }\n    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -1148,7 +1251,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify($json.find_ready) }}",
+        "jsonBody": "={{ JSON.stringify($(\"Parse configuration\").first().json.find_ready) }}",
         "method": "POST",
         "nodeCredentialType": "linearApi",
         "options": {
@@ -1980,6 +2083,7 @@
     {
       "id": "571bc1ed-d5ac-4233-bf50-53bc7790e7df",
       "name": "Remove workspace",
+      "onError": "continueRegularOutput",
       "parameters": {
         "method": "DELETE",
         "options": {
@@ -3303,6 +3407,263 @@
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
+    },
+    {
+      "id": "67fadebd-ed0d-4fdb-b036-79f1f584c7dd",
+      "name": "Stop or start the loop",
+      "parameters": {
+        "formDescription": "A stopped loop takes no new issue: the control service refuses every decision and every reservation until it is started again. Runs that are under way are not ended by this. scripts/stop-all.sh ends those.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "What to do",
+              "fieldName": "action",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Stop the loop"
+                  },
+                  {
+                    "option": "Start the loop"
+                  }
+                ]
+              },
+              "fieldType": "dropdown",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Reason",
+              "fieldName": "reason",
+              "fieldType": "text",
+              "placeholder": "Why it is stopped, in a few words",
+              "requiredField": false
+            }
+          ]
+        },
+        "formTitle": "Stop or start the loop",
+        "options": {
+          "appendAttribution": false,
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Sent. The table Notices says what the switch answered.",
+              "respondWith": "text"
+            }
+          }
+        },
+        "responseMode": "onReceived"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7
+    },
+    {
+      "id": "334934a2-8444-4686-9680-940b018670e6",
+      "name": "From the stop form?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.stop_form !== null }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "c4170290-ac3d-4eaa-b245-ccff84a60364",
+      "name": "Stop asked?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.stop_form.stop === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "22f7686e-9572-4457-aa8a-81828ee1bb3c",
+      "name": "Set the stop switch",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ reason: $(\"Parse configuration\").first().json.stop_form.reason }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "ca4fe069-93d4-44ff-9855-f2921d1adfed",
+      "name": "Clear the stop switch",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "DELETE",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "32ddaa67-9539-4e3e-9de5-00e575980d56",
+      "name": "Note the switch",
+      "parameters": {
+        "jsCode": "// The loop is called stopped or started only on the control service's word.\nconst asked = $('Parse configuration').first().json.stop_form;\nconst a = $input.first().json || {};\nconst b = a.body && typeof a.body === 'object' ? a.body : {};\nconst answered = a.statusCode === 200 && typeof b.stopped === 'boolean';\n// A stop the service holds in memory and could not write to disk: stopped now, and started again by a restart.\nconst unwritten = asked.stop && a.statusCode === 500 && b.stopped === true;\nconst kept = typeof b.reason === 'string' ? b.reason.replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 500) : '';\nlet event;\nlet text;\nif (answered && b.stopped === asked.stop) {\n  event = asked.stop ? 'loop_stopped' : 'loop_started';\n  if (!asked.stop) text = 'Started from the canvas. The loop takes issues again.';\n  // The switch keeps the reason it was first stopped for, and that is the one a person finds on it.\n  else if (kept !== '' && kept !== asked.reason) text = 'The loop was stopped already and stays stopped. The reason on the switch is still: ' + kept;\n  else text = asked.reason;\n} else if (unwritten) {\n  event = 'loop_stopped_until_restart';\n  text = asked.reason + ' The loop is stopped, but the control service could not write the stop to disk, so a restart of that service starts the loop again.';\n} else {\n  event = 'switch_not_set';\n  text = 'The stop form asked to ' + (asked.stop ? 'stop' : 'start') + ' the loop, and the control service '\n    + (typeof a.statusCode === 'number' ? 'answered with status ' + a.statusCode : 'did not answer')\n    + (answered ? (b.stopped ? '. The loop is stopped.' : '. The loop is not stopped.') : '. Whether the loop is stopped is not known. scripts/loop-switch.py show asks the service.');\n}\nreturn [{ json: { at: new Date().toISOString(), event, text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "a7964beb-ceb5-4e3a-a87c-2096a11d6d52",
+      "name": "Write the notice",
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Notices",
+          "mode": "id",
+          "value": "FtO2rbB6bUeqEulD"
+        },
+        "operation": "insert",
+        "resource": "row"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "d2db0b3e-01f2-4cac-8ef8-05980f565b85",
+      "name": "Read the stop switch",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "64925d33-ec1d-4dff-a887-cdbc283a4e6b",
+      "name": "Loop stopped?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
     }
   ],
   "settings": {

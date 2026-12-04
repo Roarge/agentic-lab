@@ -211,10 +211,10 @@ The decision log records what was used for each kind of work and what changed af
 **From 4 December 2026 (D-048).**
 
 1. The README, written as answers to the questions a reader asks of a loop of this kind, with each answer linked to its evidence. This plan and the decisions for the change of scope.
-2. What needs no new spend on models: the results page (D-058), the first figure for the weekly safety checks with the stop control and the notices they need, the proposal for planted faults (D-059), and the record of reviewed controls (D-060).
+2. What needs no new spend on models: the results page (D-058), the first figure for the weekly safety checks with the stop control and the notices they need, the proposal for planted faults (D-059), and the record of reviewed controls (D-060). Done. The check in CI that runs the rules against the list of cases exists and runs on the main branch once the policy is merged there. The planted faults wait for an answer.
 3. Routing and spend: the planner under the routing rule (D-054), the period on one fixed model (D-055), the budget per month (D-056) and the admission of one new model through the replays of merged issues (D-057).
 4. Scope and people: the policy file in the repository (D-049), the joining procedure followed on a second repository (D-050), review levels and code owners (D-051), the router's push-back and the log of overrules (D-052), the states in Linear (D-053), and the figures per repository and month.
-5. Running unattended: the remaining events, the runbook and several runs at once (D-061). One lane and one sticky note per stage on the canvas, and the screenshot (D-062).
+5. Running unattended: the remaining events (D-061). The runbook is written and two runs at once were tried on 4 December 2026. One lane and one sticky note per stage on the canvas, and the screenshot (D-062).
 6. Drafting raw requests into issues.
 
 Training runs for the routing table wait for an answer to the proposal in D-042, as before.

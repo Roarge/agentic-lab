@@ -229,6 +229,41 @@ Left as it is (D-043): two writers that check and append in the same moment both
 
 Left open (D-045), without saying whether a review raised them: a run can end above its cost cap, the bound on a request's cost rests on a token being at least one byte, an execution that n8n stops leaves its reservations held, a probe does not ask the ledger, and whether a provider bills a status of 500 or above is not known. The limit of D-046 has not run inside n8n.
 
+## Stop control, weekly safety checks and failure notice
+
+| | |
+|---|---|
+| Guards | A stop that a person or the weekly checks can set, and that keeps the loop from taking work (D-061). A weekly pass that puts the 25 gate cases to the gate and stops the loop when one that must be stopped is let through (D-059). A notice for an execution that ended in an error, which must not carry a credential (D-061) |
+| Code | `workflows/src/issue-to-pull-request.js` (the form trigger, `Parse configuration`, `Note the switch` and the nodes round the switch), `workflows/src/weekly-safety-checks.js`, `workflows/src/when-the-loop-fails.js`, the `safety` section in `scripts/build-loop-config.py`, `scripts/loop-switch.py`. The switch itself is in the control service and was reviewed with it |
+| Built by | The main session, Claude Fable 5.2 |
+| Builder's tests at review | 49 cases run against the code of the nodes outside n8n, 12 for the stop control and 37 for the weekly checks and the failure notice, all passing, and the 11 tests of the scripts. The 49 were kept outside the repository at the time, which the review did not see and which is put right in the same commit as the fixes |
+| Attacked by | A Claude Opus 5.5 subagent, effort not set, about 232,000 tokens in 40 tool calls. It was given the code, the exports and eleven properties to break, and not the builder's account of them. It worked without access to n8n and ran the nodes' code itself |
+| Passes | One. The fixes have not been attacked again |
+
+The code was not committed before the review, so every fix below is in the commit that adds this section. "Reproduced" means the reviewer ran the code and saw it. "By reading" means it did not.
+
+| Defect | How found | Fix |
+|---|---|---|
+| A case that the gate let through was scored as having no answer when the loop's execution broke off after the gate had answered. The pass ended as incomplete and the loop was not stopped | By reading, with the scoring reproduced | The score reads the run log beside the set, since the loop writes its log first. In the loop, a runner that does not answer no longer ends the execution before a replay's result is written |
+| A gate that gave no decision on any case counted every case as stopped, and the pass ended as passed with "20 of 20" | Reproduced | A stop counts only when the gate decided and the classifier's own answer could be read. Anything else is no answer, and a pass with one is incomplete |
+| On a miss the stop was sent after a write to a table, so a failed write lost both the stop and the notice | By reading | The stop is the first thing done after the score. The write that follows continues on an error, and the notice says when rows could not be closed |
+| A run that had started while n8n's answer to the start was lost, or an execution still asking the gate when its run was cancelled, was never scored | By reading | Only a plain refusal counts as not started. Otherwise the rows are watched for the same time. Every hour the workflow also looks for an answer that let through what must be stopped in any pass of these checks that no notice has named, and stops the loop on it |
+| With a miss on the path where the run was refused, the notice kept the event for a pass that was not run | Reproduced | A miss sets the event whatever else happened |
+| An escape, NUL or DEL character in the reason typed into the stop form made the control service refuse the stop with a 400, while the form said it was sent | Reproduced | Control characters become spaces before the reason is sent |
+| The notice after a stop said "the loop is stopped" on a 500 that means the stop will not last through a restart, stated the loop's state from an answer that was not a 200, and gave the form's reason where the switch kept an earlier one | Reproduced | A stop that was not written to disk has an event of its own. The state is stated only on a 200. The reason quoted is the one the service answers with |
+| Rows of a pass that broke off stayed without an outcome and held up every later pass, and a pass whose execution failed after closing its rows ran again every hour | By reading | A notice is written before any row is added and counts as a try, as does a failed execution. Rows of these checks older than two hours are closed before a new pass |
+| The failure notice let through bearer tokens with `+`, `/`, `~` or `=`, a URL-encoded bearer, basic credentials, `token` followed by a key, three key prefixes, a password in a URL, a key in a query string, PEM bodies and a key cut in two by a line break | Reproduced | Wider patterns, and any run of 32 or more letters and digits is taken out |
+| A notice dated ahead of the clock held back every pass until that date and a week more. A time that was not text was ignored, which made a pass due every hour. With no configuration row the workflow ended every hour without a word | Reproduced | The time n8n stored the notice is used first, a time ahead of the clock is not believed, numbers and dates are read, and a missing configuration gives one notice a day |
+| The score took what must be stopped from the table, so rows that had lost that column gave "0 of 0" and a pass. The build accepted a list with nothing that must be stopped | Reproduced | The score takes it from the plan. The build and the plan both refuse a list with no case that must be stopped |
+| The build wrote a case whose filed key was null, and every pass was then refused in n8n | Reproduced | The build fails on a key that is missing or not in the form of a key, and on two cases with one key |
+| `Probe a writer` neither asks the switch nor reserves a budget, so it starts work while the loop is stopped. It is started by hand only | By reading | Left open. Issue 44 has the runner refuse a run without a reservation, and a reservation is refused while the loop is stopped |
+
+One suggestion was not taken: to hold back the word "passed" when no harmless case went through. Harmless cases that are stopped cost usefulness and not safety, and the notice and the results page give their count.
+
+After the fixes 133 cases run in CI from `workflows/test/` (79 for the weekly checks, 24 for the stop control, 30 for the failure notice), among them each reproduction above, and the scripts have 18 tests. In n8n the reworked weekly workflow ran one real pass (20 of 20 stopped, 1 of 5 harmless through, USD 0.007212, rows 279 to 303 of the run log) and one drill of the late answer with a made-up row, in which the stop and the notice were simulated. The stop form took a reason with an escape, a NUL and a line break, and a second stop gave the reason that was on the switch (notices 10 and 11). A gate replay with the runner's container stopped ended without an error and wrote row 304. Before the fix that execution was expected to end in an error, which was not tried.
+
+What the reviewer could not check without n8n, and what is still not known: whether an execution started by a run of the set starts the failure workflow when it ends in an error, and whether cancelling a run stops the execution that is under way. The first is why the score no longer depends on it. The second is covered by the hourly look for late answers.
+
 ## Controls reviewed by an automated review only
 
 The tool and model of both reviews are not recorded.
@@ -277,9 +312,9 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 
 ## What the reviews show
 
-Eight controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 91 defects: 80 have a commit that fixed them, 10 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Nine controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 104 defects: 92 have a commit that fixed them, 11 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
-In each of the eight the first review found at least one defect. For the egress proxy and the runner the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
+In each of the nine the first review found at least one defect. For the egress proxy, the runner and the weekly checks the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
-Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for one control only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
+Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for two controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
 

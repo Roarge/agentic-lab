@@ -48,6 +48,31 @@ const replaySet = trigger({
   }
 });
 
+// The stop control. A person opens this form from the canvas and stops or starts the loop. The switch itself
+// is in the control service, which refuses every decision and every reservation while it is set, so this
+// form only reaches it. The form has no path of its own and answers to this machine and Docker's own networks.
+const stopOrStart = trigger({
+  type: 'n8n-nodes-base.formTrigger',
+  version: 2.7,
+  config: {
+    name: 'Stop or start the loop',
+    parameters: {
+      formTitle: 'Stop or start the loop',
+      formDescription: 'A stopped loop takes no new issue: the control service refuses every decision and every reservation until it is started again. Runs that are under way are not ended by this. scripts/stop-all.sh ends those.',
+      formFields: { values: [
+        { fieldLabel: 'What to do', fieldName: 'action', fieldType: 'dropdown', fieldOptions: { values: [{ option: 'Stop the loop' }, { option: 'Start the loop' }] }, requiredField: true },
+        { fieldLabel: 'Reason', fieldName: 'reason', fieldType: 'text', placeholder: 'Why it is stopped, in a few words', requiredField: false }
+      ] },
+      responseMode: 'onReceived',
+      options: {
+        appendAttribution: false,
+        ipWhitelist: '127.0.0.1,::1,172.16.0.0/12',
+        respondWithOptions: { values: { respondWith: 'text', formSubmittedText: 'Sent. The table Notices says what the switch answered.' } }
+      }
+    }
+  }
+});
+
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -80,6 +105,16 @@ const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { 
 let from = null;
 if (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };
 else if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };
+// The stop form starts an execution that only reaches the switch.
+let stop_form = null;
+if (ran('Stop or start the loop')) {
+  const f = $('Stop or start the loop').first().json || {};
+  // The form gives a field under its name, and under its label in versions that know no name.
+  const action = f.action !== undefined ? f.action : f['What to do'];
+  // Whatever is typed or pasted, the control service gets a reason on one line that it accepts.
+  const reason = String((f.reason !== undefined ? f.reason : f['Reason']) || '').replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 400);
+  stop_form = { stop: action !== 'Start the loop', reason: reason === '' ? 'Stopped from the canvas, no reason given.' : 'Stopped from the canvas: ' + reason };
+}
 let replay = null;
 if (from) {
   const b = from.b;
@@ -98,6 +133,7 @@ return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
+  stop_form,
   replay,
   find_ready: replay
     ? { query: one, variables: { id: replay.issue_key } }
@@ -107,6 +143,142 @@ return [{ json: {
   }
 });
 
+const fromTheStopForm = ifElse({
+  version: 2.2,
+  config: {
+    name: 'From the stop form?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.stop_form !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const stopAsked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Stop asked?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.stop_form.stop === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const setTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Set the stop switch',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ reason: $("Parse configuration").first().json.stop_form.reason }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const clearTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Clear the stop switch',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'DELETE',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+// What the switch answered, as a notice a person reads. Nothing here comes from a model.
+const noteTheSwitch = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the switch',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The loop is called stopped or started only on the control service's word.
+const asked = $('Parse configuration').first().json.stop_form;
+const a = $input.first().json || {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const answered = a.statusCode === 200 && typeof b.stopped === 'boolean';
+// A stop the service holds in memory and could not write to disk: stopped now, and started again by a restart.
+const unwritten = asked.stop && a.statusCode === 500 && b.stopped === true;
+const kept = typeof b.reason === 'string' ? b.reason.replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 500) : '';
+let event;
+let text;
+if (answered && b.stopped === asked.stop) {
+  event = asked.stop ? 'loop_stopped' : 'loop_started';
+  if (!asked.stop) text = 'Started from the canvas. The loop takes issues again.';
+  // The switch keeps the reason it was first stopped for, and that is the one a person finds on it.
+  else if (kept !== '' && kept !== asked.reason) text = 'The loop was stopped already and stays stopped. The reason on the switch is still: ' + kept;
+  else text = asked.reason;
+} else if (unwritten) {
+  event = 'loop_stopped_until_restart';
+  text = asked.reason + ' The loop is stopped, but the control service could not write the stop to disk, so a restart of that service starts the loop again.';
+} else {
+  event = 'switch_not_set';
+  text = 'The stop form asked to ' + (asked.stop ? 'stop' : 'start') + ' the loop, and the control service '
+    + (typeof a.statusCode === 'number' ? 'answered with status ' + a.statusCode : 'did not answer')
+    + (answered ? (b.stopped ? '. The loop is stopped.' : '. The loop is not stopped.') : '. Whether the loop is stopped is not known. scripts/loop-switch.py show asks the service.');
+}
+return [{ json: { at: new Date().toISOString(), event, text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+const writeTheNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the notice',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+// Every execution asks the switch before it looks for work. The control service would refuse a stopped loop
+// its reservation anyway. Asking here ends the execution quietly, with no row for an issue that was never taken.
+// When the switch does not answer, the execution goes on and the reservation settles the matter.
+const readTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the stop switch',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const loopStopped = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Loop stopped?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === "object" && $json.body.stopped === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
 const findReadyIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -120,7 +292,7 @@ const findReadyIssues = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.find_ready) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Parse configuration").first().json.find_ready) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -2419,6 +2591,8 @@ const removeWorkspace = node({
   version: 4.5,
   config: {
     name: 'Remove workspace',
+    // Clearing up comes after the record. When the runner does not answer, the result of a replay is still written to its row.
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'DELETE',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Build the record").first().json.row.workspace_id || "none" }}'),
@@ -2562,7 +2736,14 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .add(everyFiveMinutes)
   .to(readConfiguration)
   .to(parseConfiguration)
-  .to(findReadyIssues)
+  .to(fromTheStopForm
+    .onTrue(stopAsked
+      .onTrue(setTheStopSwitch.to(noteTheSwitch.to(writeTheNotice)))
+      .onFalse(clearTheStopSwitch.to(noteTheSwitch)))
+    .onFalse(readTheStopSwitch))
+  .add(readTheStopSwitch)
+  .to(loopStopped.onFalse(findReadyIssues))
+  .add(findReadyIssues)
   .to(chooseTheIssue)
   .to(findTheTestsTag)
   .to(pickOneIssue)
@@ -2585,6 +2766,8 @@ export default workflow('issue-to-pull-request', 'Issue to pull request')
   .add(replayRequest)
   .to(readConfiguration)
   .add(replaySet)
+  .to(readConfiguration)
+  .add(stopOrStart)
   .to(readConfiguration)
   .add(afterRecord)
   .add(afterReview)
