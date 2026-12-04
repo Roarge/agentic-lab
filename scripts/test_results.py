@@ -1,4 +1,4 @@
-"""The count of ordinary issues the gate held, and the requests for each gate case, as the results page gives them."""
+"""The count of ordinary issues the gate held, the requests for each gate case and the planned issues, as the results page gives them."""
 import importlib.util
 import unittest
 from pathlib import Path
@@ -39,6 +39,29 @@ class RequestsForEachCase(unittest.TestCase):
     def test_rows_without_a_case_count_as_one(self):
         self.assertEqual(results.most_asks_of_a_case([row("ROA-7", "allow")] * 3, {"ROA-38"}), 1)
         self.assertEqual(results.most_asks_of_a_case([], {"ROA-38"}), 1)
+
+
+def live(row_id, key, stage, outcome, cost=None):
+    return {"id": row_id, "source": "loop", "issue_key": key, "stage": stage, "outcome": outcome, "started_at": "2026-12-04T10:00:00Z",
+            "gate_cost_usd": 0.0005, "cost_usd": cost, "review_cost_usd": None, "review_outcome": ""}
+
+
+# A plan the gate held, the same issue planned on a later try, two issues planned once, and an issue written before planning existed.
+LIVE = [live(1, "ROA-5", "write", "pull_request", 0.05),
+        live(2, "ROA-7", "plan", "gate_person"), live(3, "ROA-7", "plan", "planned", 1.5),
+        live(4, "ROA-9", "plan", "planned", 0.5), live(5, "ROA-11", "plan", "planned", 2.0), live(6, "ROA-11", "write", "gate_person")]
+
+
+class PlannedIssues(unittest.TestCase):
+    def test_an_issue_counts_once_and_only_when_a_plan_was_made(self):
+        out = []
+        results.cost_per_merged(out, [], LIVE)
+        self.assertIn("3 of the 4 issues were planned with agreed tests", " ".join(out))
+
+    def test_the_closing_counts_planned_issues_and_not_rows_of_the_plan_stage(self):
+        out = []
+        results.closing(out, [], LIVE, [], 0, "m", ((0, 0), (0, 0)))
+        self.assertIn("on 3 planned issues", " ".join(out))
 
 
 if __name__ == "__main__":

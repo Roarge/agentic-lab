@@ -83,6 +83,12 @@ def own_cost(rows):
     return sum(num(r["gate_cost_usd"]) + num(r["cost_usd"]) + num(r["review_cost_usd"]) for r in rows)
 
 
+def planned_issues(rows):
+    """The issues a plan was made for. A row of the plan stage is written also when the gate held the issue
+    before planning, and an issue can be planned on more than one try, so rows are no count of issues."""
+    return {r["issue_key"] for r in rows if r["stage"] == "plan" and r["outcome"] == "planned"}
+
+
 def passed_checks(r):
     return r["verify_exit"] == 0
 
@@ -190,7 +196,7 @@ def cost_per_merged(out, everything, log):
                 f"(lowest {usd(min(own))}, highest {usd(max(own))}). Everything spent on live work divided by the merged changes is "
                 f"USD {usd(total / len(merged))} each, and that is the figure a team pays.", ""]
     gated = sum(1 for r in live if r["gate_cost_usd"] is not None)
-    planned = sum(1 for r in live if r["stage"] == "plan")
+    planned = len(planned_issues(live))
     reviewed = sum(1 for r in live if r["review_cost_usd"] is not None)
     writes = [r for r in live if r["stage"] == "write"]
     short = gated < len(live) or planned < len(issues) or reviewed < len(writes)
@@ -412,7 +418,7 @@ def closing(out, everything, log, misses, passes, in_use, ordinary, most=1):
     total = own_cost(live)
     if total:
         text.append(f"What the costs do show is where the money goes: planning took USD {usd(plan, 2)} of the USD {usd(total, 2)} spent on live work, "
-                    f"which is {round(100 * plan / total)} per cent, on {sum(1 for r in live if r['stage'] == 'plan')} planned issues.")
+                    f"which is {round(100 * plan / total)} per cent, on {count(len(planned_issues(live)), 'planned issue', 'planned issues')}.")
     if reviewed:
         text.append(f"The review has been made {count(len(reviewed), 'time', 'times')} and failed {count(len(failed), 'change', 'changes')} that had passed every check"
                     + (", so it does catch something the checks do not, on a count far too small for a rate." if failed else ", so it has not yet been seen to catch anything the checks miss."))

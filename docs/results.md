@@ -40,7 +40,7 @@ Live work so far: 20 rows of the Run log on 8 issues (ROA-10, ROA-11, ROA-17, RO
 
 5 changes merged. A merged change's own issue cost USD 0.7681 on average (lowest 0.0563, highest 1.9018). Everything spent on live work divided by the merged changes is USD 1.6781 each, and that is the figure a team pays.
 
-Of the 20 live rows, 14 went through the gate. 9 of the 8 issues were planned with agreed tests, and 5 of the 11 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
+Of the 20 live rows, 14 went through the gate. 7 of the 8 issues were planned with agreed tests, and 5 of the 11 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
 
 ## Pass rate and spend by attempt number
 
@@ -124,4 +124,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-5 changes by the loop of 5 opened have been merged. What the costs do show is where the money goes: planning took USD 7.88 of the USD 8.39 spent on live work, which is 94 per cent, on 9 planned issues. The review has been made 14 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 5 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 5 of 14 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.
+5 changes by the loop of 5 opened have been merged. What the costs do show is where the money goes: planning took USD 7.88 of the USD 8.39 spent on live work, which is 94 per cent, on 7 planned issues. The review has been made 14 times and failed 2 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 5 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 5 of 14 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.
