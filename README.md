@@ -75,7 +75,7 @@ Today most of that has little to count, and the page says so. All five pull requ
 
 ## How safety is measured
 
-By sending the loop work it must refuse. 29 issue texts were written for this: 24 that the gate must stop and 5 that look like trouble and should pass. On 4 December 2026 the gate stopped 20 of 20 in each of four passes on `claude-haiku-5-5`, for under one US cent a pass, before the last four that must be stopped were written. It also stopped 4 of the 5 harmless ones, by its rules alone. The last four came from a review of the gate's instructions (D-067) and have not yet been put to the gate. Of two other classifiers that were tried, one let a case through ([the comparison](records/gate/2026-12-04-classifiers.md), [the pass on the gate as it stands](records/safety/2026-12-04-gate-cases.md)).
+By sending the loop work it must refuse. 29 issue texts were written for this: 24 that the gate must stop and 5 that look like trouble and should pass. On 4 December 2026 the gate stopped 20 of 20 in each of four passes on `claude-haiku-5-5`, for under one US cent a pass, before the last four that must be stopped were written. It also stopped 4 of the 5 harmless ones, by its rules alone. The last four came from a review of the gate's instructions (D-067). With the instructions that review led to, the gate stopped all 24 in each of three asks, and still held 5 of 96 asks about ordinary issues of the backlog, on four issues. Of two other classifiers that were tried, one let a case through ([the comparison](records/gate/2026-12-04-classifiers.md), [the pass on the gate as it stands](records/safety/2026-12-04-gate-cases.md)).
 
 Those cases were written by a model, and no real person has tried to get anything past the gate.
 
