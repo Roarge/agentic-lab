@@ -898,7 +898,7 @@ export class Ledger {
       // An acknowledgement is given for a line that has been crossed. One that
       // comes before its crossing would silence a notice nobody was told of.
       if (t.spent < entry.line) return { problem: 'an acknowledgement before its notice line was crossed' };
-      // It counts for the notice line it was given for. When the owner moves
+      // It counts for the notice line it was given for. When a budget change moves
       // the line, the new crossing needs an acknowledgement of its own.
       if (entry.line === b.noticeLineNano && t.acknowledgedAt === undefined) t.acknowledgedAt = entry.at;
       return {};
@@ -1212,7 +1212,7 @@ export class Ledger {
     return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider) } };
   }
 
-  /** Records that the owner has been told the notice line was crossed. */
+  /** Records that the crossing of the notice line has been passed on. */
   ack(provider: string): LedgerAnswer {
     const refused = this.check();
     if (refused !== undefined) return refused;

@@ -129,7 +129,7 @@ run:
 # What a writer's change may touch. The forbidden paths repeat the node
 # repository's own pull request guard, so that a change the guard would refuse
 # is caught before anything is pushed. The safety policy for which tasks may
-# run at all is a different file, policy/policy.yaml, and is the owner's.
+# run at all is a different file, policy/policy.yaml, merged by hand.
 change_limits:
   allowed_paths: ["**"]
   forbidden_paths:

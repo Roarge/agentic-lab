@@ -701,7 +701,7 @@ describe('the notice line', () => {
     });
     within(tempDir(), (dir) => {
       open(dir).settle({ ref: 'x', provider: F, usd: 22 });
-      // The owner raises fireworks to USD 50, so the line moves to USD 25, which x did not reach.
+      // The fireworks budget is raised to USD 50, so the line moves to USD 25, which x did not reach.
       const raised = budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240 }, [F]: { usd: 50 } } } });
       assert.equal(open(dir, raised).settle({ ref: 'x', provider: F, usd: 22 }).body['notice_crossed_now'], false);
     });
@@ -738,7 +738,7 @@ describe('the notice line', () => {
       const l = open(dir);
       l.settle({ ref: 's1', provider: A, usd: 121 });
       l.ack(A);
-      // The owner raises the budget, so the notice line moves to USD 150.
+      // The budget is raised, so the notice line moves to USD 150.
       const raised = budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 300 }, [F]: { usd: 42 } } } });
       const after = open(dir, raised);
       assert.equal(after.problem, undefined);
@@ -1037,7 +1037,7 @@ describe('the journal', () => {
       assert.equal(l.health, 'nearly_full');
       // No correction and no settle after a release.
       assert.deepEqual(l.settle({ ref: 'b0', provider: A, usd: 0.02, correction: true }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });
-      // Every open reservation can still be closed, and the owner can still be told.
+      // Every open reservation can still be closed, and the notice can still be passed on.
       assert.equal(l.settle({ ref: 'run-1', provider: F, usd: 30, model: 'claude-haiku-5-5', issue_key: 'ROA-5', source: 'live' }).status, 200);
       // A new reservation is refused for want of room, now that one is free under the bound.
       assert.deepEqual(l.reserve({ ref: 'run-3', provider: F, usd: 1 }), { status: 503, body: { error: LEDGER_TEXT.nearlyFull } });

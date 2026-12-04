@@ -1,6 +1,6 @@
 # Sandbox design
 
-How one run of a loop agent is contained on this machine. This is a design for review. What has run is the unit tests of the runner, the egress proxy and the harness, and the integration test, which drives the runner against the real images with a stand-in for the model API. No run against a real model has happened yet, and none happens before the owner has read this. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
+How one run of a loop agent is contained on this machine. This is a design for review. What has run is the unit tests of the runner, the egress proxy and the harness, and the integration test, which drives the runner against the real images with a stand-in for the model API. No run against a real model has happened yet, and none happens before this has been read. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
 
 ## What the sandbox has to guarantee
 
@@ -160,8 +160,8 @@ Run from the repository with one command, against the real images:
 7. A probe task reports which instruction text the agent received, and it matches the base commit and not the branch.
 8. The stop command ends a run in progress.
 
-## Decisions for the owner
+## Decisions for review
 
 1. **The runner reaches Docker through a socket proxy.** Whoever controls the Docker API controls this machine's Docker, so the runner is trusted code and is kept small. The alternative is to run it as a host process outside compose, which removes the mounted socket and adds a manual start step.
-2. **Keys travel from n8n to the runner per run.** This is now tested and needs no fallback. What it needs from the owner is the narrowing of each credential's allowed domains.
+2. **Keys travel from n8n to the runner per run.** This is now tested and needs no fallback. What it still needs, by hand, is the narrowing of each credential's allowed domains.
 3. **Default caps** on time, turns and cost per tier are proposed after the harness probes have shown what an ordinary run uses.

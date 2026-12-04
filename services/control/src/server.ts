@@ -173,7 +173,7 @@ const ROUTES: Record<string, readonly string[]> = {
 
 // Money already spent is a fact, and refusing a settle while the loop is
 // stopped would lose it. Reading the ledger changes nothing, and a stop is
-// when the owner wants to see the spend. Neither lets anything start. A
+// when the spend most needs to be seen. Neither lets anything start. A
 // release stays closed: a stop is when runs are killed in flight, and nobody
 // then knows what a run spent.
 const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle']);
