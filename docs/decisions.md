@@ -707,7 +707,7 @@ What held under test: the template is filled in one pass, so a placeholder or a 
 
 **What has been measured.** One simple issue, ROA-5, written once by each of the eleven models (`records/unit-costs/2026-12-04-writer-roa-5.md`), two issues planned (USD 0.68 and USD 0.49 on Claude Opus 5.5 at high effort) and four reviews (USD 0.04 to 0.07 each, `records/unit-costs/2026-12-04-review.md`). Nothing has been measured on a medium or a hard issue, and no model has run the same issue twice in a way that shows the spread.
 
-**Fireworks is the budget that binds.** One pass of the eight open models over one simple issue cost USD 3.74. Three of them, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, account for USD 0.19 of that. The other five cost USD 3.55 together, and each of the five cost more on this issue than Claude Sonnet 5.5 did (USD 0.18). About USD 3.9 of the USD 42 is spent, and the stop line is at USD 39.90, so about USD 36 is left to use.
+**Fireworks is the budget that binds.** One pass of the eight open models over one simple issue cost USD 3.74. Three of them, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, account for USD 0.19 of that. The other five cost USD 3.54 together, and each of the five cost more on this issue than Claude Sonnet 5.5 did (USD 0.18). About USD 3.9 of the USD 42 is spent, and the stop line is at USD 39.90, so about USD 36 is left to use.
 
 The upper bound in the plan, 18 training issues by every writer by 3 repeats, would be 54 passes. At the price of a simple issue that is about USD 202 on Fireworks, more than five times what is left, before a single medium or hard issue has been priced. The full grid on all eight open models cannot be run.
 

@@ -46,6 +46,8 @@ The README, issues, commit messages, pull requests and documents, here and in th
 
 Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
 
+`docs/models.md` is the owner's record of which models were used, in the tests and in the flow, and of the results that decided each choice. Change it in the same commit as any change of a stage's model, any new comparison between models and any new record under `records/` that bears on a choice. A model that was set without a comparison is described as that.
+
 ## The running n8n
 
 Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key), `Linear account` and `n8n account` (a key to n8n's own public API). The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation.

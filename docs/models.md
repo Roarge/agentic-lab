@@ -1,0 +1,121 @@
+# Models
+
+Two sets of models appear in this project. One built the loop: a Claude Code session and the subagents it started. The other runs inside the loop, where each stage sends its work to a model named in `config/loop.yaml` or picked from `config/models.yaml`.
+
+This file is the state on 4 December 2026, and it changes whenever a stage's model is chosen or changed. Every figure names the record it comes from. The flow is not final. Where a model was set without being tested against another, the text says so.
+
+## The flow today
+
+| Stage | Model | Effort | How it was chosen |
+|---|---|---|---|
+| Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
+| Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
+| Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
+| Review | `claude-opus-5-5` | high | Set with the review stage (D-040). Compared with no other |
+
+A safety gate that reads an issue before it is planned is built on the branch `14-gate-lane` and is not merged. Its classifier has not been chosen.
+
+No stage's model has so far been chosen by a comparison this project ran. The tests that have been run settled narrower questions: which models can work in the harness at all, and what one run of a stage costs. Two comparisons will choose between models, the gate's classifiers over a set of issue texts and the training runs behind the routing table. Neither has been run.
+
+## Planning
+
+The planner is Claude Opus 5.5 at high effort. It writes the acceptance tests for an issue and a plan that names a test for every criterion, and the writer and the reviewer both work from what it produced.
+
+| Issue | Cost, USD | Turns | Seconds | Share of the issue's cost | Record |
+|---|---|---|---|---|---|
+| ROA-9 | 0.6787 | 17 | 155 | 97 per cent, before a review existed | `records/unit-costs/2026-12-04-plan-and-write-roa-9.md` |
+| ROA-17 | 0.4929 | 17 | 115 | 90 per cent | `records/unit-costs/2026-12-04-review.md` |
+
+Both issues are graded simple. On issues of that size the planner is where the money goes. The writer cost under two cents on each, and the review of ROA-17 cost four. A cheaper planner or a lower effort has not been tried, and of the choices in the flow this is the one with the most money behind it and the least evidence. `docs/ideas.md` holds one alternative, a plan from a single structured request with the tests run afterwards.
+
+## Writing
+
+### The candidates
+
+Eleven models are configured as writers: the three Claude models, and eight open models that Fireworks serves through an endpoint compatible with Anthropic's Messages API. One harness, the Claude Agent SDK, runs all eleven, so a difference between two runs is a difference between models and not between tools.
+
+Before any of them was given work, the plan assumed that the open models would be the cheap writers. The price list already said otherwise. Claude Haiku 5.5 costs USD 0.10 per million input tokens and USD 0.50 per million output tokens, and only `hy4-flash` is cheaper on both counts. Prices are in `config/models.yaml` with the page and the date they were read.
+
+### Three tests, in the order they were run
+
+**Endpoint probe, 3 December 2026.** 71 requests straight from n8n to the Fireworks endpoint, across the eight open models (`records/probes/2026-12-03-fireworks-endpoint.md`). Every model answered a tool request with a well-formed tool call and took the tool's result in a second request. `qwen4-max` reached the token limit of that second request while answering. The request shapes the Agent SDK sends were accepted on the five models they were tried on. The probe also showed that Fireworks caches prompt prefixes unasked and reports them as cache reads, which is why the proxy prices cached input for those models. No model was dropped.
+
+**Harness probe, 4 December 2026.** One short task per model through the runner, the egress proxy and the harness, exactly as the loop runs a writer (`records/probes/2026-12-04-harness-probe.md`, D-034). All eleven finished with one commit and no refused request. The dearest run cost USD 0.07. `glm-5p3-flash` and `deepseek-v4p1-flash-1017` put a label before each value where the task asked for the values alone. On the strength of this probe all eleven have the status `in_use` (D-037). The probe was the only condition the status had, and leaving a model out would have been a judgement of quality made without a measurement of quality.
+
+**One simple issue on every model, 4 December 2026.** ROA-5 was written once by each model at medium effort, one live run and ten replays (`records/unit-costs/2026-12-04-writer-roa-5.md`).
+
+| Model | Provider | Cost, USD | Turns | Seconds |
+|---|---|---|---|---|
+| `hy4-flash` | Fireworks | 0.0174 | 63 | 211 |
+| `deepseek-v4p1-flash-1017` | Fireworks | 0.0551 | 33 | 150 |
+| `claude-haiku-5-5` | Anthropic | 0.0563 | 41 | 236 |
+| `glm-5p3-flash` | Fireworks | 0.1191 | 50 | 369 |
+| `claude-sonnet-5-5` | Anthropic | 0.1776 | 9 | 77 |
+| `qwen4-max` | Fireworks | 0.3271 | 37 | 246 |
+| `minimax-m3` | Fireworks | 0.5438 | 81 | 384 |
+| `claude-opus-5-5` | Anthropic | 0.6561 | 20 | 157 |
+| `kimi-k3p1-pro` | Fireworks | 0.6762 | 52 | 472 |
+| `glm-5p3` | Fireworks | 0.8187 | 53 | 274 |
+| `kimi-k3` | Fireworks | 1.1786 | 43 | 586 |
+
+All eleven changes passed `npm run check` on a clean copy. That check runs lint, the type check, the build and the writer's own tests, because no acceptance tests had been agreed for the issue and no review existed. So the table ranks cost and says nothing about which model wrote the better change. `minimax-m3` was stopped by the limit of 80 turns after it had committed, and its figure is a floor.
+
+### What these tests changed
+
+The cost of a run follows the number of turns more than the price per token. Claude Sonnet 5.5 finished in 9 turns for USD 0.18, less than five of the eight open models cost, and three of those five have lower list prices. The open models took between 33 and 81 turns, and every turn reads the whole conversation again.
+
+That result shaped the proposal for training (D-042), which waits for the owner's answer. Three open models, `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, cost USD 0.19 together on ROA-5 and would be trained in full on the simple issues. The other five cost USD 3.54 together, each more than Sonnet, and would get one pass on two simple issues and no more unless one of them does visibly better than Sonnet there. On the Fireworks budget the full grid cannot be run at all.
+
+The live loop still writes with Claude Haiku 5.5. `hy4-flash` was cheaper on ROA-5, by one run of one issue, and that is too little to change a default on. ROA-17 gave a second look, this time from agreed acceptance tests. One run on `claude-haiku-5-5` cost USD 0.0116 and three on `hy4-flash` cost USD 0.0055, 0.0066 and 0.0084 (Run log rows 29 to 32). The three reviews that were made of those changes all passed (`records/unit-costs/2026-12-04-review.md`). `hy4-flash` is cheaper on both issues, and four runs against one are still not a comparison of quality.
+
+### Where the routing table will start
+
+The rules for choosing a writer are proposed in pull request 34 and are the owner's to merge. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
+
+| Model | Terminal-Bench 4.1 | Harness and effort of that entry |
+|---|---|---|
+| `claude-opus-5-5` | 65.8% ± 3.1 | Claude Code, max |
+| `claude-sonnet-5-5` | 63.9% ± 3.0 | Claude Code, max |
+| `kimi-k3p1-pro` | 59.7% ± 4.2 | Claude Code, max |
+| `qwen4-max` | 45.2% ± 3.5 | mini-swe-agent, xhigh |
+| `glm-5p3` | 41.2% ± 3.3 | Claude Code, max |
+| `claude-haiku-5-5` | 40.0% ± 3.6 | Claude Code, max |
+| `deepseek-v4p1-flash-1017` | 38.5% ± 3.8 | Claude Code, max |
+| `glm-5p3-flash` | 37.0% ± 3.6 | Claude Code, max |
+| `kimi-k3` | 23.0% ± 3.7 | Claude Code, max |
+| `hy4-flash` | 11.8% ± 2.8 | mini-swe-agent, reasoning off |
+| `minimax-m3` | 7.6% ± 2.8 | mini-swe-agent, reasoning off |
+
+The last two rows were measured in another harness with reasoning off, so the proposed rules give those two models no seed at all. They are seeded as unknown and not as weak, and can become a default only on their own runs. That matters for `hy4-flash`, which has the lowest published figure but one and the lowest measured cost.
+
+One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established.
+
+## Review
+
+The reviewer is Claude Opus 5.5 at high effort, in one request with no tools (D-040). The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. Four reviews have been made, each of a small and sound change, at USD 0.04 to USD 0.07 and 6 to 18 seconds (`records/unit-costs/2026-12-04-review.md`). None found anything blocking.
+
+Those four say what a review costs. They do not say whether a cheaper reviewer would find as much, and no change with a planted fault has been put to any reviewer yet. When the writer is Opus the reviewer is the same model in a session that knows nothing of the first, and whether a reviewer no stronger than the writer finds less is a question the evaluation has to answer.
+
+## The models that built the loop
+
+The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort planned, wrote the policy and the workflow, and reviewed in the main session. Claude Opus 5.5 subagents did most of the coding, at high effort for anything that guards a boundary. Claude Sonnet 5.5 took two mechanical pieces. Token counts are as the session reported them.
+
+| Work | Model and effort | Tokens | Decision |
+|---|---|---|---|
+| Plan, policy, workflow nodes, reviews of subagents' work | Fable 5.2, high, main session | not counted | D-011 |
+| Four checks of the plan's assumptions against documentation | Opus 5.5, medium | 91,000 to 261,000 each | D-011 |
+| Egress proxy | Opus 5.5, high | 389,000 to build and fix, 172,000 to review | D-011 |
+| Rulesets for the node's repository | Sonnet 5.5, medium | 70,000 | D-022 |
+| The node's specification | Opus 5.5, high | 224,000 for the draft, 359,000 for the research | D-024 |
+| The recorder for MET responses | Sonnet 5.5, medium | 123,000 | D-024 |
+| The backlog of issue texts | Ten Opus 5.5 agents, five writing at high effort and five checking at medium | 1.61 million | D-026 |
+| Published figures for the eleven models | Opus 5.5, medium | 167,000 | D-028 |
+| Control service, policy and schemas | Opus 5.5, high, six rounds with three review passes | 127,000 to 333,000 a round | D-032 |
+| Runner | Opus 5.5, high, five rounds with five review passes | 128,000 to 358,000 a round | D-033 |
+| Review of the review stage | Opus 5.5, high | 273,000 for its second look | D-011 |
+
+Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
+
+Two things were learnt about the models as builders, and both changed how the work is done. The four documentation checks overturned four assumptions of the first plan, among them the claim that open models are the cheap writers, for 574,000 tokens in all. Every piece that guards a boundary and has been reviewed so far had defects its builder's own tests did not cover, whichever model built it. The egress proxy's builder passed 64 tests of its own, and a second Opus 5.5 subagent, given the code and the properties to break, reproduced three faults in metering. The same happened to the review stage, which the main session wrote on Fable 5.2: an independent look found that a writer's summary could forge the Evidence and Review sections of a pull request. Since the egress proxy, such code is reviewed by a subagent that never sees the builder's report.
+
+The small files of the first day (CI, compose, the identity script) were written in the main session on Fable 5.2, which was more model than they needed.

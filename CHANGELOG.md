@@ -18,6 +18,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - A review stage in the loop's workflow: a change that passed its checks is read against its issue in one request, built from an allow list and scanned before it is sent, and the verdict is validated by the control service and scanned before anyone reads it (D-040). `prompts/reviewer.*.md` are its texts, `reviewer` in `config/loop.yaml` its settings, and the Run log has thirteen `review_` columns. Both scans also refuse a letter from outside the allowed alphabets, a request that fails or times out ends in a draft pull request and a row, and model-written text in a pull request can mention, link, load and close nothing.
 - `records/unit-costs/2026-12-04-review.md`: what three reviews cost, and the first issue to go through planning, writing and review.
 - A proposal for what training runs may cost, from the measured cost of a writer, a plan and a review, for the owner to answer before any is started (D-042).
+- `docs/models.md`: which models built the loop, which ran in each test, which model each stage of the flow uses today, and the results behind each choice. It says where a model was set without being compared with another.
 - `records/unit-costs/2026-12-04-plan-and-write-roa-9.md`: the first issue through both stages, ROA-9 on 4 December 2026, planned on `claude-opus-5-5` for USD 0.68 and written on `claude-haiku-5-5` for USD 0.018, ending as pull request 3 in the node's repository with CI green.
 
 ### Changed
