@@ -1,0 +1,367 @@
+// Strict validation of every request body. Unknown fields are refused, and
+// an error names the field at fault without repeating its value, because
+// values hold prompts.
+
+import { globProblem } from './glob.js';
+import { MAX_TERMS, termProblem } from './identity.js';
+
+export class ValidationError extends Error {
+  override name = 'ValidationError';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function fields(input: unknown, where: string, allowed: readonly string[]): Record<string, unknown> {
+  if (!isRecord(input)) throw new ValidationError(`${where} must be a JSON object`);
+  for (const key of Object.keys(input)) {
+    if (!allowed.includes(key)) throw new ValidationError(`${where} has a field that is not accepted: ${JSON.stringify(key.slice(0, 64))}`);
+  }
+  return input;
+}
+
+function str(obj: Record<string, unknown>, key: string, where: string, test: RegExp | ((s: string) => boolean), maxLength: number): string {
+  const value = obj[key];
+  if (typeof value !== 'string') throw new ValidationError(`${where}.${key} must be a string`);
+  if (value.length === 0 || value.length > maxLength) throw new ValidationError(`${where}.${key} must be 1 to ${String(maxLength)} characters`);
+  const ok = typeof test === 'function' ? test(value) : test.test(value);
+  if (!ok) throw new ValidationError(`${where}.${key} is not in the accepted form`);
+  return value;
+}
+
+function int(obj: Record<string, unknown>, key: string, where: string, min: number, max: number): number {
+  const value = obj[key];
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+    throw new ValidationError(`${where}.${key} must be a whole number from ${String(min)} to ${String(max)}`);
+  }
+  return value;
+}
+
+function num(obj: Record<string, unknown>, key: string, where: string, min: number, max: number, exclusiveMin = false): number {
+  const value = obj[key];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max || (exclusiveMin && value === min)) {
+    throw new ValidationError(`${where}.${key} must be a number ${exclusiveMin ? 'above' : 'from'} ${String(min)}${exclusiveMin ? ' and at most' : ' to'} ${String(max)}`);
+  }
+  return value;
+}
+
+function stringList(obj: Record<string, unknown>, key: string, where: string, maxItems: number, check: (s: string) => string | undefined, minItems = 0): string[] {
+  const value = obj[key];
+  if (!Array.isArray(value) || value.length < minItems || value.length > maxItems) {
+    throw new ValidationError(`${where}.${key} must be a list of ${String(minItems)} to ${String(maxItems)} strings`);
+  }
+  const out: string[] = [];
+  value.forEach((item, i) => {
+    if (typeof item !== 'string') throw new ValidationError(`${where}.${key}[${String(i)}] must be a string`);
+    const problem = check(item);
+    if (problem !== undefined) throw new ValidationError(`${where}.${key}[${String(i)}] ${problem}`);
+    out.push(item);
+  });
+  if (new Set(out).size !== out.length) throw new ValidationError(`${where}.${key} has a duplicate`);
+  return out;
+}
+
+const PLAIN_TEXT = (s: string): boolean => !s.includes('\u0000');
+
+// ------------------------------------------------------------- workspaces
+
+export interface WorkspaceRequest {
+  repo: string;
+  ref: string;
+}
+
+const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+// Branch, tag or commit. No leading dash, no "..", no "@{", no trailing ".lock".
+const REF = (s: string): boolean =>
+  /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(s) && !s.includes('..') && !s.includes('//') && !s.endsWith('/') && !s.endsWith('.lock') && !s.endsWith('.');
+
+export function parseWorkspaceRequest(input: unknown): WorkspaceRequest {
+  const obj = fields(input, 'body', ['repo', 'ref']);
+  const repo = str(obj, 'repo', 'body', REPO, 201);
+  if (repo.split('/').some((part) => part === '.' || part === '..' || part.endsWith('.git'))) {
+    throw new ValidationError('body.repo is not in the accepted form');
+  }
+  return { repo, ref: str(obj, 'ref', 'body', REF, 200) };
+}
+
+// ------------------------------------------------------------- agent runs
+
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type Effort = (typeof EFFORT_LEVELS)[number];
+
+export interface PriceSet {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write_5m: number;
+  cache_write_1h: number;
+}
+
+export interface Policy {
+  allowed_paths: string[];
+  forbidden_paths: string[];
+  max_files: number;
+  max_changed_lines: number;
+}
+
+export interface RunRequest {
+  role: string;
+  upstream: string;
+  upstream_host: string;
+  auth_header: 'x-api-key' | 'bearer';
+  model: string;
+  prices: PriceSet;
+  long_prompt?: PriceSet & { threshold_tokens: number };
+  caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
+  allowed_betas: string[];
+  drop_system_blocks?: string[];
+  max_structural_tokens?: number;
+  system_prompt: string;
+  prompt: string;
+  git_author: { name: string; email: string };
+  effort: Effort;
+  max_output_tokens: number;
+  disable_experimental_betas: boolean;
+  policy: Policy;
+  identity_terms: string[];
+}
+
+const RUN_FIELDS = [
+  'role',
+  'upstream',
+  'auth_header',
+  'model',
+  'prices',
+  'long_prompt',
+  'caps',
+  'allowed_betas',
+  'drop_system_blocks',
+  'max_structural_tokens',
+  'system_prompt',
+  'prompt',
+  'git_author',
+  'effort',
+  'max_output_tokens',
+  'disable_experimental_betas',
+  'policy',
+  'identity_terms',
+] as const;
+const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
+
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
+const ROLE = /^[a-z][a-z0-9_-]{0,31}$/;
+const BETA_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+// The same forms the harness accepts for git_author.
+const AUTHOR_NAME = /^[^\p{Cc}<>]{1,200}$/u;
+const AUTHOR_EMAIL = /^[^\s\p{Cc}<>@]{1,100}@[^\s\p{Cc}<>@]{1,200}$/u;
+const MAX_PROMPT = 1024 * 1024;
+const MAX_PRICE = 1_000_000;
+
+function prices(input: unknown, where: string, extra: readonly string[] = []): Record<string, number> {
+  const obj = fields(input, where, [...PRICE_FIELDS, ...extra]);
+  const out: Record<string, number> = {};
+  for (const key of PRICE_FIELDS) out[key] = num(obj, key, where, 0, MAX_PRICE);
+  return out;
+}
+
+function upstream(value: unknown, allowedHosts: ReadonlySet<string>): { url: string; host: string } {
+  if (typeof value !== 'string' || value.length > 500 || !/^[\x21-\x7e]+$/.test(value) || value.includes('\\') || value.includes('@')) {
+    throw new ValidationError('body.upstream must be an https URL');
+  }
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new ValidationError('body.upstream must be an https URL');
+  }
+  if (url.protocol !== 'https:' || url.search !== '' || url.hash !== '' || value.includes('?') || value.includes('#')) {
+    throw new ValidationError('body.upstream must be an https URL without a query');
+  }
+  if (!allowedHosts.has(url.host)) throw new ValidationError('body.upstream names a host that is not allowed');
+  return { url: value.replace(/\/+$/, ''), host: url.host };
+}
+
+export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string>): RunRequest {
+  const obj = fields(input, 'body', RUN_FIELDS);
+  const role = str(obj, 'role', 'body', ROLE, 32);
+  const up = upstream(obj['upstream'], allowedHosts);
+  const auth = obj['auth_header'];
+  if (auth !== 'x-api-key' && auth !== 'bearer') throw new ValidationError('body.auth_header must be "x-api-key" or "bearer"');
+  const model = str(obj, 'model', 'body', MODEL_ID, 200);
+  const priceSet = prices(obj['prices'], 'body.prices') as unknown as PriceSet;
+
+  let longPrompt: RunRequest['long_prompt'];
+  if (obj['long_prompt'] !== undefined) {
+    const lp = prices(obj['long_prompt'], 'body.long_prompt', ['threshold_tokens']);
+    const lpObj = obj['long_prompt'] as Record<string, unknown>;
+    longPrompt = { ...(lp as unknown as PriceSet), threshold_tokens: int(lpObj, 'threshold_tokens', 'body.long_prompt', 1, 100_000_000) };
+  }
+
+  const capsObj = fields(obj['caps'], 'body.caps', ['cost_usd', 'requests', 'max_in_flight', 'wall_clock_s', 'max_turns']);
+  const caps = {
+    cost_usd: num(capsObj, 'cost_usd', 'body.caps', 0, MAX_PRICE, true),
+    requests: int(capsObj, 'requests', 'body.caps', 1, 10_000_000),
+    max_in_flight: int(capsObj, 'max_in_flight', 'body.caps', 1, 16),
+    wall_clock_s: int(capsObj, 'wall_clock_s', 'body.caps', 10, 86_400),
+    max_turns: int(capsObj, 'max_turns', 'body.caps', 1, 1000),
+  };
+
+  const allowedBetas = stringList(obj, 'allowed_betas', 'body', 64, (s) => (BETA_NAME.test(s) ? undefined : 'is not a beta name'));
+
+  // The proxy's own limits, so that a bad value is refused here and not when the proxy is armed.
+  let dropSystemBlocks: string[] | undefined;
+  if (obj['drop_system_blocks'] !== undefined) {
+    const value = obj['drop_system_blocks'];
+    if (!Array.isArray(value) || value.length > 16 || !value.every((t) => typeof t === 'string' && t.length >= 1 && t.length <= 500 && t.trim() !== '')) {
+      throw new ValidationError('body.drop_system_blocks must be a list of up to 16 texts of 1 to 500 characters, not only whitespace');
+    }
+    dropSystemBlocks = value as string[];
+  }
+  let maxStructuralTokens: number | undefined;
+  if (obj['max_structural_tokens'] !== undefined) maxStructuralTokens = int(obj, 'max_structural_tokens', 'body', 1_000, 20_000_000);
+
+  const systemPrompt = str(obj, 'system_prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
+  const prompt = str(obj, 'prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
+  if (systemPrompt.trim() === '' || prompt.trim() === '') throw new ValidationError('body.system_prompt and body.prompt must not be blank');
+
+  const authorObj = fields(obj['git_author'], 'body.git_author', ['name', 'email']);
+  const name = str(authorObj, 'name', 'body.git_author', AUTHOR_NAME, 200);
+  if (name !== name.trim()) throw new ValidationError('body.git_author.name is not in the accepted form');
+  const email = str(authorObj, 'email', 'body.git_author', AUTHOR_EMAIL, 301);
+
+  const effort = obj['effort'];
+  if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
+    throw new ValidationError(`body.effort must be one of ${EFFORT_LEVELS.join(', ')}`);
+  }
+  // The harness's limit. Claude Code caps an unknown model id at 128000.
+  const maxOutputTokens = int(obj, 'max_output_tokens', 'body', 1, 128_000);
+  const disableBetas = obj['disable_experimental_betas'];
+  if (typeof disableBetas !== 'boolean') throw new ValidationError('body.disable_experimental_betas must be true or false');
+
+  const policyObj = fields(obj['policy'], 'body.policy', ['allowed_paths', 'forbidden_paths', 'max_files', 'max_changed_lines']);
+  const policy: Policy = {
+    allowed_paths: stringList(policyObj, 'allowed_paths', 'body.policy', 200, globProblem, 1),
+    forbidden_paths: stringList(policyObj, 'forbidden_paths', 'body.policy', 200, globProblem),
+    max_files: int(policyObj, 'max_files', 'body.policy', 1, 100_000),
+    max_changed_lines: int(policyObj, 'max_changed_lines', 'body.policy', 1, 10_000_000),
+  };
+  const identityTerms = parseTerms(obj['identity_terms'], 'body.identity_terms');
+
+  const run: RunRequest = {
+    role,
+    upstream: up.url,
+    upstream_host: up.host,
+    auth_header: auth,
+    model,
+    prices: priceSet,
+    caps,
+    allowed_betas: allowedBetas,
+    system_prompt: systemPrompt,
+    prompt,
+    git_author: { name, email },
+    effort: effort as Effort,
+    max_output_tokens: maxOutputTokens,
+    disable_experimental_betas: disableBetas,
+    policy,
+    identity_terms: identityTerms,
+  };
+  if (longPrompt !== undefined) run.long_prompt = longPrompt;
+  if (dropSystemBlocks !== undefined) run.drop_system_blocks = dropSystemBlocks;
+  if (maxStructuralTokens !== undefined) run.max_structural_tokens = maxStructuralTokens;
+  return run;
+}
+
+/** identity_terms: required, may be an explicit empty list. Errors never repeat a term. */
+export function parseTerms(value: unknown, where: string): string[] {
+  if (!Array.isArray(value) || value.length > MAX_TERMS) throw new ValidationError(`${where} must be a list of at most ${String(MAX_TERMS)} strings`);
+  value.forEach((term, i) => {
+    const problem = termProblem(term);
+    if (problem !== undefined) throw new ValidationError(`${where}[${String(i)}] ${problem}`);
+  });
+  return value as string[];
+}
+
+// ----------------------------------------------------------- identity scan
+
+export interface IdentityScanRequest {
+  terms: string[];
+  texts: Record<string, string>;
+}
+
+export const MAX_SCAN_TEXTS = 20;
+export const MAX_SCAN_BYTES = 200_000;
+
+export function parseIdentityScanRequest(input: unknown): IdentityScanRequest {
+  const obj = fields(input, 'body', ['terms', 'texts']);
+  const terms = parseTerms(obj['terms'], 'body.terms');
+  const texts = obj['texts'];
+  if (!isRecord(texts)) throw new ValidationError('body.texts must be an object of names to strings');
+  const names = Object.keys(texts);
+  if (names.length > MAX_SCAN_TEXTS) throw new ValidationError(`body.texts may hold at most ${String(MAX_SCAN_TEXTS)} texts`);
+  let total = 0;
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw new ValidationError('body.texts has a name that is not 1 to 64 letters, digits, dots, dashes or underscores');
+    const text = texts[name];
+    if (typeof text !== 'string') throw new ValidationError(`body.texts.${name} must be a string`);
+    total += Buffer.byteLength(text);
+  }
+  if (total > MAX_SCAN_BYTES) throw new ValidationError(`body.texts must hold at most ${String(MAX_SCAN_BYTES)} bytes in total`);
+  return { terms, texts: texts as Record<string, string> };
+}
+
+// ------------------------------------------------------- verify, push, tag
+
+export interface VerifyRequest {
+  command: string[];
+  timeout_s: number;
+}
+
+export function parseVerifyRequest(input: unknown): VerifyRequest {
+  const obj = fields(input, 'body', ['command', 'timeout_s']);
+  const command = obj['command'];
+  if (!Array.isArray(command) || command.length === 0 || command.length > 64) throw new ValidationError('body.command must be a list of 1 to 64 strings');
+  command.forEach((part, i) => {
+    if (typeof part !== 'string' || part.length === 0 || part.length > 4096 || part.includes('\u0000')) {
+      throw new ValidationError(`body.command[${String(i)}] must be a string of 1 to 4096 characters`);
+    }
+  });
+  return { command: command as string[], timeout_s: int(obj, 'timeout_s', 'body', 1, 7200) };
+}
+
+export interface PushRequest {
+  branch: string;
+  force: boolean;
+  /** The commit the caller verified. The push is refused unless the workspace head is exactly this. */
+  expect_sha: string;
+}
+
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+function expectSha(obj: Record<string, unknown>): string {
+  const value = obj['expect_sha'];
+  if (typeof value !== 'string' || !FULL_SHA.test(value)) throw new ValidationError('body.expect_sha must be a commit id of 40 lower-case hex characters');
+  return value;
+}
+
+export function parsePushRequest(input: unknown): PushRequest {
+  const obj = fields(input, 'body', ['branch', 'force', 'expect_sha']);
+  const branch = str(obj, 'branch', 'body', REF, 200);
+  const force = obj['force'];
+  if (force !== undefined && typeof force !== 'boolean') throw new ValidationError('body.force must be true or false');
+  return { branch, force: force === true, expect_sha: expectSha(obj) };
+}
+
+export interface TagRequest {
+  tag: string;
+  /** As for a push. */
+  expect_sha: string;
+}
+
+export function parseTagRequest(input: unknown): TagRequest {
+  const obj = fields(input, 'body', ['tag', 'expect_sha']);
+  return { tag: str(obj, 'tag', 'body', REF, 200), expect_sha: expectSha(obj) };
+}
+
+export const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
+export const RUN_ID = /^r[0-9a-f]{16}$/;

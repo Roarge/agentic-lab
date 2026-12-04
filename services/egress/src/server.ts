@@ -19,7 +19,8 @@ export interface EgressOptions {
   adminToken: string;
   adminHost: string;
   adminPort: number;
-  writerHost?: string;
+  /** One address, never an unspecified one: the entry point passes the proxy's run-network address. */
+  writerHost: string;
   writerPort: number;
   /** Values of URL.host that an arm body may name, such as api.anthropic.com. */
   allowedUpstreamHosts: ReadonlySet<string>;
@@ -921,7 +922,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
 
   return {
     async listen() {
-      const writerHost = options.writerHost ?? '0.0.0.0';
+      const writerHost = options.writerHost;
       const writerPort = await listenOn(writer, options.writerPort, writerHost);
       const adminPort = await listenOn(admin, options.adminPort, options.adminHost);
       log('listening', { writer_host: writerHost, writer_port: writerPort, admin_host: options.adminHost, admin_port: adminPort });

@@ -56,6 +56,14 @@ Do not read execution data of a workflow that calls GitHub. n8n returns the stor
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
 
+## The loop's services
+
+`scripts/build-images.sh` builds the harness, egress, runner and verify images, and `docker compose up -d socket-proxy runner` starts the runner. n8n reaches it as `http://runner-api:8090` and the control service as `http://control-api:8091`. The control image bakes in `policy/policy.yaml`, so it builds only from a tree that holds the policy.
+
+Runs go one at a time (`RUNNER_MAX_CONCURRENT_RUNS=1` in `.env`) until several at once have been tried on purpose. `scripts/stop-all.sh` stops every run.
+
+A writer's prompt has to say what stops a change from being published. When the runner gains or loses such a rule, change `prompts/writer.system.md` with it.
+
 ## What the owner has delegated
 
 The owner wants to be hands off. Decide, and write the decision to `docs/decisions.md`. That covers design choices, the node repository's development dependencies, recording MET responses (no fixed count, spaced out so the client is not flagged) and everything in Linear, the ready label included.

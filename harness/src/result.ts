@@ -1,9 +1,11 @@
-// What the harness records about a run in /out/result.json. The runner
-// keeps it but does not rely on it: cost is measured at the proxy and
-// commits are inspected from outside.
+// What the harness records about a run in /out/result.json. The agent runs
+// in the same container and can write the same directory, so the file is the
+// agent's word. The runner keeps a few plain fields of it, marked
+// result_trusted: false, and does not rely on it: the exit code and the
+// proxy's usage are the authority, and commits are inspected from outside.
 
 import { createHash } from 'node:crypto';
-import { renameSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 export type Outcome = 'completed' | 'max_turns' | 'error';
@@ -103,7 +105,17 @@ export interface RunResult {
     output_style: string | null;
   };
   sdk_result: ResultReport | null;
+  /**
+   * The text of the agent's last assistant message that had any text, cut
+   * to FINAL_MESSAGE_LIMIT bytes of UTF-8. The runner hands it on as the
+   * writer's summary. Null when the agent wrote no text.
+   */
+  final_message: string | null;
+  final_message_truncated: boolean;
 }
+
+/** The most bytes of UTF-8 kept of the final message. */
+export const FINAL_MESSAGE_LIMIT = 20_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -167,6 +179,33 @@ export function readResult(message: unknown): ResultReport | null {
   };
 }
 
+/**
+ * The text blocks of an assistant message, joined by blank lines. Null for
+ * any other message, and for an assistant message without text, such as
+ * one that only calls tools.
+ */
+export function assistantText(message: unknown): string | null {
+  if (!isRecord(message) || message['type'] !== 'assistant') return null;
+  const inner = message['message'];
+  if (!isRecord(inner) || !Array.isArray(inner['content'])) return null;
+  const texts: string[] = [];
+  for (const block of inner['content'] as unknown[]) {
+    if (isRecord(block) && block['type'] === 'text' && typeof block['text'] === 'string' && block['text'].trim() !== '') texts.push(block['text']);
+  }
+  return texts.length === 0 ? null : texts.join('\n\n');
+}
+
+/** Cuts text to at most limit bytes of UTF-8, never inside a character. */
+export function limitFinalMessage(text: string | null, limit = FINAL_MESSAGE_LIMIT): { text: string | null; truncated: boolean } {
+  if (text === null) return { text: null, truncated: false };
+  const bytes = Buffer.from(text, 'utf8');
+  if (bytes.length <= limit) return { text, truncated: false };
+  let end = limit;
+  // Step back over continuation bytes (10xxxxxx) to the start of a character.
+  while (end > 0 && ((bytes[end] ?? 0) & 0xc0) === 0x80) end -= 1;
+  return { text: bytes.subarray(0, end).toString('utf8'), truncated: true };
+}
+
 /** The outcome a result message stands for. No result at all is an error. */
 export function outcomeOf(result: ResultReport | null): Outcome {
   if (result === null) return 'error';
@@ -187,12 +226,15 @@ export interface ResultInputs {
   result: ResultReport | null;
   /** A failure seen by the harness itself, which wins over the SDK's outcome. */
   error: string | null;
+  /** The text of the last assistant message that had text, not yet cut. */
+  finalMessage: string | null;
 }
 
 export function buildResult(inputs: ResultInputs): RunResult {
   const { init, result } = inputs;
   let outcome = outcomeOf(result);
   let error = inputs.error;
+  const final = limitFinalMessage(inputs.finalMessage);
   if (error !== null) outcome = 'error';
   else if (outcome === 'error') {
     error = result === null ? 'the run ended without a result message' : `the run ended with ${result.subtype}`;
@@ -225,14 +267,48 @@ export function buildResult(inputs: ResultInputs): RunResult {
       output_style: init?.output_style ?? null,
     },
     sdk_result: result,
+    final_message: final.text,
+    final_message_truncated: final.truncated,
   };
 }
 
-/** Writes result.json through a temporary file, so a reader never sees half of it. */
+/**
+ * Removes what stands at a path, without following a link: a directory with
+ * what it holds, or a file or link. Nothing happens when the path is free.
+ */
+function clear(file: string): void {
+  let stat;
+  try {
+    stat = lstatSync(file);
+  } catch {
+    return;
+  }
+  if (stat.isDirectory()) rmSync(file, { recursive: true, force: true });
+  else unlinkSync(file);
+}
+
+/**
+ * Writes result.json through a temporary file, so a reader never sees half
+ * of it. The agent can write to the same directory, so whatever stands at
+ * the temporary name is removed first, and the file is then created only if
+ * the name is still free, which never follows a link put there meanwhile. A
+ * directory at result.json is removed too, so that the rename can land.
+ */
 export function writeResult(outDir: string, result: RunResult): void {
   const target = path.join(outDir, 'result.json');
   const temporary = path.join(outDir, '.result.json.tmp');
-  writeFileSync(temporary, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o644 });
+  clear(temporary);
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+  try {
+    writeFileSync(fd, `${JSON.stringify(result, null, 2)}\n`);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    if (lstatSync(target).isDirectory()) clear(target);
+  } catch {
+    // Nothing at result.json yet.
+  }
   renameSync(temporary, target);
 }
 

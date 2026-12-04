@@ -23,6 +23,14 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost. Your commits are published as one commit. Its first line is the subject of your last commit, and the subjects of your earlier commits follow as a list, so let the subject of your last commit describe the whole change.
 6. Before you finish, run `npm run check` and read its output. If it fails and you cannot make it pass, stop and say exactly what fails.
 
+# What keeps a change from being published
+
+Your commits are checked before they are published. Besides the protected paths that `AGENTS.md` lists, any of these stops the whole change:
+
+- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and a name such as Gdańsk are refused, so write such a name without the special letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A binary file, new or changed. An icon has to be an SVG.
+- A `.gitattributes` file, new or changed.
+
 # Handing over
 
 Your last message is your hand-over summary, and it goes into the pull request description. Write it in plain Markdown for a reviewer who has the diff:

@@ -1,0 +1,10 @@
+# The build context is the repository root. Only what the image needs is let in.
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!eslint.config.js
+!compose.yaml
+!services/runner/
+services/runner/dist/
+**/node_modules/
