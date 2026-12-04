@@ -613,6 +613,7 @@ const lostError = takes(() => run(code('Check the row'), { 'Pick one issue': fir
 const toEnter = typeof lostError === 'string' && lostError.includes('The row to enter: ') ? JSON.parse(lostError.slice(lostError.indexOf('The row to enter: ') + 18, lostError.lastIndexOf('}') + 1)) : null;
 ok('the error of Check the row gives the row to enter, base_sha and the run among its fields', toEnter !== null && toEnter.base_sha === commitOf(TAG) && toEnter.run_id === 'r9'
   && toEnter.branch === first.branch && toEnter.cause === 'check_failed' && toEnter.tests_tag === TAG && toEnter.attempt === 1, String(lostError).slice(-500));
+ok('and its first sentence, which the notice keeps, names the attempt with the outcome and the workspace', /^The Run log did not take the row of this write of ROA-11, with attempt 1, the outcome failed and workspace w1\./.test(String(lostError)), String(lostError).slice(0, 160));
 const mended = pickWith({ rows: [plannedRow(), { ...toEnter, id: 90 }] });
 ok('and that row, entered as it is, counts as the attempt it records', mended.attempt === 2 && mended.branch === first.branch, JSON.stringify([mended.attempt, mended.branch]));
 let mendedRows = [plannedRow()];

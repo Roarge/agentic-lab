@@ -4744,7 +4744,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
       : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
-  const what = ['the outcome ' + (row.outcome || 'not known')];
+  const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
   if (row.pr_number) what.push('pull request ' + row.pr_number);
   if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
