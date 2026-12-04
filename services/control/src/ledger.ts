@@ -452,9 +452,22 @@ type Entry =
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 
 /**
+ * Whether a journal time is one the ledger could have written. Every time it
+ * writes comes from toISOString, so a time that does not come back from it
+ * unchanged was not written here. Date.parse takes 2026-11-31 for 1 December
+ * and 24:00 for midnight of the next day, while the month is read from the
+ * text, so such a line would count in one month and date in another.
+ */
+function isWrittenTime(at: string): boolean {
+  if (!TIME.test(at)) return false;
+  const ms = Date.parse(at);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === at;
+}
+
+/**
  * The calendar month in UTC of a time in the form the ledger writes, as
- * 2026-12. Every time in the journal has passed TIME, and the ledger's own
- * times come from toISOString, which is always in UTC.
+ * 2026-12. Every time in the journal has passed isWrittenTime, and the
+ * ledger's own times come from toISOString, which is always in UTC.
  */
 export function monthOf(at: string): string {
   return at.slice(0, 7);
@@ -491,7 +504,7 @@ function readEntry(line: string, providers: ReadonlyMap<string, ProviderBudget>)
   const has = (keys: readonly string[], optional: readonly string[] = []): boolean =>
     keys.every((k) => Object.hasOwn(v, k)) && Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
   const at = text('at');
-  if (at === undefined || !TIME.test(at) || !Number.isFinite(Date.parse(at))) return 'no valid time';
+  if (at === undefined || !isWrittenTime(at)) return 'no valid time';
   const op = v['op'];
   if (op === 'created') {
     if (!has(['op', 'at'])) return 'fields not as written';

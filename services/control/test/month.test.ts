@@ -831,6 +831,45 @@ describe('GET /ledger/reservations/{ref}', () => {
     }
   });
 
+  it('refuses a journal line at a time that does not exist, as any other line it cannot read', () => {
+    const head = (at: string): string => `{"op":"created","at":"${at}"}`;
+    const settle = (at: string): string => `{"op":"settle","ref":"opening","provider":"anthropic","at":"${at}","nano":"50000000000"}`;
+    const reserve = (at: string): string => `{"op":"reserve","ref":"a","provider":"anthropic","at":"${at}","nano":"1000000000"}`;
+    const release = (at: string): string => `{"op":"release","ref":"a","at":"${at}"}`;
+    const ack = (at: string): string => `{"op":"ack","provider":"anthropic","line":"120000000000","at":"${at}"}`;
+    // An acknowledgement follows a spend past its notice line.
+    const past = (at: string): string => `{"op":"settle","ref":"past","provider":"anthropic","at":"${at}","nano":"130000000000"}`;
+    const read = (text: string): Ledger | undefined => {
+      let l: Ledger | undefined;
+      within((dir) => {
+        writeFileSync(path.join(dir, LEDGER_FILE), text);
+        l = new Ledger(dir, real, { now: clockAt('2026-12-01T12:00:00.000Z').now });
+      });
+      return l;
+    };
+    const created = head('2026-11-01T00:00:00.000Z');
+    // Each time is read by Date.parse, most of them as another day or hour, and none is a time toISOString writes.
+    const absent = ['2026-11-31T10:00:00.000Z', '2026-02-29T10:00:00.000Z', '2026-04-31T10:00:00.000Z', '2026-11-30T24:00:00.000Z', '2026-11-30T23:59:60.000Z', '2026-11-00T10:00:00.000Z', '2026-13-01T10:00:00.000Z'];
+    for (const at of absent) {
+      for (const lines of [[head(at)], [created, settle(at)], [created, reserve(at)], [created, reserve('2026-11-02T00:00:00.000Z'), release(at)], [created, past('2026-11-02T00:00:00.000Z'), ack(at)]]) {
+        const l = read(`${lines.join('\n')}\n`);
+        assert.equal(l?.problem, 'unreadable', lines.join(' '));
+        // A last line without its line break is not taken for the unfinished start of one, and is not cut off.
+        assert.equal(read(lines.join('\n'))?.problem, 'unreadable', lines.join(' '));
+      }
+    }
+    // The same lines at times that exist are read, the last day of a month and a leap day among them.
+    for (const at of ['2026-11-30T10:00:00.000Z', '2026-11-30T23:59:59.999Z', '2024-02-29T10:00:00.000Z']) {
+      for (const lines of [[head(at)], [created, settle(at)], [created, reserve(at)], [created, reserve('2024-02-01T00:00:00.000Z'), release(at)], [created, past('2024-02-01T00:00:00.000Z'), ack(at)]]) {
+        assert.equal(read(`${lines.join('\n')}\n`)?.problem, undefined, lines.join(' '));
+      }
+    }
+    // The case that was counted in the wrong month: nothing of it reaches December or November.
+    const l = read(`${[created, settle('2026-11-31T10:00:00.000Z')].join('\n')}\n`);
+    assert.equal(l?.problem, 'unreadable');
+    assert.equal(l?.view().status, 503);
+  });
+
   it('is refused with 503 when the ledger cannot be trusted', async () => {
     const dir = tempDir();
     writeFileSync(path.join(dir, LEDGER_FILE), '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\nnot a line\n');
