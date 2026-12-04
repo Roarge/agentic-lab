@@ -131,7 +131,7 @@ def build():
         fail("loop.yaml: without_router.writer_model is not in models.yaml")
     prompt_files = sorted((ROOT / "prompts").glob("*.md"))
     prompts = {f.stem.replace(".", "_").replace("-", "_"): f.read_text().strip() + "\n" for f in prompt_files}
-    for name in ("writer_system", "writer_task", "writer_acceptance_none"):
+    for name in ("writer_system", "writer_task", "writer_acceptance_none", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
@@ -161,6 +161,7 @@ def build():
         "runner": loop["runner"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "probe": loop["probe"],
         "prompts": prompts,
         "change_limits": loop["change_limits"],
         "identity_terms": sorted(every_term),

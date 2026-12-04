@@ -517,3 +517,15 @@ Addition to D-011, the same day: the runner was built and fixed by one Claude Op
 
 **Later the same night: a letter is not a leak.** The loop's workflow used to end an attempt with the cause `identity_leak` when the runner found a letter from another script. Once that rule had widened to every letter outside the accepted sets, the cause was wrong for honest text, and the comment the workflow leaves on the issue would have said that the change named the tools that wrote it. An attempt whose only findings are `unusual_letter` now ends with a cause of its own, `letters_not_allowed`, in the change, in the writer's summary and in the branch name and title alike. A configured term still gives `identity_leak`, and both count as a failed attempt. The example of a refused name in the writers' prompt was itself a refused letter, which a writer quoting its instructions would have tripped over, so the prompt now describes such letters without showing one.
 
+## D-034 A probe runs one short task on one model and pushes nothing
+
+*2026-12-04*
+
+**Decision.** Whether a model can work in the harness at all is found out with a probe before it is given an issue. The n8n workflow `Probe a writer` takes a model id from `scripts/probe-writer.py` on a local address, creates a workspace, starts one writer run through the runner and the egress proxy exactly as the loop does, writes a row to the Run log with the source `probe`, removes the workspace and answers with the row, the diff and the writer's summary. It has no node that pushes, opens a pull request or writes to Linear. Like the other helper workflows it is published only while its script runs.
+
+**Why not a real issue.** A real issue costs up to the run cap for each model and leaves a branch and a pull request behind for each. The question a probe answers is narrower: do tool calls arrive, does the proxy accept what the SDK sends for this model, does a commit come out, and what does a short run cost. The task in `prompts/probe.task.md` asks for one file with two facts read from the repository, a lint run and a commit, under the caps in `config/loop.yaml` (USD 0.30, 20 turns, 7 minutes).
+
+**What the writer is told.** The probe sends the same system prompt as a real run, so that what is tried is what will be used. The task says plainly that it checks the tools, that no issue is behind it and that nothing from it is published, all of which is true. It says nothing about models being compared.
+
+**What a probe does not show.** One short task says nothing about how well a model writes code for an issue. Probe rows are kept apart by their source and never enter a routing figure.
+

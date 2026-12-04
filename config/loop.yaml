@@ -17,6 +17,16 @@ linear:
 runner:
   url: http://runner-api:8090
 
+# A short task run through the harness to see that a model can use the tools.
+# It makes a workspace and one writer run and pushes nothing.
+probe:
+  caps:
+    cost_usd: 0.3
+    requests: 60
+    max_in_flight: 4
+    wall_clock_s: 420
+    max_turns: 20
+
 # Until the planning and routing stage exists, every issue goes to one writer
 # and no acceptance tests are written before it starts.
 without_router:

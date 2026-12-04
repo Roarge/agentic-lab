@@ -1,0 +1,718 @@
+{
+  "connections": {
+    "Anthropic model?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Start writer with the Anthropic key",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Start writer with the Fireworks key",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Build the record": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Run log row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Create workspace": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Prepare run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get diff": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Get run": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Run finished?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Model known?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Create workspace",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Note the run": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Wait for the writer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Prepare probe": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Model known?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Prepare run": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Workspace ready?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Prepare probe",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Remove workspace": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Run finished?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get diff",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Wait for the writer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Run log row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write run log",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Start writer with the Anthropic key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Note the run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Start writer with the Fireworks key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Note the run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Wait for the writer": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Get run",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Workspace ready?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Anthropic model?",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Build the record",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Write run log": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Remove workspace",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Runs one short task through the runner on one configured model and pushes nothing. Called by a script on this machine and published only while that script runs.",
+  "name": "Probe a writer",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "a3110d01-7508-4481-9783-d6620e6410c9",
+      "name": "Receive request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        240
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "8fee2a05-da8b-4ebc-a596-3dde228f43cd",
+      "name": "Read configuration",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Loop configuration",
+          "mode": "id",
+          "value": "KdqeuJdfTzCn26uy"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "name",
+              "keyValue": "loop"
+            }
+          ]
+        },
+        "limit": 1,
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "position": [
+        224,
+        240
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "412f3843-7b7e-4072-a6e2-7ee5895bd96d",
+      "name": "Prepare probe",
+      "parameters": {
+        "jsCode": "const row = $input.first().json;\nconst config = JSON.parse(row.value);\nconst asked = $('Receive request').first().json.body || {};\nconst modelId = typeof asked.model === 'string' ? asked.model : '';\nconst model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;\nif (!model) {\n  return [{ json: { known: false, model_id: modelId.slice(0, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];\n}\nconst run = config.run;\nconst caps = config.probe.caps;\nconst values = { max_turns: caps.max_turns, wall_clock_minutes: Math.floor(caps.wall_clock_s / 60) };\nconst prompt = config.prompts.probe_task.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));\nconst runBody = {\n  role: 'writer',\n  upstream: model.upstream,\n  auth_header: model.auth_header,\n  model: model.api_model,\n  prices: model.prices,\n  caps,\n  allowed_betas: run.allowed_betas,\n  drop_system_blocks: run.drop_system_blocks,\n  system_prompt: config.prompts.writer_system,\n  prompt,\n  git_author: model.pseudonym,\n  effort: run.effort,\n  max_output_tokens: run.max_output_tokens,\n  disable_experimental_betas: run.disable_experimental_betas,\n  policy: config.change_limits,\n  identity_terms: config.identity_terms,\n};\nif (model.long_prompt) runBody.long_prompt = model.long_prompt;\nreturn [{ json: {\n  known: true,\n  model_id: modelId,\n  provider: model.provider,\n  pseudonym: model.pseudonym.name,\n  effort: run.effort,\n  runner: config.runner.url,\n  repository: config.target.repository,\n  default_branch: config.target.default_branch,\n  run_body: runBody,\n  started_at: new Date().toISOString(),\n  config_sha: row.inputs_sha256,\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        448,
+        240
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "947f0a68-3c8a-4edc-a74f-be233e5eff47",
+      "name": "Model known?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.known }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        672,
+        240
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "e241693f-5094-4ee8-a7d4-b9294381b583",
+      "name": "Create workspace",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ repo: $(\"Prepare probe\").first().json.repository, ref: $(\"Prepare probe\").first().json.default_branch }) }}",
+        "method": "POST",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 900000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare probe\").first().json.runner }}/workspaces"
+      },
+      "position": [
+        896,
+        176
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "e6639d42-824b-4eb9-9ac2-aa48016f6371",
+      "name": "Prepare run",
+      "parameters": {
+        "jsCode": "const probe = $('Prepare probe').first().json;\nconst res = $input.first().json;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst ok = res.statusCode === 201 && typeof body.workspace_id === 'string';\nreturn [{ json: {\n  ok,\n  cause: ok ? '' : 'workspace_failed',\n  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),\n  workspace_id: ok ? body.workspace_id : '',\n  base_sha: ok ? body.base_sha : '',\n  provider: probe.provider,\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1120,
+        176
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "1547ba10-e2e0-4bbc-8ee9-b63f4020e02b",
+      "name": "Workspace ready?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1344,
+        176
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "2445b026-4397-4710-b426-9c1a5f5d0ad2",
+      "name": "Anthropic model?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.provider }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "anthropic"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1568,
+        96
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "anthropicApi": {
+          "name": "Anthropic account"
+        }
+      },
+      "id": "0290c2f3-fcfd-41e9-b45c-6d8e54a65784",
+      "name": "Start writer with the Anthropic key",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.run_body) }}",
+        "method": "POST",
+        "nodeCredentialType": "anthropicApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare probe\").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs"
+      },
+      "position": [
+        1792,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "1e19c748-5098-4ac0-af6e-2bc6d050e9fb",
+      "name": "Note the run",
+      "parameters": {
+        "jsCode": "const res = $input.first().json;\nconst body = res.body && typeof res.body === 'object' ? res.body : {};\nconst started = res.statusCode === 202 && typeof body.run_id === 'string';\nreturn [{ json: {\n  started,\n  run_id: started ? body.run_id : 'none',\n  start_status: res.statusCode,\n  start_error: started ? '' : String(body.error || '').slice(0, 300),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2016,
+        96
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "c3c2e0e3-4043-4827-a40f-6e647a483c11",
+      "name": "Wait for the writer",
+      "parameters": {
+        "amount": 15,
+        "resume": "timeInterval",
+        "unit": "seconds"
+      },
+      "position": [
+        2240,
+        96
+      ],
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.2
+    },
+    {
+      "id": "21d9f6ac-e9a0-41c9-a010-58553f4752d4",
+      "name": "Get run",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "={{ $(\"Prepare probe\").first().json.runner }}/agent-runs/{{ $(\"Note the run\").first().json.run_id }}"
+      },
+      "position": [
+        2464,
+        32
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "0ef94ab6-b7f0-4bef-8d89-674cccdf5466",
+      "name": "Run finished?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.statusCode !== 200 || [\"done\", \"failed\"].includes($json.body.status) }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2688,
+        96
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "fe9cd20e-7e96-45b0-aec9-ff3f32bb0cf3",
+      "name": "Get diff",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "={{ $(\"Prepare probe\").first().json.runner }}/workspaces/{{ $(\"Prepare run\").first().json.workspace_id }}/diff"
+      },
+      "position": [
+        2912,
+        96
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "65c48c2a-0ac5-4df1-8ee8-a5f0c733001f",
+      "name": "Build the record",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst probe = $('Prepare probe').first().json;\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst got = last('Get run');\nconst diffRes = first('Get diff');\nconst run = got && got.statusCode === 200 && got.body && typeof got.body === 'object' ? got.body : null;\nconst findings = run ? (run.findings || []) : [];\nconst summaryFindings = run ? (run.summary_findings || []) : [];\nconst result = run && run.result && typeof run.result === 'object' ? run.result : {};\nconst usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};\nconst tokens = (usage.totals && usage.totals.tokens) || {};\nconst requests = usage.requests || {};\nconst stats = (run && run.stats) || {};\nlet cause = '';\nlet detail = '';\nif (!probe.known) { cause = 'model_unknown'; }\nelse if (prep && !prep.ok) { cause = prep.cause; detail = prep.detail; }\nelse if (!note || !note.started) { cause = 'run_not_started'; detail = note ? 'status ' + note.start_status + ' ' + note.start_error : ''; }\nelse if (!run) { cause = 'run_lost'; detail = 'status ' + (got ? got.statusCode : 'none'); }\nelse if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }\nelse if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }\nelse if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }\nelse if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }\nelse if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }\nconst rules = {};\nfor (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;\nfor (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;\nif (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);\nconst n = (v) => (v === undefined ? null : v);\nconst harness = JSON.stringify({\n  outcome: n(result.outcome),\n  sdk_version: n(result.sdk_version),\n  claude_code_version: n(result.claude_code_version),\n  exit: run ? run.exit : null,\n  cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,\n  request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,\n  refused: n(requests.refused),\n  refused_names: n(requests.refused_names),\n});\nconst row = {\n  started_at: probe.started_at,\n  finished_at: new Date().toISOString(),\n  source: 'probe',\n  issue_key: '',\n  stage: 'probe',\n  attempt: 1,\n  model: probe.model_id,\n  pseudonym: probe.pseudonym || '',\n  effort: probe.effort || '',\n  outcome: cause ? 'failed' : 'committed',\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: '',\n  base_sha: prep ? prep.base_sha : '',\n  head_sha: run && run.head_sha ? run.head_sha : '',\n  pr_number: null,\n  pr_url: '',\n  ci_conclusion: '',\n  verify_exit: null,\n  verify_ms: null,\n  cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,\n  requests: n(requests.forwarded),\n  input_tokens: n(tokens.input),\n  output_tokens: n(tokens.output),\n  cache_read_tokens: n(tokens.cache_read),\n  cache_write_tokens: tokens.cache_write_5m === undefined ? null : tokens.cache_write_5m + (tokens.cache_write_1h || 0),\n  turns: n(result.turns),\n  agent_seconds: typeof result.duration_ms === 'number' ? Math.round(result.duration_ms / 1000) : null,\n  files_changed: n(stats.files),\n  lines_added: n(stats.added),\n  lines_deleted: n(stats.deleted),\n  agent_commits: run && run.agent_commits !== undefined ? run.agent_commits : null,\n  findings: JSON.stringify(rules),\n  harness,\n  config_sha: probe.config_sha,\n  execution_id: String($execution.id),\n};\nconst diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? diffRes.body.diff.slice(0, 4000) : '';\nconst summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 2000) : '';\nreturn [{ json: { row, answer: { ...row, diff, summary } } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        3136,
+        336
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "0e5be5ba-6216-4685-b9f8-8cb14b657f60",
+      "name": "Run log row",
+      "parameters": {
+        "jsCode": "return [{ json: $input.first().json.row }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        3360,
+        336
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "3bf041ef-9980-422f-af4f-36715a324c00",
+      "name": "Write run log",
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "operation": "insert",
+        "resource": "row"
+      },
+      "position": [
+        3584,
+        336
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "41092c2b-6d28-4d2f-bc1d-a2328ca7df29",
+      "name": "Remove workspace",
+      "parameters": {
+        "method": "DELETE",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $(\"Prepare probe\").first().json.runner || \"http://runner-api:8090\" }}/workspaces/{{ $(\"Build the record\").first().json.row.workspace_id || \"none\" }}"
+      },
+      "position": [
+        3808,
+        336
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "cb0793f7-1dcd-44a8-ab9e-6d5bd252d23e",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($(\"Build the record\").first().json.answer) }}"
+      },
+      "position": [
+        4032,
+        336
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    },
+    {
+      "credentials": {
+        "httpBearerAuth": {
+          "name": "Bearer Auth account"
+        }
+      },
+      "id": "51b6f2e1-4bd2-4671-afd5-254c25dd2d46",
+      "name": "Start writer with the Fireworks key",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpBearerAuth",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare probe\").first().json.run_body) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare probe\").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs"
+      },
+      "position": [
+        1792,
+        192
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
