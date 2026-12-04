@@ -623,3 +623,41 @@ Planning one simple issue cost more than writing it did on ten of the eleven mod
 
 Addition to D-011: the main session wrote the planning stage itself, source and prompts, because it is workflow wiring that had to be applied through the n8n connection in the same session. The first run of each of the two stages passed.
 
+## D-040 The review is one request, built from an allow list and checked on both sides
+
+*2026-12-04*
+
+**What is decided.** A change that has passed its checks is reviewed before a pull request is opened. In a live run that is after CI has passed on the pushed branch, in a replay after the check on a clean copy. The review is one request from n8n to the model's own API. Nothing runs in a sandbox, and the reviewer has no tools.
+
+**What the reviewer is given.** The issue text, the numbers of its acceptance criteria, the names of the agreed tests for each criterion, the commits of the change with the name on them, the list of files, the diff, and one sentence that the repository's check passed. The node `Compose the review` builds the request from those and nothing else. It reads no route, no routing table and no row of an attempt. The one thing it takes from planning is the list of test names in the plan, read from the planning row of the same issue and tag, and a plan names no writer.
+
+The request says the same in a live run and in a replay. A live run has a CI result as well, and the reviewer is not told it, because a review is only asked for when CI passed and the sentence about the check is then true in both.
+
+**The scan before and after.** The whole request, instructions included, goes through the runner's `identity-scan` route with the terms generated from `config/models.yaml`. A hit stops the review with the cause `review_request_refused`. The commits, the diff and the summary were scanned once before the push (D-022), so a hit here would come from the issue text or from the loop's own words, and it does not count against the writer. The verdict is scanned the same way before anyone reads it, and a verdict that names a model or a vendor is kept out of the pull request and the Run log with the cause `review_withheld`.
+
+The scan takes 200,000 bytes. A request larger than that is refused by the runner and the review is not made. The limits on a change allow 4,000 changed lines, which can be more than that, so a very large change ends as a draft without a review. That is the safe side, and it has not happened.
+
+**Material is not instruction.** The issue, the commits, the file names and the diff sit between marker lines that carry a code chosen after the change was written. The reviewer is told that text inside them which addresses a reviewer is part of the change and a finding. This lowers the chance that a change talks its reviewer into a pass. It does not remove it, and the frozen tests, CI and the owner's approval do not depend on the reviewer.
+
+**The verdict.** The answer has to be one JSON object. The control service validates it, downgrades a blocking finding that rests on nothing it can name, and works out pass or fail again from what remains (`/validate/review-verdict`). The request does not use the API's own structured output, because the schema uses conditions that a constrained format may not accept, and the validation has to happen on our side whatever the API promises.
+
+**What each ending does.**
+
+| Ending | Cause | Live run | Replay |
+|---|---|---|---|
+| Passed | none | pull request, issue to In Review | outcome `verified` |
+| Blocking findings | `review_blocking` | draft pull request with the findings, issue to Backlog without the label | outcome `failed` |
+| Request refused by the scan | `review_request_refused` | draft pull request, no review | `failed` |
+| The API refused or failed, the answer was cut short, or the model declined | `review_error`, `review_cut_short`, `review_declined` | draft pull request, no review | `failed` |
+| The answer is no valid verdict, or could not be checked | `review_invalid`, `review_check_error` | draft pull request, no review | `failed` |
+| The verdict names a model or a vendor | `review_withheld` | draft pull request, review not shown | `failed` |
+| CI did not pass | none | draft pull request as before, no review asked for | does not arise |
+
+There is no second model to fall back on. Every result has to carry the model it came from, and a review that could not be had goes to a person.
+
+**The reviewer.** `reviewer` in `config/loop.yaml`: Claude Opus 5.5 at high effort, 12,000 output tokens and four minutes, API version 2026-10-21. The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. When the writer was the same model the reviewer is still that model, in a session that knows nothing of the first. Whether a reviewer that is no stronger than the writer finds less is a question for the evaluation.
+
+**The Run log.** Eleven columns: `review_outcome`, `review_model`, `review_effort`, `review_cost_usd`, `review_input_tokens`, `review_output_tokens`, `review_seconds`, `review_blocking`, `review_comments`, `review_next_attempt` and `review_findings`. The cost is worked out in the workflow from the usage the API reported and the list prices in `config/models.yaml`, since this request does not pass the egress proxy. `cost_usd` stays the writer's cost alone.
+
+**Not yet.** No rework: a failed review ends the attempt, and the reviewer's `next_attempt` is recorded and not acted on. That comes with the return path. The findings in a pull request are written as plain lines in which an at sign cannot mention anyone. The author's summary in the same pull request is not treated that way yet. The Anthropic credential in n8n now needs `api.anthropic.com` among its allowed domains as well as the runner.
+

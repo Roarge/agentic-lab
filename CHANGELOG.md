@@ -15,10 +15,12 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `records/unit-costs/2026-12-04-writer-roa-5.md`: what one writer run on ROA-5 cost on each of the eleven models on 4 December 2026, from USD 0.017 on `hy4-flash` to USD 1.18 on `kimi-k3`, for USD 0.89 on Anthropic and USD 3.74 on Fireworks in all. Every change passed the repository's check. The figures say nothing about quality.
 - A planning stage in the loop's workflow: an issue without agreed acceptance tests gets them written, checked against its criteria and tagged `tests/<issue-key>/v1` before any writer starts (D-039). `prompts/planner.system.md`, `prompts/planner.task.md` and `prompts/writer.acceptance-frozen.md` are its texts.
 - Two columns in the Run log, `tests_tag` and `plan`.
+- A review stage in the loop's workflow: a change that passed its checks is read against its issue in one request, built from an allow list and scanned before it is sent, and the verdict is validated by the control service and scanned before anyone reads it (D-040). `prompts/reviewer.*.md` are its texts, `reviewer` in `config/loop.yaml` its settings, and the Run log has eleven `review_` columns.
 - `records/unit-costs/2026-12-04-plan-and-write-roa-9.md`: the first issue through both stages, ROA-9 on 4 December 2026, planned on `claude-opus-5-5` for USD 0.68 and written on `claude-haiku-5-5` for USD 0.018, ending as pull request 3 in the node's repository with CI green.
 
 ### Changed
 
+- A live run opens its pull request as a draft unless CI and the review both passed, and the pull request has a Review section with the findings (D-040).
 - The loop's workflow gives an attempt refused for a letter outside the accepted alphabets the cause `letters_not_allowed` and no longer `identity_leak`, and its comment on the issue names binary files and `.gitattributes` among the reasons a change is refused (D-033). The writers' prompt says what stops a change from being published.
 - The loop removes the ready label when an attempt ends as a pull request, as it already did when one failed. Linear's GitHub integration moves the issue back to In Progress when the pull request opens, and with the label still on it the loop would have started nothing else (D-036).
 - The writers' prompt names the working branch, says that the work is published as one commit under another branch name, and asks for a summary without commit ids (D-036).

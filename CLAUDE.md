@@ -58,6 +58,8 @@ Do not read execution data of a workflow that calls GitHub. n8n returns the stor
 
 An issue is planned in one execution and written in a later one, and the tag `tests/<issue-key>/v<n>` in the node's repository is what tells the two apart (D-039). The planner's commits carry the name in `planner.author` in `config/loop.yaml`, never a model's pseudonym.
 
+A change that passed its checks is reviewed in one request to the model's API, in a live run and in a replay alike (D-040). The node `Compose the review` is the allow list of what a reviewer sees. Add nothing to it that comes from routing or from a row of an attempt, and keep both scans, of the request and of the verdict.
+
 A replay runs one issue on one model down the loop's own path and leaves nothing on GitHub or in Linear (D-038). Start it through MCP with the trigger `Replay request` and a body that holds `issue_key` and `model`, and optionally `effort` and `cost_cap_usd`. Its row in the Run log has the source `replay`.
 
 The loop is the workflow `Issue to pull request`. Its source is `workflows/src/issue-to-pull-request.js`. Change the file and the workflow together, then export it with `scripts/export-workflow.py`, which needs the n8n workflow `Export a workflow` published while it runs. CI compares the export with the source. The helper workflows are exported the same way.
