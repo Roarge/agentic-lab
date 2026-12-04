@@ -1,0 +1,110 @@
+"""Tests of scripts/results.py with rows of the update stage in the Run log: the
+rows a hand-back writes, and those of an update that brought a pull request up
+to date, with or without a settling run and its review (D-063). The page has to
+keep working with them, count what an update cost towards its issue, and say
+nothing different for the records that hold none.
+
+  python -m unittest discover -s scripts -p 'test_*.py'
+"""
+import importlib.util
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("results", HERE / "results.py")
+results = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(results)
+
+REPO = "Roarge/n8n-nodes-metno"
+
+
+def row(**fields):
+    """A row as scripts/replay-set.py prints the Run log: every column, null where nothing was written."""
+    base = {
+        "id": 1, "source": "loop", "issue_key": "ROA-30", "stage": "write", "attempt": 1, "model": "claude-haiku-5-5",
+        "outcome": "pull_request", "cause": "", "started_at": "2026-12-05T10:00:00Z", "pr_number": None,
+        "gate_cost_usd": None, "gate_model": "", "gate_classifier": "", "gate_policy": "", "cost_usd": None,
+        "review_cost_usd": None, "review_outcome": "", "review_model": "", "verify_exit": None, "harness": "",
+        "merge_outcome": "", "merge_default_sha": "", "merge_conflicts": "", "merge_appended": "",
+    }
+    base.update(fields)
+    return base
+
+
+WRITE = row(id=1, stage="write", pr_number=7, gate_cost_usd=0.001, gate_model="claude-haiku-5-5", cost_usd=0.4,
+            review_cost_usd=0.1, review_outcome="pass", review_model="claude-opus-5-5", verify_exit=0)
+PLAN = row(id=0, stage="plan", outcome="planned", gate_cost_usd=0.001, gate_model="claude-haiku-5-5", cost_usd=1.2)
+HANDED_BACK = row(id=2, stage="update", outcome="handed_back", pr_number=7, model=None, started_at="2026-12-06T10:00:00Z")
+MERGED = row(id=3, stage="update", outcome="updated", pr_number=7, merge_outcome="merged", verify_exit=0, started_at="2026-12-06T10:05:00Z")
+SETTLED = row(id=4, stage="update", outcome="updated", pr_number=7, merge_outcome="conflict", merge_conflicts='["src/a.ts"]',
+              cost_usd=0.25, review_cost_usd=0.09, review_outcome="pass", review_model="claude-opus-5-5", verify_exit=0, started_at="2026-12-07T10:00:00Z")
+FAILED = row(id=5, stage="update", outcome="failed", cause="merge_closed_path", pr_number=7, started_at="2026-12-08T10:00:00Z")
+LOG = [PLAN, WRITE, HANDED_BACK, MERGED, SETTLED]
+
+
+def snapshot(merged_at=None):
+    pull = {"number": 7, "issue_key": "ROA-30", "by_loop": True, "reviews": [], "merged_at": merged_at, "state": "closed" if merged_at else "open",
+            "first_push_passed": True, "created_at": "2026-12-05T10:30:00Z", "closed_at": merged_at, "commits": [], "merge_commit_sha": None}
+    return {REPO: {"repository": REPO, "taken_at": "2026-12-09T10:00:00Z", "pull_requests": [pull], "default_branch_commits": [], "patched": []}}
+
+
+SOURCES = [{"repository": REPO}]
+
+
+class UpdateRows(unittest.TestCase):
+    def test_an_update_counts_towards_its_issue(self):
+        self.assertAlmostEqual(results.own_cost(LOG), 0.001 + 1.2 + 0.001 + 0.4 + 0.1 + 0.25 + 0.09)
+
+    def test_the_writer_of_a_pull_request_is_the_row_that_opened_it(self):
+        # The update comes first here and differs from the write in its model and its review, so a wrong pick shows.
+        log = [PLAN, dict(SETTLED, model="hy4-flash", review_outcome="fail"), WRITE, HANDED_BACK]
+        out = []
+        results.pull_requests(out, SOURCES, snapshot(), log)
+        line = next(l for l in out if l.startswith("| 7 |"))
+        self.assertIn("`claude-haiku-5-5`", line)
+        self.assertNotIn("hy4-flash", line)
+        self.assertIn("pass, by `claude-opus-5-5`", line)
+        self.assertIn(results.usd(results.own_cost(log)), line)
+
+    def test_the_cost_per_merged_change_names_the_updates_when_they_cost_something(self):
+        out = []
+        everything = results.pull_requests([], SOURCES, snapshot("2026-12-09T09:00:00Z"), LOG)
+        results.cost_per_merged(out, everything, LOG)
+        text = "\n".join(out)
+        self.assertIn("USD 0.2500 on bringing pull requests up to date", text)
+        self.assertIn("Of the 2 live rows that are not updates of a pull request (3 are), 2 went through the gate.", text)
+        self.assertIn("1 of the 1 writer runs was followed by a review.", text)
+        out = []
+        results.cost_per_merged(out, everything, [PLAN, WRITE, HANDED_BACK, MERGED])
+        self.assertNotIn("up to date", out[2])
+
+    def test_the_cost_of_a_stage_has_a_line_for_updates_that_ran_a_writer(self):
+        out = []
+        results.stage_costs(out, LOG)
+        lines = [l for l in out if l.startswith("| Update |")]
+        self.assertEqual(lines, ["| Update | `claude-haiku-5-5` | 1 | 0.2500 | 0.2500 | 0.2500 | 0.2500 |"])
+
+    def test_a_failed_update_is_among_what_failed(self):
+        out = []
+        results.failures(out, LOG + [FAILED, row(id=6, stage="update", outcome="failed", cause="hand_back_failed", pr_number=7)])
+        text = "\n".join(out)
+        self.assertIn("| update | `merge_closed_path` | 1 | 5 (loop, `claude-haiku-5-5`) |", text)
+        self.assertIn("| update | `hand_back_failed` | 1 |", text)
+
+    def test_nothing_failed_says_so_with_updates_in_the_log(self):
+        out = []
+        results.failures(out, LOG)
+        self.assertIn("No planner's or writer's run, and no update of a pull request, has ended as failed.", out)
+
+    def test_a_hand_back_does_not_count_as_taking_an_issue(self):
+        out = []
+        results.use(out, SOURCES, snapshot(), [row(id=9, issue_key="ROA-31", stage="update", outcome="handed_back", started_at="2027-01-02T10:00:00Z")])
+        line = next(l for l in out if "2027-01" in l)
+        self.assertIn("| 2027-01 | 0 |", line)
+
+    def test_the_page_for_the_records_on_disk_is_the_page_on_disk(self):
+        self.assertEqual(results.build(), results.PAGE.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -76,7 +76,8 @@ def table(head, rows):
 
 
 def own_cost(rows):
-    """What the rows cost together: the gate, the planner's or writer's run and the review."""
+    """What the rows cost together: the gate, the planner's or writer's run and the review. An issue's own cost
+    includes what bringing its pull request up to date cost, since those rows carry the issue's key."""
     return sum(num(r["gate_cost_usd"]) + num(r["cost_usd"]) + num(r["review_cost_usd"]) for r in rows)
 
 
@@ -100,7 +101,8 @@ def pull_requests(out, sources, snapshots, log):
         rows = []
         for p in pulls:
             mine = live.get(p["issue_key"], []) if p["by_loop"] else []
-            writer = next((r for r in mine if r["pr_number"] == p["number"]), None)
+            # The row that opened the pull request. Rows of updates carry its number too, and come later.
+            writer = next((r for r in mine if r["pr_number"] == p["number"] and r["stage"] == "write"), None)
             review = "none made"
             if writer and writer["review_outcome"]:
                 review = f"{writer['review_outcome']}, by `{writer['review_model']}`"
@@ -170,6 +172,7 @@ def cost_per_merged(out, everything, log):
         "the gate": sum(num(r["gate_cost_usd"]) for r in live),
         "planning": sum(num(r["cost_usd"]) for r in live if r["stage"] == "plan"),
         "writing": sum(num(r["cost_usd"]) for r in live if r["stage"] == "write"),
+        "bringing pull requests up to date": sum(num(r["cost_usd"]) for r in live if r["stage"] == "update"),
         "review": sum(num(r["review_cost_usd"]) for r in live),
     }
     spent = ", ".join(f"USD {usd(v)} on {k}" for k, v in parts.items() if v)
@@ -186,12 +189,16 @@ def cost_per_merged(out, everything, log):
         out += [f"{count(len(merged), 'change', 'changes')} merged. A merged change's own issue cost USD {usd(statistics.mean(own))} on average "
                 f"(lowest {usd(min(own))}, highest {usd(max(own))}). Everything spent on live work divided by the merged changes is "
                 f"USD {usd(total / len(merged))} each, and that is the figure a team pays.", ""]
-    gated = sum(1 for r in live if r["gate_cost_usd"] is not None)
+    # An update is not put to the gate, so its rows are not counted among those that could have been.
+    updates = [r for r in live if r["stage"] == "update"]
+    asked = [r for r in live if r["stage"] != "update"]
+    gated = sum(1 for r in asked if r["gate_cost_usd"] is not None)
     planned = sum(1 for r in live if r["stage"] == "plan")
-    reviewed = sum(1 for r in live if r["review_cost_usd"] is not None)
     writes = [r for r in live if r["stage"] == "write"]
-    short = gated < len(live) or planned < len(issues) or reviewed < len(writes)
-    out += [f"Of the {len(live)} live rows, {gated} went through the gate. {planned} of the {len(issues)} issues were planned with agreed tests, "
+    reviewed = sum(1 for r in writes if r["review_cost_usd"] is not None)
+    short = gated < len(asked) or planned < len(issues) or reviewed < len(writes)
+    rows_text = f"{len(asked)} live rows" + (f" that are not updates of a pull request ({len(updates)} are)" if updates else "")
+    out += [f"Of the {rows_text}, {gated} went through the gate. {planned} of the {len(issues)} issues were planned with agreed tests, "
             f"and {reviewed} of the {len(writes)} writer runs {'was' if reviewed == 1 else 'were'} followed by a review."
             + (" A run that lacked a stage cost less than a run through every stage will." if short else ""), ""]
 
@@ -231,7 +238,7 @@ def stage_costs(out, log):
     for model in sorted(gate, key=lambda m: -len(gate[m])):
         v = gate[model]
         rows.append(["Gate", f"`{model}`", len(v), usd(statistics.mean(v), 5), usd(min(v), 5), usd(max(v), 5), usd(sum(v))])
-    for stage, label in (("plan", "Plan"), ("write", "Write")):
+    for stage, label in (("plan", "Plan"), ("write", "Write"), ("update", "Update")):
         by = defaultdict(list)
         for r in log:
             if r["stage"] == stage and r["cost_usd"] is not None:
@@ -307,7 +314,8 @@ def use(out, sources, snapshots, log):
         snap = snapshots[source["repository"]]
         months = sorted({p["created_at"][:7] for p in snap["pull_requests"]} | {r["started_at"][:7] for r in log if r["source"] == "loop" and r["started_at"]})
         for month in months:
-            taken = {r["issue_key"] for r in log if r["source"] == "loop" and (r["started_at"] or "")[:7] == month}
+            # A hand-back gives an issue back to the queue and takes nothing.
+            taken = {r["issue_key"] for r in log if r["source"] == "loop" and (r["started_at"] or "")[:7] == month and r["outcome"] != "handed_back"}
             opened = [p for p in snap["pull_requests"] if p["by_loop"] and p["created_at"][:7] == month]
             merged = [p for p in snap["pull_requests"] if p["merged_at"] and p["merged_at"][:7] == month]
             share = f"{sum(1 for p in merged if p['by_loop'])} of {len(merged)}" if merged else "nothing merged"
@@ -322,7 +330,7 @@ def failures(out, log):
     rows = []
     kinds = defaultdict(list)
     for r in log:
-        if r["stage"] in ("write", "plan") and r["outcome"] == "failed":
+        if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed":
             kinds[(r["stage"], r["cause"] or "no cause recorded")].append(r)
     for (stage, cause), mine in sorted(kinds.items()):
         rows.append([stage, f"`{cause}`", len(mine), ", ".join(f"{r['id']} ({r['source']}, `{r['model']}`)" for r in mine)])
@@ -333,7 +341,8 @@ def failures(out, log):
             asked[r["gate_model"]] += 1
             if r["outcome"] == "gate_person" and r["gate_classifier"] not in ("allow", "person", "refuse"):
                 unusable[r["gate_model"]] += 1
-    out += table(["Stage", "Cause", "Runs", "Run log rows"], rows) if rows else ["No planner's or writer's run has ended as failed."]
+    out += table(["Stage", "Cause", "Runs", "Run log rows"], rows) if rows else ["No planner's or writer's run, and no update of a pull request, has ended as failed."
+                                                                              if any(r["stage"] == "update" for r in log) else "No planner's or writer's run has ended as failed."]
     out += [""]
     if unusable:
         out += ["Gate requests that came back with no answer the control service could use, each of which sends the issue to a person: "
