@@ -37,6 +37,12 @@ export interface MergeRecord {
   /** The run whose commit settled the conflicts. */
   settled_by: string | null;
   /**
+   * termsDigest of the identity terms the settling run was given, null until
+   * a run settles the merge. Its lines are scanned only with those terms, so
+   * a later run with others is refused. Never sent in a response.
+   */
+  terms_digest?: string | null;
+  /**
    * Findings that every later inspection of the branch carries: those of the
    * merge commit's message, or of the run that settled the conflicts. Later
    * inspections look at the branch since commit, so these stand in for what

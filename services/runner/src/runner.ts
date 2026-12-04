@@ -30,7 +30,7 @@ import { type DiskLimits, watchDisk } from './disk.js';
 import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
 import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { pathText, splitZ } from './gitpath.js';
-import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
+import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
 import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
 import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
 import type { Logger } from './log.js';
@@ -273,6 +273,8 @@ export interface AppliedRecord {
   undo: () => Promise<void>;
   /** stop-all's signal, checked under the lock before the head moves. */
   signal: AbortSignal;
+  /** termsDigest of the run's identity terms, recorded when the run settles a merge. */
+  termsDigest: string;
 }
 
 /**
@@ -316,10 +318,24 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
     ws.merge.commit = outcome.head;
     ws.merge.conflict_sha = null;
     ws.merge.settled_by = run.id;
+    ws.merge.terms_digest = a.termsDigest;
     // The export's findings as well, such as a merge commit it left out, since a later run's export cannot see them again.
     ws.merge.carried = capFindings([...a.findings, ...outcome.whole_findings]);
   }
   await a.saveWorkspace(ws);
+}
+
+export const IDENTITY_TERMS_CHANGED = 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those';
+
+/**
+ * Refuses a run on a workspace whose merge a run settled with other identity
+ * terms. The settled files were scanned with the settling run's terms, and
+ * later inspections look at the branch from the settling commit, so every
+ * later run, and the push after it, keeps those terms.
+ */
+function termsInForce(ws: WorkspaceRecord, req: RunRequest): void {
+  const settledWith = ws.merge?.terms_digest ?? null;
+  if (settledWith !== null && termsDigest(req.identity_terms) !== settledWith) throw new RunnerError(409, IDENTITY_TERMS_CHANGED, 'identity_terms_changed');
 }
 
 /** The commit a run's work copy is made at: the commit with the marks while a merge is in conflict, otherwise the workspace head. */
@@ -641,6 +657,7 @@ export class Runner {
       marker_size: DEFAULT_MARKER_SIZE,
       conflict_sha: null,
       settled_by: null,
+      terms_digest: null,
       carried: [],
     };
     if (outcome.outcome === 'merged') {
@@ -1073,6 +1090,8 @@ export class Runner {
     // proxy counts at no less than the table's prices. Checked before the ledger is asked, so the ref stays free.
     const model = this.#models.modelFor(req);
     if (model === undefined) throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
+    // Checked before the ledger is asked as well, so the ref stays free.
+    termsInForce(this.workspace(wsId), req);
     const priced: RunRequest = { ...req, ...armPrices(req, model) };
     const ref = req.reservation_ref;
     // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
@@ -1133,6 +1152,7 @@ export class Runner {
   async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret, under: { ref: string; provider: string; cap: number }): Promise<string> {
     const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
+    termsInForce(ws, req);
     const id = newId('r');
     const run: RunRecord = {
       id,
@@ -1629,6 +1649,7 @@ export class Runner {
           await dropUnreachable(repo);
         },
         signal,
+        termsDigest: termsDigest(req.identity_terms),
       });
       if (settling) {
         // Settled: the commit with the marks goes, with everything only it reached.

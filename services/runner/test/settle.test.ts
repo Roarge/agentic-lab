@@ -745,6 +745,49 @@ describe('a run on a workspace whose merge is in conflict', () => {
     );
   });
 
+  it('refuses a later run whose identity terms differ from those the settling run was given, so the settled lines are always scanned with the terms in force at the push', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    // The settling run's terms do not cover the name it writes.
+    await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'src/a.ts': 'export const a = 110; // Heron wrote this\nexport const b = 2;\n' }), { identity_terms: ['Kestrel'] });
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'settled');
+    const runs = s.store.runs.size;
+    const err = await refusedWith(s.runner.startRun(wsId, runRequest(s, { identity_terms: ['Heron'] }), new Secret('k'.repeat(24))), 409, 'identity_terms_changed');
+    assert.equal(err.message, 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those')
+    // A term added, or one taken away, differs as well.
+    for (const terms of [['Kestrel', 'Heron'], []]) await refusedWith(s.runner.startRun(wsId, runRequest(s, { identity_terms: terms }), new Secret('k'.repeat(24))), 409, 'identity_terms_changed');
+    assert.equal(s.store.runs.size, runs);
+    // The same terms, in another case or with a repeat, match the same text and are the same terms.
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'), { identity_terms: ['kestrel', 'KESTREL'] });
+    // The digest stays inside the runner, as the terms do.
+    const server = createServer(s.runner, s.config.allowedUpstreamHosts, () => undefined);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      assert.ok(address !== null && typeof address === 'object');
+      const res = await fetch(`http://127.0.0.1:${String(address.port)}/workspaces/${wsId}`, { headers: { authorization: `Bearer ${'t'.repeat(24)}` } });
+      const body = (await res.json()) as Record<string, unknown>;
+      assert.equal(res.status, 200);
+      assert.equal('identity_terms' in body, false);
+      assert.equal(typeof body['merge'], 'object');
+      assert.equal('terms_digest' in (body['merge'] as object), false);
+      assert.match(s.runner.workspace(wsId).merge?.terms_digest ?? '', /^[0-9a-f]{64}$/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('records no terms for a merge that needed no writer, and runs with any terms after it', async () => {
+    const s = await setup();
+    const r = remoteWith(BASE, { ...BASE, 'src/b.ts': 'b from the ref\n' }, { ...BASE, 'src/a.ts': 'export const a = 1;\nexport const b = 3;\n' }, 'Change b');
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'merged');
+    assert.equal(s.runner.workspace(wsId).merge?.terms_digest, null);
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'), { identity_terms: ['Heron'] });
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied again\n' }, 'Tidy'), { identity_terms: ['Kestrel'] });
+  });
+
   it('carries the export\'s findings of a settling run as well, so a merge of the writer\'s own keeps the branch from being pushed', async () => {
     const s = await setup();
     const r = conflictRemote();
