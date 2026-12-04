@@ -30,7 +30,7 @@ import {
 import { JsonNumber } from '../src/json.js';
 import { STOPPED_BODY } from '../src/server.js';
 import { parseReserveRequest, parseSettleRequest, ValidationError } from '../src/validate.js';
-import { budget, call, cleanup, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
+import { budget, call, cleanup, monthAsTotal, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
 
 const A = 'anthropic';
 const F = 'fireworks';
@@ -93,8 +93,9 @@ function body(dir: string): string {
 const FIRST = '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\n';
 const FIRST_LINE = /^\{"op":"created","at":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z"\}\n/;
 
+/** One provider's budget, for a test of the total's lines, with the month lifted onto the total. */
 function budgetOf(usd: number, stop = 1, notice = 1): Budget {
-  return budgetFromData({ budget: { stop_fraction: stop, notice_fraction: notice, providers: { [A]: { usd, monthly_usd: usd } } } });
+  return monthAsTotal(budgetFromData({ budget: { stop_fraction: stop, notice_fraction: notice, providers: { [A]: { usd, monthly_usd: usd / 2 } } } }));
 }
 
 /** A run's ref and notes as long as a real run sends them. */
@@ -197,7 +198,7 @@ describe('the budget configuration', () => {
   });
 
   it('refuses a budget that is missing, not a finite positive number, or has fractions out of range', () => {
-    const good = { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240, monthly_usd: 240 } } };
+    const good = { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240, monthly_usd: 60 } } };
     const cases: [unknown, RegExp][] = [
       [{}, /no budget section/],
       [{ budget: null }, /budget must be a mapping/],
@@ -702,7 +703,7 @@ describe('the notice line', () => {
     within(tempDir(), (dir) => {
       open(dir).settle({ ref: 'x', provider: F, usd: 22 });
       // The fireworks budget is raised to USD 50, so the line moves to USD 25, which x did not reach.
-      const raised = budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240, monthly_usd: 240 }, [F]: { usd: 50, monthly_usd: 50 } } } });
+      const raised = monthAsTotal(budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 240, monthly_usd: 60 }, [F]: { usd: 50, monthly_usd: 10 } } } }));
       assert.equal(open(dir, raised).settle({ ref: 'x', provider: F, usd: 22 }).body['notice_crossed_now'], false);
     });
   });
@@ -739,7 +740,7 @@ describe('the notice line', () => {
       l.settle({ ref: 's1', provider: A, usd: 121 });
       l.ack(A);
       // The budget is raised, so the notice line moves to USD 150.
-      const raised = budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 300, monthly_usd: 300 }, [F]: { usd: 42, monthly_usd: 42 } } } });
+      const raised = monthAsTotal(budgetFromData({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd: 300, monthly_usd: 60 }, [F]: { usd: 42, monthly_usd: 10 } } } }));
       const after = open(dir, raised);
       assert.equal(after.problem, undefined);
       assert.deepEqual([providerOf(after, A)['notice_crossed'], providerOf(after, A)['notice_acknowledged']], [false, false]);
@@ -891,7 +892,7 @@ describe('the journal', () => {
   it('writes no line longer than the longest it can recognise as unfinished', () => {
     within(tempDir(), (dir) => {
       const name = `p${'x'.repeat(31)}`;
-      const wide = budgetFromData({ budget: { stop_fraction: 1, notice_fraction: 1, providers: { [name]: { usd: 1_000_000, monthly_usd: 1_000_000 } } } });
+      const wide = monthAsTotal(budgetFromData({ budget: { stop_fraction: 1, notice_fraction: 1, providers: { [name]: { usd: 1_000_000, monthly_usd: 500_000 } } } }));
       const l = open(dir, wide);
       const notes = { model: `m${'/'.repeat(99)}`, issue_key: `ABCDEFGHIJKLMNOPQ-12`, source: `s${'_'.repeat(31)}` };
       const ref = `R${'r'.repeat(63)}`;
@@ -1687,7 +1688,7 @@ describe('the ledger routes', () => {
         reserved_usd: 0,
         free_usd: stop,
         total_free_usd: stop,
-        // The fixture's month budget is the total. test/month.test.ts reads the month's own lines.
+        // The fixture's month is lifted onto the total (monthAsTotal). test/month.test.ts reads the month's own lines.
         month: { month: '2026-12', budget_usd: budgetUsd, stop_line_usd: stop, notice_line_usd: notice, spent_usd: 0, reserved_usd: 0, free_usd: stop, over_stop_line: false, notice_line_reached: false },
         open_reservations: 0,
         over_stop_line: false,

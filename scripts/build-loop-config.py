@@ -18,8 +18,8 @@ that a new model is covered the day it is added.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
-budget, a total and one for each calendar month that is no larger than the
-total. It is not copied into the generated file: the control service reads
+budget, a total and one for each calendar month that is below the total.
+It is not copied into the generated file: the control service reads
 it from the loop.yaml baked into its image, and the ledger is the one place
 that answers what is spent.
 """
@@ -232,19 +232,25 @@ def _check_budget_text(text, providers):
         if too_small(usd, fractions["notice_fraction"]):
             fail(f"loop.yaml: {where}.usd is too small to draw a line in nano-dollars")
         monthly = amount("monthly_usd")
-        if monthly > usd:
-            fail(f"loop.yaml: {where}.monthly_usd must not be above {where}.usd")
+        # Below the total in nano-dollars, where the service draws its lines. A
+        # month as large as the total would never refuse before the total.
+        if nano_floor(monthly) >= nano_floor(usd):
+            fail(f"loop.yaml: {where}.monthly_usd must be below {where}.usd")
         if too_small(monthly, fractions["notice_fraction"]):
             fail(f"loop.yaml: {where}.monthly_usd is too small to draw a line in nano-dollars")
         out[name] = {"usd": usd, "monthly_usd": monthly}
     return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
 
 
+def nano_floor(usd):
+    """An amount in whole nano-dollars, rounded down as the service rounds a budget."""
+    return int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+
+
 def too_small(usd, notice_fraction):
     """Whether the notice line of a budget, in nano-dollars rounded down as
     the service draws its lines, is below one nano-dollar."""
-    budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
-    return int((budget_nano * notice_fraction).to_integral_value(rounding=ROUND_FLOOR)) < 1
+    return int((nano_floor(usd) * notice_fraction).to_integral_value(rounding=ROUND_FLOOR)) < 1
 
 
 def id_terms(model_id):

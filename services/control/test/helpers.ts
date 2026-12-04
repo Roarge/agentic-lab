@@ -38,7 +38,17 @@ export const FIXTURE_BUDGET_PATH = path.join(FIXTURES, 'budget.yaml');
 export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
 
 export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
-export const budget: Budget = loadBudget(FIXTURE_BUDGET_PATH);
+/**
+ * A budget with each month's lines lifted onto its total's, so that a test of
+ * the totals crosses the total's lines alone. The configuration refuses such
+ * a budget, since a month must be below its total. Only the ledger sees it.
+ */
+export function monthAsTotal(b: Budget): Budget {
+  const providers = new Map([...b.providers].map(([name, p]) => [name, { ...p, monthlyUsd: p.usd, monthNano: p.budgetNano, monthStopLineNano: p.stopLineNano, monthNoticeLineNano: p.noticeLineNano }]));
+  return { ...b, providers };
+}
+
+export const budget: Budget = monthAsTotal(loadBudget(FIXTURE_BUDGET_PATH));
 export const schemas: Schemas = loadSchemas(SCHEMA_DIR);
 export const policySchema: unknown = JSON.parse(readFileSync(POLICY_SCHEMA_PATH, 'utf8'));
 

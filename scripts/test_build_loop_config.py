@@ -97,8 +97,8 @@ class BudgetCheck(unittest.TestCase):
     def test_reads_the_month_budget_as_written(self):
         budget = build.check_budget_text(text(monthly="59.9999999999999999999"), PROVIDERS)
         self.assertEqual(budget["providers"]["anthropic"]["monthly_usd"], Decimal("59.9999999999999999999"))
-        # A month as large as the total is allowed.
-        self.assertEqual(build.check_budget_text(text(monthly="240.0"), PROVIDERS)["providers"]["anthropic"]["monthly_usd"], Decimal("240.0"))
+        # The largest month below a total of 240, one nano-dollar less.
+        self.assertEqual(build.check_budget_text(text(monthly="239.999999999"), PROVIDERS)["providers"]["anthropic"]["monthly_usd"], Decimal("239.999999999"))
         # The keys may come in either order.
         swapped = text().replace("      usd: 240\n      monthly_usd: 60\n", "      monthly_usd: 60\n      usd: 240\n")
         self.assertEqual(build.check_budget_text(swapped, PROVIDERS)["providers"]["anthropic"]["usd"], Decimal("240"))
@@ -108,7 +108,17 @@ class BudgetCheck(unittest.TestCase):
         self.refused(text(monthly="0"), "budget.providers.anthropic.monthly_usd must be a finite number above 0 and at most 1000000")
         self.refused(text(usd="1000000", monthly="1000000.0000000000000001"), "monthly_usd must be a finite number above 0 and at most 1000000")
         # A double would read this as 240 and let it through.
-        self.refused(text(monthly="240.0000000000000000001"), "budget.providers.anthropic.monthly_usd must not be above budget.providers.anthropic.usd")
+        self.refused(text(monthly="240.0000000000000000001"), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
+
+    def test_refuses_a_month_budget_as_large_as_the_total(self):
+        # A month's line as high as the total's never refuses before it, so it would not be a line at all.
+        for usd, monthly in (("240", "240"), ("240", "240.0"), ("240", "240.000000000"), ("1000000", "1000000"), ("42", "42")):
+            with self.subTest(usd=usd, monthly=monthly):
+                self.refused(text(usd=usd, monthly=monthly), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
+        # Below in the text and the same in nano-dollars, where the lines are drawn, is not below.
+        for usd, monthly in (("240.0000000001", "240"), ("240.0000000009", "240.0000000001")):
+            with self.subTest(usd=usd, monthly=monthly):
+                self.refused(text(usd=usd, monthly=monthly), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
         self.refused(text(monthly="0.000000001"), "budget.providers.anthropic.monthly_usd is too small to draw a line in nano-dollars")
         # The total's fault is named first, as the service names it.
         self.refused(text(usd="0.000000001", monthly="0"), "budget.providers.anthropic.usd is too small to draw a line")

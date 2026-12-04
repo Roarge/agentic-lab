@@ -89,15 +89,34 @@ describe('the month budget in the configuration', () => {
       [{ usd: 240, monthly_usd: true }, range],
       [{ usd: 240, monthly_usd: null }, range],
       [{ usd: 1_000_000, monthly_usd: 2_000_000 }, range],
-      [{ usd: 240, monthly_usd: 240.000001 }, /budget\.providers\.anthropic\.monthly_usd must not be above budget\.providers\.anthropic\.usd/],
+      [{ usd: 240, monthly_usd: 240.000001 }, /budget\.providers\.anthropic\.monthly_usd must be below budget\.providers\.anthropic\.usd/],
       [{ usd: 240, monthly_usd: 1e-12 }, /budget\.providers\.anthropic\.monthly_usd is too small to draw a line in nano-dollars/],
       [{ usd: 240, monthly_usd: 60, weekly_usd: 15 }, /budget\.providers\.anthropic\.weekly_usd is not accepted/],
     ];
     for (const [entry, message] of cases) {
       assert.throws(() => budgetFromData(budget(entry)), (err: unknown) => err instanceof BudgetError && message.test(err.message), JSON.stringify(entry));
     }
-    // A month as large as the total is allowed: the month's line then never refuses before the total's.
-    assert.equal(budgetFromData(budget({ usd: 240, monthly_usd: 240 })).providers.get(A)?.monthStopLineNano, 228_000_000_000n);
+    // The largest month below a total of 240, one nano-dollar less, draws its line one nano-dollar below the total's.
+    assert.equal(budgetFromData(budget({ usd: 240, monthly_usd: 239.999999999 })).providers.get(A)?.monthStopLineNano, 227_999_999_999n);
+  });
+
+  it('refuses a month as large as the total, whose line would never refuse before the total\'s', () => {
+    const below = /^BudgetError: budget\.providers\.anthropic\.monthly_usd must be below budget\.providers\.anthropic\.usd$/;
+    const budget = (usd: number, monthly: number): unknown => ({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: { usd, monthly_usd: monthly } } } });
+    for (const [usd, monthly] of [[240, 240], [42, 42], [1_000_000, 1_000_000], [0.3, 0.3]] as const) {
+      assert.throws(() => budgetFromData(budget(usd, monthly)), below, `${String(usd)} ${String(monthly)}`);
+    }
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const text = (usd: string, monthly: string): string => `budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: ${usd}\n      monthly_usd: ${monthly}\n`;
+      // The same figure written another way, and a month below the total in its text and the same in nano-dollars, where the lines are drawn.
+      for (const [usd, monthly] of [['240', '240'], ['240', '240.0'], ['240', '240.000000000'], ['240.0000000001', '240'], ['240.0000000009', '240.0000000001']] as const) {
+        writeFileSync(f, text(usd, monthly));
+        assert.throws(() => loadBudget(f), below, `${usd} ${monthly}`);
+      }
+      writeFileSync(f, text('240', '239.999999999'));
+      assert.equal(loadBudget(f).providers.get(A)?.monthNano, 239_999_999_999n);
+    });
   });
 
   it('reads monthly_usd from its text as written, as the totals are read', () => {
@@ -106,7 +125,7 @@ describe('the month budget in the configuration', () => {
       const text = (monthly: string, usd = '240'): string => `budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: ${usd}\n      monthly_usd: ${monthly}\n`;
       // A double reads this as 240, the total, and would let it through.
       writeFileSync(f, text('240.0000000000000000001'));
-      assert.throws(() => loadBudget(f), /monthly_usd must not be above budget\.providers\.anthropic\.usd/);
+      assert.throws(() => loadBudget(f), /monthly_usd must be below budget\.providers\.anthropic\.usd/);
       writeFileSync(f, text('59.9999999999999999999'));
       assert.equal(loadBudget(f).providers.get(A)?.monthNano, 59_999_999_999n);
       for (const monthly of ['6e1', '060', '0x3c', '+60', '60.', '!!int 60', '!!str 60', '! 60']) {

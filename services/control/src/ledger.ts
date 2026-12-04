@@ -127,7 +127,7 @@ export interface ProviderBudget {
   budgetNano: bigint;
   stopLineNano: bigint;
   noticeLineNano: bigint;
-  /** The budget of one calendar month in UTC, at most the total. */
+  /** The budget of one calendar month in UTC, below the total. */
   monthlyUsd: number;
   monthNano: bigint;
   monthStopLineNano: bigint;
@@ -207,9 +207,10 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
     const noticeLineNano = fractionOf(budgetNano, notice.text);
     if (noticeLineNano < 1n) throw new BudgetError(`${where}.usd is too small to draw a line in nano-dollars`);
     const monthly = amount('monthly_usd');
-    // Compared as written, since a double can round a month just above the total down onto it.
-    if (monthly.value > usd.value || compareDecimal(monthly.text, usd.text) > 0) throw new BudgetError(`${where}.monthly_usd must not be above ${where}.usd`);
+    // Below the total where the lines are drawn, in nano-dollars from the text as written. A month as large as the total
+    // would draw its line where the total's is, and never refuse before it.
     const monthNano = usdToNano(monthly.text, 'down');
+    if (monthNano >= budgetNano) throw new BudgetError(`${where}.monthly_usd must be below ${where}.usd`);
     const monthStopLineNano = fractionOf(monthNano, stop.text);
     const monthNoticeLineNano = fractionOf(monthNano, notice.text);
     if (monthNoticeLineNano < 1n) throw new BudgetError(`${where}.monthly_usd is too small to draw a line in nano-dollars`);
