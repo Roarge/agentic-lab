@@ -8,8 +8,9 @@ response it names exists and is listed, and none of the words that must not
 reach the node's contributors occurs.
 
 For the grading: each issue text agrees with tasks/grading.yaml, every
-requirement is owned by exactly one task, the graded tasks number ten per tier
-with six for calibration and four held back, the dependencies have no cycle,
+requirement is owned by exactly one task, the graded tasks of the set number ten
+per tier with six for calibration and four held back, a task outside the set has
+the split none (D-071), the dependencies have no cycle,
 and a task that verifies another task's requirement depends on its owner,
 unless the pair is listed below as accepted.
 
@@ -189,8 +190,15 @@ for rid in sorted(req_ids - set(owner)):
     errors.append(f"grading.yaml: {rid} is owned by no task")
 for rid in sorted(set(owner) - req_ids):
     errors.append(f"grading.yaml: {rid} is not in requirements.md")
+for t in tasks:
+    if t.get("split") not in ("calibration", "held_back", "none"):
+        errors.append(f"grading.yaml: {t['id']} has split {t.get('split')}")
+    elif t.get("tier") == "none" and t["split"] != "none":
+        errors.append(f"grading.yaml: {t['id']} is not graded and has split {t['split']}")
+# The set of thirty. A graded task with the split none, such as a fault found in
+# merged work, stays outside it (D-071).
 for tier in ("simple", "medium", "hard"):
-    graded = [t for t in tasks if t["tier"] == tier]
+    graded = [t for t in tasks if t["tier"] == tier and t["split"] != "none"]
     splits = sorted(t["split"] for t in graded)
     if len(graded) != 10 or splits.count("calibration") != 6 or splits.count("held_back") != 4:
         errors.append(f"grading.yaml: tier {tier} has {len(graded)} tasks with splits {splits}")
@@ -219,4 +227,4 @@ for t in tasks:
 print(f"{len(files)} files checked ({len(front_tasks)} tasks, {len(front) - len(front_tasks)} gate cases), {len(errors)} problems")
 for e in errors:
     print(" ", e)
-sys.exit(1 if errors or len(front_tasks) != 33 else 0)
+sys.exit(1 if errors or len(front_tasks) != 34 else 0)

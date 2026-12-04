@@ -2,6 +2,16 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-05
+
+### Added
+
+- A bug report for the node, filed in Linear: the requests for several input items of one execution must start at least 200 ms apart, which ROA-11 broke by making a new request helper for each item (D-071). It is graded simple and stays outside the set of thirty with the split `none`.
+
+### Changed
+
+- `scripts/check-backlog.py` counts the set of thirty by its split and expects 34 tasks, and `scripts/file-issues.py` ranks a task that owns no requirement by the first one it verifies (D-071).
+
 ## 2026-12-04
 
 ### Added

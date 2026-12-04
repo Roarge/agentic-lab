@@ -78,7 +78,9 @@ def load():
         else:
             t = grading[fm["id"]]
             assert sorted(fm["depends_on"]) == sorted(t["depends_on"]), fm["id"]
-            rank = min(order_of[r] for r in fm["requirements"])
+            # A task that owns no requirement, such as a fault found in merged work,
+            # ranks by the first requirement it verifies (D-071).
+            rank = min(order_of[r] for r in (fm["requirements"] or fm.get("also_verifies") or []))
         issues[fm["id"]] = {
             "title": fm["title"],
             "kind": fm["kind"],
