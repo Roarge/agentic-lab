@@ -320,6 +320,17 @@ row = saidOn(choose({ rows: [firstRow(1, ALL, 641)] }).hand_back, { data: { issu
 ok('a comment that was asked for once and not known is not asked again, and the hand-back ends without it', row.outcome === 'handed_back' && /comment/.test(row.detail));
 row = saidOn(choose({ rows: [firstRow(1, ALL, 651), secondRow(1, ALL, ['comment'], [], 651), firstRow(2, ['label', 'todo'], 652), secondRow(2, ['label', 'todo'], ['comment'], [], 652)] }).hand_back, { data: null, errors: [{ message: 'x' }] });
 ok('the third try that leaves a part undone stops the hand-back, with a cause of its own', row.attempt === 3 && row.outcome === 'failed' && row.cause === 'hand_back_stopped');
+// An answer with errors and no data at all is a request Linear did not run, so nothing of it was done.
+row = saidOn(choose().hand_back, { errors: [{ message: 'Authentication required, not authenticated', extensions: { code: 'AUTHENTICATION_ERROR' } }] });
+ok('errors and no data: every part asked for counts as not done, the comment included', row.cause === 'hand_back_failed' && JSON.stringify(JSON.parse(row.hand_back_parts)) === JSON.stringify({ asked: ALL, done: [], refused: ALL }), row.hand_back_parts);
+look = choose({ rows: [firstRow(1, ALL, 661), row].map((r, i) => (i === 1 ? { ...r, execution_id: '661' } : r)) });
+ok('so the comment is asked for again within the tries', look.hand_back !== null && look.hand_back.asked.join() === ALL.join() && look.hand_back.attempt === 2, JSON.stringify(look.hand_back && look.hand_back.asked));
+row = saidOn(choose().hand_back, { data: null, errors: [{ message: 'x' }] });
+ok('data that is null after errors means the request ran and stopped somewhere, so the comment may be there', JSON.stringify(JSON.parse(row.hand_back_parts).refused) === '[]');
+row = saidOn(choose().hand_back, { error: { message: 'timeout of 30000ms exceeded' } });
+ok('and an answer that cannot be read at all counts the comment as possibly made', JSON.stringify(JSON.parse(row.hand_back_parts).refused) === '[]'
+  && choose({ rows: [firstRow(1, ALL, 671), { ...row, execution_id: '671' }] }).hand_back.asked.join() === 'label,todo');
+
 // Linear takes the comment and the label at every tick and refuses the move.
 const ticks = [];
 let rowsSoFar = [];

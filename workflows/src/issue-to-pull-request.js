@@ -884,10 +884,13 @@ const FIELD = { comment: 'commentCreate', label: 'issueAddLabel', todo: 'issueUp
 const MOST_TRIES = 3;
 const res = $input.first().json || {};
 const data = res.data && typeof res.data === 'object' ? res.data : null;
+// Errors with no data at all are a request Linear refused before it ran any of it, such as a credential it did not take,
+// so every part asked for is not done. Data that is null after errors means it ran and stopped somewhere.
+const nothingRan = Array.isArray(res.errors) && res.errors.length > 0 && !('data' in res);
 // A part is done when Linear says so, and refused when its answer holds the part and says it was not done. A part that
 // is not in an answer, or an answer that cannot be read, is neither.
 const yes = (part) => data !== null && !!data[FIELD[part]] && data[FIELD[part]].success === true;
-const refused = h.asked.filter((part) => data !== null && FIELD[part] in data && !yes(part));
+const refused = h.asked.filter((part) => nothingRan || (data !== null && FIELD[part] in data && !yes(part)));
 const done = PARTS.filter((part) => h.done_before.includes(part) || (h.asked.includes(part) && yes(part)));
 // The comment is never asked for twice unless Linear said it was not made, so one asked for and not refused counts.
 const commentSettled = done.includes('comment') || h.comment_asked_before === true || (h.asked.includes('comment') && !refused.includes('comment'));
