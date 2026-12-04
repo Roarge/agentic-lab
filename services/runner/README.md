@@ -179,7 +179,7 @@ A run that changed nothing left every mark and is refused the same way. A run wh
 
 ### Inspection after a merge
 
-Every existing check applies to a writer's change, and what came from the default branch is not counted as the writer's. A settling run is inspected from the commit with the marks, so its findings are about the writer's change to the files in conflict alone. Later runs inspect the whole branch from the merge commit, or from the commit that settled the merge, and carry the findings made up to there, kept in `merge.carried`: those of the merge commit's message, or the settling run's. The message of that commit is scanned again with each run's terms. A finding of a settling run therefore stays with the workspace, and a later run cannot clear it. The caller starts from a new workspace instead.
+Every existing check applies to a writer's change, and what came from the default branch is not counted as the writer's. A settling run is inspected from the commit with the marks, so its findings are about the writer's change to the files in conflict alone. Later runs inspect the whole branch from the merge commit, or from the commit that settled the merge, and carry the findings made up to there, kept in `merge.carried`: those of the merge commit's message, or the settling run's, the export's findings of that run (`merge_commit`, `history_rewritten`) included. The message of that commit is scanned again with each run's terms. A finding of a settling run therefore stays with the workspace, and a later run cannot clear it. The caller starts from a new workspace instead.
 
 ### From a workspace to a pushed branch
 

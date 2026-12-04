@@ -313,7 +313,8 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
     ws.merge.commit = outcome.head;
     ws.merge.conflict_sha = null;
     ws.merge.settled_by = run.id;
-    ws.merge.carried = capFindings(outcome.whole_findings);
+    // The export's findings as well, such as a merge commit it left out, since a later run's export cannot see them again.
+    ws.merge.carried = capFindings([...a.findings, ...outcome.whole_findings]);
   }
   await a.saveWorkspace(ws);
 }

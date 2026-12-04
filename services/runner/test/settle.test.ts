@@ -712,5 +712,38 @@ describe('a run on a workspace whose merge is in conflict', () => {
       [['identity_term', 'src/a.ts']],
     );
   });
+
+  it('carries the export\'s findings of a settling run as well, so a merge of the writer\'s own keeps the branch from being pushed', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const id = await runWriter(s, wsId, (work) => {
+      const start = g(work, ['rev-parse', 'HEAD']);
+      writerCommit(work, SETTLED);
+      // A merge commit of the writer's own on top, which the export leaves out and reports.
+      const settled = g(work, ['rev-parse', 'HEAD']);
+      const tree = g(work, ['rev-parse', `${settled}^{tree}`]);
+      const merge = g(work, ['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\nparent ${settled}\nparent ${start}\nauthor ${WRITER_LINE}\ncommitter ${WRITER_LINE}\n\nA merge of its own\n`);
+      g(work, ['update-ref', 'HEAD', merge]);
+    });
+    assert.equal(s.runner.run(id).applied, true);
+    assert.deepEqual(
+      s.runner.run(id).findings.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    const ws = s.runner.workspace(wsId);
+    assert.equal(ws.merge?.status, 'settled');
+    assert.deepEqual(
+      ws.merge?.carried.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy'));
+    const after = s.runner.workspace(wsId);
+    assert.deepEqual(
+      after.last_inspection?.findings.map((f) => f.rule),
+      ['merge_commit'],
+    );
+    await refusedWith(s.runner.push(wsId, { branch: 'issue/after', expect_sha: after.head_sha, force: false }, token()), 409, undefined);
+  });
 });
 
