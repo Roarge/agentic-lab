@@ -133,7 +133,8 @@ services:
       RUNNER_NAME_PREFIX: ${RUNNER_NAME_PREFIX:-sandbox-run}
       RUNNER_GIT_BASE_URL: ${RUNNER_GIT_BASE_URL:-https://github.com}
       RUNNER_ALLOWED_UPSTREAM_HOSTS: ${RUNNER_ALLOWED_UPSTREAM_HOSTS:-api.anthropic.com,api.fireworks.ai}
-      RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-2}
+      # One run at a time until several at once have been tried on purpose.
+      RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-1}
       RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-1}
       RUNNER_MAX_CONCURRENT_DEPS: ${RUNNER_MAX_CONCURRENT_DEPS:-1}
       # The cap on what one agent run or verification may write, checked every 5 seconds.

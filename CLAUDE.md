@@ -60,7 +60,7 @@ The loop is the workflow `Issue to pull request`. Its source is `workflows/src/i
 
 `scripts/build-images.sh` builds the harness, egress, runner and verify images, and `docker compose up -d socket-proxy runner` starts the runner. n8n reaches it as `http://runner-api:8090` and the control service as `http://control-api:8091`. The control image bakes in `policy/policy.yaml`, so it builds only from a tree that holds the policy.
 
-Runs go one at a time (`RUNNER_MAX_CONCURRENT_RUNS=1` in `.env`) until several at once have been tried on purpose. `scripts/stop-all.sh` stops every run.
+Runs go one at a time, which is the default in `compose.yaml` (`RUNNER_MAX_CONCURRENT_RUNS`), until several at once have been tried on purpose. `scripts/stop-all.sh` stops every run.
 
 A writer's prompt has to say what stops a change from being published. When the runner gains or loses such a rule, change `prompts/writer.system.md` with it.
 
