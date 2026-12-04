@@ -95,6 +95,7 @@ A second repository will join by a written procedure that asks two things of it,
 
 ## What failed, and what was learnt
 
+- The gate stopped two ordinary issues of the first four it was asked about in live runs. The written rules allowed both and the small model that reads the issue asked for a person. Asked again on the same text, it held one issue every time and the other twice in four (D-066). The 25 filed cases measure what the gate should stop and say nothing about what it should let through, and a person who disagrees can today only have the model asked again.
 - Cheap models were not the cheap writers. The plan assumed that open models would do the simple work at low cost. One simple issue written by all eleven configured models on 4 December 2026 cost between USD 0.017 and USD 1.18, and `claude-sonnet-5-5` finished it for less than five of the eight open models, because it took 9 turns where they took 33 to 81. Cost followed the number of turns more than the price per token ([`docs/models.md`](docs/models.md)).
 - A classifier that thinks at length runs out of room. Two of the three gate classifiers gave 14 answers that could not be read. Every one had stopped at the limit on output (the gate comparison above).
 - The rules stop harmless work. Four of five harmless test cases are stopped by a phrase list, whatever the classifier answers. That is a cost in a person's time, and it is put to the review of the policy.
