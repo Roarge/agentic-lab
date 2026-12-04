@@ -567,7 +567,7 @@ def build():
             fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_start_main", "writer_start_earlier", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
