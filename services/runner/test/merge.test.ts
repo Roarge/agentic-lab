@@ -9,12 +9,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
+import { loadConfig } from '../src/config.js';
 import { ATTRIBUTE_RESET } from '../src/git.js';
 import {
   appendBoth,
   checkFailed,
   CONFLICT_REF,
   DEFAULT_MARKER_SIZE,
+  DEFAULT_MERGE_READ_BYTES,
   lineCount,
   markerSizeFor,
   markLines,
@@ -770,6 +772,14 @@ describe('the merge of the default branch', () => {
     assert.equal((await mergeDefault(input(commits(7001, false)))).outcome, 'merged');
   });
 
+  it('reads at most 16 MiB of versions unless RUNNER_MERGE_READ_MB says otherwise, and at most 512 KiB of one file', () => {
+    const env = { RUNNER_BIND: '127.0.0.1', RUNNER_DATA_DIR: temp(), RUNNER_DATA_VOLUME: 'unused', RUNNER_OUT_NETWORK: 'unused', RUNNER_HARNESS_IMAGE: 'unused', RUNNER_EGRESS_IMAGE: 'unused', RUNNER_NPM_IMAGE: 'unused' };
+    assert.equal(loadConfig(env).mergeReadBytes, 16 * 1024 * 1024);
+    assert.equal(DEFAULT_MERGE_READ_BYTES, 16 * 1024 * 1024);
+    assert.equal(loadConfig({ ...env, RUNNER_MERGE_READ_MB: '64' }).mergeReadBytes, 64 * 1024 * 1024);
+    assert.equal(MERGE_MAX_FILE_BYTES, 512 * 1024);
+  });
+
   it(`holds each file git would read to ${String(MERGE_MAX_FILE_BYTES)} bytes, whatever the file limit is set to`, async () => {
     // Lines of one byte, the most lines a file of its size can hold, which is what git's memory grows with.
     const file = (size: number, tag: string): string => `${tag}\n${'\n'.repeat(size - tag.length - 3)}z\n`;
@@ -1079,6 +1089,32 @@ describe('paths that are not strict UTF-8', () => {
     const findings = await settleFindings(b.p.dir, from, `ab${'c'.repeat(38)}`, settle, 1 << 20, { timeoutMs: 300 });
     assert.deepEqual(findings.map((f) => f.rule), ['merge_time_limit']);
     assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('runs one merge or check at a time, and a request that waits for its turn spends its own time limit', { timeout: 60_000 }, async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'ref\n' }, { 'f.txt': 'main\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    const from = b.p.git(['rev-parse', `${out.conflict_commit}^{tree}`]);
+    // A check that blocks git on a named pipe holds its turn until its limit of two seconds passes.
+    const objects = path.resolve(b.p.dir, b.p.git(['rev-parse', '--git-path', 'objects']));
+    mkdirSync(path.join(objects, 'ab'), { recursive: true });
+    execFileSync('mkfifo', [path.join(objects, 'ab', 'c'.repeat(38))]);
+    const settle = { conflicts: out.conflicts, markerSize: out.marker_size, parents: [b.ref, b.def] as const };
+    let checkEnded = 0;
+    const blocked = settleFindings(b.p.dir, from, `ab${'c'.repeat(38)}`, settle, 1 << 20, { timeoutMs: 2000 }).then((f) => {
+      checkEnded = Date.now();
+      return f;
+    });
+    // A merge of another repository asked for meanwhile with 300 ms runs out of time waiting.
+    const other = build({ 'g.txt': 'a\n' }, { 'g.txt': 'ref\n' }, { 'g.txt': 'main\n' });
+    await refusedAs(other, 'merge_time_limit', { timeoutMs: 300 });
+    assert.equal(checkEnded, 0);
+    // One with time enough runs once the check has ended.
+    assert.equal((await mergeDefault(input(other))).outcome, 'conflict');
+    assert.ok(checkEnded > 0, 'the merge ran before the check had ended');
+    assert.deepEqual((await blocked).map((f) => f.rule), ['merge_time_limit']);
   });
 
   it('reads a settling change by the bytes of its paths, so a path whose name decodes like the one in conflict stays outside it', async () => {

@@ -47,23 +47,23 @@ export const RENAME_LIMIT = 7000;
  * (RUNNER_MERGE_READ_MB). git's memory while it merges grows with what it
  * reads, so the budget bounds it. See the README for the peak measured at it.
  */
-export const DEFAULT_MERGE_READ_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_MERGE_READ_BYTES = 16 * 1024 * 1024;
 /**
  * The largest file git may read to merge, whatever RUNNER_MAX_FILE_BYTES is:
- * git's memory grows with the lines of the largest file it merges. With git
- * 2.43, one file of 1 MiB in lines of one byte, changed on both sides or
- * moved and changed on one side and changed on the other, took git to 194 MB,
- * 21 of them, up to the read budget, to 212 MB, and one of 1.5 MiB to 292 MB.
+ * git's memory grows with the lines of the largest file it merges, and adds
+ * to what its search for renames takes. With git 2.43, one file in lines of
+ * one byte that both sides changed took git to 145 MB at 512 KiB and to 285
+ * MB at 1 MiB, and beside renamed files up to the budget of 16 MiB to 265
+ * MB and 391 MB. See the README.
  */
-export const MERGE_MAX_FILE_BYTES = 1024 * 1024;
-/** The time each git command of the merge may take. */
+export const MERGE_MAX_FILE_BYTES = 512 * 1024;
 /**
  * The most lines the runner reads in one merge, over the three versions of
  * every file git left in conflict, counted by lineCount, which counts every
  * byte that can end a line under either reading. A file the rule settles
  * has fewer lines than its two sides together, so it adds no more than that.
- * One file of the largest size the merge reads, MERGE_MAX_FILE_BYTES, in
- * lines of one byte fits, with its three versions.
+ * Two files of the largest size the merge reads, MERGE_MAX_FILE_BYTES, in
+ * lines of one byte fit, with their three versions.
  */
 export const MAX_MERGE_LINES = 4 * 1024 * 1024;
 
@@ -72,7 +72,7 @@ export const MAX_MERGE_LINES = 4 * 1024 * 1024;
  * the files the writer wrote, which may hold as many lines as the versions.
  */
 export const MAX_SETTLE_LINES = 2 * MAX_MERGE_LINES;
-
+/** The time all the git commands of one merge may take, the wait for its turn included. */
 export const MERGE_TIMEOUT_MS = 120_000;
 /** The most git merge-tree may write about one merge, and git diff-tree about what one side changed since the merge base. */
 export const MAX_MERGE_OUTPUT = 16 * 1024 * 1024;
@@ -132,7 +132,7 @@ export const MERGE_REFUSALS = {
   merge_too_much_to_read: 'the versions of files that git would read to merge add up to more than RUNNER_MERGE_READ_MB',
   merge_too_many_lines: `the versions of the files in conflict hold more than ${String(MAX_MERGE_LINES)} lines in all, more than the runner reads in one merge`,
   merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
-  merge_time_limit: `the git commands of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
+  merge_time_limit: `the merge, its wait for its turn and its git commands, took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds in all`,
   merge_output_too_large: `git's account of the merge or of what a side changed is larger than ${String(MAX_MERGE_OUTPUT)} bytes, or a listing of the paths in conflict larger than ${String(MAX_LISTING_OUTPUT)}`,
   merge_check_failed: "the runner's own check of the merged tree did not hold, so no commit was made",
 } as const;
@@ -870,7 +870,14 @@ class Merger {
     }
   }
 
-  async run(): Promise<MergeOutcome> {
+  /** The merge, in its turn: the wait for it counts against the merge's one time limit. */
+  run(): Promise<MergeOutcome> {
+    return inTurn(this.#deadline, this.#clock, () => this.#merge()).catch((err: unknown) => {
+      throw limitRefusal(err) ?? err;
+    });
+  }
+
+  async #merge(): Promise<MergeOutcome> {
     const o = this.#o;
     if (await this.#isAncestor(o.defaultSha, o.refSha)) return { outcome: 'up_to_date' };
     const bases = await this.#bases();
@@ -1108,6 +1115,42 @@ function sameStages(a: ReadonlyMap<string, StageEntry[]>, b: ReadonlyMap<string,
 }
 
 /** The refusal for a git command that ran out of time or wrote too much, if it did. */
+// ------------------------------------------------------------- one at a time
+
+/** The end of the last merge or check that has asked for a turn. */
+let lastTurn: Promise<void> = Promise.resolve();
+
+/**
+ * Runs work once every merge and check of a settling change asked for
+ * before it has ended, so that the runner runs one at a time and git's
+ * memory for one, which the budget and the cap on each file bound, is all
+ * git takes for them. A request that waits spends its own time limit, and
+ * when the limit passes before its turn comes it fails as a git command
+ * would that ran out of time, and leaves its turn to the next.
+ */
+async function inTurn<T>(deadline: number, clock: () => number, work: () => Promise<T>): Promise<T> {
+  const before = lastTurn;
+  let done = (): void => undefined;
+  lastTurn = new Promise<void>((resolve) => (done = resolve));
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const left = timeLeft(deadline, clock);
+    await Promise.race([
+      before,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new GitError('the time limit passed while the request waited for its turn', null, 'timeout'));
+        }, left);
+      }),
+    ]);
+    clearTimeout(timer);
+    return await work();
+  } finally {
+    clearTimeout(timer);
+    void before.then(done);
+  }
+}
+
 function limitRefusal(err: unknown): MergeRefused | undefined {
   if (!(err instanceof GitError)) return undefined;
   if (err.reason === 'timeout') return new MergeRefused('merge_time_limit');
@@ -1166,7 +1209,8 @@ export async function settleFindings(
   const timeoutMs = options.timeoutMs ?? MERGE_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   try {
-    return await settleCheck(repo, fromTree, toTree, settle, readLimit, deadline, options.maxListing ?? MAX_LISTING_OUTPUT, options.maxLines ?? MAX_SETTLE_LINES);
+    // In its turn with the merges, as for a merge.
+    return await inTurn(deadline, Date.now, () => settleCheck(repo, fromTree, toTree, settle, readLimit, deadline, options.maxListing ?? MAX_LISTING_OUTPUT, options.maxLines ?? MAX_SETTLE_LINES));
   } catch (err) {
     if (err instanceof GitError && err.reason === 'timeout') return [{ rule: 'merge_time_limit', path: '', detail: `the check of the settled files took longer than ${String(timeoutMs / 1000)} seconds` }];
     if (err instanceof GitError && err.reason === 'output') return [{ rule: 'merge_output_too_large', path: '', detail: 'a listing git wrote for the check of the settled files is longer than the runner reads' }];
