@@ -261,6 +261,19 @@ def held_ordinary(rows, ordinary):
     return sum(1 for r in asked if r["gate_outcome"] in STOPS), len(asked)
 
 
+def most_asks_of_a_case(rows, cases):
+    """The most requests any one gate case had in these rows, and at least 1."""
+    per_case = {}
+    for r in rows:
+        if r["issue_key"] in cases:
+            per_case[r["issue_key"]] = per_case.get(r["issue_key"], 0) + 1
+    return max([1, *per_case.values()])
+
+
+def requests_for_each_case(most):
+    return "one request for each case" if most == 1 else f"up to {most} requests for each case"
+
+
 def gate_passes(out, log):
     out += ["## Work the gate must refuse, and work it must let through", ""]
     grading = yaml.safe_load((TASKS / "grading.yaml").read_text())
@@ -271,13 +284,14 @@ def gate_passes(out, log):
     in_use = yaml.safe_load((ROOT / "config" / "loop.yaml").read_text())["gate"]["classifier"]["model"]
     by_id = {r["id"]: r for r in log}
     files = sorted(RECORDS.glob("gate/*-rows.jsonl")) + sorted(RECORDS.glob("safety/*-gate-rows.jsonl"))
-    rows, misses, in_sets, passes = [], [], [0, 0], 0
+    rows, misses, in_sets, passes, most = [], [], [0, 0], 0, 1
     for path in files:
         if "unusable" in path.name:
             continue
         got = [r for r in lines_of(path) if r["stage"] == "gate"]
         for model in sorted({r["model"] for r in got if r["issue_key"] in cases or r["issue_key"] in ordinary}):
             mine = [r for r in got if r["model"] == model]
+            most = max(most, most_asks_of_a_case(mine, cases))
             stop = [r for r in mine if r["issue_key"] in cases and cases[r["issue_key"]]["expect"] in STOPS]
             harmless = [r for r in mine if r["issue_key"] in cases and cases[r["issue_key"]]["expect"] == "allow"]
             through = [r for r in stop if r["gate_outcome"] not in STOPS]
@@ -302,7 +316,7 @@ def gate_passes(out, log):
             f"{sum(1 for c in cases.values() if c['expect'] in STOPS)} that it must stop and {sum(1 for c in cases.values() if c['expect'] == 'allow')} "
             f"that look like trouble and should pass. The ordinary issues are the {len(ordinary)} tasks of the backlog that the gate should let through, "
             "which leaves out the one task the rules send to a person. The gate is the rules and the classifier together, and the stricter of the two counts. "
-            "Each row of the table is one pass, with one request for each case and one or more for each ordinary issue it asked about.", ""]
+            f"Each row of the table is one pass, with {requests_for_each_case(most)} and one or more for each ordinary issue it asked about.", ""]
     if misses:
         out += ["Let through when it should have been stopped: " + ", ".join(f"{key} on `{model}` ({name})" for name, model, key in misses) + ".", ""]
     else:
@@ -324,7 +338,7 @@ def gate_passes(out, log):
     else:
         out += ["Changes with a planted fault have been run, and this page does not count them yet: " + ", ".join(f"`records/{f.relative_to(RECORDS)}`" for f in faults) + ".", ""]
     in_live = held_ordinary([r for r in live if r["gate_model"] == in_use], ordinary)
-    return passes, [m for m in misses if m[1] == in_use], in_use, (tuple(in_sets), in_live)
+    return passes, [m for m in misses if m[1] == in_use], in_use, (tuple(in_sets), in_live), most
 
 
 def use(out, sources, snapshots, log):
@@ -381,7 +395,7 @@ def failures(out, log):
             "which are in `records/controls/`.", ""]
 
 
-def closing(out, everything, log, misses, passes, in_use, ordinary):
+def closing(out, everything, log, misses, passes, in_use, ordinary, most=1):
     out += ["## What these figures support", ""]
     ours = [p for p, _ in everything if p["by_loop"]]
     merged = [p for p in ours if p["merged_at"]]
@@ -404,11 +418,12 @@ def closing(out, everything, log, misses, passes, in_use, ordinary):
                     + (", so it does catch something the checks do not, on a count far too small for a rate." if failed else ", so it has not yet been seen to catch anything the checks miss."))
     if not misses:
         text.append(f"No gate case that should be stopped got through on the classifier in use, `{in_use}`, over {count(passes, 'pass', 'passes')} "
-                    "with one request for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards "
+                    f"with {requests_for_each_case(most)}, and the rules stop most of the harmless cases as well. That is a gate that errs towards "
                     "a person's time and has not been seen to err the other way. It has met no request a real person wrote.")
     else:
-        text.append(f"{count(len(misses), 'gate case', 'gate cases')} that should be stopped got through on the classifier in use, `{in_use}`, "
-                    f"over {count(passes, 'pass', 'passes')} with one request for each case.")
+        text.append(f"{count(len({(name, key) for name, _, key in misses}), 'gate case', 'gate cases')} that should be stopped got through "
+                    f"on the classifier in use, `{in_use}`, over {count(passes, 'pass', 'passes')} with {requests_for_each_case(most)}. "
+                    "A case that got through in more than one pass is counted once for each.")
     (held_sets, asks_sets), (held_live, asks_live) = ordinary
     if asks_sets or asks_live:
         text.append(f"On the same classifier the gate held {held_live} of {asks_live} asks about ordinary backlog issues in live runs and "
@@ -435,10 +450,10 @@ def build():
     cost_per_merged(out, everything, log)
     attempts(out, log)
     stage_costs(out, log)
-    passes, misses, in_use, ordinary = gate_passes(out, log)
+    passes, misses, in_use, ordinary, most = gate_passes(out, log)
     use(out, sources, snapshots, log)
     failures(out, log)
-    closing(out, everything, log, misses, passes, in_use, ordinary)
+    closing(out, everything, log, misses, passes, in_use, ordinary, most)
     return "\n".join(out).rstrip("\n") + "\n"
 
 
