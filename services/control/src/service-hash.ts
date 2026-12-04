@@ -1,9 +1,12 @@
 // The identity of what decides: a SHA-256 over the service's own compiled
-// files, its package.json, which pins its dependencies, the schema files it
-// reads, and the version of node it runs on. It is computed once at start.
-// The answers of /gate/rules and /gate/combine carry it, beside the policy's
-// own hash, so that a caller that keeps an earlier answer can tell when a
-// service built from other code or schemas could decide otherwise.
+// files, its package.json, which pins the exact version of each package it
+// names, the schema files it reads, and the version of node it runs on. It is
+// computed once at start. The answers of /gate/rules and /gate/combine carry
+// it, beside the policy's own hash, so that a caller that keeps an earlier
+// answer can tell when a service built from other code or schemas could
+// decide otherwise. It does not read the installed packages, nor the root
+// package-lock.json, which alone pins what those packages depend on in turn,
+// so a rebuild in which only such a package changed gives the same hash.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
