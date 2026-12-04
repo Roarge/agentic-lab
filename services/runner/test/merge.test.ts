@@ -1,0 +1,547 @@
+// The merge of the default branch into a workspace's ref (D-063): the
+// append-only rule, the conflict marks, git's account of a merge, and the
+// merge itself on repositories built from objects alone.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+
+import { ATTRIBUTE_RESET } from '../src/git.js';
+import {
+  appendBoth,
+  CONFLICT_REF,
+  DEFAULT_MARKER_SIZE,
+  markerSizeFor,
+  markLines,
+  MAX_CONFLICTS,
+  MAX_MARKER_SIZE,
+  MERGE_REFUSALS,
+  mergeAttributes,
+  mergeDefault,
+  type MergeInput,
+  type MergeOutcome,
+  MergeRefused,
+  parseMergeTree,
+  refusalOfType,
+  splitLines,
+} from '../src/merge.js';
+import { type Files, plumb, type Plumb } from './plumbing.js';
+
+const roots: string[] = [];
+after(() => {
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+
+function temp(): string {
+  const d = mkdtempSync(path.join(tmpdir(), 'runner-merge-'));
+  roots.push(d);
+  return d;
+}
+
+const MERGER = { name: 'Merge Fixture', email: 'merge@example.invalid' };
+const B = (s: string): Buffer => Buffer.from(s);
+const text = (b: Buffer | null): string | null => (b === null ? null : b.toString('utf8'));
+
+// ------------------------------------------------------------- lines and marks
+
+describe('lines and conflict marks', () => {
+  it('split a file into lines that keep their line feeds, the last one without when the file has none', () => {
+    assert.deepEqual(splitLines(B('a\nb\r\n\nc')).map(String), ['a\n', 'b\r\n', '\n', 'c']);
+    assert.deepEqual(splitLines(B('')), []);
+    assert.deepEqual(splitLines(B('\n')).map(String), ['\n']);
+  });
+
+  it('choose marks one longer than the longest run of a mark character that starts a line, and at least seven', () => {
+    assert.equal(markerSizeFor([B('plain\ntext\n')]), DEFAULT_MARKER_SIZE);
+    assert.equal(markerSizeFor([B('Title\n======\n')]), DEFAULT_MARKER_SIZE);
+    assert.equal(markerSizeFor([B('Title\n=======\n')]), 8);
+    assert.equal(markerSizeFor([B('x\n'), B('<<<<<<<<<< not a mark\n')]), 11);
+    assert.equal(markerSizeFor([B('|||||||||||||\n')]), 14);
+    // Only a run of one character at the start of a line counts.
+    assert.equal(markerSizeFor([B('a =========== b\n'), B(' >>>>>>>>>>>\n'), B('<=<=<=<=<=<=<=<=\n')]), DEFAULT_MARKER_SIZE);
+  });
+
+  it('read a line as a mark when it starts with at least the mark length of one mark character', () => {
+    const file = B('a\n<<<<<<<< ours\n=======\n========\n||||||||\n>>>>>>>>> extra\n >>>>>>>>\n=-=-=-=-=-\n');
+    assert.deepEqual(markLines(file, 8), [2, 4, 5, 6]);
+    assert.deepEqual(markLines(file, 7), [2, 3, 4, 5, 6]);
+    assert.deepEqual(markLines(B('no line feed at the end\n>>>>>>>>'), 8), [2]);
+  });
+});
+
+// ------------------------------------------------------------- the rule
+
+/** The rule's result found by trying every place, or null when no place holds both insertions. */
+function bruteForce(base: string[], ref: string[], def: string[]): string[] | null {
+  const results = new Set<string>();
+  for (let k = 0; k <= base.length; k++) {
+    const o = ref.slice(k, k + ref.length - base.length);
+    const t = def.slice(k, k + def.length - base.length);
+    const join = (ins: string[]): string => JSON.stringify([...base.slice(0, k), ...ins, ...base.slice(k)]);
+    if (ref.length < base.length || def.length < base.length) return null;
+    if (join(o) === JSON.stringify(ref) && join(t) === JSON.stringify(def)) results.add(join([...t, ...o]));
+  }
+  // Every place that holds gives the same result.
+  assert.ok(results.size <= 1, `${JSON.stringify({ base, ref, def })} gives ${String(results.size)} results`);
+  const [only] = results;
+  return only === undefined ? null : (JSON.parse(only) as string[]);
+}
+
+function sequences(alphabet: string[], length: number): string[][] {
+  if (length === 0) return [[]];
+  return sequences(alphabet, length - 1).flatMap((s) => alphabet.map((a) => [...s, a]));
+}
+
+const lines = (xs: string[]): Buffer => B(xs.map((x) => `${x}\n`).join(''));
+
+describe('the append-only rule', () => {
+  it('keeps both insertions at the same place, the default branch\'s lines first', () => {
+    const base = B('# Changes\n\n## 1.0\n- first\n');
+    const ref = B('# Changes\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
+    const def = B('# Changes\n\n## 1.1\n- from the default branch\n\n## 1.0\n- first\n');
+    assert.equal(text(appendBoth(base, ref, def)), '# Changes\n\n## 1.1\n- from the default branch\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
+  });
+
+  it('keeps both when each side appends at the end, and when the base is empty', () => {
+    assert.equal(text(appendBoth(B('a\n'), B('a\nr\n'), B('a\nd\n'))), 'a\nd\nr\n');
+    assert.equal(text(appendBoth(B(''), B('r\n'), B('d\n'))), 'd\nr\n');
+  });
+
+  it('refuses whenever a side did more than insert one run of lines at one place', () => {
+    const base = B('a\nb\nc\n');
+    // A line changed, a line deleted, two runs on one side, and runs at different places.
+    assert.equal(appendBoth(base, B('a\nB\nc\nr\n'), B('a\nb\nc\nd\n')), null);
+    assert.equal(appendBoth(base, B('a\nc\nr\n'), B('a\nb\nc\nd\n')), null);
+    assert.equal(appendBoth(base, B('r\na\nb\nc\nr\n'), B('a\nb\nc\nd\n')), null);
+    assert.equal(appendBoth(base, B('a\nr\nb\nc\n'), B('a\nb\nd\nc\n')), null);
+  });
+
+  it('refuses a result that would join two lines, which only a last line without a line feed causes', () => {
+    assert.equal(appendBoth(B('a\n'), B('a\nr\n'), B('a\nd')), null);
+    // The ref's run last without a line feed is kept as it is.
+    assert.equal(text(appendBoth(B('a\n'), B('a\nr'), B('a\nd\n'))), 'a\nd\nr');
+  });
+
+  it('agrees with a search of every place, on every small case, in both directions', () => {
+    let held = 0;
+    let refused = 0;
+    for (let n = 0; n <= 3; n++) {
+      for (const base of sequences(['a', 'b'], n)) {
+        const sides: string[][] = [];
+        for (let m = n; m <= n + (n < 3 ? 2 : 1); m++) sides.push(...sequences(['a', 'b', 'c'], m));
+        // Sides shorter than the base are refused at once.
+        if (n > 0) sides.push(base.slice(1));
+        for (const ref of sides) {
+          for (const def of sides) {
+            const expected = bruteForce(base, ref, def);
+            const got = appendBoth(lines(base), lines(ref), lines(def));
+            assert.deepEqual(text(got), expected === null ? null : expected.map((x) => `${x}\n`).join(''), JSON.stringify({ base, ref, def }));
+            if (expected === null) refused++;
+            else held++;
+          }
+        }
+      }
+    }
+    assert.ok(held > 1000 && refused > 1000, `${String(held)} held, ${String(refused)} refused`);
+  });
+
+  it('holds every line of both sides exactly once and in order, which a search finds again', () => {
+    const base = ['x', 'y', 'x', 'y'];
+    const ref = ['x', 'y', 'r1', 'r2', 'x', 'y'];
+    const def = ['x', 'y', 'x', 'y', 'd1'];
+    // The ref inserts after line 2, the default branch after line 4: not the same place.
+    assert.equal(appendBoth(lines(base), lines(ref), lines(def)), null);
+    const def2 = ['x', 'y', 'd1', 'x', 'y'];
+    const got = text(appendBoth(lines(base), lines(ref), lines(def2)))?.split('\n').slice(0, -1);
+    assert.deepEqual(got, ['x', 'y', 'd1', 'r1', 'r2', 'x', 'y']);
+  });
+});
+
+// ------------------------------------------------------------- git's account
+
+describe('git\'s account of a merge', () => {
+  const T = 'a'.repeat(40);
+  const O = 'b'.repeat(40);
+
+  it('reads a clean merge, and a merge with conflicts and messages', () => {
+    assert.deepEqual(parseMergeTree(0, B(`${T}\0`)), { code: 0, tree: T, stages: new Map(), messages: [] });
+    const out = B(`${T}\x00100644 ${O} 1\tf.txt\x00100644 ${O} 2\tf.txt\x00100644 ${O} 3\tf.txt\x00\x001\x00f.txt\x00Auto-merging\x00Auto-merging f.txt\n\x001\x00f.txt\x00CONFLICT (contents)\x00CONFLICT (content): Merge conflict in f.txt\n\x00`);
+    const parsed = parseMergeTree(1, out);
+    assert.deepEqual([...parsed.stages.keys()], ['f.txt']);
+    assert.deepEqual(parsed.stages.get('f.txt')?.map((e) => e.stage), [1, 2, 3]);
+    assert.deepEqual(parsed.messages, [
+      { type: 'Auto-merging', paths: ['f.txt'] },
+      { type: 'CONFLICT (contents)', paths: ['f.txt'] },
+    ]);
+  });
+
+  it('gives no messages when they cannot be read, and refuses output with no tree', () => {
+    assert.equal(parseMergeTree(1, B(`${T}\x00100644 ${O} 2\tf\x00\x009\x00f\x00`)).messages, null);
+    assert.equal(parseMergeTree(1, B(`${T}\x00100644 ${O} 2\tf\x00\x001\x00f\x00CONFLICT (contents)\x00text`)).messages, null);
+    assert.throws(() => parseMergeTree(0, B('not a tree\0')));
+    assert.throws(() => parseMergeTree(1, B(`${T}\x00garbage\x00\x00`)));
+  });
+
+  it('refuses every kind of conflict but one of content', () => {
+    assert.equal(refusalOfType('Auto-merging'), undefined);
+    assert.equal(refusalOfType('CONFLICT (contents)'), undefined);
+    assert.equal(refusalOfType('CONFLICT (binary)'), 'merge_binary');
+    assert.equal(refusalOfType('CONFLICT (submodule not initialized)'), 'merge_submodule');
+    for (const t of ['CONFLICT (modify/delete)', 'CONFLICT (rename/rename)', 'CONFLICT (file/directory)', 'CONFLICT (distinct modes)', 'CONFLICT(directory rename collision)', 'CONFLICT (directory rename suggested)', 'CONFLICT (something new)']) {
+      assert.equal(refusalOfType(t), 'merge_not_content', t);
+    }
+  });
+
+  it('sets back every attribute and gives the marks the length the runner chose', () => {
+    assert.equal(mergeAttributes(7), ATTRIBUTE_RESET.replace('!conflict-marker-size', 'conflict-marker-size=7'));
+    assert.match(mergeAttributes(12), /^\* !text .* !merge conflict-marker-size=12 /);
+  });
+});
+
+// ------------------------------------------------------------- the merge
+
+interface Built {
+  p: Plumb;
+  base: string;
+  ref: string;
+  def: string;
+}
+
+/** A clone with a merge base, the ref's head and the default branch's head, checked out at the ref's head. */
+function build(baseFiles: Files, refFiles: Files, defFiles: Files): Built {
+  const p = plumb(path.join(temp(), 'clone'));
+  const base = p.commit(baseFiles, [], 'Base');
+  const ref = p.commit(refFiles, [base], 'On the ref');
+  const def = p.commit(defFiles, [base], 'On the default branch');
+  p.git(['checkout', '-q', '--detach', ref]);
+  return { p, base, ref, def };
+}
+
+function input(b: Built, over: Partial<MergeInput> = {}): MergeInput {
+  return { repo: b.p.dir, ref: 'issue/x', defaultBranch: 'main', refSha: b.ref, defaultSha: b.def, author: MERGER, appendOnly: [], closed: [], maxFileBytes: 1024 * 1024, now: new Date(1_700_000_000_000), ...over };
+}
+
+async function refusedAs(b: Built, code: keyof typeof MERGE_REFUSALS, over: Partial<MergeInput> = {}): Promise<MergeRefused> {
+  const err = await mergeDefault(input(b, over)).then(
+    (o) => o,
+    (e: unknown) => e,
+  );
+  assert.ok(err instanceof MergeRefused, `expected ${code}, got ${JSON.stringify(err)}`);
+  assert.equal(err.code, code, err.message);
+  assert.equal(err.message, MERGE_REFUSALS[code]);
+  // A refusal leaves no ref of the runner's behind.
+  assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+  return err;
+}
+
+/** git's own merge of the two heads, with none of the runner's settings: the tree and the paths in conflict. */
+function gitsOwn(b: Built): { tree: string; conflicted: Set<string> } {
+  let out: string;
+  try {
+    out = b.p.git(['merge-tree', '--write-tree', '-z', '--name-only', b.ref, b.def]);
+  } catch (err) {
+    out = String((err as { stdout?: string }).stdout ?? '');
+  }
+  const fields = out.split('\0');
+  const conflicted = new Set<string>();
+  for (let i = 1; i < fields.length && fields[i] !== ''; i++) conflicted.add(fields[i] ?? '');
+  return { tree: fields[0] ?? '', conflicted };
+}
+
+/** Each path's mode and object in a tree. */
+function entries(p: Plumb, treeish: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const e of p.git(['ls-tree', '-r', '-z', '--full-tree', treeish]).split('\0')) {
+    const tab = e.indexOf('\t');
+    if (tab !== -1) m.set(e.slice(tab + 1), e.slice(0, tab));
+  }
+  return m;
+}
+
+function parents(p: Plumb, commit: string): string[] {
+  return p.git(['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
+}
+
+describe('the merge of the default branch', () => {
+  it('is up to date when the default branch\'s head is in the ref already, and writes nothing', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const def = p.commit({ 'a.txt': 'a\n' }, [], 'Base');
+    const ref = p.commit({ 'a.txt': 'a\nb\n' }, [def], 'Later');
+    p.git(['checkout', '-q', '--detach', ref]);
+    assert.deepEqual(await mergeDefault(input({ p, base: def, ref, def })), { outcome: 'up_to_date' });
+    assert.equal(p.git(['for-each-ref', 'refs/runner/']), '');
+  });
+
+  it('merges cleanly into a commit with the ref\'s head and the default branch\'s head as parents, and git\'s own tree', async () => {
+    const b = build({ 'a.txt': 'a\n', 'b.txt': 'b\n' }, { 'a.txt': 'a from the ref\n', 'b.txt': 'b\n' }, { 'a.txt': 'a\n', 'b.txt': 'b from main\n', 'c.txt': 'new\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'merged');
+    if (out.outcome !== 'merged') return;
+    assert.deepEqual(parents(b.p, out.commit), [b.ref, b.def]);
+    assert.equal(b.p.git(['rev-parse', `${out.commit}^{tree}`]), gitsOwn(b).tree);
+    assert.equal(out.git_tree, gitsOwn(b).tree);
+    assert.deepEqual(out.appended, []);
+    const raw = b.p.git(['cat-file', 'commit', out.commit]);
+    assert.match(raw, /^author Merge Fixture <merge@example\.invalid> 1700000000 \+0000$/m);
+    assert.match(raw, /^committer Merge Fixture <merge@example\.invalid> 1700000000 \+0000$/m);
+    assert.match(raw, /\n\nMerge branch 'main' into issue\/x$/);
+    // The merge commit is the caller's to keep: the merge itself leaves no ref.
+    assert.equal(b.p.git(['for-each-ref', 'refs/runner/']), '');
+  });
+
+  it('settles a listed file by the rule, and leaves every other path as git merged it', async () => {
+    const log = { base: '# Log\n\n## 1.0\n', ref: '# Log\n\n## Ref\n\n## 1.0\n', def: '# Log\n\n## Main\n\n## 1.0\n' };
+    const b = build({ 'CHANGELOG.md': log.base, 'x.txt': '1\n' }, { 'CHANGELOG.md': log.ref, 'x.txt': '1\n2\n' }, { 'CHANGELOG.md': log.def, 'y.txt': 'y\n', 'x.txt': '1\n' });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'merged');
+    if (out.outcome !== 'merged') return;
+    assert.deepEqual(out.appended, ['CHANGELOG.md']);
+    assert.deepEqual(parents(b.p, out.commit), [b.ref, b.def]);
+    assert.equal(b.p.show(out.commit, 'CHANGELOG.md').toString(), '# Log\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    const own = gitsOwn(b);
+    assert.deepEqual([...own.conflicted], ['CHANGELOG.md']);
+    const mine = entries(b.p, out.commit);
+    for (const [p, e] of entries(b.p, own.tree)) if (p !== 'CHANGELOG.md') assert.equal(mine.get(p), e, p);
+    assert.equal(mine.size, entries(b.p, own.tree).size);
+  });
+
+  it('leaves a file in conflict when it is not listed, though the rule would hold', async () => {
+    const b = build({ 'NEWS.md': 'a\n' }, { 'NEWS.md': 'a\nr\n' }, { 'NEWS.md': 'a\nd\n' });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome === 'conflict') assert.deepEqual([out.conflicts, out.appended], [['NEWS.md'], []]);
+  });
+
+  it('leaves a listed file in conflict when a side did more than insert lines', async () => {
+    const b = build({ 'CHANGELOG.md': 'a\nb\n' }, { 'CHANGELOG.md': 'a\nB\nr\n' }, { 'CHANGELOG.md': 'a\nb\nd\n' });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome === 'conflict') assert.deepEqual([out.conflicts, out.appended], [['CHANGELOG.md'], []]);
+  });
+
+  it('leaves a listed file that both sides added in conflict, since without a base nothing proves an insertion', async () => {
+    const b = build({ 'x.txt': 'x\n' }, { 'x.txt': 'x\n', 'CHANGELOG.md': 'r\n' }, { 'x.txt': 'x\n', 'CHANGELOG.md': 'd\n' });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome === 'conflict') assert.deepEqual(out.conflicts, ['CHANGELOG.md']);
+  });
+
+  it('keeps the marks under a ref of its own in a commit with the same two parents, with git\'s result everywhere else', async () => {
+    const b = build(
+      { 'a.txt': 'one\ntwo\nthree\n', 'same.txt': 's\n', 'CHANGELOG.md': 'h\n' },
+      { 'a.txt': 'one\nTWO from the ref\nthree\n', 'same.txt': 's\nref\n', 'CHANGELOG.md': 'h\nr\n' },
+      { 'a.txt': 'one\nTWO from main\nthree\n', 'other.txt': 'o\n', 'CHANGELOG.md': 'h\nd\n', 'same.txt': 's\n' },
+    );
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    assert.deepEqual(out.conflicts, ['a.txt']);
+    assert.deepEqual(out.appended, ['CHANGELOG.md']);
+    assert.equal(out.marker_size, 7);
+    assert.equal(b.p.git(['rev-parse', CONFLICT_REF]), out.conflict_commit);
+    assert.deepEqual(parents(b.p, out.conflict_commit), [b.ref, b.def]);
+    assert.match(b.p.git(['cat-file', 'commit', out.conflict_commit]), /\n\nMerge branch 'main' into issue\/x\n\nConflicts:\n\ta\.txt$/);
+    const marked = b.p.show(out.conflict_commit, 'a.txt').toString();
+    assert.equal(marked, `one\n<<<<<<< ${b.ref}\nTWO from the ref\n||||||| ${b.base.slice(0, 7)}\ntwo\n=======\nTWO from main\n>>>>>>> ${b.def}\nthree\n`);
+    assert.deepEqual(markLines(B(marked), out.marker_size), [2, 4, 6, 8]);
+    // Everything but the file in conflict and the file the rule settled is git's own result.
+    const own = gitsOwn(b);
+    const mine = entries(b.p, out.conflict_commit);
+    for (const [p, e] of entries(b.p, own.tree)) if (p !== 'a.txt' && p !== 'CHANGELOG.md') assert.equal(mine.get(p), e, p);
+    assert.equal(b.p.show(out.conflict_commit, 'CHANGELOG.md').toString(), 'h\nd\nr\n');
+    // The clean clone's HEAD is where it was.
+    assert.equal(b.p.git(['rev-parse', 'HEAD']), b.ref);
+  });
+
+  it('makes the marks longer than any line in a version of a file in conflict that looks like one', async () => {
+    const b = build({ 'README.md': 'Title\n=======\n\nold\n' }, { 'README.md': 'Title\n=======\n\nref\n' }, { 'README.md': 'Title\n=======\n\nmain\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome !== 'conflict') return;
+    assert.equal(out.marker_size, 8);
+    const marked = b.p.show(out.conflict_commit, 'README.md');
+    // The heading's underline stays content, and the four marks are found.
+    assert.deepEqual(markLines(marked, out.marker_size), [4, 6, 8, 10]);
+    assert.equal(marked.toString().split('\n')[1], '=======');
+  });
+
+  it('refuses a file in conflict with a line as long as the longest mark', async () => {
+    const long = '<'.repeat(MAX_MARKER_SIZE);
+    const b = build({ 'f.txt': `${long}\na\n` }, { 'f.txt': `${long}\nr\n` }, { 'f.txt': `${long}\nd\n` });
+    const err = await refusedAs(b, 'merge_mark_like_content');
+    assert.deepEqual(err.paths, ['f.txt']);
+    // One shorter is still marked.
+    const ok = build({ 'f.txt': `${long.slice(1)}\na\n` }, { 'f.txt': `${long.slice(1)}\nr\n` }, { 'f.txt': `${long.slice(1)}\nd\n` });
+    const out = await mergeDefault(input(ok));
+    assert.equal(out.outcome === 'conflict' ? out.marker_size : 0, MAX_MARKER_SIZE);
+  });
+
+  it('refuses a binary file in conflict', async () => {
+    const b = build({ 'f.bin': B('a\0b\n') }, { 'f.bin': B('a\0r\n') }, { 'f.bin': B('a\0d\n') });
+    assert.deepEqual((await refusedAs(b, 'merge_binary')).paths, ['f.bin']);
+  });
+
+  it('refuses a file deleted on one side and changed on the other', async () => {
+    const b = build({ 'f.txt': 'a\n', 'g.txt': 'g\n' }, { 'g.txt': 'g\n' }, { 'f.txt': 'a\nb\n', 'g.txt': 'g\n' });
+    assert.deepEqual((await refusedAs(b, 'merge_not_content')).paths, ['f.txt']);
+  });
+
+  it('refuses a file renamed differently on each side', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `line ${String(i)}\n`).join('');
+    const b = build({ 'f.txt': body }, { 'g.txt': body }, { 'h.txt': body });
+    await refusedAs(b, 'merge_not_content');
+  });
+
+  it('refuses a file on one side where the other has a directory', async () => {
+    const b = build({ 'x.txt': 'x\n' }, { 'x.txt': 'x\n', d: 'a file\n' }, { 'x.txt': 'x\n', 'd/f.txt': 'in a directory\n' });
+    await refusedAs(b, 'merge_not_content');
+  });
+
+  it('refuses a file that one side turned into a symlink, and a symlink both sides changed', async () => {
+    const b = build({ l: 'a\n' }, { l: { data: 'target', mode: '120000' } }, { l: 'b\n' });
+    await refusedAs(b, 'merge_not_content');
+    const both = build({ l: { data: 'a', mode: '120000' } }, { l: { data: 'r', mode: '120000' } }, { l: { data: 'd', mode: '120000' } });
+    assert.deepEqual((await refusedAs(both, 'merge_not_content')).paths, ['l']);
+  });
+
+  it('refuses a file both sides added with different modes', async () => {
+    const b = build({ 'x.txt': 'x\n' }, { 'x.txt': 'x\n', 'f.sh': { data: 'r\n', mode: '100755' } }, { 'x.txt': 'x\n', 'f.sh': 'd\n' });
+    await refusedAs(b, 'merge_not_content');
+  });
+
+  it('merges a change of mode on one side with a conflict of content, since the modes merge', async () => {
+    const b = build({ 'f.sh': 'a\n' }, { 'f.sh': { data: 'r\n', mode: '100755' } }, { 'f.sh': 'd\n' });
+    const out = await mergeDefault(input(b));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome === 'conflict') assert.match(entries(b.p, out.conflict_commit).get('f.sh') ?? '', /^100755 /);
+  });
+
+  it('refuses a submodule changed on either side, in conflict or not', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const sub1 = p.commit({ 'x.txt': '1\n' }, [], 'Sub one');
+    const sub2 = p.commit({ 'x.txt': '2\n' }, [], 'Sub two');
+    const base = p.commit({ 'a.txt': 'a\n', s: { gitlink: sub1 } }, [], 'Base');
+    const ref = p.commit({ 'a.txt': 'a\nr\n', s: { gitlink: sub1 } }, [base], 'Ref');
+    const def = p.commit({ 'a.txt': 'a\n', s: { gitlink: sub2 } }, [base], 'Main');
+    p.git(['checkout', '-q', '--detach', ref]);
+    assert.deepEqual((await refusedAs({ p, base, ref, def }, 'merge_submodule')).paths, ['s']);
+  });
+
+  it('refuses a path in conflict that the request closes, and names it', async () => {
+    const b = build({ '.github/workflows/ci.yml': 'a\n', 'src/x.ts': 'x\n' }, { '.github/workflows/ci.yml': 'r\n', 'src/x.ts': 'r\n' }, { '.github/workflows/ci.yml': 'd\n', 'src/x.ts': 'd\n' });
+    const err = await refusedAs(b, 'merge_closed_path', { closed: ['.github/**', 'policy/**'] });
+    assert.deepEqual(err.paths, ['.github/workflows/ci.yml']);
+    // A closed path that merges cleanly is not in conflict and is no refusal.
+    const clean = build({ '.github/ci.yml': 'a\n', 'x.txt': 'x\n' }, { '.github/ci.yml': 'a\n', 'x.txt': 'r\n' }, { '.github/ci.yml': 'd\n', 'x.txt': 'x\n' });
+    assert.equal((await mergeDefault(input(clean, { closed: ['.github/**'] }))).outcome, 'merged');
+  });
+
+  it(`refuses more than ${String(MAX_CONFLICTS)} paths in conflict`, async () => {
+    const names = Array.from({ length: MAX_CONFLICTS + 1 }, (_, i) => `f${String(i)}.txt`);
+    const side = (v: string): Files => Object.fromEntries(names.map((n) => [n, `${v}\n`]));
+    await refusedAs(build(side('a'), side('r'), side('d')), 'merge_too_many_conflicts');
+    const fewer = names.slice(1);
+    const side2 = (v: string): Files => Object.fromEntries(fewer.map((n) => [n, `${v}\n`]));
+    const out = await mergeDefault(input(build(side2('a'), side2('r'), side2('d'))));
+    assert.equal(out.outcome === 'conflict' ? out.conflicts.length : 0, MAX_CONFLICTS);
+  });
+
+  it('refuses a file in conflict with a version larger than the file limit', async () => {
+    const big = 'x'.repeat(300);
+    const b = build({ 'f.txt': `${big}\na\n` }, { 'f.txt': `${big}\nr\n` }, { 'f.txt': `${big}\nd\n` });
+    assert.deepEqual((await refusedAs(b, 'merge_file_too_large', { maxFileBytes: 200 })).paths, ['f.txt']);
+  });
+
+  it('refuses histories with no commit in common', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const ref = p.commit({ 'a.txt': 'a\n' }, [], 'One root');
+    const def = p.commit({ 'b.txt': 'b\n' }, [], 'Another root');
+    p.git(['checkout', '-q', '--detach', ref]);
+    await refusedAs({ p, base: '', ref, def }, 'merge_no_base');
+  });
+
+  it('refuses a criss-cross history with two merge bases', async () => {
+    const p = plumb(path.join(temp(), 'clone'));
+    const root = p.commit({ 'a.txt': 'a\n' }, [], 'Root');
+    const x = p.commit({ 'a.txt': 'a\n', 'x.txt': 'x\n' }, [root], 'X');
+    const y = p.commit({ 'a.txt': 'a\n', 'y.txt': 'y\n' }, [root], 'Y');
+    const ref = p.commit({ 'a.txt': 'a\nr\n', 'x.txt': 'x\n', 'y.txt': 'y\n' }, [x, y], 'Ref');
+    const def = p.commit({ 'a.txt': 'a\n', 'x.txt': 'x\n', 'y.txt': 'y\nd\n' }, [y, x], 'Main');
+    p.git(['checkout', '-q', '--detach', ref]);
+    await refusedAs({ p, base: '', ref, def }, 'merge_several_bases');
+  });
+
+  it('refuses a merge whose git commands run out of time or write too much', async () => {
+    const b = build({ 'f.txt': 'a\n' }, { 'f.txt': 'r\n' }, { 'f.txt': 'd\n' });
+    await refusedAs(b, 'merge_time_limit', { timeoutMs: 1 });
+    await refusedAs(b, 'merge_output_too_large', { maxOutput: 50 });
+  });
+});
+
+// ------------------------------------------------------------- nothing from the repository steers the merge
+
+describe('a merge that no file of either side steers', () => {
+  const STEERS: Files[] = [
+    { '.gitattributes': '* merge=union\n' },
+    { '.gitattributes': '*.txt binary\n' },
+    { '.gitattributes': '* -merge\n' },
+    { '.gitattributes': '* conflict-marker-size=3\n' },
+    { '.gitattributes': '* merge=ours\n' },
+    { '.gitattributes': '* text eol=crlf filter=lfs diff=lfs\n' },
+    { '.gitattributes': '* merge=custom\n', '.gitconfig': '[merge "custom"]\n\tdriver = true\n[merge]\n\tconflictStyle = merge\n\trenames = false\n' },
+    { 'sub/.gitattributes': '* merge=union\n' },
+  ];
+
+  /** The outcome with the commit ids in the marks put back to names, so outcomes of different commits compare. */
+  function normalised(b: Built, out: MergeOutcome): unknown {
+    if (out.outcome !== 'conflict') return out;
+    const body = (f: string): string =>
+      b.p
+        .show(out.conflict_commit, f)
+        .toString()
+        .replaceAll(b.ref, 'REF')
+        .replaceAll(b.def, 'DEFAULT')
+        .replaceAll(b.base.slice(0, 7), 'BASE');
+    return { conflicts: out.conflicts, appended: out.appended, marker_size: out.marker_size, files: out.conflicts.map(body) };
+  }
+
+  it('gives the same outcome and the same marks whatever attributes or settings either side or the base holds', async () => {
+    const base = { 'f.txt': 'one\ntwo\n', 'sub/g.txt': 'a\n' };
+    const ref = { 'f.txt': 'one\nref\n', 'sub/g.txt': 'r\n' };
+    const def = { 'f.txt': 'one\nmain\n', 'sub/g.txt': 'd\n' };
+    const plain = build(base, ref, def);
+    const expected = normalised(plain, await mergeDefault(input(plain)));
+    assert.deepEqual((expected as { conflicts: string[] }).conflicts, ['f.txt', 'sub/g.txt']);
+    for (const steer of STEERS) {
+      for (const where of ['ref', 'default', 'base', 'all'] as const) {
+        const with_ = (files: Files, side: 'ref' | 'default' | 'base'): Files => (where === side || where === 'all' ? { ...files, ...steer } : files);
+        const b = build(with_(base, 'base'), with_(ref, 'ref'), with_(def, 'default'));
+        const out = await mergeDefault(input(b));
+        assert.deepEqual(normalised(b, out), expected, `${JSON.stringify(steer)} on ${where}`);
+      }
+    }
+  });
+
+  it('puts the attribute reset back after the merge, the length of the marks with it', async () => {
+    const b = build({ 'f.txt': 'Title\n=======\na\n' }, { 'f.txt': 'Title\n=======\nr\n' }, { 'f.txt': 'Title\n=======\nd\n' });
+    await mergeDefault(input(b));
+    const { readFileSync } = await import('node:fs');
+    assert.equal(readFileSync(path.join(b.p.dir, '.git', 'info', 'attributes'), 'utf8'), ATTRIBUTE_RESET);
+  });
+
+  it('handles a rename by the runner\'s fixed setting, whatever the repository says, and refuses a file added in a directory the other side renamed', async () => {
+    const body = Array.from({ length: 20 }, (_, i) => `line ${String(i)}\n`).join('');
+    // The ref renames a file and the default branch changes it: rename detection carries the change over.
+    const renamed = build({ 'old.txt': body }, { 'new.txt': body, '.gitconfig': '[merge]\n\trenames = false\n' }, { 'old.txt': `${body}more\n` });
+    const out = await mergeDefault(input(renamed));
+    assert.equal(out.outcome, 'merged');
+    if (out.outcome === 'merged') {
+      assert.equal(renamed.p.show(out.commit, 'new.txt').toString(), `${body}more\n`);
+      assert.equal(entries(renamed.p, out.commit).has('old.txt'), false);
+    }
+    const dir = build({ 'a/x.txt': body, 'k.txt': 'k\n' }, { 'b/x.txt': body, 'k.txt': 'k\n' }, { 'a/x.txt': body, 'a/added.txt': 'new\n', 'k.txt': 'k\n' });
+    await refusedAs(dir, 'merge_not_content');
+  });
+});

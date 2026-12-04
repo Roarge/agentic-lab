@@ -30,7 +30,8 @@ import { type DiskLimits, watchDisk } from './disk.js';
 import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
 import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
-import { capFindings, commitsBetween, type Finding } from './inspect.js';
+import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
+import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
 import type { Logger } from './log.js';
 import { armPrices, type ModelTable } from './models.js';
 import { pickStaticAddress } from './net.js';
@@ -50,9 +51,9 @@ import {
 } from './sandbox.js';
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
-import type { RunRecord, Store, WorkspaceRecord } from './store.js';
+import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import type { PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+import type { MergeRequest, PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -81,9 +82,26 @@ export class RunnerError extends Error {
     readonly status: number,
     message: string,
     readonly code?: string,
+    /** The repository paths a refusal concerns, as for a merge that cannot be made. */
+    readonly paths?: string[],
   ) {
     super(message);
   }
+}
+
+/** The refusal of a verification, push or tag while a merge waits for a run to settle its conflicts. */
+export const MERGE_UNSETTLED = 'the merge has conflicts that no run has settled yet';
+
+/** What POST /workspaces answers about a merge. */
+export interface MergeAnswer {
+  outcome: MergeRecord['outcome'];
+  default_branch: string;
+  default_sha: string;
+  /** The workspace head after the merge: the merge commit when merged, otherwise the ref's head. */
+  head_sha: string;
+  conflicts: string[];
+  appended: string[];
+  marker_size: number;
 }
 
 /**
@@ -286,7 +304,46 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
   }
   ws.head_sha = outcome.head;
   ws.last_inspection = { run_id: run.id, head_sha: outcome.head, findings: capFindings([...a.findings, ...outcome.whole_findings]) };
+  // A run on a merge in conflict that applied has settled it. Recorded in the
+  // same save as the head, so that no saved state has the settling commit as
+  // the head and the merge still in conflict.
+  if (run.settles === true && ws.merge?.status === 'conflict') {
+    ws.merge.status = 'settled';
+    ws.merge.commit = outcome.head;
+    ws.merge.conflict_sha = null;
+    ws.merge.settled_by = run.id;
+    ws.merge.carried = capFindings(outcome.whole_findings);
+  }
   await a.saveWorkspace(ws);
+}
+
+/** The commit a run's work copy is made at: the commit with the marks while a merge is in conflict, otherwise the workspace head. */
+export function startOf(ws: WorkspaceRecord): string {
+  return ws.merge?.status === 'conflict' && ws.merge.conflict_sha !== null ? ws.merge.conflict_sha : ws.head_sha;
+}
+
+/**
+ * Where the inspection of the whole branch starts: the runner's merge commit
+ * or the run's commit that settled the merge, so that what came from the
+ * default branch is never counted as a writer's, and otherwise the workspace
+ * base.
+ */
+export function inspectFrom(ws: WorkspaceRecord): string {
+  const m = ws.merge;
+  return m !== undefined && (m.status === 'merged' || m.status === 'settled') && m.commit !== null ? m.commit : ws.base_sha;
+}
+
+/** The answer about a merge, from the workspace record. */
+export function mergeAnswer(ws: WorkspaceRecord, m: MergeRecord): MergeAnswer {
+  return {
+    outcome: m.outcome,
+    default_branch: m.default_branch,
+    default_sha: m.default_sha,
+    head_sha: ws.head_sha,
+    conflicts: [...m.conflicts],
+    appended: [...m.appended],
+    marker_size: m.marker_size,
+  };
 }
 
 export class Runner {
@@ -401,6 +458,8 @@ export class Runner {
     await abortAm(repo);
     await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: repo });
     const scratch = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/scratch/'], { cwd: repo })).split('\n').filter((l) => l !== '');
+    // The commit with the marks is kept only while the merge waits for a run to settle it.
+    if (ws.merge?.status !== 'conflict') scratch.push(CONFLICT_REF);
     const branches = [...scratch, ...crashedRuns.map((id) => `refs/heads/run/${id}`)];
     for (const ref of branches) {
       const sha = await git(['rev-parse', '--verify', '-q', ref], { cwd: repo }).catch(() => '');
@@ -432,7 +491,7 @@ export class Runner {
     return ws;
   }
 
-  async createWorkspace(req: WorkspaceRequest, token: Secret): Promise<{ workspace_id: string; base_sha: string; deps: WorkspaceRecord['deps'] }> {
+  async createWorkspace(req: WorkspaceRequest, token: Secret): Promise<{ workspace_id: string; base_sha: string; deps: WorkspaceRecord['deps']; merge?: MergeAnswer }> {
     const id = newId('w');
     const started = Date.now();
     const dir = this.#abs(this.#rel(id));
@@ -475,20 +534,104 @@ export class Runner {
         runs: [],
         identity_terms: [],
       };
+      if (req.merge !== undefined) await this.#mergeDefault(base, ws, req.merge);
       ws.deps = await this.#prepareDeps(ws);
       await this.#recreateWork(ws);
       await this.#store.saveWorkspace(ws);
-      this.#log('workspace_created', { workspace_id: id, base_sha: sha, deps: ws.deps.status, duration_ms: Date.now() - started });
-      return { workspace_id: id, base_sha: sha, deps: ws.deps };
+      this.#log('workspace_created', {
+        workspace_id: id,
+        base_sha: sha,
+        deps: ws.deps.status,
+        ...(ws.merge === undefined ? {} : { merge: ws.merge.outcome, conflicts: ws.merge.conflicts.length, appended: ws.merge.appended.length }),
+        duration_ms: Date.now() - started,
+      });
+      return { workspace_id: id, base_sha: sha, deps: ws.deps, ...(ws.merge === undefined ? {} : { merge: mergeAnswer(ws, ws.merge) }) };
     } catch (err) {
       await removeTree(dir);
       this.#log('workspace_failed', {
         duration_ms: Date.now() - started,
         error: err instanceof RunnerError ? err.message : 'internal',
+        ...(err instanceof RunnerError && err.code !== undefined ? { code: err.code } : {}),
         ...(err instanceof RunnerError && err.status === 401 ? { auth_refused: true } : {}),
       });
       throw err;
     }
+  }
+
+  /**
+   * Merges the default branch's head into the ref's head in the clean clone
+   * and records the outcome on the workspace. A refusal throws a RunnerError
+   * with the refusal's code and paths, and createWorkspace then removes the
+   * whole workspace, so nothing half-merged is left. Up to date leaves the
+   * workspace as it would be without a merge. Merged moves the head to the
+   * runner's merge commit, which is inspected here, since no run made it.
+   * Conflict leaves the head at the ref's head and keeps the commit with the
+   * marks under CONFLICT_REF, for the run that settles it.
+   */
+  async #mergeDefault(base: string, ws: WorkspaceRecord, m: MergeRequest): Promise<void> {
+    const refused = (code: 'merge_no_default_branch'): RunnerError => new RunnerError(409, `the merge cannot be made: ${MERGE_REFUSALS[code]}`, code, []);
+    if (ws.default_branch === null) throw refused('merge_no_default_branch');
+    let defaultSha: string;
+    try {
+      defaultSha = (await git(['rev-parse', '--verify', '-q', '--end-of-options', `refs/remotes/origin/${ws.default_branch}^{commit}`], { cwd: base })).trim();
+    } catch {
+      throw refused('merge_no_default_branch');
+    }
+    if (!SHA.test(defaultSha)) throw refused('merge_no_default_branch');
+    let outcome: MergeOutcome;
+    try {
+      outcome = await mergeDefault({
+        repo: base,
+        ref: ws.ref,
+        defaultBranch: ws.default_branch,
+        refSha: ws.base_sha,
+        defaultSha,
+        author: m.author,
+        appendOnly: m.append_only,
+        closed: m.closed,
+        maxFileBytes: this.#config.maxFileBytes,
+        now: new Date(),
+      });
+    } catch (err) {
+      if (err instanceof MergeRefused) throw new RunnerError(409, `the merge cannot be made: ${err.message}`, err.code, err.paths);
+      throw err;
+    }
+    const record: MergeRecord = {
+      outcome: outcome.outcome,
+      status: outcome.outcome,
+      default_branch: ws.default_branch,
+      default_sha: defaultSha,
+      ref_sha: ws.base_sha,
+      commit: null,
+      conflicts: [],
+      appended: [],
+      marker_size: DEFAULT_MARKER_SIZE,
+      conflict_sha: null,
+      settled_by: null,
+      carried: [],
+    };
+    if (outcome.outcome === 'merged') {
+      record.commit = outcome.commit;
+      record.appended = outcome.appended;
+      record.marker_size = outcome.marker_size;
+      // The merge commit stays reachable from a ref of its own, and the clean clone's HEAD, which copies follow, is put at it.
+      await git(['update-ref', MERGED_REF, outcome.commit], { cwd: base });
+      await git(['checkout', '-q', '-f', '--detach', outcome.commit], { cwd: base });
+      ws.head_sha = outcome.commit;
+      // No run made this commit, so it is inspected here. Its tree holds only
+      // what the two sides held, and its message only the two names.
+      const message = (await readCommits(base, [outcome.commit])).get(outcome.commit)?.message ?? '';
+      record.carried = scanUnusualLetters(message).map((line) => ({ rule: 'unusual_letter', path: `commit:${outcome.commit}`, field: 'message', line }));
+      ws.last_inspection = { run_id: null, head_sha: outcome.commit, findings: capFindings(record.carried) };
+    } else if (outcome.outcome === 'conflict') {
+      record.conflicts = outcome.conflicts;
+      record.appended = outcome.appended;
+      record.marker_size = outcome.marker_size;
+      record.conflict_sha = outcome.conflict_commit;
+    }
+    ws.merge = record;
+    // What the merge wrote and no ref reaches: the trees of a first try with shorter marks, and blobs the rule replaced.
+    await dropUnreachable(base);
   }
 
   async #resolveRef(repo: string, ref: string): Promise<string | undefined> {
@@ -505,14 +648,22 @@ export class Runner {
     return undefined;
   }
 
-  /** Builds the dependency cache for the base commit's lockfile, once per lockfile. */
+  /**
+   * Builds the dependency cache for the lockfile of the commit the first run
+   * starts from, once per lockfile: the workspace base, or the runner's merge
+   * commit. While a merge is in conflict it is the commit with the marks,
+   * unless the manifest or the lockfile is in conflict, and then the ref's
+   * head, whose lockfile npm can read.
+   */
   async #prepareDeps(ws: WorkspaceRecord): Promise<WorkspaceRecord['deps']> {
     const base = this.#abs(this.#rel(ws.id, 'base'));
+    const marked = ws.merge?.status === 'conflict' && ws.merge.conflicts.some((p) => p === 'package.json' || p === 'package-lock.json');
+    const from = marked ? ws.head_sha : startOf(ws);
     let lock: string;
     let manifest: string;
     try {
-      lock = await git(['cat-file', 'blob', `${ws.base_sha}:package-lock.json`], { cwd: base });
-      manifest = await git(['cat-file', 'blob', `${ws.base_sha}:package.json`], { cwd: base });
+      lock = await git(['cat-file', 'blob', `${from}:package-lock.json`], { cwd: base });
+      manifest = await git(['cat-file', 'blob', `${from}:package.json`], { cwd: base });
     } catch {
       return { key: null, status: 'none' };
     }
@@ -583,15 +734,22 @@ export class Runner {
 
   /**
    * Replaces the work copy with a fresh clone of the clean clone at the
-   * workspace head. The old copy, which an agent may have written, is
-   * removed without running anything in it.
+   * workspace head, or while a merge is in conflict, at the commit with the
+   * marks, fetched by its name since a clone does not copy it. The old copy,
+   * which an agent may have written, is removed without running anything in
+   * it.
    */
   async #recreateWork(ws: WorkspaceRecord): Promise<void> {
     const dir = this.#abs(this.#rel(ws.id));
     const work = path.join(dir, 'work');
+    const start = startOf(ws);
     await removeTree(work);
     await cloneReachable(path.join(dir, 'base'), work);
-    await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, ws.head_sha], { cwd: work });
+    if (start !== ws.head_sha) {
+      await git(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', `+${CONFLICT_REF}:${CONFLICT_REF}`], { cwd: work });
+    }
+    await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, start], { cwd: work });
+    if (start !== ws.head_sha) await git(['update-ref', '-d', CONFLICT_REF], { cwd: work });
     await git(['remote', 'remove', 'origin'], { cwd: work });
     if (ws.deps.status === 'ready' && ws.deps.key !== null) {
       const nm = await fs.lstat(path.join(work, 'node_modules')).catch(() => null);
@@ -650,6 +808,8 @@ export class Runner {
   async verify(id: string, req: VerifyRequest): Promise<VerifyResult> {
     const ws = this.workspace(id);
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    // The head is still the ref's, without the default branch, so a verification would answer for the wrong tree.
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
     const vid = newId('v');
     await this.#verifySlots.acquire(vid);
     try {
@@ -744,6 +904,7 @@ export class Runner {
    * the commit the caller verified.
    */
   #pushable(ws: WorkspaceRecord, expectSha: string): void {
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
     if (ws.head_sha !== expectSha) throw new RunnerError(409, 'the workspace head is not the expected commit');
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
     if (ws.head_sha === ws.base_sha) throw new RunnerError(409, 'no commits have been applied to this workspace');
@@ -791,6 +952,8 @@ export class Runner {
             fastForward = false;
           }
           if (!fastForward) {
+            // A branch with a merge in it only moves forward: the remote may hold commits the merge never saw.
+            if (ws.merge !== undefined) throw new RunnerError(409, 'the remote branch has diverged, and a workspace made with a merge never forces a push', 'merge_not_fast_forward');
             if (!req.force) throw new RunnerError(409, 'the remote branch has diverged and force was not asked for');
             if (!ours) throw new RunnerError(403, 'force push is refused for a branch this workspace did not create');
             args.push(`--force-with-lease=${ref}:${existing}`);
@@ -953,7 +1116,8 @@ export class Runner {
       caps: { ...req.caps, cost_usd: under.cap },
       policy: req.policy,
       git_author: req.git_author,
-      start_sha: ws.head_sha,
+      start_sha: startOf(ws),
+      ...(ws.merge?.status === 'conflict' ? { settles: true } : {}),
       head_sha: null,
       branch: null,
       applied: false,
@@ -996,7 +1160,7 @@ export class Runner {
       if (signal.aborted) throw new Error('stopped');
       await this.#setStatus(run, 'running');
       // The work copy may hold what a previous agent left. Start clean.
-      run.start_sha = ws.head_sha;
+      run.start_sha = startOf(ws);
       await this.#withLock(ws.id, () => this.#recreateWork(ws));
       await this.#runAgent(run, ws, req, key, signal);
       key.forget();
@@ -1365,6 +1529,7 @@ export class Runner {
     }
 
     if (texts.length === 0) {
+      if (run.settles === true) findings.push({ rule: 'merge_unsettled', path: '', detail: 'the run changed nothing, so the merge is still in conflict' });
       run.findings = capFindings(findings);
       run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
       run.no_change = true;
@@ -1378,11 +1543,23 @@ export class Runner {
 
     await this.#withLock(ws.id, async () => {
       if (signal.aborted) throw new Error('stopped');
+      const merge = ws.merge;
+      const settling = run.settles === true;
+      // The settling commit's first parent must be the head, so that the branch only moves forward.
+      if (settling && (merge?.status !== 'conflict' || merge.conflict_sha !== run.start_sha || merge.ref_sha !== ws.head_sha)) throw new Error('the merge this run was to settle is no longer in conflict');
+      const back = ws.head_sha;
+      // The runner's merge commit, or the run's commit that settled the merge: its message is scanned again with this run's terms.
+      const mergeCommit = inspectFrom(ws) === ws.base_sha ? [] : [inspectFrom(ws)];
       const outcome = await applyPatches({
         repo: this.#abs(this.#rel(ws.id, 'base')),
         runId: run.id,
         startSha: run.start_sha,
-        baseSha: ws.base_sha,
+        // A run that settles a merge is the first on its branch beyond the ref's head, and is inspected from the commit with the marks.
+        baseSha: settling ? run.start_sha : inspectFrom(ws),
+        carried: settling ? [] : (merge?.carried ?? []),
+        rescan: settling ? [] : mergeCommit,
+        restoreSha: back,
+        ...(settling && merge !== undefined ? { settle: { conflicts: merge.conflicts, markerSize: merge.marker_size, parents: [merge.ref_sha, merge.default_sha] as const } } : {}),
         mbox: Buffer.concat(texts),
         author: req.git_author,
         policy: req.policy,
@@ -1415,12 +1592,17 @@ export class Runner {
         saveRun: (r) => this.#store.saveRun(r),
         saveWorkspace: (w) => this.#store.saveWorkspace(w),
         undo: async () => {
-          await git(['checkout', '-q', '-f', '--detach', run.start_sha], { cwd: repo });
+          await git(['checkout', '-q', '-f', '--detach', back], { cwd: repo });
           await git(['branch', '-q', '-D', outcome.branch], { cwd: repo });
           await dropUnreachable(repo);
         },
         signal,
       });
+      if (settling) {
+        // Settled: the commit with the marks goes, with everything only it reached.
+        await git(['update-ref', '-d', CONFLICT_REF], { cwd: repo });
+        await dropUnreachable(repo);
+      }
     });
   }
 

@@ -1,0 +1,628 @@
+// The merge of the repository's default branch into a workspace's ref, made
+// when the workspace is made (D-063), and the checks on a run that settles
+// what git could not merge.
+//
+// git merge-tree computes the merge from the objects alone. It runs in the
+// clean clone with the runner's own settings on the command line, no system
+// or global configuration, and an $GIT_DIR/info/attributes that sets back
+// every attribute git acts on, so no .gitattributes, merge driver, filter,
+// textconv, hook or setting from either side changes the result. The runner
+// then reads git's account of each conflict, refuses the kinds it does not
+// hand to a writer, applies the append-only rule where it is asked for and
+// proven to hold, and makes the commit itself.
+
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+
+import { compileGlobs } from './glob.js';
+import { ATTRIBUTE_RESET, git, gitBuffer, GitError, gitStatus } from './git.js';
+import { type Finding, readBlobs } from './inspect.js';
+
+/** The length git gives a conflict mark unless the runner asks for more. */
+export const DEFAULT_MARKER_SIZE = 7;
+/** The longest mark the runner asks for. A file that would need a longer one is refused. */
+export const MAX_MARKER_SIZE = 200;
+/** The most paths that may be in conflict. */
+export const MAX_CONFLICTS = 100;
+/** The time each git command of the merge may take. */
+export const MERGE_TIMEOUT_MS = 120_000;
+/** The most git merge-tree may write about one merge. */
+export const MAX_MERGE_OUTPUT = 16 * 1024 * 1024;
+/**
+ * Where the commit that holds the conflict marks is kept while the workspace
+ * waits for a run to settle it. Outside refs/heads and refs/tags, so a copy
+ * cloned from the clean clone does not get it unless it is fetched by name,
+ * and nothing ever pushes it.
+ */
+export const CONFLICT_REF = 'refs/runner/conflict';
+/** Keeps the runner's merge commit reachable in the clean clone, so that nothing prunes it before a run builds on it. */
+export const MERGED_REF = 'refs/runner/merged';
+
+/**
+ * The runner's settings for the merge, given on the command line, where they
+ * win over any file. git merge-tree detected renames with merge.renames set
+ * to false in git 2.43, and no other version was tried, so the runner sets
+ * detection on and fixes the rest: git's own similarity threshold, a
+ * fixed limit, and a file that one side adds inside a directory the other
+ * side renamed is a conflict, never moved. diff3 marks show the merge base
+ * between the two sides.
+ */
+export const MERGE_SETTINGS = [
+  'merge.conflictStyle=diff3',
+  'merge.renames=true',
+  'diff.renames=true',
+  'merge.directoryRenames=conflict',
+  'merge.renameLimit=7000',
+  'diff.renameLimit=7000',
+  'merge.renormalize=false',
+  'core.attributesFile=/dev/null',
+  'core.autocrlf=false',
+];
+
+/** The refusals of a merge, each with the code the caller acts on. Texts never repeat a path. */
+export const MERGE_REFUSALS = {
+  merge_no_default_branch: 'the repository names no default branch, or the clone does not hold it',
+  merge_no_base: 'the ref and the default branch have no commit in common',
+  merge_several_bases: 'the ref and the default branch have more than one merge base',
+  merge_submodule: 'a side changed a submodule, and the runner does not merge submodules',
+  merge_binary: 'a file in conflict is binary',
+  merge_not_content: 'a conflict is not about the content of one file: a file deleted on one side and changed on the other, a rename, a file against a directory, a change of type or of mode, or a symlink',
+  merge_closed_path: 'a path that the request closes to every writer is in conflict',
+  merge_too_many_conflicts: `more than ${String(MAX_CONFLICTS)} paths are in conflict`,
+  merge_file_too_large: 'a version of a file in conflict is larger than RUNNER_MAX_FILE_BYTES',
+  merge_mark_like_content: `a file in conflict holds a line that starts with ${String(MAX_MARKER_SIZE)} or more of one of the characters git writes its conflict marks with`,
+  merge_time_limit: `a git command of the merge took longer than ${String(MERGE_TIMEOUT_MS / 1000)} seconds`,
+  merge_output_too_large: `git's account of the merge is larger than ${String(MAX_MERGE_OUTPUT)} bytes`,
+} as const;
+export type MergeRefusalCode = keyof typeof MERGE_REFUSALS;
+
+export class MergeRefused extends Error {
+  override name = 'MergeRefused';
+  constructor(
+    readonly code: MergeRefusalCode,
+    /** The paths concerned, at most MAX_CONFLICTS of them. */
+    readonly paths: string[] = [],
+  ) {
+    super(MERGE_REFUSALS[code]);
+  }
+}
+
+// ------------------------------------------------------------- lines and marks
+
+const MARK_BYTES = [0x3c, 0x7c, 0x3d, 0x3e]; // < | = >
+
+/** The lines of a file, each with its line feed. The last one has none when the file does not end in one. */
+export function splitLines(data: Buffer): Buffer[] {
+  const lines: Buffer[] = [];
+  let start = 0;
+  while (start < data.length) {
+    const nl = data.indexOf(0x0a, start);
+    const end = nl === -1 ? data.length : nl + 1;
+    lines.push(data.subarray(start, end));
+    start = end;
+  }
+  return lines;
+}
+
+/** How many times the first byte of a line repeats at its start, when it is one of < | = >. Otherwise 0. */
+function leadingMarkRun(line: Buffer): number {
+  const first = line[0];
+  if (first === undefined || !MARK_BYTES.includes(first)) return 0;
+  let n = 1;
+  while (line[n] === first) n++;
+  return n;
+}
+
+/**
+ * The length of the marks for a merge whose files in conflict have these
+ * versions: one more than the longest run of <, |, = or > that starts a line
+ * in any of them, and at least git's 7. A line of any version then never
+ * starts with as many as a mark has, so a mark can always be told from the
+ * content of either side.
+ */
+export function markerSizeFor(versions: readonly Buffer[]): number {
+  let longest = 0;
+  for (const data of versions) for (const line of splitLines(data)) longest = Math.max(longest, leadingMarkRun(line));
+  return Math.max(DEFAULT_MARKER_SIZE, longest + 1);
+}
+
+/**
+ * The one-based numbers of the lines that are conflict marks for a merge
+ * made with marks of this length: a line that starts with that many or more
+ * of one of <, |, = and >, whatever follows. git writes its marks as exactly
+ * that many, then a space and a label or the end of the line. A writer's own
+ * line in that form counts as a mark too, since no version of the file held
+ * one.
+ */
+export function markLines(data: Buffer, size: number): number[] {
+  const found: number[] = [];
+  splitLines(data).forEach((line, i) => {
+    if (leadingMarkRun(line) >= size) found.push(i + 1);
+  });
+  return found;
+}
+
+/**
+ * The append-only rule, on the merge base's version of a file and the two
+ * sides'. It holds when each side, relative to the base, did nothing but
+ * insert one run of whole lines, and both runs can stand at the same place
+ * in the base. The result is the base with the default branch's lines and
+ * then the ref's at that place. Returns null when the precondition does not
+ * hold, and the file stays in conflict.
+ *
+ * Where a run could stand at several places, because the lines around it
+ * repeat, the places form a range, and any place in both sides' ranges gives
+ * the same result. The result is refused too when it would join two lines,
+ * which happens only when the default branch's run ends the file without a
+ * line feed and the ref's run follows it.
+ */
+export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buffer | null {
+  const b = splitLines(base);
+  const o = splitLines(ref);
+  const t = splitLines(defaultSide);
+  const places = (side: Buffer[]): [number, number] | null => {
+    if (side.length < b.length) return null;
+    let prefix = 0;
+    while (prefix < b.length && side[prefix]?.equals(b[prefix] ?? Buffer.alloc(0)) === true) prefix++;
+    let suffix = 0;
+    while (suffix < b.length && side[side.length - 1 - suffix]?.equals(b[b.length - 1 - suffix] ?? Buffer.alloc(0)) === true) suffix++;
+    if (prefix + suffix < b.length) return null;
+    return [b.length - suffix, prefix];
+  };
+  const ro = places(o);
+  const rt = places(t);
+  if (ro === null || rt === null) return null;
+  const k = Math.max(ro[0], rt[0]);
+  if (k > Math.min(ro[1], rt[1])) return null;
+  const lines = [...b.slice(0, k), ...t.slice(k, k + t.length - b.length), ...o.slice(k, k + o.length - b.length), ...b.slice(k)];
+  if (lines.slice(0, -1).some((l) => l[l.length - 1] !== 0x0a)) return null;
+  return Buffer.concat(lines);
+}
+
+// ------------------------------------------------------------- git's account
+
+export interface StageEntry {
+  mode: string;
+  oid: string;
+  stage: 1 | 2 | 3;
+}
+
+export interface MergeTreeResult {
+  /** 0 for a clean merge, 1 with conflicts. */
+  code: number;
+  tree: string;
+  /** The stages of each path in conflict, as git ls-files -u would list them. */
+  stages: Map<string, StageEntry[]>;
+  /** Each message's type and the paths it names. Null when git wrote none or they could not be read. */
+  messages: { type: string; paths: string[] }[] | null;
+}
+
+/** Reads the -z output of git merge-tree --write-tree. Exported for tests. */
+export function parseMergeTree(code: number, out: Buffer): MergeTreeResult {
+  const fields = out.toString('utf8').split('\0');
+  const tree = fields[0] ?? '';
+  if (!/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(tree)) throw new Error('git merge-tree gave no tree');
+  const stages = new Map<string, StageEntry[]>();
+  let i = 1;
+  if (code === 1) {
+    for (; i < fields.length && fields[i] !== ''; i++) {
+      const m = /^([0-7]{6}) ([0-9a-f]{40}|[0-9a-f]{64}) ([123])\t(.+)$/s.exec(fields[i] ?? '');
+      if (m === null) throw new Error('git merge-tree gave a line of conflicted file info that could not be read');
+      const [, mode = '', oid = '', stage = '', p = ''] = m;
+      stages.set(p, [...(stages.get(p) ?? []), { mode, oid, stage: Number(stage) as 1 | 2 | 3 }]);
+    }
+    i += 1;
+  }
+  let messages: MergeTreeResult['messages'] = [];
+  // Each message: the number of paths, the paths, the type and the text, each ended by NUL.
+  while (i < fields.length - 1) {
+    const count = Number(fields[i]);
+    if (!Number.isSafeInteger(count) || count < 0 || i + count + 2 >= fields.length) {
+      messages = null;
+      break;
+    }
+    messages.push({ type: fields[i + count + 1] ?? '', paths: fields.slice(i + 1, i + 1 + count) });
+    i += count + 3;
+  }
+  if (messages !== null && fields[fields.length - 1] !== '') messages = null;
+  return { code, tree, stages, messages };
+}
+
+/** The refusal a message type of git's stands for, or undefined for a plain content conflict and the informational ones. */
+export function refusalOfType(type: string): MergeRefusalCode | undefined {
+  if (!type.startsWith('CONFLICT')) return undefined;
+  if (type === 'CONFLICT (contents)') return undefined;
+  if (type === 'CONFLICT (binary)') return 'merge_binary';
+  if (type.startsWith('CONFLICT (submodule')) return 'merge_submodule';
+  return 'merge_not_content';
+}
+
+// ------------------------------------------------------------- the merge
+
+export interface MergeInput {
+  /** The clean clone, checked out at refSha. */
+  repo: string;
+  /** The ref as the request named it, and the default branch's name, for the commit messages. */
+  ref: string;
+  defaultBranch: string;
+  refSha: string;
+  defaultSha: string;
+  author: { name: string; email: string };
+  appendOnly: readonly string[];
+  closed: readonly string[];
+  maxFileBytes: number;
+  /** The runner's clock, for the commit dates. */
+  now: Date;
+  /** For tests: the time each git command may take, and the most git merge-tree may write. */
+  timeoutMs?: number;
+  maxOutput?: number;
+}
+
+export type MergeOutcome =
+  | { outcome: 'up_to_date' }
+  | {
+      outcome: 'merged';
+      /** The runner's merge commit, with the ref's head and the default branch's head as parents. */
+      commit: string;
+      /** The tree git merge-tree wrote. The commit's tree differs from it only at the paths the rule settled. */
+      git_tree: string;
+      appended: string[];
+      marker_size: number;
+    }
+  | {
+      outcome: 'conflict';
+      /** The commit with the marks, kept under CONFLICT_REF. */
+      conflict_commit: string;
+      git_tree: string;
+      conflicts: string[];
+      appended: string[];
+      marker_size: number;
+    };
+
+const REGULAR = new Set(['100644', '100755']);
+const EMPTY = Buffer.alloc(0);
+
+function withoutControls(text: string): string {
+  return text.replace(/\p{Cc}/gu, ' ').slice(0, 300);
+}
+
+/** The message of the runner's merge commit, and of the commit with the marks. */
+export function mergeMessage(defaultBranch: string, ref: string, conflicts: readonly string[] = []): string {
+  const head = `Merge branch '${withoutControls(defaultBranch)}' into ${withoutControls(ref)}\n`;
+  if (conflicts.length === 0) return head;
+  return `${head}\nConflicts:\n${conflicts.map((p) => `\t${withoutControls(p)}\n`).join('')}`;
+}
+
+/** The attributes the runner writes for a merge: the reset of ATTRIBUTE_RESET, with the mark length it chose. */
+export function mergeAttributes(markerSize: number): string {
+  return ATTRIBUTE_RESET.replace('!conflict-marker-size', `conflict-marker-size=${String(markerSize)}`);
+}
+
+class Merger {
+  readonly #o: MergeInput;
+  readonly #timeout: number;
+  readonly #settings: string[];
+
+  constructor(o: MergeInput) {
+    this.#o = o;
+    this.#timeout = o.timeoutMs ?? MERGE_TIMEOUT_MS;
+    this.#settings = MERGE_SETTINGS.flatMap((s) => ['-c', s]);
+  }
+
+  #env(extra: Record<string, string> = {}): Record<string, string> {
+    return { GIT_NO_REPLACE_OBJECTS: '1', GIT_LITERAL_PATHSPECS: '1', ...extra };
+  }
+
+  async #git(args: string[], input?: string | Buffer, env: Record<string, string> = {}): Promise<string> {
+    return (await this.#gitBuffer(args, input, env)).toString('utf8');
+  }
+
+  async #gitBuffer(args: string[], input?: string | Buffer, env: Record<string, string> = {}, maxBuffer?: number): Promise<Buffer> {
+    try {
+      return await gitBuffer([...this.#settings, ...args], { cwd: this.#o.repo, env: this.#env(env), timeoutMs: this.#timeout, ...(input === undefined ? {} : { input }), ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+    } catch (err) {
+      throw limitRefusal(err) ?? err;
+    }
+  }
+
+  async #isAncestor(a: string, b: string): Promise<boolean> {
+    try {
+      await this.#git(['merge-base', '--is-ancestor', a, b]);
+      return true;
+    } catch (err) {
+      if (err instanceof GitError && err.code === 1) return false;
+      throw err;
+    }
+  }
+
+  async #bases(): Promise<string[]> {
+    try {
+      return (await this.#git(['merge-base', '--all', this.#o.refSha, this.#o.defaultSha])).split('\n').filter((l) => l !== '');
+    } catch (err) {
+      // merge-base exits with 1 and says nothing when the two have no commit in common.
+      if (err instanceof GitError && err.code === 1) return [];
+      throw err;
+    }
+  }
+
+  /** Paths whose entry is a submodule on either side of a change from the base to a head. */
+  async #submodules(base: string, head: string): Promise<string[]> {
+    const raw = (await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--raw', base, head, '--'], undefined, {}, 256 * 1024 * 1024)).toString('utf8').split('\0');
+    const found: string[] = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const [oldMode = '', newMode = ''] = (raw[i] ?? '').replace(/^:/, '').split(' ');
+      if (oldMode === '160000' || newMode === '160000') found.push(raw[i + 1] ?? '');
+    }
+    return found;
+  }
+
+  async #mergeTree(markerSize: number): Promise<MergeTreeResult> {
+    const attributes = path.join(this.#o.repo, '.git', 'info', 'attributes');
+    await fs.mkdir(path.dirname(attributes), { recursive: true });
+    await fs.writeFile(attributes, mergeAttributes(markerSize), { mode: 0o644 });
+    try {
+      const res = await gitStatus(
+        // git writes its messages after the conflicts whenever there are conflicts, and none for a clean merge.
+        [...this.#settings, 'merge-tree', '--write-tree', '-z', this.#o.refSha, this.#o.defaultSha],
+        { cwd: this.#o.repo, env: this.#env(), timeoutMs: this.#timeout, maxBuffer: this.#o.maxOutput ?? MAX_MERGE_OUTPUT },
+        [0, 1],
+      );
+      return parseMergeTree(res.code, res.stdout);
+    } catch (err) {
+      throw limitRefusal(err) ?? err;
+    } finally {
+      await fs.writeFile(attributes, ATTRIBUTE_RESET, { mode: 0o644 });
+    }
+  }
+
+  /** Each path's entry in a commit's tree, as mode and oid, for the paths asked about. */
+  async #entries(treeish: string, paths: ReadonlySet<string>): Promise<Map<string, { mode: string; oid: string }>> {
+    const out = await this.#gitBuffer(['ls-tree', '-r', '-z', '--full-tree', treeish], undefined, {}, 256 * 1024 * 1024);
+    const found = new Map<string, { mode: string; oid: string }>();
+    for (const entry of out.toString('utf8').split('\0')) {
+      const tab = entry.indexOf('\t');
+      if (tab === -1) continue;
+      const p = entry.slice(tab + 1);
+      if (!paths.has(p)) continue;
+      const [mode = '', , oid = ''] = entry.slice(0, tab).split(' ');
+      found.set(p, { mode, oid });
+    }
+    return found;
+  }
+
+  async #commit(tree: string, message: string): Promise<string> {
+    const date = `@${String(Math.floor(this.#o.now.getTime() / 1000))} +0000`;
+    const who = this.#o.author;
+    return (
+      await this.#git(['commit-tree', tree, '-p', this.#o.refSha, '-p', this.#o.defaultSha, '-F', '-'], message, {
+        GIT_AUTHOR_NAME: who.name,
+        GIT_AUTHOR_EMAIL: who.email,
+        GIT_COMMITTER_NAME: who.name,
+        GIT_COMMITTER_EMAIL: who.email,
+        GIT_AUTHOR_DATE: date,
+        GIT_COMMITTER_DATE: date,
+      })
+    ).trim();
+  }
+
+  /** The tree with each of the given paths' blobs replaced, keeping each entry's mode. */
+  async #replace(tree: string, blobs: ReadonlyMap<string, Buffer>): Promise<string> {
+    if (blobs.size === 0) return tree;
+    const modes = await this.#entries(tree, new Set(blobs.keys()));
+    const index = path.join(this.#o.repo, '.git', `runner-merge-${String(process.pid)}.index`);
+    try {
+      await this.#git(['read-tree', tree], undefined, { GIT_INDEX_FILE: index });
+      const lines: string[] = [];
+      for (const [p, data] of blobs) {
+        const oid = (await this.#git(['hash-object', '-w', '--no-filters', '--stdin'], data)).trim();
+        const mode = modes.get(p)?.mode;
+        if (mode === undefined || !REGULAR.has(mode)) throw new Error('a path the rule settled is not a file in the merged tree');
+        lines.push(`${mode} ${oid}\t${p}\0`);
+      }
+      await this.#git(['update-index', '-z', '--index-info'], lines.join(''), { GIT_INDEX_FILE: index });
+      return (await this.#git(['write-tree'], undefined, { GIT_INDEX_FILE: index })).trim();
+    } finally {
+      await fs.rm(index, { force: true });
+    }
+  }
+
+  /** The paths whose entries differ between two trees. */
+  async #changed(from: string, to: string): Promise<string[]> {
+    const out = await this.#gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', from, to, '--'], undefined, {}, 256 * 1024 * 1024);
+    return out
+      .toString('utf8')
+      .split('\0')
+      .filter((p) => p !== '');
+  }
+
+  async run(): Promise<MergeOutcome> {
+    const o = this.#o;
+    if (await this.#isAncestor(o.defaultSha, o.refSha)) return { outcome: 'up_to_date' };
+    const bases = await this.#bases();
+    if (bases.length === 0) throw new MergeRefused('merge_no_base');
+    if (bases.length > 1) throw new MergeRefused('merge_several_bases');
+    const base = bases[0] ?? '';
+    const submodules = [...new Set([...(await this.#submodules(base, o.refSha)), ...(await this.#submodules(base, o.defaultSha))])];
+    if (submodules.length > 0) throw new MergeRefused('merge_submodule', submodules.slice(0, MAX_CONFLICTS));
+
+    const first = await this.#mergeTree(DEFAULT_MARKER_SIZE);
+    if (first.code === 0) {
+      const commit = await this.#commit(first.tree, mergeMessage(o.defaultBranch, o.ref));
+      return { outcome: 'merged', commit, git_tree: first.tree, appended: [], marker_size: DEFAULT_MARKER_SIZE };
+    }
+
+    const paths = [...first.stages.keys()].sort();
+    if (paths.length > MAX_CONFLICTS) throw new MergeRefused('merge_too_many_conflicts');
+    const closed = compileGlobs(o.closed);
+    const closedHit = paths.filter((p) => closed(p));
+    if (closedHit.length > 0) throw new MergeRefused('merge_closed_path', closedHit);
+
+    // Every message of git's that names a conflict other than one of content is a refusal of its own kind.
+    if (first.messages === null) throw new MergeRefused('merge_not_content', paths);
+    for (const m of first.messages) {
+      const code = refusalOfType(m.type);
+      if (code !== undefined) throw new MergeRefused(code, m.paths.slice(0, MAX_CONFLICTS));
+    }
+    if (paths.length === 0) throw new MergeRefused('merge_not_content');
+
+    // Each path must be a plain content conflict: the base's, the ref's and
+    // the default branch's file at that same path, all regular files whose
+    // modes merge without a conflict of their own. Anything git moved aside,
+    // renamed or could not place has another shape.
+    const wanted = new Set(paths);
+    const [atBase, atRef, atDefault] = await Promise.all([this.#entries(base, wanted), this.#entries(o.refSha, wanted), this.#entries(o.defaultSha, wanted)]);
+    const notContent: string[] = [];
+    const versions = new Map<string, { base: StageEntry | undefined; ref: StageEntry; def: StageEntry }>();
+    for (const p of paths) {
+      const list = first.stages.get(p) ?? [];
+      const by = (n: 1 | 2 | 3): StageEntry | undefined => list.find((e) => e.stage === n);
+      const [s1, s2, s3] = [by(1), by(2), by(3)];
+      const same = (e: StageEntry | undefined, t: { mode: string; oid: string } | undefined): boolean => (e === undefined ? t === undefined : t !== undefined && t.mode === e.mode && t.oid === e.oid);
+      const modesMerge = s2 !== undefined && s3 !== undefined && (s2.mode === s3.mode || (s1 !== undefined && (s1.mode === s2.mode || s1.mode === s3.mode)));
+      const regular = list.every((e) => REGULAR.has(e.mode));
+      if (list.some((e) => e.mode === '160000')) throw new MergeRefused('merge_submodule', [p]);
+      if (s2 === undefined || s3 === undefined || list.length !== (s1 === undefined ? 2 : 3) || !regular || !modesMerge || !same(s1, atBase.get(p)) || !same(s2, atRef.get(p)) || !same(s3, atDefault.get(p))) {
+        notContent.push(p);
+        continue;
+      }
+      versions.set(p, { base: s1, ref: s2, def: s3 });
+    }
+    if (notContent.length > 0) throw new MergeRefused('merge_not_content', notContent);
+
+    const oids = [...versions.values()].flatMap((v) => [v.base?.oid, v.ref.oid, v.def.oid]).filter((x): x is string => x !== undefined);
+    const blobs = await readBlobs(o.repo, oids, o.maxFileBytes);
+    const tooLarge = paths.filter((p) => {
+      const v = versions.get(p);
+      return v === undefined || [v.base, v.ref, v.def].some((e) => e !== undefined && (blobs.get(e.oid)?.data ?? null) === null);
+    });
+    if (tooLarge.length > 0) throw new MergeRefused('merge_file_too_large', tooLarge);
+    const text = (e: StageEntry | undefined): Buffer => (e === undefined ? EMPTY : (blobs.get(e.oid)?.data ?? EMPTY));
+    // git's own test for a binary file: a NUL in the first 8,000 bytes.
+    const binary = paths.filter((p) => {
+      const v = versions.get(p);
+      return v !== undefined && [v.base, v.ref, v.def].some((e) => e !== undefined && text(e).subarray(0, 8000).includes(0));
+    });
+    if (binary.length > 0) throw new MergeRefused('merge_binary', binary);
+
+    // The rule, only on the paths the request names, and only with a base version.
+    const appendOnly = new Set(o.appendOnly);
+    const appended = new Map<string, Buffer>();
+    for (const p of paths) {
+      const v = versions.get(p);
+      if (v === undefined || v.base === undefined || !appendOnly.has(p)) continue;
+      const result = appendBoth(text(v.base), text(v.ref), text(v.def));
+      if (result !== null) appended.set(p, result);
+    }
+    const conflicts = paths.filter((p) => !appended.has(p));
+
+    // Marks long enough that no line of any version of a file left in conflict looks like one.
+    const markerSize = markerSizeFor(conflicts.flatMap((p) => [text(versions.get(p)?.base), text(versions.get(p)?.ref), text(versions.get(p)?.def)]));
+    if (markerSize > MAX_MARKER_SIZE) throw new MergeRefused('merge_mark_like_content', conflicts);
+    let merged = first;
+    if (markerSize !== DEFAULT_MARKER_SIZE) {
+      merged = await this.#mergeTree(markerSize);
+      if (!sameStages(first.stages, merged.stages)) throw new Error('git merge-tree found other conflicts with longer marks');
+    }
+
+    const tree = await this.#replace(merged.tree, appended);
+    // Only the paths the rule settled may differ from git's own result.
+    const differs = await this.#changed(merged.tree, tree);
+    if (differs.some((p) => !appended.has(p))) throw new Error('the merged tree differs from git\'s at a path the rule did not settle');
+    const settled = [...appended.keys()].sort();
+    if (conflicts.length === 0) {
+      const commit = await this.#commit(tree, mergeMessage(o.defaultBranch, o.ref));
+      return { outcome: 'merged', commit, git_tree: merged.tree, appended: settled, marker_size: markerSize };
+    }
+    const conflictCommit = await this.#commit(tree, mergeMessage(o.defaultBranch, o.ref, conflicts));
+    await this.#git(['update-ref', CONFLICT_REF, conflictCommit]);
+    return { outcome: 'conflict', conflict_commit: conflictCommit, git_tree: merged.tree, conflicts, appended: settled, marker_size: markerSize };
+  }
+}
+
+function sameStages(a: ReadonlyMap<string, StageEntry[]>, b: ReadonlyMap<string, StageEntry[]>): boolean {
+  const key = (m: ReadonlyMap<string, StageEntry[]>): string =>
+    JSON.stringify(
+      [...m.entries()]
+        .map(([p, list]) => [p, list.map((e) => `${e.mode} ${e.oid} ${String(e.stage)}`).sort()])
+        .sort(([x], [y]) => String(x).localeCompare(String(y))),
+    );
+  return key(a) === key(b);
+}
+
+/** The refusal for a git command that ran out of time or wrote too much, if it did. */
+function limitRefusal(err: unknown): MergeRefused | undefined {
+  if (!(err instanceof GitError)) return undefined;
+  if (err.reason === 'timeout') return new MergeRefused('merge_time_limit');
+  if (err.reason === 'output') return new MergeRefused('merge_output_too_large');
+  return undefined;
+}
+
+/**
+ * Merges the default branch's head into the ref's head in the clean clone.
+ * Nothing moves the clean clone's HEAD or its index. A refusal throws
+ * MergeRefused and leaves no ref behind. Objects the merge wrote and no ref
+ * reaches are left for the caller's dropUnreachable.
+ */
+export function mergeDefault(input: MergeInput): Promise<MergeOutcome> {
+  return new Merger(input).run();
+}
+
+// ------------------------------------------------------------- a run that settles
+
+export interface SettleInput {
+  /** The paths in conflict when the workspace was made, after the rule. */
+  conflicts: readonly string[];
+  markerSize: number;
+  /** The ref's head and the default branch's head, the parents of the runner's commit. */
+  parents: readonly [string, string];
+}
+
+/**
+ * The rules of a run that settles a merge, on the tree the writer's patches
+ * produced, against the tree with the marks it started from. A writer may
+ * change the paths in conflict and no other (merge_path_not_in_conflict).
+ * Each path in conflict must still be a regular file (merge_conflict_not_a_file)
+ * and may hold no line that is a mark (merge_mark_left, with its line).
+ */
+export async function settleFindings(repo: string, fromTree: string, toTree: string, settle: SettleInput, readLimit: number): Promise<Finding[]> {
+  const opts = { cwd: repo, env: { GIT_NO_REPLACE_OBJECTS: '1' }, maxBuffer: 256 * 1024 * 1024 };
+  const conflicts = new Set(settle.conflicts);
+  const changed = (await gitBuffer(['diff-tree', '-r', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', fromTree, toTree, '--'], opts))
+    .toString('utf8')
+    .split('\0')
+    .filter((p) => p !== '');
+  const findings: Finding[] = changed.filter((p) => !conflicts.has(p)).map((p) => ({ rule: 'merge_path_not_in_conflict', path: p }));
+  const entries = new Map<string, { mode: string; type: string; oid: string }>();
+  for (const entry of (await gitBuffer(['ls-tree', '-r', '-z', '--full-tree', toTree], opts)).toString('utf8').split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab === -1) continue;
+    const p = entry.slice(tab + 1);
+    if (!conflicts.has(p)) continue;
+    const [mode = '', type = '', oid = ''] = entry.slice(0, tab).split(' ');
+    entries.set(p, { mode, type, oid });
+  }
+  const blobs = await readBlobs(
+    repo,
+    [...entries.values()].map((e) => e.oid),
+    readLimit,
+  );
+  for (const p of settle.conflicts) {
+    const e = entries.get(p);
+    if (e === undefined || e.type !== 'blob' || !REGULAR.has(e.mode)) {
+      findings.push({ rule: 'merge_conflict_not_a_file', path: p });
+      continue;
+    }
+    const data = blobs.get(e.oid)?.data ?? null;
+    if (data === null) {
+      findings.push({ rule: 'file_too_large', path: p, detail: 'larger than RUNNER_MAX_FILE_BYTES, so it cannot be read for marks' });
+      continue;
+    }
+    for (const line of markLines(data, settle.markerSize)) findings.push({ rule: 'merge_mark_left', path: p, line });
+  }
+  return findings;
+}
+
+/** The tree of a commit. */
+export async function treeOf(repo: string, commit: string): Promise<string> {
+  return (await git(['rev-parse', '--verify', `${commit}^{tree}`], { cwd: repo })).trim();
+}

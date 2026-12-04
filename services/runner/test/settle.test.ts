@@ -1,0 +1,622 @@
+// A workspace made with a merge of the default branch (D-063), from the
+// request to the pushed branch: the four outcomes, the refusals, the gate on
+// verify, push and tag while the merge is in conflict, and the run that
+// settles it. The remote is git's http-backend in this process. The run goes
+// through a Docker of the test's own: the writer's container edits the work
+// copy and commits as the test says, and the export container runs the real
+// export script on this machine.
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+import { type Config, loadConfig } from '../src/config.js';
+import type { Docker } from '../src/docker.js';
+import { markLines } from '../src/merge.js';
+import type { ReservationAnswer, Reservations } from '../src/reservation.js';
+import { MERGE_UNSETTLED, Runner, RunnerError } from '../src/runner.js';
+import { EXPORT_SCRIPT } from '../src/sandbox.js';
+import { Secret } from '../src/secret.js';
+import { createServer } from '../src/server.js';
+import { Store, type WorkspaceRecord } from '../src/store.js';
+import { parseRunRequest, type WorkspaceRequest } from '../src/validate.js';
+import { type Files, PLAIN_ENV, type Plumb, remoteRepo, serveRepos, setBranches } from './plumbing.js';
+import { testTable } from './table.js';
+
+const roots: string[] = [];
+function temp(): string {
+  const d = mkdtempSync(path.join(tmpdir(), 'runner-settle-'));
+  roots.push(d);
+  return d;
+}
+
+let remoteRoot = '';
+let served: { baseUrl: string; close(): void };
+before(async () => {
+  remoteRoot = temp();
+  served = await serveRepos(remoteRoot);
+});
+after(() => {
+  served.close();
+  for (const r of roots) rmSync(r, { recursive: true, force: true });
+});
+
+const MERGER = { name: 'Merge Fixture', email: 'merge@example.invalid' };
+/** The author line of the writer's own commits in the work copy, a fixture like the From: line of a hand-built mailbox. */
+const WRITER_LINE = 'Writer Fixture <writer@example.invalid> 1700000000 +0000';
+const token = (): Secret => new Secret('t'.repeat(24));
+const HELD: ReservationAnswer = { kind: 'reserved', provider: 'anthropic', nano: 1_000_000_000n, forRun: true };
+
+class Ledger implements Reservations {
+  read(): Promise<ReservationAnswer> {
+    return Promise.resolve(HELD);
+  }
+}
+
+// ------------------------------------------------------------- a Docker for a whole run
+
+type WriterAction = (work: string) => void;
+
+/**
+ * Answers the runner's calls for networks and containers. Starting the
+ * writer's container runs the test's action on the work copy. Starting the
+ * export container runs the export script with the container's mounts and
+ * environment mapped to paths here. Every other container exits with 0.
+ */
+class RunDocker implements Docker {
+  readonly codes = new Map<string, number>();
+  readonly specs = new Map<string, { Env?: string[]; HostConfig?: { Mounts?: { Target: string; VolumeOptions?: { Subpath?: string } }[] } }>();
+  writer: WriterAction = () => undefined;
+  constructor(readonly data: string) {}
+
+  #mount(name: string, target: string): string {
+    const rel = this.specs.get(name)?.HostConfig?.Mounts?.find((m) => m.Target === target)?.VolumeOptions?.Subpath;
+    assert.ok(rel !== undefined, `${name} has no mount at ${target}`);
+    return path.join(this.data, rel);
+  }
+
+  request(method: string, p: string, body?: unknown): Promise<{ status: number; body: Buffer }> {
+    const answer = (status: number, value: unknown = {}): Promise<{ status: number; body: Buffer }> => Promise.resolve({ status, body: Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)) });
+    const container = /^\/containers\/([^/?]+)/.exec(p)?.[1];
+    const name = container === undefined ? '' : decodeURIComponent(container);
+    if (method === 'POST' && p === '/networks/create') return answer(201, { Id: 'n' });
+    if (method === 'GET' && p === '/networks/lab-out') return answer(200, { Name: 'lab-out', IPAM: { Config: [{ Subnet: '127.0.0.0/24', IPRange: '127.0.0.0/25', Gateway: '127.0.0.1' }] }, Containers: {} });
+    if (method === 'GET' && p.startsWith('/networks?')) return answer(200, []);
+    if (method === 'GET' && p.startsWith('/containers/json?')) return answer(200, []);
+    if (method === 'GET' && p.startsWith('/networks/')) return answer(200, { Name: 'x', IPAM: { Config: [] }, Containers: null, Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' } });
+    if (method === 'POST' && p.startsWith('/containers/create?name=')) {
+      this.specs.set(decodeURIComponent(p.slice('/containers/create?name='.length)), body as never);
+      return answer(201, { Id: 'c' });
+    }
+    if (method === 'POST' && p.endsWith('/start')) {
+      if (name.endsWith('-agent')) {
+        this.writer(this.#mount(name, '/workspace'));
+        this.codes.set(name, 0);
+      } else if (name.endsWith('-export')) {
+        const env = Object.fromEntries((this.specs.get(name)?.Env ?? []).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
+        const r = spawnSync('sh', ['-c', EXPORT_SCRIPT], {
+          env: { ...env, PATH: PLAIN_ENV.PATH, HOME: this.#mount(name, '/export'), WORK: this.#mount(name, '/workspace'), OUT: this.#mount(name, '/export') },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        this.codes.set(name, r.status ?? 1);
+      }
+      return answer(204);
+    }
+    if (method === 'POST' && p.includes('/wait')) return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
+    if (method === 'GET' && p.endsWith('/json')) return answer(200, { State: { Running: false, ExitCode: this.codes.get(name) ?? 0, OOMKilled: false } });
+    if (method === 'GET' && p.includes('/logs')) return answer(200, '');
+    if (method === 'POST' && p.includes('/stop')) return answer(204);
+    if (method === 'DELETE') return answer(204);
+    return answer(500, { message: `not in this test: ${method} ${p}` });
+  }
+}
+
+/** Answers the run proxy's admin port as a healthy proxy that arms, and gives a usage of nothing. */
+function fakeProxyAdmin(): () => void {
+  const real = globalThis.fetch;
+  globalThis.fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (url.port !== '8081') return real(input, init);
+    if (url.pathname === '/healthz') return Response.json({ status: 'ok', state: 'unarmed' });
+    if (url.pathname === '/usage') return Response.json({ totals: { cost_usd: '0' } });
+    return Response.json({});
+  };
+  return () => {
+    globalThis.fetch = real;
+  };
+}
+
+interface Setup {
+  runner: Runner;
+  store: Store;
+  config: Config;
+  data: string;
+  docker: RunDocker;
+}
+
+async function setup(): Promise<Setup> {
+  const data = temp();
+  const config = loadConfig({
+    RUNNER_BIND: '127.0.0.1',
+    RUNNER_DATA_DIR: data,
+    RUNNER_DATA_VOLUME: 'unused',
+    RUNNER_OUT_NETWORK: 'lab-out',
+    RUNNER_HARNESS_IMAGE: 'unused',
+    RUNNER_EGRESS_IMAGE: 'unused',
+    RUNNER_NPM_IMAGE: 'unused',
+    RUNNER_GIT_BASE_URL: served.baseUrl,
+  });
+  const store = new Store(data);
+  await store.load();
+  const docker = new RunDocker(data);
+  return { runner: new Runner(config, docker, store, () => undefined, testTable(), new Ledger()), store, config, data, docker };
+}
+
+let refs = 0;
+function runRequest(s: Setup, over: Record<string, unknown> = {}): ReturnType<typeof parseRunRequest> {
+  refs += 1;
+  return parseRunRequest(
+    {
+      reservation_ref: `settle-${String(refs)}`,
+      role: 'writer',
+      upstream: 'https://api.anthropic.com',
+      auth_header: 'x-api-key',
+      model: 'claude-haiku-5-5',
+      prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
+      caps: { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+      allowed_betas: [],
+      system_prompt: 'You contribute to a small package.',
+      prompt: 'Settle the files in conflict.',
+      git_author: { name: 'Quiet Heron', email: 'heron@example.invalid' },
+      effort: 'medium',
+      max_output_tokens: 16000,
+      disable_experimental_betas: false,
+      policy: { allowed_paths: ['src/**', 'README.md'], forbidden_paths: [], max_files: 20, max_changed_lines: 800 },
+      identity_terms: ['Kestrel'],
+      ...over,
+    },
+    s.config.allowedUpstreamHosts,
+  );
+}
+
+/** Runs a writer and waits until the run has ended and the workspace is free. */
+async function runWriter(s: Setup, wsId: string, action: WriterAction, over: Record<string, unknown> = {}): Promise<string> {
+  s.docker.writer = action;
+  const restore = fakeProxyAdmin();
+  try {
+    const id = await s.runner.startRun(wsId, runRequest(s, over), new Secret('k'.repeat(24)));
+    for (let i = 0; i < 1500; i++) {
+      const run = s.store.runs.get(id);
+      if ((run?.status === 'done' || run?.status === 'failed') && s.store.workspaces.get(wsId)?.active_run === null) {
+        assert.equal(run.status, 'done', run.error ?? '');
+        return id;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.fail('the run did not end');
+  } finally {
+    restore();
+  }
+}
+
+/** A git command in a directory, with no identity and no configuration from the machine. */
+function g(dir: string, args: string[], input?: string, env: Record<string, string> = {}): string {
+  return execFileSync('git', args, { cwd: dir, env: { ...PLAIN_ENV, ...env }, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+}
+
+function exists(dir: string, object: string): boolean {
+  return spawnSync('git', ['cat-file', '-e', object], { cwd: dir, env: PLAIN_ENV }).status === 0;
+}
+
+/** What a writer does in the work copy: change files and commit, as a writer's own commit would be. */
+function writerCommit(work: string, changes: Record<string, string | null>, message = 'Settle the conflicts'): void {
+  const index = path.join(work, '.git', 'writer.index');
+  const env = { GIT_INDEX_FILE: index };
+  g(work, ['read-tree', 'HEAD'], undefined, env);
+  for (const [p, c] of Object.entries(changes)) {
+    if (c === null) g(work, ['update-index', '--force-remove', '--', p], undefined, env);
+    else g(work, ['update-index', '--add', '--cacheinfo', `100644,${g(work, ['hash-object', '-w', '--stdin'], c)},${p}`], undefined, env);
+  }
+  const tree = g(work, ['write-tree'], undefined, env);
+  const head = g(work, ['rev-parse', 'HEAD']);
+  const commit = g(work, ['hash-object', '-t', 'commit', '-w', '--stdin', '--literally'], `tree ${tree}\nparent ${head}\nauthor ${WRITER_LINE}\ncommitter ${WRITER_LINE}\n\n${message}\n`);
+  g(work, ['update-ref', 'HEAD', commit]);
+  rmSync(index, { force: true });
+}
+
+function parents(dir: string, commit: string): string[] {
+  return g(dir, ['rev-list', '--parents', '-n', '1', commit]).split(' ').slice(1);
+}
+
+/** Each path's mode and object in a commit's tree. */
+function treeEntries(dir: string, commit: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const e of g(dir, ['ls-tree', '-r', '-z', '--full-tree', commit]).split('\0')) {
+    const tab = e.indexOf('\t');
+    if (tab !== -1) m.set(e.slice(tab + 1), e.slice(0, tab));
+  }
+  return m;
+}
+
+function show(dir: string, rev: string, file: string): string {
+  return g(dir, ['cat-file', 'blob', `${rev}:${file}`]) + '\n';
+}
+
+// ------------------------------------------------------------- remotes
+
+interface Remote {
+  name: string;
+  remote: Plumb;
+  base: string;
+  ref: string;
+  def: string;
+}
+
+let remotes = 0;
+/** A remote whose branch issue/x is the ref and main the default branch, both from one base. */
+function remoteWith(baseFiles: Files, refFiles: Files, defFiles: Files, defMessage = 'On the default branch'): Remote {
+  remotes += 1;
+  const name = `repo${String(remotes)}`;
+  const remote = remoteRepo(remoteRoot, name);
+  const base = remote.commit(baseFiles, [], 'Base');
+  const ref = remote.commit(refFiles, [base], 'On the ref');
+  const def = remote.commit(defFiles, [base], defMessage);
+  setBranches(remote, { main: def, 'issue/x': ref });
+  return { name, remote, base, ref, def };
+}
+
+const BASE: Files = {
+  'src/a.ts': 'export const a = 1;\nexport const b = 2;\n',
+  'src/b.ts': 'b\n',
+  'README.md': 'Package\n=======\n\nUsage: old.\n',
+  'CHANGELOG.md': '# Changes\n\n## 1.0\n',
+  'docs/guide.md': 'guide\n',
+};
+const REF: Files = { ...BASE, 'src/a.ts': 'export const a = 10;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref.\n', 'CHANGELOG.md': '# Changes\n\n## Ref\n\n## 1.0\n' };
+// The default branch changes a path outside the writer's allowed paths, and its text and message hold an identity term.
+const DEF: Files = {
+  ...BASE,
+  'src/a.ts': 'export const a = 100;\nexport const b = 2;\n',
+  'src/b.ts': 'b from main\n',
+  'README.md': 'Package\n=======\n\nUsage: from main.\n',
+  'CHANGELOG.md': '# Changes\n\n## Main\n\n## 1.0\n',
+  'docs/guide.md': 'guide, by Kestrel\n',
+};
+const SETTLED = { 'src/a.ts': 'export const a = 110;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref, and from main.\n' };
+
+function conflictRemote(): Remote {
+  return remoteWith(BASE, REF, DEF, 'Kestrel changed the guide');
+}
+
+function request(r: Remote, merge: Partial<NonNullable<WorkspaceRequest['merge']>> = {}): WorkspaceRequest {
+  return { repo: `owner/${r.name}`, ref: 'issue/x', merge: { author: MERGER, append_only: ['CHANGELOG.md'], closed: [], ...merge } };
+}
+
+function baseDir(s: Setup, id: string): string {
+  return path.join(s.data, 'ws', id, 'base');
+}
+
+async function refusedWith(promise: Promise<unknown>, status: number, code: string | undefined): Promise<RunnerError> {
+  const err = await promise.then(
+    () => null,
+    (e: unknown) => e,
+  );
+  assert.ok(err instanceof RunnerError, String(err));
+  assert.deepEqual([err.status, err.code], [status, code], err.message);
+  return err;
+}
+
+// ------------------------------------------------------------- the outcomes
+
+describe('a workspace made with a merge of the default branch', () => {
+  it('is up to date when the ref holds the default branch\'s head, and is then as a workspace without a merge', async () => {
+    const s = await setup();
+    remotes += 1;
+    const name = `repo${String(remotes)}`;
+    const remote = remoteRepo(remoteRoot, name);
+    const def = remote.commit({ 'a.txt': 'a\n' }, [], 'Base');
+    const ref = remote.commit({ 'a.txt': 'a\nb\n' }, [def], 'On the ref');
+    setBranches(remote, { main: def, 'issue/x': ref });
+    const answer = await s.runner.createWorkspace({ repo: `owner/${name}`, ref: 'issue/x', merge: { author: MERGER, append_only: [], closed: [] } }, token());
+    assert.deepEqual(answer.merge, { outcome: 'up_to_date', default_branch: 'main', default_sha: def, head_sha: ref, conflicts: [], appended: [], marker_size: 7 });
+    const ws = s.runner.workspace(answer.workspace_id);
+    assert.deepEqual([ws.head_sha, ws.base_sha, ws.merge?.status, ws.merge?.commit, ws.last_inspection], [ref, ref, 'up_to_date', null, null]);
+    await refusedWith(s.runner.push(ws.id, { branch: 'issue/new', expect_sha: ref, force: false }, token()), 409, undefined);
+  });
+
+  it('merges cleanly into a commit on the two heads, inspects it, and pushes it as a fast-forward of the ref', async () => {
+    const s = await setup();
+    const r = remoteWith({ 'src/a.ts': 'a\n', 'docs/guide.md': 'g\n' }, { 'src/a.ts': 'a from the ref\n', 'docs/guide.md': 'g\n' }, { 'src/a.ts': 'a\n', 'docs/guide.md': 'g by Kestrel\n' }, 'Kestrel changed the guide');
+    const answer = await s.runner.createWorkspace(request(r), token());
+    const ws = s.runner.workspace(answer.workspace_id);
+    const m = ws.merge;
+    assert.ok(m !== undefined && m.commit !== null);
+    assert.deepEqual(answer.merge, { outcome: 'merged', default_branch: 'main', default_sha: r.def, head_sha: m.commit, conflicts: [], appended: [], marker_size: 7 });
+    assert.deepEqual([m.status, m.ref_sha, m.default_sha, m.conflict_sha], ['merged', r.ref, r.def, null]);
+    assert.deepEqual([ws.base_sha, ws.head_sha], [r.ref, m.commit]);
+    assert.deepEqual(ws.last_inspection, { run_id: null, head_sha: m.commit, findings: [] });
+    const base = baseDir(s, ws.id);
+    assert.deepEqual(parents(base, m.commit), [r.ref, r.def]);
+    assert.match(g(base, ['cat-file', 'commit', m.commit]), /^author Merge Fixture <merge@example\.invalid> /m);
+    // The clean clone and the work copy are at the merge commit, and nothing holds marks.
+    assert.equal(g(base, ['rev-parse', 'HEAD']), m.commit);
+    assert.equal(g(path.join(s.data, 'ws', ws.id, 'work'), ['rev-parse', 'HEAD']), m.commit);
+    assert.equal(g(base, ['for-each-ref', '--format=%(refname)', 'refs/runner/']), 'refs/runner/merged');
+    // Verified at the merge commit.
+    const verified = await s.runner.verify(ws.id, { command: ['true'], timeout_s: 60 });
+    assert.equal(verified.head_sha, m.commit);
+    const pushed = await s.runner.push(ws.id, { branch: 'issue/x', expect_sha: m.commit, force: false }, token());
+    assert.deepEqual(pushed, { branch: 'issue/x', sha: m.commit, created: false, forced: false });
+    assert.equal(r.remote.git(['rev-parse', 'refs/heads/issue/x']), m.commit);
+    // A later run is inspected from the merge commit: what the default branch brought is not the writer's.
+    const id = await runWriter(s, ws.id, (work) => writerCommit(work, { 'src/a.ts': 'a from the ref, and more\n' }, 'More'));
+    const run = s.runner.run(id);
+    assert.equal(run.applied, true);
+    assert.deepEqual(parents(base, run.head_sha ?? ''), [m.commit]);
+    assert.deepEqual(run.files.map((f) => f.path), ['src/a.ts']);
+    assert.deepEqual(s.runner.workspace(ws.id).last_inspection, { run_id: id, head_sha: run.head_sha, findings: [] });
+  });
+
+  it('never forces a push from a workspace made with a merge, and moves no branch backwards', async () => {
+    const s = await setup();
+    const r = remoteWith({ 'a.txt': 'a\n', 'b.txt': 'b\n' }, { 'a.txt': 'ref\n', 'b.txt': 'b\n' }, { 'a.txt': 'a\n', 'b.txt': 'main\n' });
+    const answer = await s.runner.createWorkspace(request(r), token());
+    const head = answer.merge?.head_sha ?? '';
+    // Someone pushes to the ref's branch after the workspace was made.
+    const later = r.remote.commit({ 'a.txt': 'ref\nlater\n', 'b.txt': 'b\n' }, [r.ref], 'Later');
+    r.remote.git(['update-ref', 'refs/heads/issue/x', later]);
+    for (const force of [false, true]) {
+      await refusedWith(s.runner.push(answer.workspace_id, { branch: 'issue/x', expect_sha: head, force }, token()), 409, 'merge_not_fast_forward');
+    }
+    assert.equal(r.remote.git(['rev-parse', 'refs/heads/issue/x']), later);
+  });
+
+  it('keeps a conflict for a run to settle, gives the writer git\'s result and the marks, and refuses verify, push and tag until then', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const answer = await s.runner.createWorkspace(request(r), token());
+    assert.deepEqual(answer.merge, { outcome: 'conflict', default_branch: 'main', default_sha: r.def, head_sha: r.ref, conflicts: ['README.md', 'src/a.ts'], appended: ['CHANGELOG.md'], marker_size: 8 });
+    const ws = s.runner.workspace(answer.workspace_id);
+    const m = ws.merge;
+    assert.ok(m?.conflict_sha !== undefined && m.conflict_sha !== null);
+    assert.deepEqual([ws.head_sha, m.status, m.commit], [r.ref, 'conflict', null]);
+    const base = baseDir(s, ws.id);
+    assert.deepEqual(parents(base, m.conflict_sha), [r.ref, r.def]);
+    assert.equal(g(base, ['rev-parse', 'refs/runner/conflict']), m.conflict_sha);
+    assert.equal(g(base, ['rev-parse', 'HEAD']), r.ref);
+    // The work copy made with the workspace is at the commit with the marks, and has no ref of the runner's.
+    const work = path.join(s.data, 'ws', ws.id, 'work');
+    assert.equal(g(work, ['rev-parse', 'HEAD']), m.conflict_sha);
+    assert.equal(g(work, ['for-each-ref', 'refs/runner/']), '');
+    assert.deepEqual(markLines(readFileSync(path.join(work, 'src/a.ts')), 8), [1, 3, 5, 7]);
+    assert.equal(readFileSync(path.join(work, 'src/b.ts'), 'utf8'), 'b from main\n');
+    assert.equal(readFileSync(path.join(work, 'CHANGELOG.md'), 'utf8'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    await refusedWith(s.runner.verify(ws.id, { command: ['true'], timeout_s: 60 }), 409, 'merge_unsettled');
+    const pushErr = await refusedWith(s.runner.push(ws.id, { branch: 'issue/x', expect_sha: r.ref, force: false }, token()), 409, 'merge_unsettled');
+    assert.equal(pushErr.message, MERGE_UNSETTLED);
+    await refusedWith(s.runner.tag(ws.id, { tag: 'tests/x/v1', expect_sha: r.ref }, token()), 409, 'merge_unsettled');
+    assert.equal(r.remote.git(['rev-parse', 'refs/heads/issue/x']), r.ref);
+  });
+
+  it('answers a merge it cannot make with the cause and the paths, and leaves nothing behind', async () => {
+    const s = await setup();
+    const server = createServer(s.runner, s.config.allowedUpstreamHosts, () => undefined);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+    const post = async (body: unknown): Promise<{ status: number; body: Record<string, unknown> }> => {
+      const res = await fetch(`http://127.0.0.1:${String(address.port)}/workspaces`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${'t'.repeat(24)}` },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    try {
+      const r = conflictRemote();
+      const closed = await post({ ...request(r, { closed: ['src/**'] }) });
+      assert.equal(closed.status, 409);
+      assert.deepEqual(closed.body, { error: 'the merge cannot be made: a path that the request closes to every writer is in conflict', code: 'merge_closed_path', paths: ['src/a.ts'] });
+      const binary = remoteWith({ 'f.bin': 'a\0\n' }, { 'f.bin': 'r\0\n' }, { 'f.bin': 'd\0\n' });
+      assert.deepEqual((await post(request(binary))).body['code'], 'merge_binary');
+      // No default branch: the remote's HEAD names a branch that does not exist.
+      const headless = remoteWith({ 'a.txt': 'a\n' }, { 'a.txt': 'r\n' }, { 'a.txt': 'd\n' });
+      setBranches(headless.remote, {}, 'refs/heads/nothing');
+      assert.deepEqual((await post(request(headless))).body, { error: 'the merge cannot be made: the repository names no default branch, or the clone does not hold it', code: 'merge_no_default_branch', paths: [] });
+      // Nothing was kept of any of them.
+      assert.deepEqual(readdirSync(path.join(s.data, 'ws')), []);
+      assert.deepEqual(readdirSync(path.join(s.data, 'state', 'workspaces')), []);
+      // A request without merge is made as before, and a bad merge field is refused before anything is cloned.
+      const plain = await post({ repo: `owner/${r.name}`, ref: 'issue/x' });
+      assert.equal(plain.status, 201);
+      assert.equal(plain.body['merge'], undefined);
+      const bad = await post({ repo: `owner/${r.name}`, ref: 'issue/x', merge: { author: MERGER, append_only: ['src/*.ts'] } });
+      assert.equal(bad.status, 400);
+      // The record of a workspace made with a merge shows the merge.
+      const made = await post(request(r));
+      const id = String(made.body['workspace_id']);
+      const record = (await (await fetch(`http://127.0.0.1:${String(address.port)}/workspaces/${id}`)).json()) as WorkspaceRecord;
+      assert.equal(record.merge?.status, 'conflict');
+      assert.deepEqual(record.merge.conflicts, ['README.md', 'src/a.ts']);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('keeps the commit with the marks over a restart while the merge waits, and drops it once it is settled', async () => {
+    const s = await setup();
+    const answer = await s.runner.createWorkspace(request(conflictRemote()), token());
+    const ws = s.runner.workspace(answer.workspace_id);
+    const marked = ws.merge?.conflict_sha ?? '';
+    const base = baseDir(s, ws.id);
+    await s.runner.recover();
+    assert.equal(g(base, ['rev-parse', 'refs/runner/conflict']), marked);
+    assert.equal(exists(base, marked), true);
+    // As after a stop between the settling commit and the removal of the ref.
+    if (ws.merge !== undefined) ws.merge.status = 'settled';
+    await s.store.saveWorkspace(ws);
+    await s.runner.recover();
+    assert.equal(g(base, ['for-each-ref', 'refs/runner/']), '');
+    assert.equal(exists(base, marked), false);
+  });
+});
+
+// ------------------------------------------------------------- the run that settles
+
+describe('a run on a workspace whose merge is in conflict', () => {
+  it('settles it: the writer gets the marks, only the files in conflict change, and the commit has the two heads as parents', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const answer = await s.runner.createWorkspace(request(r), token());
+    const wsId = answer.workspace_id;
+    const marked = s.runner.workspace(wsId).merge?.conflict_sha ?? '';
+    const markedEntries = treeEntries(baseDir(s, wsId), marked);
+    const seen: Record<string, unknown> = {};
+    const id = await runWriter(s, wsId, (work) => {
+      seen['head'] = g(work, ['rev-parse', 'HEAD']);
+      seen['refs'] = g(work, ['for-each-ref', '--format=%(refname)']);
+      seen['a'] = readFileSync(path.join(work, 'src/a.ts'), 'utf8');
+      seen['readme'] = readFileSync(path.join(work, 'README.md'), 'utf8');
+      seen['b'] = readFileSync(path.join(work, 'src/b.ts'), 'utf8');
+      seen['guide'] = readFileSync(path.join(work, 'docs/guide.md'), 'utf8');
+      writerCommit(work, SETTLED);
+    });
+    // What the writer found: the commit with the marks, the marks in the files in conflict and git's result elsewhere.
+    assert.equal(seen['head'], marked);
+    assert.equal(seen['refs'], 'refs/heads/work');
+    assert.equal(seen['a'], `<<<<<<<< ${r.ref}\nexport const a = 10;\n|||||||| ${r.base.slice(0, 7)}\nexport const a = 1;\n========\nexport const a = 100;\n>>>>>>>> ${r.def}\nexport const b = 2;\n`);
+    assert.match(String(seen['readme']), /^Package\n=======\n\n<<<<<<<< /);
+    assert.deepEqual([seen['b'], seen['guide']], ['b from main\n', 'guide, by Kestrel\n']);
+
+    const run = s.runner.run(id);
+    const ws = s.runner.workspace(wsId);
+    const head = run.head_sha ?? '';
+    assert.deepEqual([run.applied, run.settles, run.start_sha], [true, true, marked]);
+    const base = baseDir(s, wsId);
+    assert.deepEqual(parents(base, head), [r.ref, r.def]);
+    assert.match(g(base, ['cat-file', 'commit', head]), /^author Quiet Heron <heron@example\.invalid> /m);
+    // The writer's files as settled, and every other path as in the commit with the marks, which is git's result.
+    assert.equal(show(base, head, 'src/a.ts'), SETTLED['src/a.ts']);
+    assert.equal(show(base, head, 'README.md'), SETTLED['README.md']);
+    const after = treeEntries(base, head);
+    for (const [p, e] of markedEntries) if (p !== 'src/a.ts' && p !== 'README.md') assert.equal(after.get(p), e, p);
+    assert.equal(after.size, markedEntries.size);
+    assert.equal(show(base, head, 'CHANGELOG.md'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    // Only the writer's change is the run's: one commit, the two files, and no finding for what the default branch brought.
+    assert.deepEqual(run.commits.map((c) => c.sha), [head]);
+    assert.deepEqual(run.files.map((f) => f.path).sort(), ['README.md', 'src/a.ts']);
+    assert.deepEqual(run.findings, []);
+    assert.deepEqual(ws.last_inspection, { run_id: id, head_sha: head, findings: [] });
+    assert.deepEqual([ws.head_sha, ws.merge?.status, ws.merge?.commit, ws.merge?.conflict_sha, ws.merge?.settled_by], [head, 'settled', head, null, id]);
+    // The commit with the marks is gone from the clean clone.
+    assert.equal(g(base, ['for-each-ref', 'refs/runner/']), '');
+    assert.equal(exists(base, marked), false);
+    // Pushed as a fast-forward of the ref, with nothing holding marks.
+    const pushed = await s.runner.push(wsId, { branch: 'issue/x', expect_sha: head, force: false }, token());
+    assert.deepEqual(pushed, { branch: 'issue/x', sha: head, created: false, forced: false });
+    assert.equal(r.remote.git(['rev-parse', 'refs/heads/issue/x']), head);
+    assert.equal(exists(r.remote.dir, marked), false);
+    // The next run starts from the settled commit and is an ordinary run.
+    const next = await runWriter(s, wsId, (work) => writerCommit(work, { 'src/c.ts': 'c\n' }, 'Add c'));
+    const nextRun = s.runner.run(next);
+    assert.deepEqual([nextRun.start_sha, nextRun.settles, parents(base, nextRun.head_sha ?? '')], [head, undefined, [head]]);
+    assert.deepEqual(s.runner.workspace(wsId).last_inspection?.findings, []);
+  });
+
+  it('refuses a change to a path that was not in conflict, and the merge stays in conflict', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const marked = s.runner.workspace(wsId).merge?.conflict_sha ?? '';
+    const id = await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'src/b.ts': 'b changed by the writer\n', 'CHANGELOG.md': 'rewritten\n' }));
+    const run = s.runner.run(id);
+    assert.equal(run.applied, false);
+    assert.deepEqual(
+      run.findings.filter((f) => f.rule === 'merge_path_not_in_conflict').map((f) => f.path),
+      ['CHANGELOG.md', 'src/b.ts'],
+    );
+    assert.ok(run.findings.some((f) => f.rule === 'patch_not_applied'));
+    const ws = s.runner.workspace(wsId);
+    assert.deepEqual([ws.head_sha, ws.merge?.status, ws.merge?.conflict_sha], [r.ref, 'conflict', marked]);
+    const base = baseDir(s, wsId);
+    assert.equal(g(base, ['rev-parse', 'HEAD']), r.ref);
+    assert.equal(g(base, ['rev-parse', 'refs/runner/conflict']), marked);
+    await refusedWith(s.runner.push(wsId, { branch: 'issue/x', expect_sha: r.ref, force: false }, token()), 409, 'merge_unsettled');
+  });
+
+  it('refuses a mark left in a file in conflict and a writer\'s own line in the form of one, and settles on a later run', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const left = await runWriter(s, wsId, (work) => writerCommit(work, { 'src/a.ts': SETTLED['src/a.ts'] }));
+    assert.deepEqual(
+      s.runner
+        .run(left)
+        .findings.filter((f) => f.rule === 'merge_mark_left')
+        .map((f) => [f.path, f.line]),
+      [
+        ['README.md', 4],
+        ['README.md', 6],
+        ['README.md', 8],
+        ['README.md', 10],
+      ],
+    );
+    const own = await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'src/a.ts': `${SETTLED['src/a.ts']}>>>>>>>> a line of the writer's own\n` }));
+    assert.deepEqual(
+      s.runner
+        .run(own)
+        .findings.filter((f) => f.rule === 'merge_mark_left')
+        .map((f) => [f.path, f.line]),
+      [['src/a.ts', 3]],
+    );
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'conflict');
+    // The underline of seven is content: the marks of this merge are eight long.
+    const ok = await runWriter(s, wsId, (work) => writerCommit(work, SETTLED));
+    assert.equal(s.runner.run(ok).applied, true);
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'settled');
+  });
+
+  it('refuses a file in conflict that the writer deleted, and a run that changed nothing', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const deleted = await runWriter(s, wsId, (work) => writerCommit(work, { 'src/a.ts': null, 'README.md': SETTLED['README.md'] }));
+    assert.deepEqual(
+      s.runner
+        .run(deleted)
+        .findings.filter((f) => f.rule.startsWith('merge_'))
+        .map((f) => [f.rule, f.path]),
+      [['merge_conflict_not_a_file', 'src/a.ts']],
+    );
+    const nothing = await runWriter(s, wsId, () => undefined);
+    const run = s.runner.run(nothing);
+    assert.deepEqual([run.applied, run.no_change, run.findings.map((f) => f.rule)], [false, true, ['merge_unsettled']]);
+    assert.equal(s.runner.workspace(wsId).merge?.status, 'conflict');
+  });
+
+  it('applies every existing check to the writer\'s settling change, and its findings stay with the branch', async () => {
+    const s = await setup();
+    const r = conflictRemote();
+    const { workspace_id: wsId } = await s.runner.createWorkspace(request(r), token());
+    const id = await runWriter(s, wsId, (work) => writerCommit(work, { ...SETTLED, 'src/a.ts': 'export const a = 110; // Kestrel\nexport const b = 2;\n' }));
+    const run = s.runner.run(id);
+    assert.equal(run.applied, true);
+    assert.deepEqual(
+      run.findings.map((f) => [f.rule, f.path]),
+      [['identity_term', 'src/a.ts']],
+    );
+    const ws = s.runner.workspace(wsId);
+    assert.equal(ws.merge?.status, 'settled');
+    await refusedWith(s.runner.push(wsId, { branch: 'issue/x', expect_sha: ws.head_sha, force: false }, token()), 409, undefined);
+    // A later run cannot carry the branch out clean: the settling run's findings are carried.
+    await runWriter(s, wsId, (work) => writerCommit(work, { 'src/a.ts': SETTLED['src/a.ts'] }, 'Tidy'));
+    assert.deepEqual(
+      s.runner.workspace(wsId).last_inspection?.findings.map((f) => [f.rule, f.path]),
+      [['identity_term', 'src/a.ts']],
+    );
+  });
+});
+

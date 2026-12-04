@@ -15,6 +15,8 @@ export class GitError extends Error {
   constructor(
     message: string,
     readonly code: number | null,
+    /** timeout when git ran past timeoutMs, output when it wrote more than maxBuffer. Both kill it. */
+    readonly reason?: 'timeout' | 'output',
   ) {
     super(message);
   }
@@ -97,6 +99,15 @@ export function git(args: string[], options: GitOptions): Promise<string> {
 }
 
 export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> {
+  return gitStatus(args, options, [0]).then((r) => r.stdout);
+}
+
+/**
+ * Runs git and resolves with its exit status and output when the status is
+ * one of accept, as for git merge-tree, which exits with 1 when the merge has
+ * conflicts. Any other status rejects with a GitError.
+ */
+export function gitStatus(args: string[], options: GitOptions, accept: readonly number[]): Promise<{ code: number; stdout: Buffer }> {
   const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
   return new Promise((resolve, reject) => {
     const child = execFile(
@@ -111,7 +122,13 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
       },
       (err, stdout, stderr) => {
         if (err === null) {
-          resolve(stdout);
+          resolve({ code: 0, stdout });
+          return;
+        }
+        const code = typeof err.code === 'number' ? err.code : null;
+        const reason = err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output' : err.killed ? 'timeout' : undefined;
+        if (code !== null && reason === undefined && accept.includes(code)) {
+          resolve({ code, stdout });
           return;
         }
         // stderr can name paths and refs. It never holds the header, which
@@ -121,8 +138,7 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
           const b64 = Buffer.from(`x-access-token:${options.auth.token.reveal()}`).toString('base64');
           detail = options.auth.token.redact(detail, b64);
         }
-        const code = typeof err.code === 'number' ? err.code : null;
-        reject(new GitError(`git ${args[0] ?? ''} failed${detail === '' ? '' : `: ${detail}`}`, code));
+        reject(new GitError(`git ${args[0] ?? ''} failed${detail === '' ? '' : `: ${detail}`}`, code, reason));
       },
     );
     if (options.input !== undefined) child.stdin?.end(options.input);

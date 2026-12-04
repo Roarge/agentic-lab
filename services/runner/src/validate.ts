@@ -4,6 +4,7 @@
 
 import { globProblem } from './glob.js';
 import { MAX_TERMS, termProblem } from './identity.js';
+import { pathProblem } from './patch.js';
 
 export class ValidationError extends Error {
   override name = 'ValidationError';
@@ -66,9 +67,22 @@ const PLAIN_TEXT = (s: string): boolean => !s.includes('\u0000');
 
 // ------------------------------------------------------------- workspaces
 
+/**
+ * A merge of the default branch into the ref when the workspace is made
+ * (D-063). author makes the runner's merge commit. append_only names the
+ * files the append-only rule may settle, and closed the paths that may not
+ * be in conflict at all.
+ */
+export interface MergeRequest {
+  author: { name: string; email: string };
+  append_only: string[];
+  closed: string[];
+}
+
 export interface WorkspaceRequest {
   repo: string;
   ref: string;
+  merge?: MergeRequest;
 }
 
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -76,13 +90,34 @@ const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const REF = (s: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(s) && !s.includes('..') && !s.includes('//') && !s.endsWith('/') && !s.endsWith('.lock') && !s.endsWith('.');
 
+/** The most paths merge.append_only may name, and the longest. */
+export const MAX_APPEND_ONLY = 20;
+const MAX_EXACT_PATH = 1024;
+
+/** Why a string is not an exact path of a file in the repository, if it is not. No glob characters. */
+export function exactPathProblem(p: string): string | undefined {
+  if (p.length === 0 || p.length > MAX_EXACT_PATH) return `must be 1 to ${String(MAX_EXACT_PATH)} characters`;
+  if (/[\p{Cc}*?[\]\\]/u.test(p)) return 'holds a character that is not allowed in an exact path';
+  if (pathProblem(p) !== undefined) return 'is not a path inside the repository';
+  return undefined;
+}
+
 export function parseWorkspaceRequest(input: unknown): WorkspaceRequest {
-  const obj = fields(input, 'body', ['repo', 'ref']);
+  const obj = fields(input, 'body', ['repo', 'ref', 'merge']);
   const repo = str(obj, 'repo', 'body', REPO, 201);
   if (repo.split('/').some((part) => part === '.' || part === '..' || part.endsWith('.git'))) {
     throw new ValidationError('body.repo is not in the accepted form');
   }
-  return { repo, ref: str(obj, 'ref', 'body', REF, 200) };
+  const request: WorkspaceRequest = { repo, ref: str(obj, 'ref', 'body', REF, 200) };
+  if (obj['merge'] !== undefined) {
+    const m = fields(obj['merge'], 'body.merge', ['author', 'append_only', 'closed']);
+    request.merge = {
+      author: parseAuthor(m['author'], 'body.merge.author'),
+      append_only: m['append_only'] === undefined ? [] : stringList(m, 'append_only', 'body.merge', MAX_APPEND_ONLY, exactPathProblem),
+      closed: m['closed'] === undefined ? [] : stringList(m, 'closed', 'body.merge', 200, globProblem),
+    };
+  }
+  return request;
 }
 
 // ------------------------------------------------------------- agent runs
@@ -237,10 +272,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   const prompt = str(obj, 'prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
   if (systemPrompt.trim() === '' || prompt.trim() === '') throw new ValidationError('body.system_prompt and body.prompt must not be blank');
 
-  const authorObj = fields(obj['git_author'], 'body.git_author', ['name', 'email']);
-  const name = str(authorObj, 'name', 'body.git_author', AUTHOR_NAME, 200);
-  if (name !== name.trim()) throw new ValidationError('body.git_author.name is not in the accepted form');
-  const email = str(authorObj, 'email', 'body.git_author', AUTHOR_EMAIL, 301);
+  const { name, email } = parseAuthor(obj['git_author'], 'body.git_author');
 
   const effort = obj['effort'];
   if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
@@ -283,6 +315,15 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   if (dropSystemBlocks !== undefined) run.drop_system_blocks = dropSystemBlocks;
   if (maxStructuralTokens !== undefined) run.max_structural_tokens = maxStructuralTokens;
   return run;
+}
+
+/** A git author, as the harness accepts git_author: a name and an address, in the same forms for a run and a merge. */
+export function parseAuthor(value: unknown, where: string): { name: string; email: string } {
+  const authorObj = fields(value, where, ['name', 'email']);
+  const name = str(authorObj, 'name', where, AUTHOR_NAME, 200);
+  if (name !== name.trim()) throw new ValidationError(`${where}.name is not in the accepted form`);
+  const email = str(authorObj, 'email', where, AUTHOR_EMAIL, 301);
+  return { name, email };
 }
 
 /** identity_terms: required, may be an explicit empty list. Errors never repeat a term. */

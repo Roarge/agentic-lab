@@ -60,6 +60,45 @@ describe('workspace request', () => {
     ];
     for (const body of bad) assert.throws(() => parseWorkspaceRequest(body), ValidationError, JSON.stringify(body));
   });
+
+  it('accepts a merge with an author, and lists that default to empty', () => {
+    const author = { name: 'Merge Bot', email: 'merge@example.invalid' };
+    assert.deepEqual(parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }), { repo: 'o/n', ref: 'issue/x', merge: { author, append_only: [], closed: [] } });
+    const full = parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge: { author, append_only: ['CHANGELOG.md', 'docs/news/list.md'], closed: ['.github/**', 'policy/*.yaml'] } });
+    assert.deepEqual(full.merge, { author, append_only: ['CHANGELOG.md', 'docs/news/list.md'], closed: ['.github/**', 'policy/*.yaml'] });
+  });
+
+  it('refuses a merge without an author or with one in another form than a run\'s, an inexact path, too many, a duplicate and a bad glob', () => {
+    const author = { name: 'Merge Bot', email: 'merge@example.invalid' };
+    const merges: unknown[] = [
+      {},
+      { author: { name: 'Merge Bot' } },
+      { author: { name: ' Merge Bot', email: 'merge@example.invalid' } },
+      { author: { name: 'Merge <Bot>', email: 'merge@example.invalid' } },
+      { author: { name: 'Merge Bot', email: 'no-at-sign' } },
+      { author, extra: true },
+      { author, append_only: 'CHANGELOG.md' },
+      { author, append_only: ['*.md'] },
+      { author, append_only: ['docs/[a]'] },
+      { author, append_only: ['../CHANGELOG.md'] },
+      { author, append_only: ['/CHANGELOG.md'] },
+      { author, append_only: ['docs//x.md'] },
+      { author, append_only: ['.git/config'] },
+      { author, append_only: ['a\\b'] },
+      { author, append_only: ['a\nb'] },
+      { author, append_only: [''] },
+      { author, append_only: ['x'.repeat(1025)] },
+      { author, append_only: ['CHANGELOG.md', 'CHANGELOG.md'] },
+      { author, append_only: Array.from({ length: 21 }, (_, i) => `f${String(i)}.md`) },
+      { author, closed: ['[a'] },
+      { author, closed: Array.from({ length: 201 }, (_, i) => `d${String(i)}/**`) },
+      [],
+      'merge',
+    ];
+    for (const merge of merges) assert.throws(() => parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge }), ValidationError, JSON.stringify(merge));
+    // Exactly twenty is the most.
+    assert.equal(parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge: { author, append_only: Array.from({ length: 20 }, (_, i) => `f${String(i)}.md`) } }).merge?.append_only.length, 20);
+  });
 });
 
 describe('agent run request', () => {

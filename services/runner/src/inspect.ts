@@ -226,8 +226,8 @@ async function rawChanges(repo: string, start: string, head: string): Promise<{ 
   return { changes, ids };
 }
 
-/** Reads blobs by id in one git process. Blobs larger than maxBytes are skipped. */
-async function readBlobs(repo: string, ids: string[], maxBytes: number): Promise<Map<string, { size: number; data: Buffer | null }>> {
+/** Reads blobs by id in one git process. Blobs larger than maxBytes are listed with their size and no data. */
+export async function readBlobs(repo: string, ids: string[], maxBytes: number): Promise<Map<string, { size: number; data: Buffer | null }>> {
   const result = new Map<string, { size: number; data: Buffer | null }>();
   const unique = [...new Set(ids.filter((id) => !ZERO_SHA.test(id)))];
   if (unique.length === 0) return result;
