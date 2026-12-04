@@ -18,7 +18,8 @@ that a new model is covered the day it is added.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
-budget. It is not copied into the generated file: the control service reads
+budget, a total and one for each calendar month that is no larger than the
+total. It is not copied into the generated file: the control service reads
 it from the loop.yaml baked into its image, and the ledger is the one place
 that answers what is spent.
 """
@@ -166,17 +167,34 @@ def check_budget_text(text, providers):
     out = {}
     for name in names:
         entry = child(entries, name)
-        if not isinstance(entry, yaml.MappingNode) or keys_of(entry) != ["usd"]:
-            fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
-        usd = plain_number(child(entry, "usd"), f"budget.providers.{name}.usd")
-        if not 0 < usd <= 1_000_000:
-            fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
-        # Nano-dollars, rounded down, as the service draws its lines.
-        budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
-        if int((budget_nano * fractions["notice_fraction"]).to_integral_value(rounding=ROUND_FLOOR)) < 1:
-            fail(f"loop.yaml: budget.providers.{name}.usd is too small to draw a line in nano-dollars")
-        out[name] = usd
+        if not isinstance(entry, yaml.MappingNode) or set(keys_of(entry)) != {"usd", "monthly_usd"}:
+            fail(f"loop.yaml: budget.providers.{name} must have usd and monthly_usd and nothing else")
+        where = f"budget.providers.{name}"
+
+        def amount(key):
+            value = plain_number(child(entry, key), f"{where}.{key}")
+            if not 0 < value <= 1_000_000:
+                fail(f"loop.yaml: {where}.{key} must be a finite number above 0 and at most 1000000")
+            return value
+
+        # In the order the service checks them, so that both name the same fault first.
+        usd = amount("usd")
+        if too_small(usd, fractions["notice_fraction"]):
+            fail(f"loop.yaml: {where}.usd is too small to draw a line in nano-dollars")
+        monthly = amount("monthly_usd")
+        if monthly > usd:
+            fail(f"loop.yaml: {where}.monthly_usd must not be above {where}.usd")
+        if too_small(monthly, fractions["notice_fraction"]):
+            fail(f"loop.yaml: {where}.monthly_usd is too small to draw a line in nano-dollars")
+        out[name] = {"usd": usd, "monthly_usd": monthly}
     return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
+
+
+def too_small(usd, notice_fraction):
+    """Whether the notice line of a budget, in nano-dollars rounded down as
+    the service draws its lines, is below one nano-dollar."""
+    budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+    return int((budget_nano * notice_fraction).to_integral_value(rounding=ROUND_FLOOR)) < 1
 
 
 def id_terms(model_id):

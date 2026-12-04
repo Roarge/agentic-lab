@@ -28,12 +28,13 @@ function tempDir(): string {
 }
 
 const RUN_BODY = {
+  reservation_ref: 'e7-20261204T100000-run',
   role: 'writer',
   upstream: 'https://api.anthropic.com',
   auth_header: 'x-api-key',
   model: 'claude-haiku-5-5',
   prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
-  caps: { cost_usd: 2.5, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+  caps: { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
   allowed_betas: [],
   system_prompt: 'You contribute to a small package.',
   prompt: 'Add a helper.',
@@ -130,7 +131,8 @@ describe('workspace lock', () => {
     const docker: Docker = { request: () => Promise.reject(new Error('no docker in this test')) };
     const store = new Store(data);
     await store.load();
-    const runner = new Runner(config, docker, store, () => undefined);
+    // The ledger holds the reservation, so the run gets as far as the lock.
+    const runner = new Runner(config, docker, store, () => undefined, { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n }) });
     const sha = 'a'.repeat(40);
     const ws: WorkspaceRecord = {
       id: 'wtest',

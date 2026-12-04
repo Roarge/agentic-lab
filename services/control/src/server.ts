@@ -1,6 +1,6 @@
 // The HTTP API. JSON in and out, every route POST except the health check,
-// reading the ledger and reading or clearing the stop. Errors have fixed texts
-// and never repeat a value from the request.
+// reading the ledger or one ref in it, and reading or clearing the stop.
+// Errors have fixed texts and never repeat a value from the request.
 
 import http from 'node:http';
 
@@ -17,6 +17,7 @@ import {
   parseDiffRequest,
   parseIssue,
   parsePlanRequest,
+  parseRefInPath,
   parseReleaseRequest,
   parseReserveRequest,
   parseReviewRequest,
@@ -155,6 +156,14 @@ export interface ControlDeps extends ServerLimits {
   log: Logger;
 }
 
+/**
+ * The read of one ref, GET /ledger/reservations/<ref>. The runner asks it
+ * before it starts a run. It is the one route with a value in its path, and
+ * the path is matched by its prefix and logged by this name, never with the ref.
+ */
+const RESERVATION_PREFIX = '/ledger/reservations/';
+const RESERVATION_ROUTE = '/ledger/reservations/{ref}';
+
 const ROUTES: Record<string, readonly string[]> = {
   '/healthz': ['GET'],
   '/gate/rules': ['POST'],
@@ -168,6 +177,7 @@ const ROUTES: Record<string, readonly string[]> = {
   '/ledger/settle': ['POST'],
   '/ledger/release': ['POST'],
   '/ledger/notice/ack': ['POST'],
+  [RESERVATION_ROUTE]: ['GET'],
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
@@ -187,7 +197,8 @@ export function createControlServer(deps: ControlDeps): http.Server {
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse, holding: Holding): Promise<string> => {
     const url = new URL(req.url ?? '/', 'http://control');
-    const route = url.pathname;
+    const inPath = url.pathname.startsWith(RESERVATION_PREFIX) ? url.pathname.slice(RESERVATION_PREFIX.length) : undefined;
+    const route = inPath === undefined ? url.pathname : RESERVATION_ROUTE;
     const method = req.method ?? 'GET';
     const methods = ROUTES[route];
     if (methods === undefined) {
@@ -304,6 +315,13 @@ export function createControlServer(deps: ControlDeps): http.Server {
       case '/ledger/notice/ack': {
         const provider = parseAckRequest(await body(), isProvider);
         return ledgerAnswer(() => ledger.ack(provider));
+      }
+      case RESERVATION_ROUTE: {
+        // Closed while the loop is stopped, like every route that lets a run
+        // start: the runner starts no run it cannot confirm.
+        await drain(req, holding);
+        const ref = parseRefInPath(inPath ?? '');
+        return ledgerAnswer(() => ledger.reservation(ref));
       }
       default:
         throw new HttpError(404, 'no such route');

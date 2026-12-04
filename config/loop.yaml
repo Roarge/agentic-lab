@@ -26,16 +26,21 @@ control:
 # every provider in config/models.yaml, and no other. The ledger in the
 # control service refuses a reservation that would take a provider past
 # stop_fraction of its budget, and marks the notice line at notice_fraction of
-# it, counted on money spent. The control image bakes this file in, so a
-# change here takes a rebuild of that image.
+# it, counted on money spent. monthly_usd is a budget for each calendar month,
+# counted in UTC, at most the total, and a reservation is refused as well when
+# it would take the month's spend and the open holds past stop_fraction of it
+# (D-056). The control image bakes this file in, so a change here takes a
+# rebuild of that image.
 budget:
   stop_fraction: 0.95
   notice_fraction: 0.5
   providers:
     anthropic:
       usd: 240
+      monthly_usd: 60
     fireworks:
       usd: 42
+      monthly_usd: 10
 
 # A short task run through the harness to see that a model can use the tools.
 # It makes a workspace and one writer run and pushes nothing.

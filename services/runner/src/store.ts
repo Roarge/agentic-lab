@@ -40,6 +40,11 @@ export interface RunRecord {
   status: RunStatus;
   error: string | null;
   created_at: string;
+  /** The ledger's ref the run was started under. A ref starts one run. Absent in records from before reservations were asked for. */
+  reservation_ref?: string;
+  /** The provider of the run's upstream host, which the reservation was for. */
+  provider?: string;
+  /** cost_usd is the amount the reservation held, rounded down to the micro-dollar. */
   caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
   policy: Policy;
   git_author: { name: string; email: string };

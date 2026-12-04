@@ -194,14 +194,17 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       .catch((err: unknown) => {
         let status = 500;
         let message = 'internal error';
+        let code: string | undefined;
         if (err instanceof HttpError || err instanceof RunnerError) {
           status = err.status;
           message = err.message;
+          if (err instanceof RunnerError) code = err.code;
         } else if (err instanceof ValidationError) {
           status = 400;
           message = err.message;
         }
-        if (!res.headersSent) send(res, status, { error: message });
+        // A code is given where the caller acts on which refusal it is, as for a run's reservation.
+        if (!res.headersSent) send(res, status, code === undefined ? { error: message } : { error: message, code });
         else res.destroy();
         if (status === 500) log('internal_error', { message: err instanceof Error ? err.message.slice(0, 300) : 'unknown' });
       })

@@ -23,6 +23,15 @@
 // The check and the change happen in one synchronous step with no await
 // between them, so two requests cannot both pass a check that only one of
 // them fits.
+//
+// Each provider also has a budget for the calendar month, counted in UTC,
+// with lines drawn by the same fractions. Every line of the journal already
+// carries its time, so the month of a spend is read from the line that
+// records it: a settle counts in the month it was settled, and a correction
+// adds what it adds in the month it was made. A hold that is still open
+// counts against the month in which a new reservation is asked, whichever
+// month it was made in, because its settle will land in that month or a
+// later one. Nothing new is written to the journal for the month.
 
 import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, openSync, readSync, writeSync, type BigIntStats } from 'node:fs';
 import path from 'node:path';
@@ -118,6 +127,11 @@ export interface ProviderBudget {
   budgetNano: bigint;
   stopLineNano: bigint;
   noticeLineNano: bigint;
+  /** The budget of one calendar month in UTC, at most the total. */
+  monthlyUsd: number;
+  monthNano: bigint;
+  monthStopLineNano: bigint;
+  monthNoticeLineNano: bigint;
 }
 
 export interface Budget {
@@ -178,20 +192,28 @@ export function budgetFromData(data: unknown, sourceOf?: SourceOf): Budget {
     if (!PROVIDER_NAME.test(name)) throw new BudgetError('budget.providers has a name that is not accepted');
     const where = `budget.providers.${name}`;
     if (!isRecord(entry)) throw new BudgetError(`${where} must be a mapping`);
-    onlyKeys(entry, where, ['usd']);
-    const usd = entry['usd'];
-    if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0 || usd > MAX_BUDGET_USD) {
-      throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
-    }
-    const usdText = writtenAs(usd, ['budget', 'providers', name, 'usd'], sourceOf);
-    if (compareDecimal(usdText, '0') <= 0 || compareDecimal(usdText, String(MAX_BUDGET_USD)) > 0) {
-      throw new BudgetError(`${where}.usd must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`);
-    }
-    const budgetNano = usdToNano(usdText, 'down');
+    onlyKeys(entry, where, ['usd', 'monthly_usd']);
+    const amount = (key: 'usd' | 'monthly_usd'): { value: number; text: string } => {
+      const value = entry[key];
+      const range = `${where}.${key} must be a finite number above 0 and at most ${String(MAX_BUDGET_USD)}`;
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0 || value > MAX_BUDGET_USD) throw new BudgetError(range);
+      const text = writtenAs(value, ['budget', 'providers', name, key], sourceOf);
+      if (compareDecimal(text, '0') <= 0 || compareDecimal(text, String(MAX_BUDGET_USD)) > 0) throw new BudgetError(range);
+      return { value, text };
+    };
+    const usd = amount('usd');
+    const budgetNano = usdToNano(usd.text, 'down');
     const stopLineNano = fractionOf(budgetNano, stop.text);
     const noticeLineNano = fractionOf(budgetNano, notice.text);
     if (noticeLineNano < 1n) throw new BudgetError(`${where}.usd is too small to draw a line in nano-dollars`);
-    providers.set(name, { usd, budgetNano, stopLineNano, noticeLineNano });
+    const monthly = amount('monthly_usd');
+    // Compared as written, since a double can round a month just above the total down onto it.
+    if (monthly.value > usd.value || compareDecimal(monthly.text, usd.text) > 0) throw new BudgetError(`${where}.monthly_usd must not be above ${where}.usd`);
+    const monthNano = usdToNano(monthly.text, 'down');
+    const monthStopLineNano = fractionOf(monthNano, stop.text);
+    const monthNoticeLineNano = fractionOf(monthNano, notice.text);
+    if (monthNoticeLineNano < 1n) throw new BudgetError(`${where}.monthly_usd is too small to draw a line in nano-dollars`);
+    providers.set(name, { usd: usd.value, budgetNano, stopLineNano, noticeLineNano, monthlyUsd: monthly.value, monthNano, monthStopLineNano, monthNoticeLineNano });
   }
   return { stopFraction: stop.value, noticeFraction: notice.value, providers };
 }
@@ -285,6 +307,8 @@ export interface LedgerAnswer {
 export const LEDGER_TEXT = {
   unknownProvider: 'body.provider is not a configured provider',
   refused: 'the reservation would take the provider past its stop line',
+  refusedMonth: "the reservation would take the provider past this month's stop line",
+  unknownRef: 'nothing is recorded under this ref',
   reservedOtherwise: 'the ref already holds a reservation with another amount or provider',
   closed: 'the ref is closed, because it was settled or released',
   settledOtherwise: 'the ref was already settled with another amount or provider',
@@ -393,6 +417,15 @@ type Entry =
   | { op: 'ack'; provider: string; line: bigint; at: string };
 
 const TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
+
+/**
+ * The calendar month in UTC of a time in the form the ledger writes, as
+ * 2026-12. Every time in the journal has passed TIME, and the ledger's own
+ * times come from toISOString, which is always in UTC.
+ */
+export function monthOf(at: string): string {
+  return at.slice(0, 7);
+}
 const NANO = /^(0|[1-9][0-9]{0,29})$/;
 const JOURNAL_LIMITS = { maxDepth: 1, maxTokens: 64 };
 
@@ -576,6 +609,8 @@ type RefState =
 
 interface Totals {
   spent: bigint;
+  /** Spend by the calendar month, in UTC, of the line that recorded it, as 2026-12. */
+  months: Map<string, bigint>;
   reserved: bigint;
   open: number;
   crossedAt: string | undefined;
@@ -652,7 +687,7 @@ export class Ledger {
     this.maxOpen = Math.floor(headroom / MAX_LINE_BYTES);
     this.onProblem = options.onProblem;
     for (const name of budget.providers.keys()) {
-      this.totals.set(name, { spent: 0n, reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n, corrections: 0, correctedNano: 0n });
+      this.totals.set(name, { spent: 0n, months: new Map(), reserved: 0n, open: 0, crossedAt: undefined, acknowledgedAt: undefined, lateSettles: 0, lateNano: 0n, corrections: 0, correctedNano: 0n });
     }
     this.load();
     this.started = true;
@@ -939,6 +974,7 @@ export class Ledger {
       if (entry.nano <= existing.nano) return { problem: 'a correction that does not raise the settled amount' };
       const added = entry.nano - existing.nano;
       t.spent += added;
+      addToMonth(t, entry.at, added);
       t.corrections += 1;
       t.correctedNano += added;
       if (existing.afterRelease) t.lateNano += added;
@@ -964,6 +1000,7 @@ export class Ledger {
       }
     }
     t.spent += entry.nano;
+    addToMonth(t, entry.at, entry.nano);
     const crossedNow = cross();
     this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined });
     return { releasedNano, crossedNow, afterRelease };
@@ -1076,11 +1113,20 @@ export class Ledger {
     return this.now().toISOString();
   }
 
-  private summary(name: string): Record<string, unknown> {
+  /**
+   * A provider's state, with the month given beside the totals. `free_usd`
+   * is the most a new reservation may hold under both lines, so a caller
+   * that reads only it after a refusal is told the truth whichever line
+   * refused. `total_free_usd` and `month.free_usd` give each line's own.
+   */
+  private summary(name: string, month: string): Record<string, unknown> {
     const b = this.budget.providers.get(name);
     const t = this.totals.get(name);
     if (b === undefined || t === undefined) return {};
-    const used = t.spent + t.reserved;
+    const below = (line: bigint, used: bigint): bigint => (used >= line ? 0n : line - used);
+    const totalFree = below(b.stopLineNano, t.spent + t.reserved);
+    const monthSpent = spentIn(t, month);
+    const monthFree = below(b.monthStopLineNano, monthSpent + t.reserved);
     return {
       budget_usd: nanoToUsd(b.budgetNano),
       stop_fraction: this.budget.stopFraction,
@@ -1089,7 +1135,21 @@ export class Ledger {
       notice_line_usd: nanoToUsd(b.noticeLineNano),
       spent_usd: nanoToUsd(t.spent),
       reserved_usd: nanoToUsd(t.reserved),
-      free_usd: nanoToUsd(used >= b.stopLineNano ? 0n : b.stopLineNano - used),
+      free_usd: nanoToUsd(totalFree < monthFree ? totalFree : monthFree),
+      total_free_usd: nanoToUsd(totalFree),
+      month: {
+        month,
+        budget_usd: nanoToUsd(b.monthNano),
+        stop_line_usd: nanoToUsd(b.monthStopLineNano),
+        notice_line_usd: nanoToUsd(b.monthNoticeLineNano),
+        spent_usd: nanoToUsd(monthSpent),
+        // Every open hold, whichever month it was made in, since its settle lands in this month or a later one.
+        reserved_usd: nanoToUsd(t.reserved),
+        free_usd: nanoToUsd(monthFree),
+        over_stop_line: monthSpent > b.monthStopLineNano,
+        // A figure to read, reached as the total's notice line is crossed. The month has no notice of its own to acknowledge.
+        notice_line_reached: monthSpent >= b.monthNoticeLineNano,
+      },
       open_reservations: t.open,
       over_stop_line: t.spent > b.stopLineNano,
       settled_after_release: t.lateSettles,
@@ -1111,7 +1171,12 @@ export class Ledger {
     return out;
   }
 
-  /** Holds the most a run can cost, or refuses. A refusal records nothing. */
+  /**
+   * Holds the most a run can cost, or refuses. A refusal records nothing and
+   * says in `line` which line refused it: `total` when the provider's total
+   * would be passed, which waiting for the next month does not mend, and
+   * `month` when only the month's would be.
+   */
   reserve(r: LedgerRequest): LedgerAnswer {
     const refused = this.check();
     if (refused !== undefined) return refused;
@@ -1119,21 +1184,27 @@ export class Ledger {
     const t = this.totals.get(r.provider);
     if (b === undefined || t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
+    // One reading of the clock decides the month that is checked and the time the line is written with.
+    const at = this.at();
+    const month = monthOf(at);
     const existing = this.refs.get(r.ref);
     if (existing !== undefined) {
       if (existing.state !== 'reserved') return { status: 409, body: { error: LEDGER_TEXT.closed } };
       if (existing.provider !== r.provider || existing.nano !== nano) return { status: 409, body: { error: LEDGER_TEXT.reservedOtherwise } };
-      return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider) } };
+      return { status: 200, body: { allowed: true, duplicate: true, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
     }
-    if (t.spent + t.reserved + nano > b.stopLineNano) {
-      return { status: 409, body: { error: LEDGER_TEXT.refused, allowed: false, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider) } };
-    }
+    const refusal = (line: 'total' | 'month'): LedgerAnswer => ({
+      status: 409,
+      body: { error: line === 'total' ? LEDGER_TEXT.refused : LEDGER_TEXT.refusedMonth, allowed: false, line, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider, month) },
+    });
+    if (t.spent + t.reserved + nano > b.stopLineNano) return refusal('total');
+    if (spentIn(t, month) + t.reserved + nano > b.monthStopLineNano) return refusal('month');
     if (this.open >= this.maxOpen) return { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } };
-    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+    const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
     const failed = this.persist(entry, 'reserve');
     if (failed !== undefined) return failed;
     this.apply(entry);
-    return { status: 200, body: { allowed: true, duplicate: false, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider) } };
+    return { status: 200, body: { allowed: true, duplicate: false, ref: r.ref, provider: r.provider, reserved_usd: nanoToUsd(nano), ledger: this.summary(r.provider, month) } };
   }
 
   /**
@@ -1148,6 +1219,8 @@ export class Ledger {
     const t = this.totals.get(r.provider);
     if (t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     const nano = usdToNano(r.usd, 'up');
+    // The spend counts in the month of this time, which the line is written with.
+    const at = this.at();
     const existing = this.refs.get(r.ref);
     const answer = (state: Extract<RefState, { state: 'settled' }>, duplicate: boolean, crossedNow: boolean): LedgerAnswer => ({
       status: 200,
@@ -1166,7 +1239,7 @@ export class Ledger {
         corrected_from_usd: state.earlier === undefined ? null : nanoToUsd(state.earlier.at(-1) ?? 0n),
         // A repeat says the line was crossed only while that is still news.
         notice_crossed_now: duplicate ? state.crossed && t.acknowledgedAt === undefined : crossedNow,
-        ledger: this.summary(r.provider),
+        ledger: this.summary(r.provider, monthOf(at)),
       },
     });
     let entry: Entry;
@@ -1179,13 +1252,13 @@ export class Ledger {
         if (corrections.includes(nano)) return answer(existing, true, false);
         return { status: 409, body: { error: LEDGER_TEXT.lowerCorrection } };
       }
-      entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+      entry = { op: 'correct', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
     } else if (existing?.state === 'settled') {
       if (existing.provider === r.provider && (nano === existing.nano || existing.earlier?.includes(nano) === true)) return answer(existing, true, false);
       return { status: 409, body: { error: LEDGER_TEXT.settledOtherwise } };
     } else {
       if (existing?.state === 'reserved' && existing.provider !== r.provider) return { status: 409, body: { error: LEDGER_TEXT.otherProvider } };
-      entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at: this.at(), ...Ledger.notes(r) };
+      entry = { op: 'settle', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r) };
     }
     const failed = this.persist(entry, entry.op === 'settle' && existing?.state === 'reserved' ? 'closing' : 'other');
     if (failed !== undefined) return failed;
@@ -1202,14 +1275,15 @@ export class Ledger {
     const existing = this.refs.get(ref);
     if (existing === undefined) return { status: 409, body: { error: LEDGER_TEXT.notReserved } };
     if (existing.state === 'settled') return { status: 409, body: { error: LEDGER_TEXT.alreadySettled } };
+    const at = this.at();
     if (existing.state === 'released') {
-      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider) } };
+      return { status: 200, body: { released: true, duplicate: true, ref, provider: existing.provider, released_usd: nanoToUsd(existing.nano), ledger: this.summary(existing.provider, monthOf(at)) } };
     }
-    const entry: Entry = { op: 'release', ref, at: this.at() };
+    const entry: Entry = { op: 'release', ref, at };
     const failed = this.persist(entry, 'closing');
     if (failed !== undefined) return failed;
     const applied = this.apply(entry);
-    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider) } };
+    return { status: 200, body: { released: true, duplicate: false, ref, provider: existing.provider, released_usd: nanoToUsd(applied.releasedNano ?? 0n), ledger: this.summary(existing.provider, monthOf(at)) } };
   }
 
   /** Records that the crossing of the notice line has been passed on. */
@@ -1220,12 +1294,31 @@ export class Ledger {
     const t = this.totals.get(provider);
     if (b === undefined || t === undefined) return { status: 400, body: { error: LEDGER_TEXT.unknownProvider } };
     if (t.crossedAt === undefined) return { status: 409, body: { error: LEDGER_TEXT.notCrossed } };
-    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider) } };
-    const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at: this.at() };
+    const at = this.at();
+    if (t.acknowledgedAt !== undefined) return { status: 200, body: { acknowledged: true, duplicate: true, provider, ledger: this.summary(provider, monthOf(at)) } };
+    const entry: Entry = { op: 'ack', provider, line: b.noticeLineNano, at };
     const failed = this.persist(entry, 'ack');
     if (failed !== undefined) return failed;
     this.apply(entry);
-    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider) } };
+    return { status: 200, body: { acknowledged: true, duplicate: false, provider, ledger: this.summary(provider, monthOf(at)) } };
+  }
+
+  /**
+   * One ref as the ledger holds it. The runner asks this before it starts a
+   * run, and starts it only under a reservation that is held, for the
+   * provider the run spends at, with the amount held as the run's cost cap.
+   * `reserved_nano` is that amount exactly, as a string of digits. A ref the
+   * ledger has never seen is 404 with the code `unknown_ref`, so that a
+   * route that is not there, on an older image, is not taken for it.
+   */
+  reservation(ref: string): LedgerAnswer {
+    const refused = this.check();
+    if (refused !== undefined) return refused;
+    const s = this.refs.get(ref);
+    if (s === undefined) return { status: 404, body: { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' } };
+    if (s.state === 'reserved') return { status: 200, body: { ref, provider: s.provider, state: 'reserved', reserved_usd: nanoToUsd(s.nano), reserved_nano: s.nano.toString(), since: s.since } };
+    if (s.state === 'released') return { status: 200, body: { ref, provider: s.provider, state: 'released', released_usd: nanoToUsd(s.nano) } };
+    return { status: 200, body: { ref, provider: s.provider, state: 'settled', spent_usd: nanoToUsd(s.nano) } };
   }
 
   /** The state of every provider, the open reservations and the journal. */
@@ -1238,8 +1331,9 @@ export class Ledger {
       const refused = this.check();
       if (refused !== undefined) return refused;
     }
+    const month = monthOf(this.at());
     const providers: Record<string, unknown> = {};
-    for (const name of this.budget.providers.keys()) providers[name] = this.summary(name);
+    for (const name of this.budget.providers.keys()) providers[name] = this.summary(name, month);
     const reservations: Record<string, unknown>[] = [];
     for (const [ref, s] of this.refs) {
       if (s.state !== 'reserved') continue;
@@ -1266,6 +1360,18 @@ export class Ledger {
       },
     };
   }
+}
+
+/** Counts spend in the month of the line that records it. */
+function addToMonth(t: Totals, at: string, nano: bigint): void {
+  if (nano === 0n) return;
+  const month = monthOf(at);
+  t.months.set(month, (t.months.get(month) ?? 0n) + nano);
+}
+
+/** What was settled in a month, corrections made in it included. */
+function spentIn(t: Totals, month: string): bigint {
+  return t.months.get(month) ?? 0n;
 }
 
 /** The same file, unchanged: device, inode, size and both times. */

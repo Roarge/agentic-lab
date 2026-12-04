@@ -5,6 +5,7 @@
 !tsconfig.base.json
 !eslint.config.js
 !compose.yaml
+!config/models.yaml
 !services/runner/
 services/runner/dist/
 **/node_modules/

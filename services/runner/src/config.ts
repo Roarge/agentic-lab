@@ -30,6 +30,14 @@ export interface Config {
   gitBaseUrl: string;
   /** Upstream hosts (host or host:port) a run may name. */
   allowedUpstreamHosts: ReadonlySet<string>;
+  /**
+   * The provider in the ledger that each allowed upstream host bills, so
+   * that a run is started only under a reservation for the provider it
+   * spends at. Every allowed host has one.
+   */
+  upstreamProviders: ReadonlyMap<string, string>;
+  /** Base URL of the control service, which holds the ledger. */
+  controlUrl: string;
   branchPattern: RegExp;
   tagPattern: RegExp;
   maxConcurrentRuns: number;
@@ -95,6 +103,23 @@ const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
 const PREFIX = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/;
 
+// The names the ledger gives providers, as config/models.yaml writes them.
+const PROVIDER = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** host=provider pairs, separated by commas. A host may be named once. */
+function providersOf(source: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const pair of source.split(',').map((p) => p.trim()).filter((p) => p !== '')) {
+    const [host, provider, more] = pair.split('=').map((s) => s.trim());
+    if (host === undefined || provider === undefined || more !== undefined || !HOST.test(host.toLowerCase()) || !PROVIDER.test(provider)) {
+      throw new Error('RUNNER_UPSTREAM_PROVIDERS must be host=provider pairs separated by commas');
+    }
+    if (out.has(host.toLowerCase())) throw new Error('RUNNER_UPSTREAM_PROVIDERS names a host twice');
+    out.set(host.toLowerCase(), provider);
+  }
+  return out;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const namePrefix = text(env, 'RUNNER_NAME_PREFIX', 'sandbox-run');
   if (!PREFIX.test(namePrefix)) throw new Error('RUNNER_NAME_PREFIX must be at most 40 lower-case letters, digits and hyphens');
@@ -112,6 +137,15 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       .filter((h) => h !== ''),
   );
   for (const host of hosts) if (!HOST.test(host)) throw new Error('RUNNER_ALLOWED_UPSTREAM_HOSTS holds an entry that is not a host');
+  const upstreamProviders = providersOf(text(env, 'RUNNER_UPSTREAM_PROVIDERS', 'api.anthropic.com=anthropic,api.fireworks.ai=fireworks'));
+  for (const host of hosts) {
+    if (!upstreamProviders.has(host)) throw new Error('RUNNER_UPSTREAM_PROVIDERS must name the provider of every host in RUNNER_ALLOWED_UPSTREAM_HOSTS');
+  }
+  const controlUrl = text(env, 'RUNNER_CONTROL_URL', 'http://control-api:8091').replace(/\/+$/, '');
+  const control = new URL(controlUrl);
+  if ((control.protocol !== 'https:' && control.protocol !== 'http:') || control.username !== '' || control.password !== '' || control.search !== '' || control.hash !== '' || control.pathname !== '/') {
+    throw new Error('RUNNER_CONTROL_URL must be a plain http or https URL without a path');
+  }
   const harnessImage = text(env, 'RUNNER_HARNESS_IMAGE');
   return {
     bind: text(env, 'RUNNER_BIND'),
@@ -128,6 +162,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     instance,
     gitBaseUrl,
     allowedUpstreamHosts: hosts,
+    upstreamProviders,
+    controlUrl,
     branchPattern: pattern(env, 'RUNNER_BRANCH_PATTERN', '^issue/[A-Za-z0-9._-]+$'),
     tagPattern: pattern(env, 'RUNNER_TAG_PATTERN', '^tests/[A-Za-z0-9._-]+/v[0-9]+$'),
     maxConcurrentRuns: integer(env, 'RUNNER_MAX_CONCURRENT_RUNS', 2, 1, 16),

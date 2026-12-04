@@ -106,6 +106,12 @@ export interface Policy {
 }
 
 export interface RunRequest {
+  /**
+   * The ledger's ref of the reservation the run spends under. The runner
+   * reads it from the control service before it starts the run, and the
+   * amount held there is the run's cost cap.
+   */
+  reservation_ref: string;
   role: string;
   upstream: string;
   upstream_host: string;
@@ -113,7 +119,8 @@ export interface RunRequest {
   model: string;
   prices: PriceSet;
   long_prompt?: PriceSet & { threshold_tokens: number };
-  caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
+  /** The cost cap is not among them: it is the amount the reservation holds. */
+  caps: { requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
   allowed_betas: string[];
   drop_system_blocks?: string[];
   max_structural_tokens?: number;
@@ -128,6 +135,7 @@ export interface RunRequest {
 }
 
 const RUN_FIELDS = [
+  'reservation_ref',
   'role',
   'upstream',
   'auth_header',
@@ -149,6 +157,8 @@ const RUN_FIELDS = [
 ] as const;
 const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
 
+// The form of a ref in the ledger of the control service.
+export const RESERVATION_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
 const ROLE = /^[a-z][a-z0-9_-]{0,31}$/;
 const BETA_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
@@ -184,6 +194,8 @@ function upstream(value: unknown, allowedHosts: ReadonlySet<string>): { url: str
 
 export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string>): RunRequest {
   const obj = fields(input, 'body', RUN_FIELDS);
+  // First, so that a caller from before the reservation was asked for is told what is missing.
+  const reservationRef = str(obj, 'reservation_ref', 'body', RESERVATION_REF, 64);
   const role = str(obj, 'role', 'body', ROLE, 32);
   const up = upstream(obj['upstream'], allowedHosts);
   const auth = obj['auth_header'];
@@ -198,9 +210,9 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     longPrompt = { ...(lp as unknown as PriceSet), threshold_tokens: int(lpObj, 'threshold_tokens', 'body.long_prompt', 1, 100_000_000) };
   }
 
-  const capsObj = fields(obj['caps'], 'body.caps', ['cost_usd', 'requests', 'max_in_flight', 'wall_clock_s', 'max_turns']);
+  // A cost cap in the request is refused, not ignored: the cap is the amount the reservation holds.
+  const capsObj = fields(obj['caps'], 'body.caps', ['requests', 'max_in_flight', 'wall_clock_s', 'max_turns']);
   const caps = {
-    cost_usd: num(capsObj, 'cost_usd', 'body.caps', 0, MAX_PRICE, true),
     requests: int(capsObj, 'requests', 'body.caps', 1, 10_000_000),
     max_in_flight: int(capsObj, 'max_in_flight', 'body.caps', 1, 16),
     wall_clock_s: int(capsObj, 'wall_clock_s', 'body.caps', 10, 86_400),
@@ -249,6 +261,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   const identityTerms = parseTerms(obj['identity_terms'], 'body.identity_terms');
 
   const run: RunRequest = {
+    reservation_ref: reservationRef,
     role,
     upstream: up.url,
     upstream_host: up.host,

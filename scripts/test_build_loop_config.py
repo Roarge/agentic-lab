@@ -16,7 +16,10 @@ spec.loader.exec_module(build)
 PROVIDERS = {"anthropic", "fireworks"}
 
 
-def text(usd="240", stop="0.95", notice="0.5", extra=""):
+FIREWORKS = "    fireworks:\n      usd: 42\n      monthly_usd: 10\n"
+
+
+def text(usd="240", monthly="60", stop="0.95", notice="0.5", extra=""):
     return (
         "target: {}\n"
         "budget:\n"
@@ -25,8 +28,8 @@ def text(usd="240", stop="0.95", notice="0.5", extra=""):
         "  providers:\n"
         "    anthropic:\n"
         f"      usd: {usd}\n"
-        "    fireworks:\n"
-        "      usd: 42\n"
+        f"      monthly_usd: {monthly}\n"
+        f"{FIREWORKS}"
         f"{extra}"
     )
 
@@ -39,12 +42,15 @@ class BudgetCheck(unittest.TestCase):
 
     def test_reads_the_real_configuration(self):
         budget = build.check_budget_text((HERE.parent / "config" / "loop.yaml").read_text(), PROVIDERS)
-        self.assertEqual(budget["providers"], {"anthropic": Decimal("240"), "fireworks": Decimal("42")})
+        self.assertEqual(budget["providers"], {
+            "anthropic": {"usd": Decimal("240"), "monthly_usd": Decimal("60")},
+            "fireworks": {"usd": Decimal("42"), "monthly_usd": Decimal("10")},
+        })
         self.assertEqual((budget["stop_fraction"], budget["notice_fraction"]), (Decimal("0.95"), Decimal("0.5")))
 
     def test_reads_plain_decimals_as_written(self):
         budget = build.check_budget_text(text(usd="239.9999999999999999999", stop="1.0", notice="1"), PROVIDERS)
-        self.assertEqual(budget["providers"]["anthropic"], Decimal("239.9999999999999999999"))
+        self.assertEqual(budget["providers"]["anthropic"]["usd"], Decimal("239.9999999999999999999"))
 
     def test_refuses_numbers_the_two_yaml_readers_read_differently(self):
         # 017 is 15 in YAML 1.1 and 17 in YAML 1.2. 2_40 is 240 in 1.1 and a
@@ -74,17 +80,43 @@ class BudgetCheck(unittest.TestCase):
 
     def test_refuses_repeated_keys_and_aliases_anywhere(self):
         self.refused(text().replace("      usd: 42\n", "      usd: 42\n      usd: 43\n"), "repeats the key usd")
+        self.refused(text().replace("      monthly_usd: 10\n", "      monthly_usd: 10\n      monthly_usd: 9\n"), "repeats the key monthly_usd")
         self.refused(text().replace("  stop_fraction: 0.95\n", "  stop_fraction: 0.95\n  stop_fraction: 0.9\n"), "repeats the key stop_fraction")
         self.refused(text(extra="target: {}\n"), "repeats the key target")
         self.refused(text(extra="x: &a 1\ny: *a\n"), "YAML alias")
 
     def test_refuses_a_budget_that_does_not_match_the_providers(self):
-        self.refused(text().replace("    fireworks:\n      usd: 42\n", ""), "must name exactly the providers in models.yaml")
+        self.refused(text().replace(FIREWORKS, ""), "must name exactly the providers in models.yaml")
         self.refused(text(extra="").replace("    fireworks:\n", "    openai:\n      usd: 1\n    fireworks:\n"), "must name exactly the providers in models.yaml")
         self.refused(text().replace("    anthropic:\n", "    Anthropic:\n"), "a name that is not accepted")
-        self.refused(text().replace("      usd: 42\n", "      usd: 42\n      cap: 1\n"), "must have usd and nothing else")
+        self.refused(text().replace("      usd: 42\n", "      usd: 42\n      cap: 1\n"), "must have usd and monthly_usd and nothing else")
         self.refused("target: {}\n", "budget is missing")
         self.refused(text().replace("budget:\n", "budget:\n  extra: 1\n"), "budget.extra is not accepted")
+
+    def test_reads_the_month_budget_as_written(self):
+        budget = build.check_budget_text(text(monthly="59.9999999999999999999"), PROVIDERS)
+        self.assertEqual(budget["providers"]["anthropic"]["monthly_usd"], Decimal("59.9999999999999999999"))
+        # A month as large as the total is allowed.
+        self.assertEqual(build.check_budget_text(text(monthly="240.0"), PROVIDERS)["providers"]["anthropic"]["monthly_usd"], Decimal("240.0"))
+        # The keys may come in either order.
+        swapped = text().replace("      usd: 240\n      monthly_usd: 60\n", "      monthly_usd: 60\n      usd: 240\n")
+        self.assertEqual(build.check_budget_text(swapped, PROVIDERS)["providers"]["anthropic"]["usd"], Decimal("240"))
+
+    def test_refuses_a_month_budget_that_is_missing_or_out_of_range(self):
+        self.refused(text().replace("      monthly_usd: 60\n", ""), "budget.providers.anthropic must have usd and monthly_usd and nothing else")
+        self.refused(text(monthly="0"), "budget.providers.anthropic.monthly_usd must be a finite number above 0 and at most 1000000")
+        self.refused(text(usd="1000000", monthly="1000000.0000000000000001"), "monthly_usd must be a finite number above 0 and at most 1000000")
+        # A double would read this as 240 and let it through.
+        self.refused(text(monthly="240.0000000000000000001"), "budget.providers.anthropic.monthly_usd must not be above budget.providers.anthropic.usd")
+        self.refused(text(monthly="0.000000001"), "budget.providers.anthropic.monthly_usd is too small to draw a line in nano-dollars")
+        # The total's fault is named first, as the service names it.
+        self.refused(text(usd="0.000000001", monthly="0"), "budget.providers.anthropic.usd is too small to draw a line")
+        for monthly in ("6e1", "060", "0x3c", "+60", "60.", "6_0", '"60"', ".inf", "null"):
+            with self.subTest(monthly=monthly):
+                self.refused(text(monthly=monthly), "monthly_usd must be written as a plain decimal number")
+        for monthly in ("!!int 60", "!!str 60", "! 60"):
+            with self.subTest(monthly=monthly):
+                self.refused(text(monthly=monthly), "has a YAML tag")
 
 
 if __name__ == "__main__":

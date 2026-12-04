@@ -298,6 +298,12 @@ export function parseSettleRequest(input: unknown, isProvider: (name: string) =>
   return ledgerRequest(input, isProvider, true);
 }
 
+/** The ref in the path of GET /ledger/reservations/<ref>, in the form a request body takes. */
+export function parseRefInPath(value: string): string {
+  if (!isRef(value)) throw new ValidationError('the ref in the path is not in the accepted form');
+  return value;
+}
+
 export function parseReleaseRequest(input: unknown): string {
   return ref(fields(input, 'body', ['ref']));
 }

@@ -1,0 +1,500 @@
+// The month's budget: a line for each calendar month in UTC below the
+// provider's total. Spend counts in the month of the journal line that
+// records it, and every hold still open counts against the month in which a
+// new reservation is asked. The lines here are those of config/loop.yaml: a
+// stop line of USD 57 and a notice line of USD 30 on anthropic, and USD 9.50
+// and USD 5 on fireworks. Also the read of one ref that the runner asks
+// before it starts a run.
+
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+
+import { budgetFromData, BudgetError, Ledger, LEDGER_FILE, LEDGER_TEXT, loadBudget, monthOf, type Budget } from '../src/ledger.js';
+import { STOPPED_BODY } from '../src/server.js';
+import { call, cleanup, REAL_LOOP_CONFIG_PATH, startControl, tempDir } from './helpers.js';
+
+const A = 'anthropic';
+const F = 'fireworks';
+const MARKER = 'zq7marker';
+
+type Row = Record<string, unknown>;
+
+/** The budget of config/loop.yaml, whose month lines these tests cross. */
+const real: Budget = loadBudget(REAL_LOOP_CONFIG_PATH);
+
+/** A clock a test sets by hand, so that it can stand at the edge of a month. */
+function clockAt(iso: string): { now: () => Date; set: (next: string) => void } {
+  let t = Date.parse(iso);
+  return {
+    now: () => new Date(t),
+    set: (next) => {
+      t = Date.parse(next);
+    },
+  };
+}
+
+function within(fn: (dir: string) => void): void {
+  const dir = tempDir();
+  try {
+    fn(dir);
+  } finally {
+    cleanup(dir);
+  }
+}
+
+function open(dir: string, now: () => Date, b: Budget = real): Ledger {
+  return new Ledger(dir, b, { now, createIfMissing: true });
+}
+
+function providerOf(l: Ledger, name: string): Row {
+  const v = l.view();
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+  const row = (v.body['providers'] as Record<string, Row>)[name];
+  assert.ok(row, name);
+  return row;
+}
+
+function monthRow(l: Ledger, name: string): Row {
+  return providerOf(l, name)['month'] as Row;
+}
+
+function journal(dir: string): string {
+  return readFileSync(path.join(dir, LEDGER_FILE), 'utf8');
+}
+
+// ------------------------------------------------------------ configuration
+
+describe('the month budget in the configuration', () => {
+  it('is read from config/loop.yaml, below each total, with lines drawn by the same fractions', () => {
+    const a = real.providers.get(A);
+    const f = real.providers.get(F);
+    assert.deepEqual([a?.monthNano, a?.monthStopLineNano, a?.monthNoticeLineNano], [60_000_000_000n, 57_000_000_000n, 30_000_000_000n]);
+    assert.deepEqual([f?.monthNano, f?.monthStopLineNano, f?.monthNoticeLineNano], [10_000_000_000n, 9_500_000_000n, 5_000_000_000n]);
+    // The totals stay as they were.
+    assert.deepEqual([a?.budgetNano, a?.stopLineNano, f?.budgetNano, f?.stopLineNano], [240_000_000_000n, 228_000_000_000n, 42_000_000_000n, 39_900_000_000n]);
+  });
+
+  it('refuses a month budget that is missing, not a finite number above 0, above the total, or too small for a line', () => {
+    const budget = (entry: unknown): unknown => ({ budget: { stop_fraction: 0.95, notice_fraction: 0.5, providers: { [A]: entry } } });
+    const range = /budget\.providers\.anthropic\.monthly_usd must be a finite number above 0 and at most 1000000/;
+    const cases: [unknown, RegExp][] = [
+      [{ usd: 240 }, range],
+      [{ usd: 240, monthly_usd: 0 }, range],
+      [{ usd: 240, monthly_usd: -60 }, range],
+      [{ usd: 240, monthly_usd: '60' }, range],
+      [{ usd: 240, monthly_usd: Infinity }, range],
+      [{ usd: 240, monthly_usd: Number.NaN }, range],
+      [{ usd: 240, monthly_usd: true }, range],
+      [{ usd: 240, monthly_usd: null }, range],
+      [{ usd: 1_000_000, monthly_usd: 2_000_000 }, range],
+      [{ usd: 240, monthly_usd: 240.000001 }, /budget\.providers\.anthropic\.monthly_usd must not be above budget\.providers\.anthropic\.usd/],
+      [{ usd: 240, monthly_usd: 1e-12 }, /budget\.providers\.anthropic\.monthly_usd is too small to draw a line in nano-dollars/],
+      [{ usd: 240, monthly_usd: 60, weekly_usd: 15 }, /budget\.providers\.anthropic\.weekly_usd is not accepted/],
+    ];
+    for (const [entry, message] of cases) {
+      assert.throws(() => budgetFromData(budget(entry)), (err: unknown) => err instanceof BudgetError && message.test(err.message), JSON.stringify(entry));
+    }
+    // A month as large as the total is allowed: the month's line then never refuses before the total's.
+    assert.equal(budgetFromData(budget({ usd: 240, monthly_usd: 240 })).providers.get(A)?.monthStopLineNano, 228_000_000_000n);
+  });
+
+  it('reads monthly_usd from its text as written, as the totals are read', () => {
+    within((dir) => {
+      const f = path.join(dir, 'loop.yaml');
+      const text = (monthly: string, usd = '240'): string => `budget:\n  stop_fraction: 0.95\n  notice_fraction: 0.5\n  providers:\n    anthropic:\n      usd: ${usd}\n      monthly_usd: ${monthly}\n`;
+      // A double reads this as 240, the total, and would let it through.
+      writeFileSync(f, text('240.0000000000000000001'));
+      assert.throws(() => loadBudget(f), /monthly_usd must not be above budget\.providers\.anthropic\.usd/);
+      writeFileSync(f, text('59.9999999999999999999'));
+      assert.equal(loadBudget(f).providers.get(A)?.monthNano, 59_999_999_999n);
+      for (const monthly of ['6e1', '060', '0x3c', '+60', '60.', '!!int 60', '!!str 60', '! 60']) {
+        writeFileSync(f, text(monthly));
+        assert.throws(() => loadBudget(f), /monthly_usd must be (written as a plain decimal|a finite number)/, monthly);
+      }
+      for (const monthly of ['"60"', '6_0']) {
+        writeFileSync(f, text(monthly));
+        assert.throws(() => loadBudget(f), /monthly_usd must be a finite number above 0/, monthly);
+      }
+    });
+  });
+});
+
+// ------------------------------------------------------------ the month's line
+
+describe("the month's line", () => {
+  it('allows a reservation that ends exactly at the line and refuses one nano-dollar more, saying the month refused it', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T10:00:00.000Z').now);
+      assert.equal(l.settle({ ref: 'spent', provider: F, usd: 9 }).status, 200);
+      assert.equal(l.reserve({ ref: 'at-line', provider: F, usd: 0.5 }).status, 200);
+      const before = journal(dir);
+      const r = l.reserve({ ref: 'past', provider: F, usd: 0.000000001 });
+      assert.equal(r.status, 409);
+      assert.deepEqual([r.body['error'], r.body['allowed'], r.body['line'], r.body['ref'], r.body['provider']], [LEDGER_TEXT.refusedMonth, false, 'month', 'past', F]);
+      const ledger = r.body['ledger'] as Row;
+      // free_usd is what any reservation may still hold, here nothing. The total alone would allow USD 30.40.
+      assert.deepEqual([ledger['free_usd'], ledger['total_free_usd'], (ledger['month'] as Row)['free_usd']], [0, 30.4, 0]);
+      assert.equal(journal(dir), before);
+      assert.equal(providerOf(l, F)['reserved_usd'], 0.5);
+    });
+  });
+
+  it('allows one nano-dollar below the line and then exactly one more', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T10:00:00.000Z').now);
+      l.settle({ ref: 'spent', provider: A, usd: 50 });
+      assert.equal(l.reserve({ ref: 'r1', provider: A, usd: 6.999999999 }).status, 200);
+      assert.equal(providerOf(l, A)['free_usd'], 0.000000001);
+      assert.equal(l.reserve({ ref: 'r2', provider: A, usd: 0.000000001 }).status, 200);
+      assert.equal(l.reserve({ ref: 'r3', provider: A, usd: 0.000000001 }).body['line'], 'month');
+    });
+  });
+
+  it('names the total when the total would be passed, also when the month has room or would be passed as well', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-10T10:00:00.000Z');
+      const l = open(dir, clock.now);
+      // November's spend is far past November's line. A settle is never refused.
+      assert.equal(l.settle({ ref: 'november', provider: F, usd: 35 }).status, 200);
+      clock.set('2026-12-04T10:00:00.000Z');
+      // December has spent nothing, so only the total limits this.
+      assert.equal(l.reserve({ ref: 'to-total', provider: F, usd: 4.9 }).status, 200);
+      const r = l.reserve({ ref: 'past-total', provider: F, usd: 0.000000001 });
+      assert.deepEqual([r.status, r.body['error'], r.body['line']], [409, LEDGER_TEXT.refused, 'total']);
+      assert.deepEqual([(r.body['ledger'] as Row)['free_usd'], ((r.body['ledger'] as Row)['month'] as Row)['free_usd']], [0, 4.6]);
+      // Past both lines, the total is named, since a new month does not mend it.
+      l.settle({ ref: 'december', provider: F, usd: 9 });
+      const both = l.reserve({ ref: 'past-both', provider: F, usd: 1 });
+      assert.deepEqual([both.status, both.body['line']], [409, 'total']);
+    });
+  });
+
+  it('keeps each provider to its own month', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T10:00:00.000Z').now);
+      assert.equal(l.reserve({ ref: 'f', provider: F, usd: 9.5 }).status, 200);
+      assert.equal(l.reserve({ ref: 'a', provider: A, usd: 57 }).status, 200);
+      assert.equal(l.reserve({ ref: 'a2', provider: A, usd: 0.000000001 }).body['line'], 'month');
+    });
+  });
+
+  it('answers the shape the workflow reads over HTTP: 409, allowed false, ledger.free_usd, and which line', async () => {
+    const clock = clockAt('2026-12-04T10:00:00.000Z');
+    const c = await startControl(tempDir(), {}, { budget: real, now: clock.now });
+    try {
+      assert.equal((await call(`${c.url}/ledger/settle`, 'POST', { ref: 'spent', provider: F, usd: 9 })).status, 200);
+      const r = await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e7-20261204T100000-fireworks', provider: F, usd: 1 });
+      assert.equal(r.status, 409);
+      assert.equal(r.body['allowed'], false);
+      assert.equal(r.body['line'], 'month');
+      assert.equal(r.body['error'], LEDGER_TEXT.refusedMonth);
+      assert.equal((r.body['ledger'] as Row)['free_usd'], 0.5);
+      // GET /ledger shows the month beside the totals.
+      const v = await call(`${c.url}/ledger`, 'GET');
+      const row = (v.body['providers'] as Record<string, Row>)[F] ?? {};
+      assert.deepEqual([row['spent_usd'], row['stop_line_usd'], row['total_free_usd'], row['free_usd']], [9, 39.9, 30.9, 0.5]);
+      assert.deepEqual(row['month'], {
+        month: '2026-12',
+        budget_usd: 10,
+        stop_line_usd: 9.5,
+        notice_line_usd: 5,
+        spent_usd: 9,
+        reserved_usd: 0,
+        free_usd: 0.5,
+        over_stop_line: false,
+        notice_line_reached: true,
+      });
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+});
+
+// ------------------------------------------------------------ which month
+
+describe('the month a spend counts in', () => {
+  it('reads the month in UTC from the time a ledger line carries', () => {
+    assert.equal(monthOf('2026-11-30T23:59:59.999Z'), '2026-11');
+    assert.equal(monthOf('2026-12-01T00:00:00.000Z'), '2026-12');
+    assert.equal(monthOf('2028-02-29T23:59:59.999Z'), '2028-02');
+    assert.equal(monthOf('2028-03-01T00:00:00.000Z'), '2028-03');
+    assert.equal(monthOf('2026-12-31T23:59:59.999Z'), '2026-12');
+    assert.equal(monthOf('2027-01-01T00:00:00.000Z'), '2027-01');
+  });
+
+  it('counts a settle in the month it was settled, so a new month starts with nothing spent', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T23:59:59.999Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'late', provider: F, usd: 9.5 });
+      assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], providerOf(l, F)['free_usd']], ['2026-11', 9.5, 0]);
+      clock.set('2026-12-01T00:00:00.000Z');
+      assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], providerOf(l, F)['free_usd']], ['2026-12', 0, 9.5]);
+      assert.equal(l.reserve({ ref: 'first', provider: F, usd: 9.5 }).status, 200);
+      // The total keeps all of it.
+      assert.equal(providerOf(l, F)['spent_usd'], 9.5);
+    });
+  });
+
+  it('checks a reservation at 23:59:59 on the last day against that month, and counts its settle just after midnight in the next', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T23:59:59.000Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'november', provider: F, usd: 5 });
+      assert.equal(l.reserve({ ref: 'edge', provider: F, usd: 4.5 }).status, 200);
+      assert.equal(l.reserve({ ref: 'one-more', provider: F, usd: 0.000000001 }).body['line'], 'month');
+      clock.set('2026-12-01T00:00:01.000Z');
+      // The hold made in November is still open and counts against December too.
+      assert.deepEqual([monthRow(l, F)['spent_usd'], monthRow(l, F)['reserved_usd'], monthRow(l, F)['free_usd']], [0, 4.5, 5]);
+      assert.equal(l.settle({ ref: 'edge', provider: F, usd: 4 }).status, 200);
+      assert.deepEqual([monthRow(l, F)['month'], monthRow(l, F)['spent_usd'], monthRow(l, F)['reserved_usd'], monthRow(l, F)['free_usd']], ['2026-12', 4, 0, 5.5]);
+      assert.equal(l.reserve({ ref: 'over', provider: F, usd: 5.500000001 }).body['line'], 'month');
+      assert.equal(l.reserve({ ref: 'fits', provider: F, usd: 5.5 }).status, 200);
+      // November keeps what was settled in it, and the settle after midnight is not counted there.
+      const back = open(dir, clockAt('2026-11-30T23:59:59.999Z').now);
+      assert.deepEqual([monthRow(back, F)['month'], monthRow(back, F)['spent_usd']], ['2026-11', 5]);
+    });
+  });
+
+  it('counts a hold still open from an earlier month against the month in which a reservation is asked', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T23:59:59.000Z');
+      const l = open(dir, clock.now);
+      assert.equal(l.reserve({ ref: 'carried', provider: F, usd: 9 }).status, 200);
+      clock.set('2026-12-01T00:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'fits', provider: F, usd: 0.5 }).status, 200);
+      assert.equal(l.reserve({ ref: 'past', provider: F, usd: 0.000000001 }).body['line'], 'month');
+      assert.equal(l.release('carried').status, 200);
+      assert.equal(l.reserve({ ref: 'past', provider: F, usd: 9 }).status, 200);
+    });
+  });
+
+  it('counts a leap day in February and starts March at midnight after it', () => {
+    within((dir) => {
+      const clock = clockAt('2028-02-29T23:59:59.999Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'leap-day', provider: F, usd: 9.5 });
+      assert.equal(monthRow(l, F)['month'], '2028-02');
+      assert.equal(l.reserve({ ref: 'still-february', provider: F, usd: 0.000000001 }).body['line'], 'month');
+      clock.set('2028-03-01T00:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'march', provider: F, usd: 9.5 }).status, 200);
+      assert.equal(monthRow(l, F)['month'], '2028-03');
+    });
+  });
+
+  it('starts a new year at midnight UTC', () => {
+    within((dir) => {
+      const clock = clockAt('2026-12-31T23:59:59.999Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'old-year', provider: A, usd: 57 });
+      assert.equal(l.reserve({ ref: 'too-soon', provider: A, usd: 0.000000001 }).body['line'], 'month');
+      clock.set('2027-01-01T00:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'new-year', provider: A, usd: 57 }).status, 200);
+    });
+  });
+
+  it('is the month in UTC, whatever the local time: half past midnight on 1 December in Oslo is still November', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T23:30:00.000Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'oslo', provider: F, usd: 9.5 });
+      assert.equal(monthRow(l, F)['month'], '2026-11');
+      clock.set('2026-12-01T00:00:00.000Z');
+      assert.equal(l.reserve({ ref: 'december', provider: F, usd: 9.5 }).status, 200);
+    });
+  });
+
+  it('counts what a correction adds in the month the correction was made', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T12:00:00.000Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'run', provider: F, usd: 2 });
+      clock.set('2026-12-01T12:00:00.000Z');
+      assert.equal(l.settle({ ref: 'run', provider: F, usd: 5, correction: true }).status, 200);
+      assert.deepEqual([monthRow(l, F)['spent_usd'], providerOf(l, F)['spent_usd']], [3, 5]);
+    });
+  });
+
+  it('counts a settle after a release in the month of the settle', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T12:00:00.000Z');
+      const l = open(dir, clock.now);
+      l.reserve({ ref: 'run', provider: F, usd: 1 });
+      l.release('run');
+      clock.set('2026-12-01T12:00:00.000Z');
+      const s = l.settle({ ref: 'run', provider: F, usd: 1 });
+      assert.equal(s.body['after_release'], true);
+      assert.equal(monthRow(l, F)['spent_usd'], 1);
+    });
+  });
+
+  it('counts a settle without a reservation, as the opening figures were entered, in the month it was entered', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T09:30:00.000Z').now);
+      l.settle({ ref: 'run-log-rows-1-221-fireworks', provider: F, usd: 4.053273544, source: 'by_hand' });
+      assert.deepEqual([monthRow(l, F)['spent_usd'], monthRow(l, F)['free_usd']], [4.053273544, 5.446726456]);
+      const again = open(dir, clockAt('2026-12-31T23:59:59.999Z').now);
+      assert.deepEqual([monthRow(again, F)['spent_usd'], monthRow(again, F)['free_usd']], [4.053273544, 5.446726456]);
+      assert.equal(monthRow(open(dir, clockAt('2027-01-01T00:00:00.000Z').now), F)['spent_usd'], 0);
+    });
+  });
+});
+
+// ------------------------------------------------------------ the journal
+
+describe('the journal and the month', () => {
+  // A journal as the ledger wrote it before the month existed: every kind of
+  // line, notes included, across the turn of a month.
+  const OLD = [
+    '{"op":"created","at":"2026-11-20T09:00:00.000Z"}',
+    '{"op":"settle","ref":"opening-fireworks","provider":"fireworks","at":"2026-11-20T09:00:01.000Z","source":"by_hand","nano":"20000000000"}',
+    '{"op":"reserve","ref":"e1-held","provider":"fireworks","at":"2026-11-30T23:59:59.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}',
+    '{"op":"settle","ref":"e2","provider":"fireworks","at":"2026-12-01T00:00:01.000Z","nano":"1500000000"}',
+    '{"op":"correct","ref":"e2","provider":"fireworks","at":"2026-12-02T10:00:00.000Z","nano":"2000000000"}',
+    '{"op":"ack","provider":"fireworks","line":"21000000000","at":"2026-12-02T11:00:00.000Z"}',
+    '{"op":"reserve","ref":"e3","provider":"anthropic","at":"2026-12-03T10:00:00.000Z","nano":"1848000000"}',
+    '{"op":"release","ref":"e3","at":"2026-12-03T10:00:05.000Z"}',
+  ].join('\n');
+
+  it('loads a journal written before the month existed without loss, and takes the month of each line from its time', () => {
+    within((dir) => {
+      const file = path.join(dir, LEDGER_FILE);
+      writeFileSync(file, `${OLD}\n`);
+      const l = new Ledger(dir, real, { now: clockAt('2026-12-04T10:00:00.000Z').now });
+      assert.equal(l.problem, undefined, l.detail);
+      const f = providerOf(l, F);
+      assert.deepEqual([f['spent_usd'], f['reserved_usd'], f['open_reservations'], f['corrections_usd'], f['notice_crossed'], f['notice_acknowledged']], [22, 1, 1, 0.5, true, true]);
+      // December holds the settle after midnight and the correction, and the hold carried over from November.
+      assert.deepEqual(f['month'], { month: '2026-12', budget_usd: 10, stop_line_usd: 9.5, notice_line_usd: 5, spent_usd: 2, reserved_usd: 1, free_usd: 6.5, over_stop_line: false, notice_line_reached: false });
+      assert.deepEqual([f['free_usd'], f['total_free_usd']], [6.5, 16.9]);
+      assert.deepEqual([providerOf(l, A)['spent_usd'], providerOf(l, A)['reserved_usd']], [0, 0]);
+      // Reading it changed nothing in the file.
+      assert.equal(journal(dir), `${OLD}\n`);
+      assert.equal(l.reserve({ ref: 'e4', provider: F, usd: 6.5 }).status, 200);
+      assert.equal(l.reserve({ ref: 'e5', provider: F, usd: 0.000000001 }).body['line'], 'month');
+    });
+  });
+
+  it('writes lines in the form the earlier version wrote and reads, with no field added', () => {
+    within((dir) => {
+      const l = open(dir, clockAt('2026-12-04T10:00:00.000Z').now);
+      l.reserve({ ref: 'r', provider: F, usd: 1, model: 'kimi-k3', issue_key: 'ROA-5', source: 'loop' });
+      l.settle({ ref: 'r', provider: F, usd: 0.5 });
+      l.settle({ ref: 'r', provider: F, usd: 0.75, correction: true });
+      l.reserve({ ref: 'q', provider: A, usd: 1 });
+      l.release('q');
+      const lines = journal(dir).split('\n').filter(Boolean).slice(1);
+      assert.deepEqual(lines, [
+        '{"op":"reserve","ref":"r","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","model":"kimi-k3","issue_key":"ROA-5","source":"loop","nano":"1000000000"}',
+        '{"op":"settle","ref":"r","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"500000000"}',
+        '{"op":"correct","ref":"r","provider":"fireworks","at":"2026-12-04T10:00:00.000Z","nano":"750000000"}',
+        '{"op":"reserve","ref":"q","provider":"anthropic","at":"2026-12-04T10:00:00.000Z","nano":"1000000000"}',
+        '{"op":"release","ref":"q","at":"2026-12-04T10:00:00.000Z"}',
+      ]);
+    });
+  });
+
+  it('gives the same month figures after a restart, worked out again from the journal', () => {
+    within((dir) => {
+      const clock = clockAt('2026-11-30T23:59:59.000Z');
+      const l = open(dir, clock.now);
+      l.settle({ ref: 'n', provider: A, usd: 30 });
+      l.reserve({ ref: 'held', provider: A, usd: 10 });
+      clock.set('2026-12-01T00:00:01.000Z');
+      l.settle({ ref: 'd', provider: A, usd: 7 });
+      const before = providerOf(l, A);
+      const after = providerOf(open(dir, clock.now), A);
+      assert.deepEqual(after, before);
+      assert.deepEqual((after['month'] as Row)['free_usd'], 40);
+    });
+  });
+});
+
+// ------------------------------------------------------------ one ref
+
+describe('GET /ledger/reservations/{ref}', () => {
+  it('answers a held reservation with its provider and the exact amount held', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real, now: clockAt('2026-12-04T10:00:00.000Z').now });
+    try {
+      assert.equal((await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'e9-20261204T100000-run', provider: F, usd: 1.000000001 })).status, 200);
+      const r = await call(`${c.url}/ledger/reservations/e9-20261204T100000-run`, 'GET');
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.body, { ref: 'e9-20261204T100000-run', provider: F, state: 'reserved', reserved_usd: 1.000000001, reserved_nano: '1000000001', since: '2026-12-04T10:00:00.000Z' });
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('answers a settled and a released ref with their state, and an unknown ref with 404 and the code unknown_ref', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real });
+    try {
+      await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'done', provider: A, usd: 2 });
+      await call(`${c.url}/ledger/settle`, 'POST', { ref: 'done', provider: A, usd: 0.25 });
+      await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'dropped', provider: F, usd: 1 });
+      await call(`${c.url}/ledger/release`, 'POST', { ref: 'dropped' });
+      assert.deepEqual((await call(`${c.url}/ledger/reservations/done`, 'GET')).body, { ref: 'done', provider: A, state: 'settled', spent_usd: 0.25 });
+      assert.deepEqual((await call(`${c.url}/ledger/reservations/dropped`, 'GET')).body, { ref: 'dropped', provider: F, state: 'released', released_usd: 1 });
+      const before = journal(c.dataDir);
+      const unknown = await call(`${c.url}/ledger/reservations/never`, 'GET');
+      assert.deepEqual([unknown.status, unknown.body], [404, { error: LEDGER_TEXT.unknownRef, code: 'unknown_ref' }]);
+      assert.equal(journal(c.dataDir), before);
+      // A path that is not a route at all is a plain 404 without the code.
+      const route = await call(`${c.url}/ledger/reservation/done`, 'GET');
+      assert.deepEqual([route.status, route.body['code']], [404, undefined]);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('refuses a ref that is not in the form a body takes, without repeating it', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real });
+    try {
+      for (const bad of ['', '-x', `.${MARKER}`, `${MARKER}%41`, `${MARKER}/x`, `${MARKER}${'x'.repeat(60)}`, `${MARKER}%2Fx`, `${MARKER} x`]) {
+        const r = await call(`${c.url}/ledger/reservations/${bad}`, 'GET');
+        assert.equal(r.status, 400, bad);
+        assert.equal(r.body['error'], 'the ref in the path is not in the accepted form', bad);
+        assert.ok(!r.text.includes(MARKER), bad);
+      }
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('takes GET only and no query, and is closed while the loop is stopped', async () => {
+    const c = await startControl(tempDir(), {}, { budget: real });
+    try {
+      await call(`${c.url}/ledger/reserve`, 'POST', { ref: 'held', provider: A, usd: 1 });
+      assert.equal((await call(`${c.url}/ledger/reservations/held`, 'POST', {})).status, 405);
+      assert.equal((await call(`${c.url}/ledger/reservations/held?x=1`, 'GET')).status, 400);
+      assert.equal((await call(`${c.url}/stop`, 'POST', { reason: 'test' })).status, 200);
+      const stopped = await call(`${c.url}/ledger/reservations/held`, 'GET');
+      assert.deepEqual([stopped.status, stopped.body], [503, STOPPED_BODY]);
+      // GET /ledger stays open, as before.
+      assert.equal((await call(`${c.url}/ledger`, 'GET')).status, 200);
+      assert.equal((await call(`${c.url}/stop`, 'DELETE')).status, 200);
+      assert.equal((await call(`${c.url}/ledger/reservations/held`, 'GET')).status, 200);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
+  it('is refused with 503 when the ledger cannot be trusted', async () => {
+    const dir = tempDir();
+    writeFileSync(path.join(dir, LEDGER_FILE), '{"op":"created","at":"2026-12-04T09:00:00.000Z"}\nnot a line\n');
+    const c = await startControl(dir, {}, { budget: real, createIfMissing: false });
+    try {
+      const r = await call(`${c.url}/ledger/reservations/held`, 'GET');
+      assert.deepEqual([r.status, r.body], [503, { error: LEDGER_TEXT.unreadable }]);
+    } finally {
+      await c.close();
+      cleanup(dir);
+    }
+  });
+});

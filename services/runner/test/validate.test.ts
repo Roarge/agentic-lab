@@ -16,12 +16,13 @@ const HOSTS = new Set(['api.anthropic.com', 'api.fireworks.ai', 'fake:8443']);
 
 export function runBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    reservation_ref: 'e101-20261204T100000-run',
     role: 'writer',
     upstream: 'https://api.anthropic.com',
     auth_header: 'x-api-key',
     model: 'claude-haiku-5-5',
     prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
-    caps: { cost_usd: 2.5, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+    caps: { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
     allowed_betas: [],
     system_prompt: 'You contribute to a small package.',
     prompt: 'Add a helper.',
@@ -65,6 +66,8 @@ describe('agent run request', () => {
   it('accepts a full body', () => {
     const run = parseRunRequest(runBody(), HOSTS);
     assert.equal(run.upstream_host, 'api.anthropic.com');
+    assert.equal(run.reservation_ref, 'e101-20261204T100000-run');
+    assert.deepEqual(run.caps, { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 });
     assert.deepEqual(run.identity_terms, ['haiku', 'claude-haiku']);
     assert.deepEqual(parseRunRequest(runBody({ identity_terms: [] }), HOSTS).identity_terms, []);
   });
@@ -105,11 +108,11 @@ describe('agent run request', () => {
 
   it('refuses bad caps, author, effort, betas and policy', () => {
     const bad: Record<string, unknown>[] = [
-      { caps: { cost_usd: 0, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 17, wall_clock_s: 60, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 5, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1001 } },
-      { caps: { cost_usd: 1, requests: 1.5, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 0, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 17, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 1, wall_clock_s: 5, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1001 } },
+      { caps: { requests: 1.5, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
       { git_author: { name: 'A <b>', email: 'a@b.c' } },
       { git_author: { name: 'A', email: 'not-an-email' } },
       { git_author: { name: ' A', email: 'a@b.c' } },
@@ -149,7 +152,36 @@ describe('agent run request', () => {
     for (const overrides of bad) assert.throws(() => parseRunRequest(runBody(overrides), HOSTS), ValidationError, JSON.stringify(Object.keys(overrides)));
   });
 
+  it('needs the ref of a reservation, named first, and refuses a cost cap of its own', () => {
+    // A body as the workflow sent it before reservations were asked for: the first fault named is the missing ref.
+    const old = runBody({ caps: { cost_usd: 1, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 } });
+    delete old['reservation_ref'];
+    assert.throws(() => parseRunRequest(old, HOSTS), { name: 'ValidationError', message: 'body.reservation_ref must be a string' });
+    // The cap is the amount the reservation holds. One in the request is refused, not ignored.
+    assert.throws(() => parseRunRequest(runBody({ caps: { cost_usd: 1, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 } }), HOSTS), {
+      name: 'ValidationError',
+      message: 'body.caps has a field that is not accepted: "cost_usd"',
+    });
+    for (const ref of [7, null, '']) {
+      assert.throws(() => parseRunRequest(runBody({ reservation_ref: ref }), HOSTS), /body\.reservation_ref must be/, String(ref));
+    }
+    for (const ref of ['-e1', '.e1', 'e1/run', 'e1 run', 'e1%3Arun', 'e1?x', `e${'1'.repeat(64)}`, 'e1\u0000']) {
+      assert.throws(() => parseRunRequest(runBody({ reservation_ref: ref }), HOSTS), ValidationError, ref);
+    }
+    // Every letter the ledger takes in a ref, and the longest ref it takes.
+    for (const ref of ['e1:a.b_c-D', `e${'1'.repeat(63)}`, 'R']) {
+      assert.equal(parseRunRequest(runBody({ reservation_ref: ref }), HOSTS).reservation_ref, ref);
+    }
+  });
+
   it('never repeats a value in an error', () => {
+    try {
+      parseRunRequest(runBody({ reservation_ref: 'secret-ref-value/x' }), HOSTS);
+      assert.fail('expected an error');
+    } catch (err) {
+      assert.ok(err instanceof ValidationError);
+      assert.ok(!err.message.includes('secret-ref-value'));
+    }
     try {
       parseRunRequest(runBody({ upstream: 'https://secret-host-value.example' }), HOSTS);
       assert.fail('expected an error');

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read the budget ledger and enter into it by hand.
 
-  scripts/ledger.py show                          what is spent, held and free at each provider
+  scripts/ledger.py show                          what is spent, held and free at each provider, in total and this month
   scripts/ledger.py open                          the reservations that are still held
   scripts/ledger.py settle <ref> <provider> <usd> count a spend, with or without a reservation
   scripts/ledger.py ack <provider>                say that a crossed notice line has been passed on
@@ -63,8 +63,17 @@ def main():
                 notice = "crossed " + str(p["notice_crossed_at"]) + (", acknowledged" if p["notice_acknowledged"] else ", NOT acknowledged")
             print(
                 f"{name}: spent {p['spent_usd']} of {p['budget_usd']}, held {p['reserved_usd']} in {p['open_reservations']}, "
-                f"free {p['free_usd']} below the stop line at {p['stop_line_usd']}. Notice line {p['notice_line_usd']}: {notice}"
+                f"free {p.get('total_free_usd', p['free_usd'])} below the stop line at {p['stop_line_usd']}. Notice line {p['notice_line_usd']}: {notice}"
             )
+            # A control service from before the month's budget answers without it.
+            m = p.get("month")
+            if m:
+                reached = ", notice line reached" if m["notice_line_reached"] else ""
+                print(
+                    f"  {m['month']} (UTC): spent {m['spent_usd']} of {m['budget_usd']}, held {m['reserved_usd']}, "
+                    f"free {m['free_usd']} below the month's stop line at {m['stop_line_usd']}{reached}. "
+                    f"A reservation may hold {p['free_usd']}"
+                )
         return
     if len(args) == 4 and args[0] == "settle":
         ref, provider, usd = args[1:]

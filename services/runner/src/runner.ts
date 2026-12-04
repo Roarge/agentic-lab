@@ -50,6 +50,7 @@ import {
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
 import type { RunRecord, Store, WorkspaceRecord } from './store.js';
+import { httpReservations, type Reservations } from './reservation.js';
 import type { PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
@@ -72,15 +73,52 @@ function remoteFailure(err: unknown, what: string): RunnerError {
   return isAuthRefusal(err) ? new RunnerError(401, AUTH_REFUSED) : new RunnerError(502, `${what}: ${short(err)}`);
 }
 
-/** An error with an HTTP status, for refusals the caller should see. */
+/** An error with an HTTP status, for refusals the caller should see, and a code where a caller acts on which refusal it is. */
 export class RunnerError extends Error {
   override name = 'RunnerError';
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
+}
+
+/**
+ * The refusals of a run start that concern its reservation, with the code
+ * each is answered with. None of them starts anything or spends anything.
+ * The texts never repeat the ref.
+ */
+export const RESERVATION_REFUSALS = {
+  reservation_used: 'the reservation has already started a run',
+  reservation_unknown: 'the ledger holds nothing under reservation_ref',
+  reservation_closed: 'the reservation is settled or released, so nothing is held under it',
+  reservation_other_provider: 'the reservation is for another provider than the one the run spends at',
+  reservation_too_small: 'the reservation holds less than the smallest cost cap, USD 0.000001',
+  reservation_too_large: 'the reservation holds more than the egress proxy takes as a cost cap, USD 1000000',
+  ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
+} as const;
+export type ReservationRefusal = keyof typeof RESERVATION_REFUSALS;
+
+function refusal(code: ReservationRefusal): RunnerError {
+  return new RunnerError(code === 'ledger_unavailable' ? 503 : 409, RESERVATION_REFUSALS[code], code);
+}
+
+/** The egress proxy takes a cost cap in whole micro-dollars, from above 0 to USD 1,000,000. */
+const MAX_CAP_MICRO = 1_000_000n * 1_000_000n;
+
+/**
+ * The cost cap for a reservation of so many nano-dollars: the amount held,
+ * rounded down to the micro-dollar the egress proxy counts in, so that the
+ * cap is never above what is held. Exported for tests.
+ */
+export function capOf(nano: bigint): number {
+  const micro = nano / 1000n;
+  if (micro < 1n) throw refusal('reservation_too_small');
+  if (micro > MAX_CAP_MICRO) throw refusal('reservation_too_large');
+  // Six decimals at most, and at most 13 digits in all, which a double holds exactly enough for String to give them back.
+  return Number(`${(micro / 1_000_000n).toString()}.${(micro % 1_000_000n).toString().padStart(6, '0')}`);
 }
 
 const MAX_PATCHES = 500;
@@ -233,12 +271,16 @@ export class Runner {
   readonly #locks = new Map<string, Promise<unknown>>();
   readonly #reservedAddresses = new Set<string>();
   readonly #depsBuilds = new Map<string, Promise<void>>();
+  readonly #reservations: Reservations;
+  /** Refs whose run start is being decided, so that two requests with one ref cannot both pass the check before either is recorded. */
+  readonly #startingRefs = new Set<string>();
 
-  constructor(config: Config, docker: Docker, store: Store, log: Logger) {
+  constructor(config: Config, docker: Docker, store: Store, log: Logger, reservations: Reservations = httpReservations(config.controlUrl)) {
     this.#config = config;
     this.#docker = docker;
     this.#store = store;
     this.#log = log;
+    this.#reservations = reservations;
     this.#volume = dataVolume(config.dataVolume);
     this.#slots = new Slots(config.maxConcurrentRuns);
     this.#verifySlots = new Slots(config.maxConcurrentVerify);
@@ -785,13 +827,47 @@ export class Runner {
     return readUntrusted(this.#abs(this.#rel(run.workspace_id, 'runs', run.id, 'out', 'transcript.jsonl')), MAX_TRANSCRIPT_BYTES);
   }
 
+  /**
+   * Starts a run under the reservation it names, or refuses. The ledger is
+   * asked before anything is created: the reservation must be held, for the
+   * provider of the run's upstream host, and no run may have been started
+   * under it before, here or before a restart. The amount held is the cost
+   * cap the egress proxy is armed with. A request's own cost cap is refused
+   * when it is parsed.
+   */
   async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
     this.workspace(wsId);
-    // The same lock as deleteWorkspace, and the checks again once it is held.
-    return this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key));
+    const ref = req.reservation_ref;
+    // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
+    if (this.#startingRefs.has(ref) || this.#refUsed(ref)) throw refusal('reservation_used');
+    this.#startingRefs.add(ref);
+    try {
+      const provider = this.#config.upstreamProviders.get(req.upstream_host);
+      // loadConfig refuses an allowed host without a provider, so this is a fault of the runner and not of the request.
+      if (provider === undefined) throw new RunnerError(500, 'the upstream host has no provider in RUNNER_UPSTREAM_PROVIDERS');
+      const held = await this.#reservations.read(ref);
+      if (held.kind === 'unavailable') {
+        this.#log('reservation_unconfirmed', { workspace_id: wsId, detail: held.detail });
+        throw refusal('ledger_unavailable');
+      }
+      if (held.kind === 'unknown') throw refusal('reservation_unknown');
+      if (held.provider !== provider) throw refusal('reservation_other_provider');
+      if (held.kind === 'closed') throw refusal('reservation_closed');
+      const cap = capOf(held.nano);
+      // The same lock as deleteWorkspace, and the checks again once it is held.
+      return await this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key, { ref, provider, cap }));
+    } finally {
+      this.#startingRefs.delete(ref);
+    }
   }
 
-  async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret): Promise<string> {
+  /** Whether a run was started under the ref. Run records outlive their workspace and a restart. */
+  #refUsed(ref: string): boolean {
+    for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) return true;
+    return false;
+  }
+
+  async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret, under: { ref: string; provider: string; cap: number }): Promise<string> {
     const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
     const id = newId('r');
@@ -803,7 +879,10 @@ export class Runner {
       status: 'queued',
       error: null,
       created_at: now(),
-      caps: req.caps,
+      reservation_ref: under.ref,
+      provider: under.provider,
+      // The cap last, so that nothing in the request's caps can stand in for it.
+      caps: { ...req.caps, cost_usd: under.cap },
       policy: req.policy,
       git_author: req.git_author,
       start_sha: ws.head_sha,
@@ -1009,7 +1088,8 @@ export class Runner {
         key: key.reveal(),
         allowed_betas: req.allowed_betas,
         models: { [req.model]: model },
-        caps: { cost_usd: req.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
+        // The cost cap is the amount the reservation held when the run was started.
+        caps: { cost_usd: run.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
       };
       if (req.drop_system_blocks !== undefined) arm['drop_system_blocks'] = req.drop_system_blocks;
       if (req.max_structural_tokens !== undefined) arm['max_structural_tokens'] = req.max_structural_tokens;
