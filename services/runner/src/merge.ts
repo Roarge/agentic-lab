@@ -124,6 +124,14 @@ export function splitLines(data: Buffer): Buffer[] {
   return lines;
 }
 
+/** A line without its line feed and a carriage return before it. */
+function lineBody(line: Buffer): Buffer {
+  let end = line.length;
+  if (line[end - 1] === 0x0a) end--;
+  if (line[end - 1] === 0x0d) end--;
+  return line.subarray(0, end);
+}
+
 /** How many times the first byte of a line repeats at its start, when it is one of < | = >. Otherwise 0. */
 function leadingMarkRun(line: Buffer): number {
   const first = line[0];
@@ -189,7 +197,11 @@ export function marksOutside(data: Buffer, versions: readonly Buffer[], size: nu
  * repeat, the places form a range, and any place in both sides' ranges gives
  * the same result. The result is refused too when it would join two lines,
  * which happens only when the default branch's run ends the file without a
- * line feed and the ref's run follows it.
+ * line feed and the ref's run follows it, and when the two runs share a line,
+ * a blank one included, compared without its line feed and a carriage return
+ * before it, since both sides may then have added the same thing. Moving a
+ * run within its range only turns it round, so the lines it holds are the
+ * same at every place.
  */
 export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buffer | null {
   const b = splitLines(base);
@@ -209,7 +221,11 @@ export function appendBoth(base: Buffer, ref: Buffer, defaultSide: Buffer): Buff
   if (ro === null || rt === null) return null;
   const k = Math.max(ro[0], rt[0]);
   if (k > Math.min(ro[1], rt[1])) return null;
-  const lines = [...b.slice(0, k), ...t.slice(k, k + t.length - b.length), ...o.slice(k, k + o.length - b.length), ...b.slice(k)];
+  const fromDefault = t.slice(k, k + t.length - b.length);
+  const fromRef = o.slice(k, k + o.length - b.length);
+  const seen = new Set(fromDefault.map((l) => byteKey(lineBody(l))));
+  if (fromRef.some((l) => seen.has(byteKey(lineBody(l))))) return null;
+  const lines = [...b.slice(0, k), ...fromDefault, ...fromRef, ...b.slice(k)];
   if (lines.slice(0, -1).some((l) => l[l.length - 1] !== 0x0a)) return null;
   return Buffer.concat(lines);
 }

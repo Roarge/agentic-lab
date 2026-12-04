@@ -83,7 +83,8 @@ function bruteForce(base: string[], ref: string[], def: string[]): string[] | nu
     const t = def.slice(k, k + def.length - base.length);
     const join = (ins: string[]): string => JSON.stringify([...base.slice(0, k), ...ins, ...base.slice(k)]);
     if (ref.length < base.length || def.length < base.length) return null;
-    if (join(o) === JSON.stringify(ref) && join(t) === JSON.stringify(def)) results.add(join([...t, ...o]));
+    // Runs that share a line are left in conflict.
+    if (join(o) === JSON.stringify(ref) && join(t) === JSON.stringify(def) && !o.some((x) => t.includes(x))) results.add(join([...t, ...o]));
   }
   // Every place that holds gives the same result.
   assert.ok(results.size <= 1, `${JSON.stringify({ base, ref, def })} gives ${String(results.size)} results`);
@@ -100,10 +101,25 @@ const lines = (xs: string[]): Buffer => B(xs.map((x) => `${x}\n`).join(''));
 
 describe('the append-only rule', () => {
   it('keeps both insertions at the same place, the default branch\'s lines first', () => {
+    const base = B('# Changes\n\n## Unreleased\n- older\n\n## 1.0\n- first\n');
+    const ref = B('# Changes\n\n## Unreleased\n- from the ref\n- older\n\n## 1.0\n- first\n');
+    const def = B('# Changes\n\n## Unreleased\n- from the default branch\n- and another\n- older\n\n## 1.0\n- first\n');
+    assert.equal(text(appendBoth(base, ref, def)), '# Changes\n\n## Unreleased\n- from the default branch\n- and another\n- from the ref\n- older\n\n## 1.0\n- first\n');
+  });
+
+  it('leaves the file in conflict when the two runs share a line, a blank one included, with or without its line ending', () => {
+    // Both sides inserted r, and the default branch d after it.
+    assert.equal(appendBoth(B('a\n'), B('a\nr\n'), B('a\nr\nd\n')), null);
+    // The same two lines in another order.
+    assert.equal(appendBoth(B('a\n'), B('a\nx\ny\n'), B('a\ny\nx\n')), null);
+    // A line that ends the file without a line feed, and one that ends with a carriage return.
+    assert.equal(appendBoth(B('a\n'), B('a\nr'), B('a\nr\nd\n')), null);
+    assert.equal(appendBoth(B('a\n'), B('a\nr\r\n'), B('a\nd\nr\n')), null);
+    // Two sections, each with the blank line that sets it off.
     const base = B('# Changes\n\n## 1.0\n- first\n');
     const ref = B('# Changes\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
     const def = B('# Changes\n\n## 1.1\n- from the default branch\n\n## 1.0\n- first\n');
-    assert.equal(text(appendBoth(base, ref, def)), '# Changes\n\n## 1.1\n- from the default branch\n\n## 1.2\n- from the ref\n\n## 1.0\n- first\n');
+    assert.equal(appendBoth(base, ref, def), null);
   });
 
   it('keeps both when each side appends at the end, and when the base is empty', () => {
@@ -294,14 +310,14 @@ describe('the merge of the default branch', () => {
   });
 
   it('settles a listed file by the rule, and leaves every other path as git merged it', async () => {
-    const log = { base: '# Log\n\n## 1.0\n', ref: '# Log\n\n## Ref\n\n## 1.0\n', def: '# Log\n\n## Main\n\n## 1.0\n' };
+    const log = { base: '# Log\n\n## Unreleased\n- older\n', ref: '# Log\n\n## Unreleased\n- from the ref\n- older\n', def: '# Log\n\n## Unreleased\n- from main\n- older\n' };
     const b = build({ 'CHANGELOG.md': log.base, 'x.txt': '1\n' }, { 'CHANGELOG.md': log.ref, 'x.txt': '1\n2\n' }, { 'CHANGELOG.md': log.def, 'y.txt': 'y\n', 'x.txt': '1\n' });
     const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
     assert.equal(out.outcome, 'merged');
     if (out.outcome !== 'merged') return;
     assert.deepEqual(out.appended, ['CHANGELOG.md']);
     assert.deepEqual(parents(b.p, out.commit), [b.ref, b.def]);
-    assert.equal(b.p.show(out.commit, 'CHANGELOG.md').toString(), '# Log\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    assert.equal(b.p.show(out.commit, 'CHANGELOG.md').toString(), '# Log\n\n## Unreleased\n- from main\n- from the ref\n- older\n');
     const own = gitsOwn(b);
     assert.deepEqual([...own.conflicted], ['CHANGELOG.md']);
     const mine = entries(b.p, out.commit);
@@ -314,6 +330,13 @@ describe('the merge of the default branch', () => {
     const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
     assert.equal(out.outcome, 'conflict');
     if (out.outcome === 'conflict') assert.deepEqual([out.conflicts, out.appended], [['NEWS.md'], []]);
+  });
+
+  it('leaves a listed file in conflict when the two sides inserted a line they share', async () => {
+    const b = build({ 'CHANGELOG.md': 'a\n' }, { 'CHANGELOG.md': 'a\nr\n' }, { 'CHANGELOG.md': 'a\nr\nd\n' });
+    const out = await mergeDefault(input(b, { appendOnly: ['CHANGELOG.md'] }));
+    assert.equal(out.outcome, 'conflict');
+    if (out.outcome === 'conflict') assert.deepEqual([out.conflicts, out.appended], [['CHANGELOG.md'], []]);
   });
 
   it('leaves a listed file in conflict when a side did more than insert lines', async () => {

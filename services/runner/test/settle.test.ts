@@ -286,17 +286,17 @@ const BASE: Files = {
   'src/a.ts': 'export const a = 1;\nexport const b = 2;\n',
   'src/b.ts': 'b\n',
   'README.md': 'Package\n=======\n\nUsage: old.\n',
-  'CHANGELOG.md': '# Changes\n\n## 1.0\n',
+  'CHANGELOG.md': '# Changes\n\n## Unreleased\n- older\n',
   'docs/guide.md': 'guide\n',
 };
-const REF: Files = { ...BASE, 'src/a.ts': 'export const a = 10;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref.\n', 'CHANGELOG.md': '# Changes\n\n## Ref\n\n## 1.0\n' };
+const REF: Files = { ...BASE, 'src/a.ts': 'export const a = 10;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref.\n', 'CHANGELOG.md': '# Changes\n\n## Unreleased\n- from the ref\n- older\n' };
 // The default branch changes a path outside the writer's allowed paths, and its text and message hold an identity term.
 const DEF: Files = {
   ...BASE,
   'src/a.ts': 'export const a = 100;\nexport const b = 2;\n',
   'src/b.ts': 'b from main\n',
   'README.md': 'Package\n=======\n\nUsage: from main.\n',
-  'CHANGELOG.md': '# Changes\n\n## Main\n\n## 1.0\n',
+  'CHANGELOG.md': '# Changes\n\n## Unreleased\n- from main\n- older\n',
   'docs/guide.md': 'guide, by Kestrel\n',
 };
 const SETTLED = { 'src/a.ts': 'export const a = 110;\nexport const b = 2;\n', 'README.md': 'Package\n=======\n\nUsage: from the ref, and from main.\n' };
@@ -407,7 +407,7 @@ describe('a workspace made with a merge of the default branch', () => {
     assert.equal(g(work, ['for-each-ref', 'refs/runner/']), '');
     assert.deepEqual(markLines(readFileSync(path.join(work, 'src/a.ts')), 8), [1, 3, 5, 7]);
     assert.equal(readFileSync(path.join(work, 'src/b.ts'), 'utf8'), 'b from main\n');
-    assert.equal(readFileSync(path.join(work, 'CHANGELOG.md'), 'utf8'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    assert.equal(readFileSync(path.join(work, 'CHANGELOG.md'), 'utf8'), '# Changes\n\n## Unreleased\n- from main\n- from the ref\n- older\n');
     await refusedWith(s.runner.verify(ws.id, { command: ['true'], timeout_s: 60 }), 409, 'merge_unsettled');
     const pushErr = await refusedWith(s.runner.push(ws.id, { branch: 'issue/x', expect_sha: r.ref, force: false }, token()), 409, 'merge_unsettled');
     assert.equal(pushErr.message, MERGE_UNSETTLED);
@@ -563,7 +563,7 @@ describe('a run on a workspace whose merge is in conflict', () => {
     const after = treeEntries(base, head);
     for (const [p, e] of markedEntries) if (p !== 'src/a.ts' && p !== 'README.md') assert.equal(after.get(p), e, p);
     assert.equal(after.size, markedEntries.size);
-    assert.equal(show(base, head, 'CHANGELOG.md'), '# Changes\n\n## Main\n\n## Ref\n\n## 1.0\n');
+    assert.equal(show(base, head, 'CHANGELOG.md'), '# Changes\n\n## Unreleased\n- from main\n- from the ref\n- older\n');
     // Only the writer's change is the run's: one commit, the two files, and no finding for what the default branch brought.
     assert.deepEqual(run.commits.map((c) => c.sha), [head]);
     assert.deepEqual(run.files.map((f) => f.path).sort(), ['README.md', 'src/a.ts']);
