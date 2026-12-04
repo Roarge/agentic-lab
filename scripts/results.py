@@ -81,6 +81,11 @@ def own_cost(rows):
     return sum(num(r["gate_cost_usd"]) + num(r["cost_usd"]) + num(r["review_cost_usd"]) for r in rows)
 
 
+def is_hand_back(r):
+    """A row in which the loop gave an issue back to the queue, whether or not Linear took it."""
+    return r["stage"] == "update" and (r["outcome"] == "handed_back" or r["cause"] == "hand_back_failed")
+
+
 def passed_checks(r):
     return r["verify_exit"] == 0
 
@@ -189,16 +194,17 @@ def cost_per_merged(out, everything, log):
         out += [f"{count(len(merged), 'change', 'changes')} merged. A merged change's own issue cost USD {usd(statistics.mean(own))} on average "
                 f"(lowest {usd(min(own))}, highest {usd(max(own))}). Everything spent on live work divided by the merged changes is "
                 f"USD {usd(total / len(merged))} each, and that is the figure a team pays.", ""]
-    # An update is not put to the gate, so its rows are not counted among those that could have been.
-    updates = [r for r in live if r["stage"] == "update"]
-    asked = [r for r in live if r["stage"] != "update"]
+    # A hand-back puts an issue back in the queue and asks no model, so its row is not counted among the attempts.
+    backs = [r for r in live if is_hand_back(r)]
+    asked = [r for r in live if not is_hand_back(r)]
     gated = sum(1 for r in asked if r["gate_cost_usd"] is not None)
     planned = sum(1 for r in live if r["stage"] == "plan")
     writes = [r for r in live if r["stage"] == "write"]
     reviewed = sum(1 for r in writes if r["review_cost_usd"] is not None)
     short = gated < len(asked) or planned < len(issues) or reviewed < len(writes)
-    rows_text = f"{len(asked)} live rows" + (f" that are not updates of a pull request ({len(updates)} are)" if updates else "")
-    out += [f"Of the {rows_text}, {gated} went through the gate. {planned} of the {len(issues)} issues were planned with agreed tests, "
+    rows_text = f"{len(asked)} live rows" + (" that record an attempt" if backs else "")
+    backs_text = f"{count(len(backs), 'more row records', 'more rows record')} a hand-back, which asks no model. " if backs else ""
+    out += [f"Of the {rows_text}, {gated} went through the gate. {backs_text}{planned} of the {len(issues)} issues were planned with agreed tests, "
             f"and {reviewed} of the {len(writes)} writer runs {'was' if reviewed == 1 else 'were'} followed by a review."
             + (" A run that lacked a stage cost less than a run through every stage will." if short else ""), ""]
 
@@ -315,7 +321,7 @@ def use(out, sources, snapshots, log):
         months = sorted({p["created_at"][:7] for p in snap["pull_requests"]} | {r["started_at"][:7] for r in log if r["source"] == "loop" and r["started_at"]})
         for month in months:
             # A hand-back gives an issue back to the queue and takes nothing.
-            taken = {r["issue_key"] for r in log if r["source"] == "loop" and (r["started_at"] or "")[:7] == month and r["outcome"] != "handed_back"}
+            taken = {r["issue_key"] for r in log if r["source"] == "loop" and (r["started_at"] or "")[:7] == month and not is_hand_back(r)}
             opened = [p for p in snap["pull_requests"] if p["by_loop"] and p["created_at"][:7] == month]
             merged = [p for p in snap["pull_requests"] if p["merged_at"] and p["merged_at"][:7] == month]
             share = f"{sum(1 for p in merged if p['by_loop'])} of {len(merged)}" if merged else "nothing merged"

@@ -35,9 +35,11 @@ WRITE = row(id=1, stage="write", pr_number=7, gate_cost_usd=0.001, gate_model="c
             review_cost_usd=0.1, review_outcome="pass", review_model="claude-opus-5-5", verify_exit=0)
 PLAN = row(id=0, stage="plan", outcome="planned", gate_cost_usd=0.001, gate_model="claude-haiku-5-5", cost_usd=1.2)
 HANDED_BACK = row(id=2, stage="update", outcome="handed_back", pr_number=7, model=None, started_at="2026-12-06T10:00:00Z")
-MERGED = row(id=3, stage="update", outcome="updated", pr_number=7, merge_outcome="merged", verify_exit=0, started_at="2026-12-06T10:05:00Z")
+# An update is put to the gate like any attempt (D-041), so its rows carry what the gate cost.
+MERGED = row(id=3, stage="update", outcome="updated", pr_number=7, merge_outcome="merged", gate_cost_usd=0.001, gate_model="claude-haiku-5-5",
+             verify_exit=0, started_at="2026-12-06T10:05:00Z")
 SETTLED = row(id=4, stage="update", outcome="updated", pr_number=7, merge_outcome="conflict", merge_conflicts='["src/a.ts"]',
-              cost_usd=0.25, review_cost_usd=0.09, review_outcome="pass", review_model="claude-opus-5-5", verify_exit=0, started_at="2026-12-07T10:00:00Z")
+              gate_cost_usd=0.001, gate_model="claude-haiku-5-5", cost_usd=0.25, review_cost_usd=0.09, review_outcome="pass", review_model="claude-opus-5-5", verify_exit=0, started_at="2026-12-07T10:00:00Z")
 FAILED = row(id=5, stage="update", outcome="failed", cause="merge_closed_path", pr_number=7, started_at="2026-12-08T10:00:00Z")
 LOG = [PLAN, WRITE, HANDED_BACK, MERGED, SETTLED]
 
@@ -53,7 +55,7 @@ SOURCES = [{"repository": REPO}]
 
 class UpdateRows(unittest.TestCase):
     def test_an_update_counts_towards_its_issue(self):
-        self.assertAlmostEqual(results.own_cost(LOG), 0.001 + 1.2 + 0.001 + 0.4 + 0.1 + 0.25 + 0.09)
+        self.assertAlmostEqual(results.own_cost(LOG), 0.001 + 1.2 + 0.001 + 0.4 + 0.1 + 0.001 + 0.001 + 0.25 + 0.09)
 
     def test_the_writer_of_a_pull_request_is_the_row_that_opened_it(self):
         # The update comes first here and differs from the write in its model and its review, so a wrong pick shows.
@@ -72,7 +74,7 @@ class UpdateRows(unittest.TestCase):
         results.cost_per_merged(out, everything, LOG)
         text = "\n".join(out)
         self.assertIn("USD 0.2500 on bringing pull requests up to date", text)
-        self.assertIn("Of the 2 live rows that are not updates of a pull request (3 are), 2 went through the gate.", text)
+        self.assertIn("Of the 4 live rows that record an attempt, 4 went through the gate. 1 more row records a hand-back, which asks no model.", text)
         self.assertIn("1 of the 1 writer runs was followed by a review.", text)
         out = []
         results.cost_per_merged(out, everything, [PLAN, WRITE, HANDED_BACK, MERGED])
@@ -97,10 +99,12 @@ class UpdateRows(unittest.TestCase):
         self.assertIn("No planner's or writer's run, and no update of a pull request, has ended as failed.", out)
 
     def test_a_hand_back_does_not_count_as_taking_an_issue(self):
-        out = []
-        results.use(out, SOURCES, snapshot(), [row(id=9, issue_key="ROA-31", stage="update", outcome="handed_back", started_at="2027-01-02T10:00:00Z")])
-        line = next(l for l in out if "2027-01" in l)
-        self.assertIn("| 2027-01 | 0 |", line)
+        for back in (dict(outcome="handed_back"), dict(outcome="failed", cause="hand_back_failed")):
+            with self.subTest(**back):
+                out = []
+                results.use(out, SOURCES, snapshot(), [row(id=9, issue_key="ROA-31", stage="update", started_at="2027-01-02T10:00:00Z", **back)])
+                line = next(l for l in out if "2027-01" in l)
+                self.assertIn("| 2027-01 | 0 |", line)
 
     def test_the_page_for_the_records_on_disk_is_the_page_on_disk(self):
         self.assertEqual(results.build(), results.PAGE.read_text())
