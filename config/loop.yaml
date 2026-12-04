@@ -55,7 +55,23 @@ change_limits:
     - test/fixtures/**
     - test/acceptance/**
     - scripts/check.sh
-    - AGENTS.md
+    # Files that coding agents and editors read as instructions or settings,
+    # in every folder.
+    - "**/AGENTS.md"
+    - "**/AGENTS.override.md"
+    - "**/CLAUDE.md"
+    - "**/CLAUDE.local.md"
+    - "**/GEMINI.md"
+    - "**/.cursorrules"
+    - "**/.clinerules"
+    - "**/.windsurfrules"
+    - "**/.mcp.json"
+    - "**/copilot-instructions.md"
+    - "**/.claude/**"
+    - "**/.cursor/**"
+    - "**/.codex/**"
+    - "**/.vscode/**"
+    - "**/.devcontainer/**"
     - vitest.config.mts
     - tsconfig.json
     - tsconfig.typecheck.json

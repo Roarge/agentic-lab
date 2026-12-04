@@ -12,6 +12,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 - The paths a change for an issue must never touch now cover every name a tool would load in place of a protected configuration file, in every folder, and the files that choose the Node.js version or steer the package manager (D-031). The pull request guard in the node's repository and `change_limits.forbidden_paths` in `config/loop.yaml` both carry them.
 - A `tsconfig` file or a `package.json` below the top folder of the node's repository is refused as well.
+- So are the files that coding agents and editors read as instructions or settings, in every folder.
 
 ## 2026-12-03
 
