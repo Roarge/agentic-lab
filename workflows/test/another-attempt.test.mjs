@@ -373,4 +373,36 @@ const continuing = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), 
 ok('the runbook says where the next attempt starts, what it is told and which branches stay', !continuing.includes('continues from') && continuing.includes('`writer.earlier-check.md`') && continuing.includes('`writer.earlier-review.md`')
   && continuing.includes('starts again from the agreed tests') && continuing.includes('its number added'));
 
+// ---------------------------------------------------------------- the row of an attempt that goes round comes first
+
+// The condition of an If node, evaluated with the outputs of the nodes it names.
+const conditionOf = (name) => {
+  const at = SOURCE.indexOf("name: '" + name + "'");
+  const m = at < 0 ? null : /leftValue: expr\('\{\{ ([\s\S]*?) \}\}'\)/.exec(SOURCE.slice(at, at + 1200));
+  return (outputs) => (m ? new Function('$', 'return (' + m[1] + ');')((n) => ({ first: () => ({ json: outputs[n] }) })) : undefined);
+};
+const roundRecord = rec(first, checkFailed());
+const capRecord = rec(third, checkFailed());
+ok('the record says when its attempt sends the issue round', roundRecord.returned === true && capRecord.returned === false && rec(first, reviewFailed()).returned === true);
+const rowFirst = conditionOf('Row first?');
+const reportAfter = conditionOf('Report after the row?');
+ok('the row of an attempt that sends the issue round is written before Linear is told, as an update\'s is', rowFirst({ 'Pick one issue': first, 'Build the record': roundRecord }) === true
+  && rowFirst({ 'Pick one issue': third, 'Build the record': capRecord }) === false && rowFirst({ 'Pick one issue': { ...first, stage: 'update' }, 'Build the record': capRecord }) === true);
+ok('and Linear is told after the row, in a live run, when there is a report', reportAfter({ 'Pick one issue': first, 'Build the record': roundRecord }) === true
+  && reportAfter({ 'Pick one issue': third, 'Build the record': capRecord }) === false && reportAfter({ 'Pick one issue': { ...first, replay: true }, 'Build the record': roundRecord }) === false);
+ok('the report after the row follows the check of the row', lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
+  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
+// A Run log that does not take the row stops the execution before anything is said, so the issue stays In Progress with its
+// label, out of the queue, and the next execution takes nothing while it is there.
+const lostRow = takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': roundRecord }, [{}]));
+ok('a row that is not taken stops the execution with nothing said in Linear, and says the issue is still in progress', typeof lostRow === 'string' && lostRow.includes('Nothing was said in Linear about this attempt')
+  && lostRow.includes('In Progress with the ready label'), lostRow);
+ok('so the issue is never ready again while its attempt is missing from the count', chosen([{ identifier: 'ROA-11' }]).length === 0);
+const reportOf = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': first, 'Build the record': roundRecord, 'Report after the row': answer }, { statusCode: 200 }));
+ok('a report Linear did not take after the row stops the execution, so a notice says so', reportOf({ data: { commentCreate: { success: true }, issueUpdate: { success: true } } }) === true
+  && reportOf({ errors: [{ message: 'x' }] }) !== true && reportOf({}) !== true);
+const rowSection = RUNBOOK.slice(RUNBOOK.indexOf('At `Check the row`'), RUNBOOK.indexOf('At `Check the report`'));
+ok('the runbook says what a row not taken leaves after an attempt that would have gone round', /check_failed/.test(rowSection) && /review_blocking/.test(rowSection) && /attempts\.max/.test(rowSection)
+  && /`run_id`/.test(rowSection) && /`tests_tag`/.test(rowSection));
+
 end();

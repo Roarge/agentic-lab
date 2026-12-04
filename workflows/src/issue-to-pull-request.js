@@ -102,10 +102,10 @@ const BANDS = [
   [
     {
       title: 'Log and the way back',
-      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
       rows: [
-        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Update row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report the update?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
-        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report on the update']
+        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report after the row?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row']
       ]
     }
   ]
@@ -4471,7 +4471,7 @@ const row = {
   config_sha: base.config_sha,
   execution_id: String($execution.id),
 };
-return [{ json: { outcome, cause, report, row } }];`
+return [{ json: { outcome, cause, report, returned, row } }];`
     }
   }
 });
@@ -4496,42 +4496,43 @@ const reportOnIssue = node({
   }
 });
 
-// An update's row is what keeps the look from handing its pull request back again, so it is written before anything of
-// the update is said in Linear. The other stages are guarded by the state of their issue in Linear, and their rows keep
-// Linear's answer to the report, so they report first.
-const updateRowFirst = ifElse({
+// An update's row is what keeps the look from handing its pull request back again, and the row of an attempt that sends
+// its issue round is what counts that attempt, so each is written before anything is said in Linear. Until then the issue
+// is In Progress with its label, out of the queue, and keeps the loop from taking another. The other stages are guarded
+// by the state of their issue in Linear, and their rows keep Linear's answer to the report, so they report first.
+const rowFirst = ifElse({
   version: 2.2,
   config: {
-    name: 'Update row first?', position: at('Update row first?'),
+    name: 'Row first?', position: at('Row first?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
   }
 });
 
-const reportTheUpdate = ifElse({
+const reportAfterTheRow = ifElse({
   version: 2.2,
   config: {
-    name: 'Report the update?', position: at('Report the update?'),
+    name: 'Report after the row?', position: at('Report after the row?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true) && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
   }
 });
 
-const reportOnTheUpdate = node({
+const reportAfterRow = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report on the update', position: at('Report on the update'),
+    name: 'Report after the row', position: at('Report after the row'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -4547,8 +4548,8 @@ const reportOnTheUpdate = node({
   }
 });
 
-// The table answers an insert with the row it took, under the id it gave it. An update whose row is not there says
-// nothing in Linear: the execution stops, and the issue is left as the update found it.
+// The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
+// issue round, whose row is not there says nothing in Linear: the execution stops, and the issue is left In Progress.
 const checkTheRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4567,8 +4568,10 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const res = ran('Report on the issue') ? ($('Report on the issue').first().json || {}) : null;
   const data = res && res.data && typeof res.data === 'object' ? res.data : null;
   const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  const record = $('Build the record').first().json;
   const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
-    : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'));
+    : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
   const what = ['the outcome ' + (row.outcome || 'not known')];
@@ -4585,9 +4588,9 @@ return $input.all();`
   }
 });
 
-// An update's report comes after its row and the workspace is removed either way. A report that Linear did not take
-// leaves the issue as the update found it, In Progress with the ready label, and that keeps the loop from taking another.
-// The execution then ends in an error, so that a notice says so.
+// The report of an update, or of an attempt that sends its issue round, comes after its row, and the workspace is removed
+// either way. A report that Linear did not take leaves the issue In Progress with the ready label, and that keeps the loop
+// from taking another. The execution then ends in an error, so that a notice says so.
 const checkTheReport = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4597,12 +4600,13 @@ const checkTheReport = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
-if (ran('Report on the update')) {
-  const res = $('Report on the update').first().json || {};
+if (ran('Report after the row')) {
+  const res = $('Report after the row').first().json || {};
   const data = res.data && typeof res.data === 'object' ? res.data : null;
   const ok = !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
   if (!ok) {
-    throw new Error('Linear did not take all of the report of the update of ' + $('Pick one issue').first().json.issue.key
+    const pick = $('Pick one issue').first().json;
+    throw new Error('Linear did not take all of the report of the ' + (pick.stage === 'update' ? 'update of ' : 'attempt at ') + pick.issue.key
       + '. Its row is in the Run log. The issue may still be In Progress with the ready label, which keeps the loop from taking another. Linear: '
       + (res.errors ? JSON.stringify(res.errors) : 'no answer').slice(0, 200));
   }
@@ -4891,12 +4895,13 @@ const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
   anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
-// An update's row comes before its report. Every other stage reports first, and its row keeps Linear's answer.
+// The row of an update, or of an attempt that sends its issue round, comes before its report. Every other stage reports
+// first, and its row keeps Linear's answer.
 const report = readTheSettles.to(
-  updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
+  rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
 );
 const afterRow = runLogRow.to(writeRunLog).to(checkTheRow).to(
-  reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace)
+  reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace)
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.

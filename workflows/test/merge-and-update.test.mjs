@@ -488,10 +488,10 @@ ok('a stop to notice goes through the nodes of the notice of a third try, and it
 
 // ---- the row of an update comes before its report
 ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
-  lineOf(SOURCE).includes('readTheSettles.to( updateRowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
-  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportTheUpdate.onTrue(reportOnTheUpdate.to(removeWorkspace)).onFalse(removeWorkspace) )'));
-ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Update row first?'"), SOURCE.indexOf("name: 'Update row first?'") + 700))
-  && /stage === "update" && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report the update?'"), SOURCE.indexOf("name: 'Report the update?'") + 700)));
+  lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
+  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
+ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Row first?'"), SOURCE.indexOf("name: 'Row first?'") + 700))
+  && /stage === "update" \|\| \$\("Build the record"\)\.first\(\)\.json\.returned === true\) && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report after the row?'"), SOURCE.indexOf("name: 'Report after the row?'") + 700)));
 const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
 const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
 ok('a row the Run log took lets the update be reported', theRow({ id: 900 }) === true);
@@ -549,7 +549,7 @@ ok('and says how to remove the workspace, what to do with an update\'s issue, an
 ok('the runbook says Linear was told only when the error says so, and that an update that ended before it was marked leaves the issue in Todo with the label',
   !/After a write, Linear was told before the row\./.test(rowStep) && /Linear was told before the row/.test(rowStep) && /did not confirm all of the report/.test(rowStep)
   && /Nothing was said in Linear about this attempt/.test(rowStep) && /in Todo with the ready label/.test(rowStep) && !/still In Progress with the ready label/.test(rowStep));
-const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report on the update': answer }) }, { statusCode: 200 }));
+const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': pickFor('update'), ...(answer === undefined ? {} : { 'Report after the row': answer }) }, { statusCode: 200 }));
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
   && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
