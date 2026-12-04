@@ -86,7 +86,7 @@ ok('B1, B4: the row of an execution that asked holds the hash, and no row it reu
 // ---------------------------------------------------------------- which earlier answer may be reused
 
 const asked = (extra = {}) => ({ id: 41, source: 'loop', stage: 'plan', outcome: 'planned', issue_key: 'ROA-11', gate_outcome: 'allow', gate_hash: c.input_sha + ':' + DECIDES,
-  gate_reused_from: null, gate_cost_usd: 0.003, started_at: '2026-12-04T09:00:00.000Z', ...extra });
+  gate_reused_from: null, gate_classifier: 'allow', gate_cost_usd: 0.003, gate_input_tokens: 900, gate_output_tokens: 40, started_at: '2026-12-04T09:00:00.000Z', ...extra });
 c = compose([asked()]);
 ok('B1: an allow that an execution of the loop asked for, on the same question, may be reused', c.reuse_from === 41 && c.reuse_hash === c.input_sha + ':' + DECIDES, JSON.stringify([c.reuse_from, c.reuse_hash]));
 ok('B1: so may one from an earlier attempt at writing', compose([asked({ stage: 'write', outcome: 'failed' })]).reuse_from === 41);
@@ -102,6 +102,17 @@ for (const hash of [null, '', 'x', c.input_sha, c.input_sha + ':', c.input_sha +
   nothing('B1: nor one whose hash is missing or cannot be read: ' + JSON.stringify(hash), [asked({ gate_hash: hash })]);
 }
 nothing('B1: nor one about another issue', [asked({ issue_key: 'ROA-12' })]);
+// A row that reused an answer has no word of the classifier and no cost. Should its gate_reused_from read back empty, it is
+// still not a source, so the age limit always counts from an answer the classifier gave.
+const reusedRowOf = (from) => asked({ id: 60, started_at: '2026-12-04T11:00:00.000Z', gate_reused_from: from, gate_classifier: '', gate_cost_usd: null, gate_input_tokens: null, gate_output_tokens: null });
+for (const from of [null, '', 0, undefined, '41']) {
+  nothing('B10: nor a row that reused an answer, with gate_reused_from read back as ' + JSON.stringify(from), [reusedRowOf(from)]);
+}
+ok('B10: the row that asked is taken in its place', compose([asked(), reusedRowOf('')]).reuse_from === 41);
+nothing('B10: nor a row that does not show the classifier allowed', [asked({ gate_classifier: '' }), asked({ id: 61, gate_classifier: 'person' }), asked({ id: 62, gate_classifier: 'refuse' })]);
+nothing('B10: nor one without the classifier\'s tokens or cost', [asked({ gate_cost_usd: null, gate_input_tokens: null, gate_output_tokens: null }), asked({ id: 63, gate_cost_usd: 0, gate_input_tokens: 0, gate_output_tokens: 0 })]);
+ok('B10: the runbook says a source shows that the classifier answered', RUNBOOK.includes('with `gate_classifier` at `allow` and the classifier\'s tokens or `gate_cost_usd` above 0'));
+ok('B10: tokens without a cost, or a cost without tokens, show an answer', compose([asked({ gate_cost_usd: null })]).reuse_from === 41 && compose([asked({ gate_input_tokens: null, gate_output_tokens: null })]).reuse_from === 41);
 nothing('B6: nor one of a replay, a probe or a weekly check', [asked({ source: 'replay' }), asked({ source: 'probe' }), asked({ source: 'safety' })]);
 nothing('B6: nor one of a replay of the gate', [asked({ stage: 'gate' })]);
 nothing('B1: nor a row without a number', [asked({ id: undefined }), asked({ id: 'x' })]);

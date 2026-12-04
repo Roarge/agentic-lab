@@ -1965,10 +1965,14 @@ const hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours
 const now = Date.parse(base.started_at);
 const at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);
 const live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);
+// Only a row that shows the classifier really answered is a source: its own word was allow, and it carries the classifier's
+// tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from
+// reads back empty, and an answer lasts reuse_hours from the execution that asked for it.
+const answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);
 // Rows that cannot be read leave nothing to reuse.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
-  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0)
+  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)
   && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
   && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
   .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
