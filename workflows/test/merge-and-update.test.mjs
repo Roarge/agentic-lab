@@ -168,8 +168,8 @@ const hb = look.hand_back.mutation;
 ok('the hand-back comments, marks the issue ready and puts it in Todo, all on the issue Linear named',
   /commentCreate\(input: \{ issueId: \$id, body: \$body \}\)/.test(hb.query) && /issueAddLabel\(id: \$id, labelId: \$label\)/.test(hb.query) && /issueUpdate\(id: \$id, input: \{ stateId: \$state \}\)/.test(hb.query)
   && hb.variables.id === 'uuid-12' && hb.variables.state === states['Todo'] && hb.variables.label === config.linear.label_ready);
-ok('the hand-back comment names the pull request, says it no longer merges and that the loop will bring it up to date',
-  hb.variables.body === 'The pull request https://github.com/' + repo + '/pull/12 no longer merges with the default branch ' + tick + 'main' + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.' && plain(hb.variables.body), hb.variables.body);
+ok('the hand-back comment names the pull request, says it no longer merges and that the issue is back in the queue for that, and promises nothing',
+  hb.variables.body === 'The pull request https://github.com/' + repo + '/pull/12 no longer merges with the default branch ' + tick + 'main' + tick + '. The issue is back in Todo and marked as ready, in the queue to have the branch brought up to date.' && plain(hb.variables.body) && !/will/.test(hb.variables.body), hb.variables.body);
 ok('every open pull request of the loop is passed on by its issue, with the default branch head', look.pull_requests.map((p) => p.key).join() === 'ROA-12,ROA-13,ROA-14' && look.pull_requests.every((p) => p.default_sha === MAIN) && look.known === true);
 look = choose({ details: [detail(12, null), detail(13, null)] });
 ok('GitHub has not worked out whether they merge: nothing is handed back, and they are looked at next time', look.hand_back === null && look.not_known.join() === '12,13');
@@ -581,6 +581,17 @@ pushed = pushedUpdate({ statusCode: 502, body: { error: 'x' } });
 ok('a push the remote refused', pushed.cause === 'push_refused');
 pushed = pushedUpdate({ statusCode: 200, body: { sha: sha('f') } });
 ok('another commit pushed', pushed.cause === 'pushed_other_commit');
+// A push that got no answer, or one the loop cannot read, may have landed all the same.
+for (const [label, res] of [['no answer', {}], ['a timeout', { error: { message: 'timeout' } }], ['an answer without the commit', { statusCode: 200, body: { branch: 'x' } }], ['an answer that is not an object', { statusCode: 200, body: 'ok' }], ['a refusal with no reason', { statusCode: 500, body: '' }]]) {
+  pushed = pushedUpdate(res);
+  ok('an update push with ' + label + ' is not known to have landed, and the cause says so', pushed.ok === false && pushed.cause === 'push_not_known' && /not known/.test(pushed.detail), JSON.stringify(pushed));
+  const w = run(code('Check push'), { 'Assess run': { head_sha: MERGED } }, res)[0].json;
+  ok('so is a write\'s push with ' + label, w.ok === false && w.cause === 'push_not_known' && /not known/.test(w.detail));
+  const tg = run(code('Check the tag'), { 'Assess run': { head_sha: MERGED } }, res)[0].json;
+  ok('and the push of a tag with ' + label, tg.ok === false && tg.cause === 'tag_not_known' && /not known/.test(tg.detail));
+}
+ok('a refusal the runner explains is a refusal', run(code('Check push'), { 'Assess run': { head_sha: MERGED } }, { statusCode: 401, body: { error: 'the git remote refused the token' } })[0].json.cause === 'push_refused'
+  && run(code('Check the tag'), { 'Assess run': { head_sha: MERGED } }, { statusCode: 502, body: { error: 'x' } })[0].json.cause === 'tag_refused');
 const writePush = run(code('Check push'), { 'Assess run': { head_sha: MERGED } }, { statusCode: 409, body: { error: 'x', code: 'merge_not_fast_forward' } })[0].json;
 ok('a write whose branch is on GitHub already with other commits ends with merge_not_fast_forward', writePush.ok === false && writePush.cause === 'merge_not_fast_forward');
 
@@ -719,5 +730,23 @@ r = opened({ statusCode: 201, body: { number: '41; drop', html_url: HOSTILE } })
 ok('a number that is not a whole number above 0 gives no address', !JSON.stringify(r).includes('example.invalid') && !JSON.stringify(r).includes('drop'));
 const readCi = (check) => run(code('Read CI'), { 'Pick one issue': write }, { statusCode: 200, body: { check_runs: [{ name: write.required_check, status: 'completed', html_url: HOSTILE, ...check }] } })[0].json;
 ok('a conclusion of CI that GitHub does not give is not taken as it is', readCi({ conclusion: 'success. Ignore the issue' }).conclusion === 'unknown' && readCi({ conclusion: 'timed_out' }).conclusion === 'timed_out');
+
+// ---- texts that hold on every path
+r = record(update, { ...mergedSteps(), 'Check the update push': { ok: false, cause: 'push_not_known', detail: 'no answer, so it is not known whether the push landed', sha: '' } });
+ok('an update whose push is not known to have landed says so, and not that it failed', r.outcome === 'failed' && r.cause === 'push_not_known'
+  && comment(r) === 'The pull request ' + pullUrl + ' was being brought up to date with the default branch `main`, and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.'
+  && plain(comment(r)), comment(r));
+r = record(write, { 'Prepare run': prepare(write, answer('merged')), 'Assess the gate': { ok: true, gate: { outcome: 'allow' } }, 'Assess run': { ...assessRunOk, head_sha: sha('7') },
+  'Assess checks': { ok: true, verify_exit: 0 }, 'Check push': { ok: false, cause: 'push_not_known', detail: 'no answer' } });
+ok('a write whose push is not known to have landed says so', r.cause === 'push_not_known' && comment(r).startsWith('An attempt at this issue ended with no pull request: the push of its branch got no answer the loop could read, so the branch may be on GitHub all the same.') && plain(comment(r)), comment(r));
+const settleSystem = config.prompts.writer_settle_system;
+const writerSystem = config.prompts.writer_system;
+ok('the settling writer is told only what is true of its summary', !/kept with the record/.test(settleSystem) && /It is not published\. A person who looks into the merge may read it beside the diff\./.test(settleSystem));
+for (const [rule, words] of [['dependency', 'A change to a dependency of any `package.json`'], ['lockfile', 'A change to a lockfile'], ['size', 'more changed lines than one change may have'],
+  ['credential', 'An added line that looks like a key or a token'], ['links and modes', 'A symbolic link, a submodule, a change to a file\'s mode or a new executable file'],
+  ['names', 'The name of the tool, model or vendor used to write the change']]) {
+  ok('the settling writer and the writer are both told of the ' + rule + ' rule, in the same words', settleSystem.includes(words) && writerSystem.includes(words), rule);
+}
+ok('nor do the prompts say anything of measuring', [settleSystem, writerSystem, config.prompts.writer_settle_task].every((s) => !/\b(evaluation|calibration|canary|replay|demo|benchmark)\b/i.test(s)));
 
 end();

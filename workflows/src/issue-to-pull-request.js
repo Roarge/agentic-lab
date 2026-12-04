@@ -723,7 +723,7 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
     if (!waits) continue;
     const tick = String.fromCharCode(96);
     const values = {
-      comment: ['body', 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The loop will bring it up to date, so the issue is back in Todo and marked as ready.'],
+      comment: ['body', 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The issue is back in Todo and marked as ready, in the queue to have the branch brought up to date.'],
       label: ['label', config.linear.label_ready],
       todo: ['state', states['Todo']],
     };
@@ -2253,11 +2253,16 @@ const checkTheTag = node({
       jsCode: `const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+const ok = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the tag landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
+const answered = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const cause = ok ? '' : (refused || answered ? 'tag_refused' : 'tag_not_known');
 return [{ json: {
   ok,
-  cause: ok ? '' : 'tag_refused',
-  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),
+  cause,
+  detail: ok ? '' : (cause === 'tag_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the tag landed'
+    : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
   tag: ok ? body.tag : '',
 } }];`
     }
@@ -2631,18 +2636,22 @@ const checkTheUpdatePush = node({
       jsCode: `const res = $input.first().json;
 const expected = $('Assess the update').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
 const ok = accepted && body.sha === expected;
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the push landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
 let cause = '';
 if (!ok) {
   // The branch moved on GitHub after the workspace was made. Nothing is forced over it.
   if (res.statusCode === 409 && body.code === 'merge_not_fast_forward') cause = 'merge_not_fast_forward';
-  else cause = accepted ? 'pushed_other_commit' : 'push_refused';
+  else cause = accepted ? 'pushed_other_commit' : (refused ? 'push_refused' : 'push_not_known');
 }
 return [{ json: {
   ok,
   cause,
-  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? body.code.slice(0, 60) + ' ' : '') + String(body.error || '').slice(0, 300)),
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
+    : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
+      : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? body.code.slice(0, 60) + ' ' : '') + String(body.error || '').slice(0, 300))),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -2787,15 +2796,20 @@ const checkPush = node({
       jsCode: `const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
 // The runner refuses to push any other commit. This is the second check of the same thing.
 const ok = accepted && body.sha === expected;
 // A branch made with a merge is only moved forward. One that is already on GitHub with other commits is not pushed over.
 const behind = res.statusCode === 409 && body.code === 'merge_not_fast_forward';
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the push landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
+const cause = ok ? '' : (accepted ? 'pushed_other_commit' : (behind ? 'merge_not_fast_forward' : (refused ? 'push_refused' : 'push_not_known')));
 return [{ json: {
   ok,
-  cause: ok ? '' : (accepted ? 'pushed_other_commit' : (behind ? 'merge_not_fast_forward' : 'push_refused')),
-  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  cause,
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
+    : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
+      : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300))),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -3544,6 +3558,8 @@ const reasons = {
   pushed_other_commit: 'the pushed commit was not the one that was checked',
   scan_error: 'the texts for the pull request could not be checked',
   push_refused: 'the branch could not be pushed',
+  push_not_known: 'the push of its branch got no answer the loop could read, so the branch may be on GitHub all the same',
+  tag_not_known: 'the push of the tag for the acceptance tests got no answer the loop could read, so the tag may be on GitHub all the same',
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   stopped_early: 'the attempt stopped early',
@@ -3639,6 +3655,8 @@ if (outcome === 'pull_request') {
   else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'
     + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.' + ciText;
   else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;
+  // A push that got no answer may have landed, so nothing is said to have failed.
+  else if (cause === 'push_not_known') body = lead + ' was being brought up to date with the default branch ' + main + ', and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.';
   else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
     + (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
     + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
@@ -3666,7 +3684,8 @@ if (outcome === 'pull_request') {
       label: config.linear.label_ready,
       body: (cause === 'pull_request_refused' && prUnclear
         ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
-        : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish')) + '.'
+        : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
+          : 'An attempt at this issue ended without a pull request: ' + (why(cause) || 'it did not finish'))) + '.'
         + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
         + ' The issue is back in the backlog and is no longer marked as ready.',
     },

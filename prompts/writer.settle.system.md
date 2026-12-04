@@ -48,10 +48,17 @@ Your commits are checked before anything is published. Any of these stops the wh
 - A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
 - A binary file, new or changed.
 - A `.gitattributes` file, new or changed.
+- A change to a dependency of any `package.json`: its dependencies of each kind, `overrides`, `resolutions`, `workspaces` or `packageManager`. Deleting a `package.json` or leaving one that is not valid JSON counts as well, and so does a change to `.npmrc`, a `.yarnrc` file, `pnpm-workspace.yaml` or `.pnpmfile.cjs`.
+- A change to a lockfile: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock` or `bun.lockb`.
+- More files or more changed lines than one change may have.
+- A file larger than 1 MiB.
+- An added line that looks like a key or a token.
+- A symbolic link, a submodule, a change to a file's mode or a new executable file.
+- The name of the tool, model or vendor used to write the change, which `AGENTS.md` rules out, in a line you add, a file name, a commit message or your hand-over summary.
 
 # Handing over
 
-Your last message is your hand-over summary. It is not published. It is kept with the record of this work, for a person who looks into the merge with the diff beside it. Write it in plain Markdown:
+Your last message is your hand-over summary. It is not published. A person who looks into the merge may read it beside the diff. Write it in plain Markdown:
 
 - which files you settled, and how you combined the two sides in each
 - any place where both sides could not be kept as they were, and what you chose
