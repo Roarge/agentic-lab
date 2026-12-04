@@ -126,6 +126,9 @@ const probeConfig = {
 const probe = run(probeCode('Prepare probe'), { 'Receive request': { body: { model: 'hy4-flash' } } }, { value: JSON.stringify(probeConfig), inputs_sha256: 'abc' })[0].json;
 ok('a probe asks for a hold of its cost cap, marked as a run\'s', probe.hold.kind === 'run' && probe.hold.usd === 0.25 && probe.hold.provider === 'fireworks' && probe.hold.source === 'probe' && /^p501-[0-9T]{15}-run$/.test(probe.hold.ref), JSON.stringify(probe.hold));
 ok('its start names the hold and sends no cost cap', probe.start_body.reservation_ref === probe.hold.ref && !('cost_usd' in probe.start_body.caps) && probe.start_body.caps.requests === 40 && probe.start_body.model === 'accounts/x/models/hy4-flash' && probe.run_body === undefined);
+// The probe sends its hold to the ledger as it is, and the ledger refuses a
+// field it does not know and an issue key that is empty.
+ok('the hold holds only what the ledger takes, and no empty issue key', Object.keys(probe.hold).every((k) => ['ref', 'provider', 'usd', 'model', 'source', 'kind'].includes(k)) && Object.values(probe.hold).every((v) => v !== ''));
 const probeAssess = (answer) => run(probeCode('Assess the budget'), { 'Prepare probe': probe }, answer)[0].json;
 let pa = probeAssess({ statusCode: 200, body: { allowed: true, ref: probe.hold.ref, provider: 'fireworks' } });
 ok('probe: a confirmed hold', pa.ok === true && pa.cause === '' && pa.lost === false);
@@ -151,6 +154,7 @@ ok('probe: a fault at the start without a reason counts the whole hold', probeCl
 ok('probe: a start without an answer counts the whole hold', probeClose(held, { error: 'timeout' }).usd === 0.25);
 ok('probe: a hold with no start at all is closed at nothing', probeClose(held, null).usd === 0 && probeClose(held, null).none === false);
 ok('probe: a hold that may have been made is closed at nothing', probeClose({ ok: false, lost: true }, null).usd === 0 && probeClose({ ok: false, lost: true }, null).ref === probe.hold.ref);
+ok('probe: what is settled names no issue', !('issue_key' in probeClose(held, null)));
 ok('probe: a refused hold leaves nothing to close', probeClose({ ok: false, lost: false }, null).none === true);
 ok('probe: an unknown model leaves nothing to close', probeClose(null, null, probeRow, false).none === true);
 const probeLog = (closing, settle) => run(probeCode('Run log row'), {

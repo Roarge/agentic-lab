@@ -1201,5 +1201,14 @@ Either way the runner then makes one commit with two parents, the old head of th
 
 **Left open.** The proxy checks its cap before each request, so a run can end above the cap by the requests then on their way, and that part is never held. A run may have four requests on their way at once (`max_in_flight`), so the most it can be is four requests of the largest size. None of the 304 rows of the Run log on 4 December 2026 reached its cost cap, so no run has yet been in the position to pass it. It is not fixed here, because holding a margin of four of the largest requests would multiply the hold of a dear model. The loop does not pause by itself when a provider is down (D-061).
 
-**Not shown by a test in Docker before this was deployed.** The unit suites build nothing. The image test stages and one replay and one probe after deployment are what showed the parts working together, and they are recorded with the control.
+Two more are left from the second review. Between the runner's second read and the arming of the proxy lie a few milliseconds, 6.6 in the reviewer's run, and a release that lands there leaves a writer running with nothing held. Closing it takes a claim on the reservation that a release then respects, which changes the ledger's own states and is a piece of work for itself. And one journal line dated ahead of the clock keeps new reservations from being made until the clock reaches it, with only an edit of the journal by hand to lift it. That follows from the rule on the clock and stays, because the other choice lets spend move between months.
+
+**What the first runs showed.** The unit suites build no container, so the parts were first seen working together after the images were deployed on 4 December 2026, in four runs (Run log rows 306 to 309, configuration `bae9e4c89118`).
+
+- A gate replay on `claude-haiku-5-5` held USD 0.016962 and settled at USD 0.0002658.
+- A written change on the same model (ROA-9) held USD 2.848 in two reservations, of which USD 1 was the run's own under a ref ending in `-run`. The writer cost USD 0.0198 and the review on `claude-opus-5-5` USD 0.0696, and the two settles came to USD 0.0893.
+- A probe on `hy4-flash` was refused by the ledger with status 400, because the workflow sent an empty issue key with its hold. Nothing was started and nothing was held. The 56 cases had not caught it, since none compares a request body with what the service accepts.
+- With the key left out the same probe held USD 0.30 and settled at its cost of USD 0.0019.
+
+After them the ledger held nothing, and the spend at each provider had risen by exactly the settled sums. The refusal at the month's line was shown only with made-up answers: an execution in which every request and every table had a pinned answer ended with the cause `budget_month` and wrote the notice, and a second with that notice already present wrote none. No real month has reached its line.
 

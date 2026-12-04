@@ -156,6 +156,11 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | The record of reviewed controls, drafted from the decision log and git and then checked in the main session | Opus 5.5, effort not set | 286,000 | D-060 |
 | Stop control, weekly safety checks and failure notice, built and reworked | Fable 5.2, high, main session | not counted | D-059, D-061 |
 | Review of the stop control, the weekly safety checks and the failure notice | Opus 5.5, effort not set | 232,000 | D-059, D-061 |
+| The month's budget in the control service and the runner's tie to the ledger | Opus 5.5, effort not set | 316,000 | D-056, D-064 |
+| Review of the month's budget, two passes | Opus 5.5, effort not set | 281,000 after the first pass, 249,000 after the second | D-064 |
+| Fixes after the two passes, eleven commits | Opus 5.5, effort not set | 181,000 after the first round, 241,000 after the second | D-064 |
+| The workflow side of the month's budget and its 58 cases | Fable 5.2, high, main session | not counted | D-064 |
+| The workflows brought to their sources in n8n, the month's refusal with pinned answers and the first four runs | Opus 5.5, effort not set | 241,000 | D-064 |
 
 `records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 

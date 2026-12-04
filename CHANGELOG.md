@@ -6,6 +6,13 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- A budget for each provider and calendar month, kept by the ledger in the control service beside the totals and counted in UTC: USD 60 a month at Anthropic and USD 10 at Fireworks to begin with, set in `config/loop.yaml`. A reservation is refused when it would take the month past its line, the Run log gives the cause `budget_month`, and one notice `month_budget_spent` is written for each provider and month (D-056, D-064).
+- A reservation of its own for every run. The workflow holds the writer's cap under a ref that ends in `-run`, the start request names that ref and carries no cost cap, and the runner reads the reservation from the ledger twice before it arms the proxy: when the run is accepted and again when its turn comes. The cap is what is held, and it is counted at the prices in the table of models that the runner's image holds (D-064).
+- `Probe a writer` holds and settles its own cap, so a probe is refused while the loop is stopped and its cost reaches the ledger without an entry by hand.
+- `workflows/test/budget.test.mjs`, 58 cases for the Code nodes that plan, assess and close the budget. The first probe under the new wiring was refused by the ledger for an empty issue key that 56 cases had let through, and two cases were added with the fix.
+- `scripts/check-workflows.py` reads a Code node whose place on the canvas is given as two numbers. Before, it reported such a node as missing from the source.
+- Rows 305 to 309 in the export of the Run log, and the results page built again from them.
+- The month's budget in the record of reviewed controls: two passes by a reviewer that had the code and the properties, fourteen defects, twelve with the commit that fixed them and two left open with the reason.
 - The first merged change by the loop in the records: pull request 2 in the node's repository (ROA-5) was approved as it stood and merged on 4 December 2026, eight hours after it was opened. The snapshot of pull requests and the results page were rebuilt from it.
 - A stop control on the canvas of the loop's workflow: the form `Stop or start the loop` sets or clears the switch in the control service, and every execution asks the switch before it looks for work and ends quietly when the loop is stopped (D-061).
 - The data table `Notices`, one row for each stop, start, pass of the weekly checks and failed execution.

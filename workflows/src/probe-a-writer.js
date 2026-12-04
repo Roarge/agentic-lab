@@ -85,7 +85,6 @@ const hold = {
   provider: model.provider,
   usd,
   model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(modelId) ? modelId.slice(0, 100) : 'other',
-  issue_key: '',
   source: 'probe',
 };
 const startCaps = { ...caps };
@@ -499,7 +498,7 @@ if (budget.ok && start) {
   else if (metered && row.cost_usd === 0 && row.requests === 0) usd = 0;
   else usd = Math.max(hold.usd, paid(row.cost_usd) ? row.cost_usd : 0);
 }
-return [{ json: { none: false, ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, issue_key: '', source: 'probe' } }];`
+return [{ json: { none: false, ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, source: 'probe' } }];`
     }
   }
 });
@@ -530,7 +529,7 @@ const settleTheBudget = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, source: $json.source }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
     }
   }

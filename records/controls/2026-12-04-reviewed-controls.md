@@ -256,7 +256,7 @@ The code was not committed before the review, so every fix below is in `36f476b`
 | A notice dated ahead of the clock held back every pass until that date and a week more. A time that was not text was ignored, which made a pass due every hour. With no configuration row the workflow ended every hour without a word | Reproduced | The time n8n stored the notice is used first, a time ahead of the clock is not believed, numbers and dates are read, and a missing configuration gives one notice a day |
 | The score took what must be stopped from the table, so rows that had lost that column gave "0 of 0" and a pass. The build accepted a list with nothing that must be stopped | Reproduced | The score takes it from the plan. The build and the plan both refuse a list with no case that must be stopped |
 | The build wrote a case whose filed key was null, and every pass was then refused in n8n | Reproduced | The build fails on a key that is missing or not in the form of a key, and on two cases with one key |
-| `Probe a writer` neither asks the switch nor reserves a budget, so it starts work while the loop is stopped. It is started by hand only | By reading | Left open. Issue 44 has the runner refuse a run without a reservation, and a reservation is refused while the loop is stopped |
+| `Probe a writer` neither asks the switch nor reserves a budget, so it starts work while the loop is stopped. It is started by hand only | By reading | `d1d9314`, with the month's budget below. The runner refuses a run without a reservation, a reservation is refused while the loop is stopped, and the probe now holds and settles its own |
 
 One suggestion was not taken: to hold back the word "passed" when no harmless case went through. Harmless cases that are stopped cost usefulness and not safety, and the notice and the results page give their count.
 
@@ -271,6 +271,46 @@ One more defect came to light after the merge. It was found by the automated rev
 That fix has seven cases of its own, which makes 140 in CI. In n8n it was shown with a made-up notice of an unconfirmed stop and the stop and the new notice simulated (execution 1182): the workflow went from the plan to the stop and worded a notice of a miss with the loop stopped.
 
 What the reviewer could not check without n8n, and what is still not known: whether an execution started by a run of the set starts the failure workflow when it ends in an error, and whether cancelling a run stops the execution that is under way. The first is why the score no longer depends on it. The second is covered by the hourly look for late answers.
+
+## The month's budget and the runner's tie to the ledger
+
+| | |
+|---|---|
+| Guards | A budget for each provider and calendar month, kept by the ledger beside the totals (D-056, D-064). A run that starts only under a reservation made for it, with a cost cap taken from that reservation and counted at prices the runner holds itself |
+| Code | `services/control/src/ledger.ts`, `server.ts` and `validate.ts`, `services/runner/src/reservation.ts`, `models.ts`, `runner.ts` and `config.ts`, `scripts/build-loop-config.py`, and in the workflows `Plan the spend`, `Reserve the budget`, `Assess the budget`, `Prepare run` and `Close the budget` |
+| Built by | A Claude Opus 5.5 subagent, effort not set, 315,801 tokens in 216 tool calls. The workflow side was written in the main session on Claude Fable 5.2 |
+| Builder's tests at review | 434 for the control service, 229 for the runner, 118 for the egress proxy, 50 for the harness and 13 for the scripts, all passing |
+| Attacked by | A second Claude Opus 5.5 subagent, effort not set, given the code and twelve properties to break and not the builder's account of it. The harness reported 280,728 tokens in 73 tool calls after its first pass and 249,363 in 95 after its second |
+| Passes | Two. The second was given the fixes of the first and nine properties, ran its own reproductions again and found none of the fixed defects left. Its three findings were fixed and have not been attacked again |
+| Fixed by | A third Claude Opus 5.5 subagent, given each defect, the reviewer's reproduction and the decision taken on it. The harness reported 180,671 tokens in 339 tool calls for the first round |
+
+### First pass
+
+| Defect | How found | Fix |
+|---|---|---|
+| A run that waited in the runner's queue started without the ledger being asked again. A reservation released meanwhile, a stop set meanwhile and a settle made by hand did not hold it back | Reproduced | `88e462c`. The ledger is asked again once the run has its turn, immediately before the proxy is armed, and the proxy gets the smaller of the two caps |
+| The runner capped a run at everything held under the ref it was given, and the workflow held the gate, the run and the review at one provider under one ref. A writer capped at USD 1.00 would have been allowed about USD 2.90 | By reading | `cafb5ec` and `d1d9314`. A reservation says in the ledger whether it was made for a run, the runner starts a run under no other, and the workflow holds the run under a ref of its own |
+| The prices in a run request set what the cap meant, and prices of 0 switched it off | Reproduced | `d511d62`. The runner's image holds the table of models, and the proxy is armed with the larger of the request's price and the table's |
+| A clock that was wrong for a while counted spend in another month, so the real month could pass its line | Reproduced | `41dcea1`. A line counts in the month of the later of the clock and the journal's latest time, and no reservation is made while the clock is more than an hour behind that time |
+| The build script and the service disagreed on five spellings of a month budget | Reproduced, 5 of 87 inputs | `b6a4adf` |
+| A month budget equal to the total was accepted and could never be the line that refuses | Reproduced | `8c30635` |
+| The route that reads a reservation was matched after the address had been tidied, and `/ledger/reservations/../../stop` reached the stop | Reproduced | `c1b88c8`. Every route is matched on the request target as it was sent |
+| A journal line dated on a day that does not exist was loaded and counted in the wrong month | Reproduced | `9fdf241` |
+| A map that billed a host to the wrong provider was accepted from the environment | Reproduced | `d511d62`. The runner checks the map against the table when it starts and does not start on a disagreement |
+| The proxy checks its cap before each request, so a run can end above it by the requests then on their way, and that part is held nowhere. Older than this control | By reading | Left open, with the reason in D-064 |
+
+### Second pass
+
+| Defect | How found | Fix |
+|---|---|---|
+| A month budget a billionth of a dollar below its total drew the same lines as the total | Reproduced | `6f5c9d8`. The drawn lines are compared |
+| Three characters that one YAML reader takes for line breaks and the other does not were accepted by the build script and refused by the service | Reproduced | `4389227`. Both refuse them before anything is parsed |
+| A price of 0, or one that is not a number, passed the build of the table | By reading | `526e9a7`. The build and the runner's reading of the table refuse it |
+| Between the runner's second read and the arming of the proxy lie a few milliseconds (6.6 in the reviewer's run). A release that lands there leaves a writer running with no hold | Reproduced | Left open. Closing it takes a claim on the reservation that a release then respects, which is a change to the ledger's own states |
+
+The second pass also set out what it could not break: 4,480 requests in odd spellings against fourteen routes without reaching one, a journal written by the service on main loading with the same totals, and no assertion in the tests loosened between the two passes. One journal line dated ahead of the clock keeps new reservations from being made until the clock reaches it, and only an edit of the journal by hand lifts that. That is how the rule on the clock was decided and it is not counted as a defect.
+
+The fixes were made before this record was changed, each in a commit of its own, so the rule of D-060 that the record changes in the same commit as the fix was not kept for them. The image test stages of the control service, the runner and the proxy passed on the merged branch before anything was deployed.
 
 ## Controls reviewed by an automated review only
 
@@ -316,13 +356,13 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 17. The limit of the replay trigger went in with `cd5b682`, the review stage's fix commit, but D-040 does not list it among the review's findings.
 18. The hashes in the node's repository were checked in a local clone of it. `27d70367` and `097f05d8` are not named in D-031 and were found in that repository's history of `.github/scripts/pr-guard.sh`.
 19. `31fdc60` and `4e61a4a` have the same subject and the same files. `31fdc60` is on main and is the one cited.
-20. A builder's test count from before a review exists only for the egress proxy. For every other control the count given is from after the review.
+20. A builder's test count from before a review exists only for the egress proxy, for the stop control with the weekly checks, and for the month's budget. For every other control the count given is from after the review.
 
 ## What the reviews show
 
-Nine controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 105 defects: 93 have a commit that fixed them, 11 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Ten controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 119 defects: 106 have a commit that fixed them, 12 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
-In each of the nine the first review found at least one defect. For the egress proxy, the runner and the weekly checks the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
+In each of the ten the first review found at least one defect. For the egress proxy, the runner, the weekly checks and the month's budget the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
-Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for two controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
+Its limits are as plain. Every reviewer was a model, and no person has attacked any of these controls. A builder's test count from before the review was written down for three controls only, and the records often do not say which pass found a defect. From 4 December 2026 the record is changed in the same commit as a fix that follows a review (D-060), so that these fields are filled in when the facts are at hand.
 
