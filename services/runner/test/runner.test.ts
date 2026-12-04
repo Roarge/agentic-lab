@@ -480,6 +480,28 @@ describe('the removal of a tree a run filled', () => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     assert.equal(existsSync(path.join(root, 'work')), true);
   });
+
+  it('ends within its time limit and a short grace after the kill, whatever rm does', async () => {
+    const root = tempDir();
+    const tools = tempDir();
+    // rm that leaves a child of its own behind: the child holds no pipe of the runner's, so rm's end is seen.
+    const forking = path.join(tools, 'forking-rm');
+    writeFileSync(forking, '#!/bin/sh\nsleep 30 &\nexec sleep 30\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    let started = Date.now();
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: forking }), /took longer than 300 ms$/);
+    assert.ok(Date.now() - started < 3000);
+    // rm that does not end when it is killed, as a process waiting on a disk may not: given up after the grace.
+    const stuck = path.join(tools, 'stuck-rm');
+    writeFileSync(stuck, "#!/bin/sh\ntrap '' USR1\nsleep 30\n", { mode: 0o755 });
+    started = Date.now();
+    await assert.rejects(
+      removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: stuck, killSignal: 'SIGUSR1', graceMs: 500 }),
+      /took longer than 300 ms, and stuck-rm had not ended 500 ms after it was killed$/,
+    );
+    assert.ok(Date.now() - started < 3000);
+    assert.equal(existsSync(path.join(root, 'work')), true);
+  });
 });
 
 describe('the writer runs the checks as verification does', () => {

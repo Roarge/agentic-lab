@@ -1275,7 +1275,9 @@ export class Runner {
         await removal();
       } catch (err) {
         remain.push(rel);
-        reasons.add(err instanceof Error && /took longer/.test(err.message) ? 'time_limit' : 'failed');
+        const message = err instanceof Error ? err.message : '';
+        // not_ended: the removal gave up on a tool that had not ended after it was killed.
+        reasons.add(/had not ended/.test(message) ? 'not_ended' : /took longer/.test(message) ? 'time_limit' : 'failed');
       }
     };
     await attempt(path.posix.join(runRel, 'export'), () => this.#remove(path.join(runDir, 'export')));

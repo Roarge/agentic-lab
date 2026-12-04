@@ -8,7 +8,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { readUntrusted, removeTree, type TruncateOutcome, truncateLines, writeAtomic } from './fsutil.js';
+import { readUntrusted, type TruncateOutcome, truncateLines, writeAtomic } from './fsutil.js';
 
 export const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 /** The harness cuts final_message to this many bytes of UTF-8. */
@@ -106,25 +106,28 @@ const KEPT_OUTPUT = new Set(['transcript.jsonl', 'result.json']);
  * transcript, cut to maxTranscriptBytes at a whole line with a marker line
  * after it, and result.json, rewritten as sanitiseResult leaves it. Anything
  * else, and either of the two when it is not a regular file, is removed
- * with remove, which the runner gives as a removal outside its memory.
+ * with remove, which the runner gives as a removal outside its memory, and
+ * is not read, cut or removed here, whether remove took it away or not.
  * Returns what was kept of the transcript. The marker line alone proves
  * nothing, since an agent can write one, so the caller records the cut in
  * the run record.
  */
-export async function keepRunOutput(outDir: string, maxTranscriptBytes: number, remove: (entry: string) => Promise<void> = removeTree): Promise<TruncateOutcome> {
+export async function keepRunOutput(outDir: string, maxTranscriptBytes: number, remove: (entry: string) => Promise<void>): Promise<TruncateOutcome> {
+  const isFile = async (p: string): Promise<boolean> => (await fs.lstat(p).catch(() => null))?.isFile() === true;
   const entries = await fs.readdir(outDir).catch(() => [] as string[]);
   for (const name of entries) {
     const entry = path.join(outDir, name);
-    const st = await fs.lstat(entry).catch(() => null);
-    if (KEPT_OUTPUT.has(name) && st?.isFile() === true) continue;
+    if (KEPT_OUTPUT.has(name) && (await isFile(entry))) continue;
     await remove(entry);
   }
-  const cut = await truncateLines(path.join(outDir, 'transcript.jsonl'), maxTranscriptBytes, (kept, original) =>
-    JSON.stringify({ type: 'runner_truncated', kept_bytes: kept, original_bytes: original }),
-  );
+  // A kept name is read or changed only as a regular file. Anything else is
+  // what remove could not take away, and is not touched again here.
+  const transcript = path.join(outDir, 'transcript.jsonl');
+  const cut = (await isFile(transcript))
+    ? await truncateLines(transcript, maxTranscriptBytes, (kept, original) => JSON.stringify({ type: 'runner_truncated', kept_bytes: kept, original_bytes: original }))
+    : { kept_bytes: null, truncated: false };
   const resultFile = path.join(outDir, 'result.json');
-  const result = await readRunResult(resultFile);
-  await removeTree(resultFile);
-  if (result !== null) await writeAtomic(resultFile, `${JSON.stringify(result, null, 2)}\n`, 0o644);
+  // The rename replaces the file the container wrote.
+  if (await isFile(resultFile)) await writeAtomic(resultFile, `${JSON.stringify(await readRunResult(resultFile), null, 2)}\n`, 0o644);
   return cut;
 }

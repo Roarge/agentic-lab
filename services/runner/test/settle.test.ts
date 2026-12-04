@@ -549,7 +549,15 @@ describe('the end of a run', () => {
       writerCommit(work, { 'src/b.ts': 'b, tidied\n' }, 'Tidy');
       // Something in the run's output directory that is not kept, which the end of the run removes.
       const runs = path.join(s.data, 'ws', wsId, 'runs');
-      for (const r of readdirSync(runs)) mkdirSync(path.join(runs, r, 'out', 'extra'), { recursive: true });
+      // And the two names the run's output keeps, as directories with a file in each, which only a bounded removal may take away.
+      for (const r of readdirSync(runs)) {
+        mkdirSync(path.join(runs, r, 'out', 'extra'), { recursive: true });
+        for (const kept of ['transcript.jsonl', 'result.json']) {
+          rmSync(path.join(runs, r, 'out', kept), { force: true });
+          mkdirSync(path.join(runs, r, 'out', kept));
+          writeFileSync(path.join(runs, r, 'out', kept, 'inside'), 'x\n');
+        }
+      }
       // From here on no removal has time, so the end of the run cannot clean up.
       config.removeTimeoutMs = 0;
     });
@@ -564,6 +572,11 @@ describe('the end of a run', () => {
     for (const rel of run.files_remain ?? []) assert.equal(existsSync(path.join(s.data, rel)), true, rel);
     assert.equal(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'out')), false);
     assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'out', 'extra')), JSON.stringify(run.files_remain));
+    // A kept name that is not a regular file is neither read nor removed in the runner's own process.
+    for (const kept of ['transcript.jsonl', 'result.json']) {
+      assert.equal(existsSync(path.join(s.data, 'ws', wsId, 'runs', id, 'out', kept, 'inside')), true, kept);
+      assert.ok(run.files_remain?.includes(path.posix.join('ws', wsId, 'runs', id, 'out', kept)), kept);
+    }
     const logged = logs.find((l) => l.event === 'run_files_remain');
     assert.deepEqual(logged?.fields['paths'], run.files_remain);
     // The next run removes the work copy before it makes its own, and its own end removes it.
