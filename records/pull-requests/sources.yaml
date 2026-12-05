@@ -7,6 +7,24 @@ repositories:
     app_login: "n8n-nodes-metno[bot]"
     required_check: Lint, type check, build and test
     issue_key_pattern: "ROA-[0-9]+"
+    # The paths the repository's guard, .github/scripts/pr-guard.sh, refuses in
+    # any pull request, as its first two rules name them on 5 December 2026. A
+    # pull request by a person that changes only these keeps the checks in
+    # order and is no work an issue could ask for, so the results page leaves
+    # it out of every figure for people.
+    protected_paths:
+      - .github/**
+      - test/support/**
+      - test/fixtures/**
+      - scripts/check.sh
+      - AGENTS.md
+      - test/acceptance/README.md
+      - vitest.config.mts
+      - tsconfig.json
+      - tsconfig.typecheck.json
+      - package-lock.json
+      - docs/specification.md
+      - docs/requirements.md
     # A note on one pull request, printed under the table as it stands here.
     notes:
       1: "Opened on purpose with a changed workflow file and a skipped test, to see the guard job fail, and closed 96 seconds later. It was never meant to merge."

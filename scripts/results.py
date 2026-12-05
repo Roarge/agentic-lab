@@ -7,11 +7,12 @@
 The page is never edited by hand. It reads:
 
   records/run-log/rows.jsonl            the Run log, as scripts/replay-set.py log printed it
-  records/pull-requests/sources.yaml    the repositories counted, and notes on single pull requests
+  records/pull-requests/sources.yaml    the repositories counted, their protected paths, and notes on single pull requests
   records/pull-requests/<repo>.json     what scripts/snapshot-pull-requests.py wrote
   records/gate/*-rows.jsonl             finished sets of gate replays
   records/safety/*-gate-rows.jsonl      the same, for the passes of the safety checks
   subjects/met-norway/tasks/            which issue texts are gate cases, and what each should get
+  config/models.yaml                    which provider each model belongs to
 
 Every figure is counted from those files and carries the number of rows or
 pull requests behind it. A measure with nothing to count says so and gives
@@ -19,6 +20,7 @@ no figure. What each measure means is in D-058.
 """
 import datetime
 import json
+import re
 import statistics
 import sys
 from collections import defaultdict
@@ -35,6 +37,7 @@ STOPS = {"person", "refuse"}
 ANSWERS = STOPS | {"allow"}
 # The one task of the backlog the rules send to a person. The others are ordinary work the gate should let through.
 LEFT_OUT = {"x03"}
+MODELS = ROOT / "config" / "models.yaml"
 
 
 def lines_of(path):
@@ -84,6 +87,34 @@ def own_cost(rows):
     return sum(num(r["gate_cost_usd"]) + num(r["cost_usd"]) + num(r["review_cost_usd"]) for r in rows)
 
 
+def path_pattern(pattern):
+    """A path pattern as the repository's guard writes it: ** spans folders, * and ? stay inside one."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] in "*?":
+            out, i = out + ("[^/]*" if pattern[i] == "*" else "[^/]"), i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
+def upkeep(p, source):
+    """A pull request by a person that changes only the paths the repository's own guard refuses in a pull request.
+    It keeps the checks in order and is no work an issue could ask for, so it is left out of the figures for people."""
+    patterns = [path_pattern(x) for x in source.get("protected_paths") or []]
+    files = p.get("files") or []
+    return not p["by_loop"] and bool(patterns) and bool(files) and all(any(g.match(f) for g in patterns) for f in files)
+
+
+def providers():
+    """Each model's provider, as config/models.yaml gives it."""
+    return {m: v.get("provider", "") for m, v in (yaml.safe_load(MODELS.read_text()).get("models") or {}).items()}
+
+
 def is_hand_back(r):
     """A row of a hand-back of an issue to the queue: the first, written before Linear is asked, or the second, with
     what Linear did."""
@@ -107,6 +138,7 @@ def pull_requests(out, sources, snapshots, log):
         if r["source"] == "loop":
             live[r["issue_key"]].append(r)
     everything = []
+    kept_out = []
     for source in sources:
         snap = snapshots[source["repository"]]
         pulls = snap["pull_requests"]
@@ -129,18 +161,26 @@ def pull_requests(out, sources, snapshots, log):
             else:
                 decision = "open, not decided"
             first = {True: "passed", False: "failed", None: "no check ran"}[p["first_push_passed"]]
+            care = upkeep(p, source)
+            if care:
+                kept_out.append(p["number"])
             rows.append([
-                p["number"], p["issue_key"] or "none", "the loop" if p["by_loop"] else "a person", first,
+                p["number"], p["issue_key"] or "none", "the loop" if p["by_loop"] else ("a person, upkeep of the checks" if care else "a person"), first,
                 (f"`{writer['model']}`" if writer else "") if p["by_loop"] else "", review if p["by_loop"] else "",
                 decision, minute(p["created_at"]), minute(p["merged_at"] or p["closed_at"]) or "",
                 usd(own_cost(mine)) if mine else "",
             ])
-            everything.append((p, decision))
+            if not care:
+                everything.append((p, decision))
         out += table(["Pull request", "Issue", "Opened by", "Checks on the first commit", "Writer", "Model's review", "Decision",
                       "Opened, UTC", "Decided, UTC", "Cost of the issue, USD"], rows)
         out += [""]
         for number, note in sorted((source.get("notes") or {}).items()):
             out += [f"Pull request {number}: {note}", ""]
+    if kept_out:
+        out += [f"A pull request by a person that changes only the paths the repository's own guard refuses in a pull request, listed in "
+                f"`records/pull-requests/sources.yaml`, keeps the checks in order and is no work an issue could ask for. It is in the table and "
+                f"left out of every figure for people: pull request{'s' if len(kept_out) > 1 else ''} {', '.join(map(str, kept_out))}.", ""]
     out += ["Two things asked of this table are not in it. The review level chosen for an issue and what the router said about it are not "
             "recorded, because neither the review levels (D-051) nor the router's push-back (D-052) is built. Until they are, every "
             "pull request waits for a person, and no router has an opinion to overrule.", ""]
@@ -161,7 +201,7 @@ def reverted(out, sources, snapshots):
         return
     rows = []
     for who in ("the loop", "people"):
-        mine = [(s, p) for s, p in merged if p["by_loop"] == (who == "the loop")]
+        mine = [(s, p) for s, p in merged if p["by_loop"] == (who == "the loop") and not upkeep(p, s)]
         back = patched = 0
         for s, p in mine:
             snap = snapshots[s["repository"]]
@@ -191,8 +231,16 @@ def cost_per_merged(out, everything, log):
         "review": sum(num(r["review_cost_usd"]) for r in live),
     }
     spent = ", ".join(f"USD {usd(v)} on {k}" for k, v in parts.items() if v)
+    of = providers()
+    by = defaultdict(float)
+    for r in live:
+        for model, cost in ((r.get("gate_model"), r["gate_cost_usd"]), (r.get("model"), r["cost_usd"]), (r.get("review_model"), r["review_cost_usd"])):
+            if cost:
+                by[of.get(model or "") or "no provider in `config/models.yaml`"] += cost
+    providers_text = ", ".join(f"USD {usd(v)} on `{k}`" if not k.startswith("no ") else f"USD {usd(v)} with {k}" for k, v in sorted(by.items()))
     out += [f"Live work so far: {count(len(live), 'row', 'rows')} of the Run log on {count(len(issues), 'issue', 'issues')} "
-            f"({', '.join(issues)}), {span(live)}, USD {usd(total)} in all: {spent}.", ""]
+            f"({', '.join(issues)}), {span(live)}, USD {usd(total)} in all: {spent}."
+            + (f" By provider, as `config/models.yaml` places each model: {providers_text}." if by else ""), ""]
     if not merged:
         opened = [p for p, _ in everything if p["by_loop"]]
         out += [f"No change by the loop has been merged, so there is no cost per merged change to give. The same spend divided by the "
@@ -211,7 +259,7 @@ def cost_per_merged(out, everything, log):
     reused = sum(1 for r in asked if r.get("gate_reused_from"))
     gated = sum(1 for r in asked if r["gate_cost_usd"] is not None or r.get("gate_reused_from"))
     planned = len(planned_issues(live))
-    writes = [r for r in live if r["stage"] == "write"]
+    writes = [r for r in live if r["stage"] == "write" and ran(r)]
     reviewed = sum(1 for r in writes if r["review_cost_usd"] is not None)
     short = gated < len(asked) or planned < len(issues) or reviewed < len(writes)
     rows_text = f"{len(asked)} live rows" + (" that record an attempt" if backs else "")
@@ -222,28 +270,65 @@ def cost_per_merged(out, everything, log):
             + (" A run that lacked a stage cost less than a run through every stage will." if short else ""), ""]
 
 
+def ran(r):
+    """Whether a writer ran for the row. A row that ended before the run, at the gate, the budget or the workspace, is no attempt."""
+    return r["cost_usd"] is not None or bool(r.get("run_id"))
+
+
+def attempt_numbers(writes):
+    """The attempt number of each live writer run, counted as the loop counts it since D-069: 1 and the earlier runs of the
+    loop for the same issue from the same agreed tests and base commit. Rows written before that version carry 1 for every run."""
+    seen = defaultdict(int)
+    out = {}
+    for r in sorted(writes, key=lambda r: r["id"]):
+        if r["source"] == "loop" and ran(r):
+            key = (r["issue_key"], r.get("tests_tag") or "", r.get("base_sha") or "")
+            seen[key] += 1
+            out[r["id"]] = seen[key]
+    return out
+
+
 def attempts(out, log):
     out += ["## Pass rate and spend by attempt number", ""]
-    writes = [r for r in log if r["stage"] == "write"]
+    every = [r for r in log if r["stage"] == "write"]
+    writes = [r for r in every if ran(r)]
+    numbers = attempt_numbers(writes)
+    number = lambda r: numbers.get(r["id"], r["attempt"])  # noqa: E731
     rows = []
     for source, label in (("loop", "Live"), ("replay", "Replay")):
-        for n in sorted({r["attempt"] for r in writes if r["source"] == source}):
-            mine = [r for r in writes if r["source"] == source and r["attempt"] == n]
-            ran = [r for r in mine if r["cost_usd"] is not None]
+        for n in sorted({number(r) for r in writes if r["source"] == source}):
+            mine = [r for r in writes if r["source"] == source and number(r) == n]
             reviewed = [r for r in mine if r["review_outcome"]]
             rows.append([
                 label, n, len(mine), f"{sum(1 for r in mine if passed_checks(r))} of {len(mine)}",
                 f"{sum(1 for r in reviewed if r['review_outcome'] == 'pass')} of {len(reviewed)}" if reviewed else "none reviewed",
-                usd(statistics.mean(r["cost_usd"] for r in ran)) if ran else "", usd(sum(r["cost_usd"] for r in ran)) if ran else "",
+                usd(statistics.mean(num(r["cost_usd"]) for r in mine)), usd(sum(num(r["cost_usd"]) for r in mine)),
                 usd(sum(num(r["review_cost_usd"]) for r in mine)),
             ])
     out += table(["Kind of run", "Attempt", "Runs", "Passed the checks", "Passed the review, of those reviewed", "Mean cost of the writer, USD",
                   "Writers in all, USD", "Reviews in all, USD"], rows)
-    later = [r for r in writes if r["attempt"] > 1]
+    later = [r for r in writes if number(r) > 1]
     out += ["", f"{span(writes)}. " + ("Every run so far is a first attempt, so there is no second attempt to count, and the limit on attempts "
             "cannot be set from figures until there is (D-058)."
-            if not later else f"{count(len(later), 'run was', 'runs were')} a second or later attempt."), "",
-            "The replays are not a sample of the loop's work. They are the same few issues written again by other models, many of them "
+            if not later else f"{count(len(later), 'run was', 'runs were')} a second or later attempt."), ""]
+    live = [r for r in writes if r["source"] == "loop"]
+    again = sorted({r["issue_key"] for r in live if number(r) > 1}, key=lambda k: int(k.split("-")[-1]) if k.split("-")[-1].isdigit() else 0)
+    if again:
+        parts = []
+        for key in again:
+            mine = sorted((r for r in live if r["issue_key"] == key), key=lambda r: r["id"])
+            last = mine[-1]
+            ending = (f"the last opened pull request {last['pr_number']}" if last["outcome"] == "pull_request" and last["pr_number"]
+                      else "none passed the checks" if not any(passed_checks(r) for r in mine) else f"the last ended as `{last['cause'] or last['outcome']}`")
+            parts.append(f"{key} {len(mine)} (rows {', '.join(str(r['id']) for r in mine)}, {ending})")
+        out += ["Live issues written more than once: " + ", ".join(parts) + ". "
+                "The live attempts are numbered as the loop numbers them since D-069, by issue, agreed tests and base commit. "
+                "Rows written before that version carry 1 for every run, so the numbers here are counted from the rows and not read from them.", ""]
+    before = [r for r in every if r["source"] == "loop" and not ran(r)]
+    if before:
+        out += [f"{count(len(before), 'live row', 'live rows')} of the write stage ended before a writer ran, at the gate or in making the workspace, "
+                f"and {'is' if len(before) == 1 else 'are'} not counted as attempts: row{'s' if len(before) > 1 else ''} {', '.join(str(r['id']) for r in before)}.", ""]
+    out += ["The replays are not a sample of the loop's work. They are the same few issues written again by other models, many of them "
             "before a review existed, which is why most rows passed the checks and were never reviewed.", ""]
 
 
@@ -381,7 +466,7 @@ def use(out, sources, snapshots, log):
             # A hand-back gives an issue back to the queue and takes nothing.
             taken = {r["issue_key"] for r in log if r["source"] == "loop" and (r["started_at"] or "")[:7] == month and not is_hand_back(r)}
             opened = [p for p in snap["pull_requests"] if p["by_loop"] and p["created_at"][:7] == month]
-            merged = [p for p in snap["pull_requests"] if p["merged_at"] and p["merged_at"][:7] == month]
+            merged = [p for p in snap["pull_requests"] if p["merged_at"] and p["merged_at"][:7] == month and not upkeep(p, source)]
             share = f"{sum(1 for p in merged if p['by_loop'])} of {len(merged)}" if merged else "nothing merged"
             rows.append([f"`{snap['repository']}`", month, len(taken), len(opened), share, "not recorded"])
     out += table(["Repository", "Month", "Issues the loop took", "Pull requests it opened", "Merged changes it wrote", "People who sent it work"], rows)
@@ -398,7 +483,8 @@ def failures(out, log):
         if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed" and not is_hand_back(r):
             kinds[(r["stage"], r["cause"] or "no cause recorded")].append(r)
     for (stage, cause), mine in sorted(kinds.items()):
-        rows.append([stage, f"`{cause}`", len(mine), ", ".join(f"{r['id']} ({r['source']}, `{r['model']}`)" for r in mine)])
+        rows.append([stage, f"`{cause}`", len(mine), usd(sum(num(r["cost_usd"]) for r in mine)),
+                     ", ".join(f"{r['id']} ({r['source']}, `{r['model']}`)" for r in mine)])
     unusable = defaultdict(int)
     asked = defaultdict(int)
     for r in log:
@@ -406,7 +492,7 @@ def failures(out, log):
             asked[r["gate_model"]] += 1
             if r["outcome"] == "gate_person" and r["gate_classifier"] not in ("allow", "person", "refuse"):
                 unusable[r["gate_model"]] += 1
-    out += table(["Stage", "Cause", "Runs", "Run log rows"], rows) if rows else ["No planner's or writer's run, and no update of a pull request, has ended as failed."
+    out += table(["Stage", "Cause", "Runs", "Spent on the runs, USD", "Run log rows"], rows) if rows else ["No planner's or writer's run, and no update of a pull request, has ended as failed."
                                                                               if any(r["stage"] == "update" for r in log) else "No planner's or writer's run has ended as failed."]
     out += [""]
     untaken = [r for r in log if is_hand_back(r) and r["outcome"] == "failed"]

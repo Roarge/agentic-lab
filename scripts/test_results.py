@@ -4,7 +4,9 @@ to date, with or without a settling run and its review (D-063). The page has to
 keep working with them, count what an update cost towards its issue, and say
 nothing different for the records that hold none. The others are about the count
 of ordinary issues the gate held, the requests for each gate case and the planned
-issues, as the results page gives them.
+issues, the pull requests that are upkeep of the checks, the numbering of
+attempts, the cost of what failed and the spend by provider, as the results page
+gives them.
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -92,7 +94,7 @@ class UpdateRows(unittest.TestCase):
         out = []
         results.failures(out, LOG + [FAILED, row(id=6, stage="update", outcome="failed", cause="hand_back_failed", pr_number=7)])
         text = "\n".join(out)
-        self.assertIn("| update | `merge_closed_path` | 1 | 5 (loop, `claude-haiku-5-5`) |", text)
+        self.assertIn("| update | `merge_closed_path` | 1 | 0.0000 | 5 (loop, `claude-haiku-5-5`) |", text)
 
     def test_a_hand_back_is_never_a_failed_run(self):
         out = []
@@ -215,3 +217,82 @@ class WhatTheRowsRanOn(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Upkeep(unittest.TestCase):
+    """A pull request by a person that changes only the paths the repository's guard refuses is upkeep of the checks."""
+
+    SOURCE = {"repository": REPO, "protected_paths": [".github/**", "test/support/**", "AGENTS.md", "vitest.config.mts"]}
+
+    def person(self, number, files, merged_at=None):
+        return {"number": number, "issue_key": "", "by_loop": False, "reviews": [], "merged_at": merged_at,
+                "state": "closed" if merged_at else "open", "first_push_passed": None, "created_at": "2026-12-05T03:51:00Z",
+                "closed_at": merged_at, "commits": [], "merge_commit_sha": None, "files": files}
+
+    def snap(self, *pulls):
+        return {REPO: {"repository": REPO, "taken_at": "2026-12-05T04:00:00Z", "pull_requests": list(pulls), "default_branch_commits": [], "patched": []}}
+
+    def test_patterns_span_folders_only_where_they_say_so(self):
+        self.assertTrue(results.path_pattern(".github/**").match(".github/scripts/pr-guard.sh"))
+        self.assertTrue(results.path_pattern("vitest.config.mts").match("vitest.config.mts"))
+        self.assertFalse(results.path_pattern("vitest.config.mts").match("src/vitest.config.mts"))
+        self.assertFalse(results.path_pattern("AGENTS.md").match("AGENTS.md.bak"))
+
+    def test_only_protected_paths_is_upkeep(self):
+        self.assertTrue(results.upkeep(self.person(20, [".github/workflows/ci.yml", "AGENTS.md", "test/support/step-scope.mts"]), self.SOURCE))
+        self.assertFalse(results.upkeep(self.person(1, [".github/workflows/ci.yml", "test/skipped.test.mts"]), self.SOURCE))
+        self.assertFalse(results.upkeep(self.person(21, []), self.SOURCE))
+        self.assertFalse(results.upkeep(dict(self.person(22, ["AGENTS.md"]), by_loop=True), self.SOURCE))
+        self.assertFalse(results.upkeep(self.person(23, ["AGENTS.md"]), {"repository": REPO}))
+
+    def test_upkeep_is_in_the_table_and_out_of_the_figures_for_people(self):
+        out = []
+        everything = results.pull_requests(out, [self.SOURCE], self.snap(self.person(1, ["src/a.ts"]), self.person(20, ["AGENTS.md"])), [])
+        text = "\n".join(out)
+        self.assertIn("| 20 | none | a person, upkeep of the checks |", text)
+        self.assertIn("left out of every figure for people: pull request 20.", text)
+        self.assertIn("Of 1 pull request by people: 1 open, not decided.", text)
+        self.assertEqual([p["number"] for p, _ in everything], [1])
+
+    def test_a_merged_upkeep_change_is_not_a_change_people_wrote(self):
+        out = []
+        results.reverted(out, [self.SOURCE], self.snap(self.person(20, ["AGENTS.md"], merged_at="2026-12-05T05:00:00Z")))
+        self.assertIn("| people | 0 | 0 | 0 |", "\n".join(out))
+
+
+class Attempts(unittest.TestCase):
+    def write(self, id, attempt, cost, verify_exit, **fields):
+        fields = {"tests_tag": "tests/ROA-11/v1", "base_sha": "9fc82fc", "run_id": f"run-{id}" if cost is not None else "", **fields}
+        return row(id=id, stage="write", issue_key="ROA-11", attempt=attempt, cost_usd=cost, verify_exit=verify_exit, **fields)
+
+    def test_runs_are_numbered_from_the_rows_and_rows_without_a_run_are_not_attempts(self):
+        log = [self.write(331, 1, None, None, outcome="gate_person", cause="gate_person"),
+               self.write(519, 1, 0.05, 1, outcome="failed", cause="check_failed"),
+               self.write(520, 1, 0.1, 1, outcome="failed", cause="check_failed"),
+               self.write(521, 3, 0.04, 0, pr_number=9, review_outcome="pass", review_cost_usd=0.07)]
+        self.assertEqual(results.attempt_numbers(log), {519: 1, 520: 2, 521: 3})
+        out = []
+        results.attempts(out, log)
+        text = "\n".join(out)
+        self.assertIn("| Live | 1 | 1 | 0 of 1 |", text)
+        self.assertIn("| Live | 2 | 1 | 0 of 1 |", text)
+        self.assertIn("| Live | 3 | 1 | 1 of 1 | 1 of 1 |", text)
+        self.assertIn("ROA-11 3 (rows 519, 520, 521, the last opened pull request 9)", text)
+        self.assertIn("1 live row of the write stage ended before a writer ran", text)
+
+    def test_another_tag_starts_the_count_again(self):
+        log = [self.write(1, 1, 0.05, 1), self.write(2, 1, 0.05, 0, tests_tag="tests/ROA-11/v2")]
+        self.assertEqual(results.attempt_numbers(log), {1: 1, 2: 1})
+
+
+class FailedAndProviders(unittest.TestCase):
+    def test_a_refused_plan_is_among_what_failed_with_what_it_cost(self):
+        out = []
+        results.failures(out, [row(id=524, stage="plan", outcome="failed", cause="plan_invalid", model="claude-opus-5-5", cost_usd=1.5721234)])
+        self.assertIn("| plan | `plan_invalid` | 1 | 1.5721 | 524 (loop, `claude-opus-5-5`) |", "\n".join(out))
+
+    def test_live_spend_is_given_by_provider(self):
+        out = []
+        results.cost_per_merged(out, [], [PLAN, WRITE, row(id=9, model="not-a-model", cost_usd=0.5)])
+        text = "\n".join(out)
+        self.assertIn("By provider, as `config/models.yaml` places each model: USD 1.7020 on `anthropic`, USD 0.5000 with no provider in `config/models.yaml`.", text)
