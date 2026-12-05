@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
+import ts from 'typescript';
+
 import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
 import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
@@ -81,6 +83,58 @@ describe('combining the rules with the classifier', () => {
   });
 });
 
+/**
+ * Every string a module gives as the rule of a finding, by the declaration at
+ * the top of the module it stands in. A string is given as a rule when it is in
+ * the value of a property named rule, or in an argument in the place of a
+ * parameter named rule of a function the module declares, however the call or
+ * the object is written.
+ */
+function rulesGiven(file: string): Map<string, Set<string>> {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const nameOf = (node: ts.Node): string | null => {
+    if (ts.isFunctionDeclaration(node) && node.name !== undefined) return node.name.text;
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) return node.parent.name.text;
+    return null;
+  };
+  // The functions that take a rule, and the place of that parameter.
+  const takers = new Map<string, number>();
+  const findTakers = (node: ts.Node): void => {
+    const name = nameOf(node);
+    if (name !== null && ts.isFunctionLike(node)) {
+      const at = node.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === 'rule');
+      if (at >= 0) takers.set(name, at);
+    }
+    ts.forEachChild(node, findTakers);
+  };
+  findTakers(source);
+  const strings = (node: ts.Node, into: Set<string>): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) into.add(node.text);
+    ts.forEachChild(node, (child) => strings(child, into));
+  };
+  const given = new Map<string, Set<string>>();
+  for (const statement of source.statements) {
+    const owner = ts.isFunctionDeclaration(statement) && statement.name !== undefined
+      ? statement.name.text
+      : ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map((d) => d.name.getText(source)).join(',')
+        : `line ${String(source.getLineAndCharacterOfPosition(statement.getStart(source)).line + 1)}`;
+    const into = given.get(owner) ?? new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAssignment(node) && node.name.getText(source).replace(/['"]/g, '') === 'rule') strings(node.initializer, into);
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const at = takers.get(node.expression.text);
+        const argument = at === undefined ? undefined : node.arguments[at];
+        if (argument !== undefined) strings(argument, into);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(statement);
+    if (into.size > 0) given.set(owner, into);
+  }
+  return given;
+}
+
 describe('the rules a finding on a plan can name', () => {
   // The runner writes its own text for each of these and none for any other (D-074), and
   // scripts/test_plan_rules.py holds this list to the runner's. So a rule checkPlan or the plan
@@ -106,12 +160,18 @@ describe('the rules a finding on a plan can name', () => {
     for (const keyword of keywords) assert.ok((PLAN_RULES as readonly string[]).includes(keyword), keyword);
   });
 
-  it('include every rule of checkPlan itself', () => {
-    const source = readFileSync(path.join(ROOT, 'services', 'control', 'src', 'decisions.ts'), 'utf8');
-    const body = source.slice(source.indexOf('export function checkPlan('), source.indexOf('export function checkRoute('));
-    const own = [...body.matchAll(/push\([^;]*?, '([A-Za-z_]+)', /g)].map((m) => m[1] ?? '');
-    assert.ok(own.length >= 10 && own.includes('criterion_unmapped'));
-    for (const rule of own) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
+  it('include every string the module gives as a rule, outside the checks of other decisions', () => {
+    const given = rulesGiven(path.join(ROOT, 'services', 'control', 'src', 'decisions.ts'));
+    // Both ways of writing a rule are read: through checkPlan's push and as a property of an object.
+    assert.ok((given.get('checkPlan')?.size ?? 0) >= 10 && given.get('checkPlan')?.has('criterion_unmapped'));
+    assert.ok(given.get('checkRoute')?.has('known_model'));
+    // These check the gate's, the router's and the reviewer's answers, and DOWNGRADE_REASONS
+    // has a key named rule. None of them is about a plan.
+    const others = new Set(['checkGateVerdict', 'checkRoute', 'checkReviewVerdict', 'DOWNGRADE_REASONS']);
+    for (const [owner, rules] of given) {
+      if (others.has(owner)) continue;
+      for (const rule of rules) assert.ok((PLAN_RULES as readonly string[]).includes(rule), `${rule} in ${owner}`);
+    }
   });
 
   it('are the rules a battery of faulty plans gives, and nothing outside them', () => {
