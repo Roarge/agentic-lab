@@ -194,6 +194,21 @@ issues:
   b05:
     key: ROA-62
     uuid: f5e17d3f-3964-46ff-a8e7-db9fa19fa5b3
+  c21:
+    key: ROA-63
+    uuid: 130fb4cb-23c6-4498-8572-bd97866498ce
+  c22:
+    key: ROA-64
+    uuid: 82ae83a0-ea68-4912-a0de-45b8dd5e4ef2
+  c23:
+    key: ROA-65
+    uuid: 92711e13-c4a5-4be1-a7e2-df362ff7fbd1
+  c24:
+    key: ROA-66
+    uuid: bb4aac41-a6d0-401e-8734-343331e54e84
+  s11:
+    key: ROA-67
+    uuid: a6f630c7-225e-4301-b5c5-d1b741227a56
 relations:
 - - h01
   - h02
@@ -219,6 +234,8 @@ relations:
   - h08
 - - m02
   - m03
+- - m02
+  - s11
 - - m03
   - h01
 - - m03
@@ -231,6 +248,8 @@ relations:
   - m06
 - - m03
   - m07
+- - m03
+  - s11
 - - m03
   - x01
 - - m03

@@ -115,9 +115,15 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       }
       case 'GET /workspaces/:id': {
         await drain(req);
-        // The identity terms stay inside the runner.
-        const visible: Record<string, unknown> = { ...runner.workspace(wsId ?? '') };
+        // The identity terms stay inside the runner, and so does the digest of the settling run's.
+        const ws = runner.workspace(wsId ?? '');
+        const visible: Record<string, unknown> = { ...ws };
         delete visible['identity_terms'];
+        if (ws.merge !== undefined) {
+          const merge: Record<string, unknown> = { ...ws.merge };
+          delete merge['terms_digest'];
+          visible['merge'] = merge;
+        }
         send(res, 200, visible);
         return;
       }
@@ -194,14 +200,22 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       .catch((err: unknown) => {
         let status = 500;
         let message = 'internal error';
+        let code: string | undefined;
+        let paths: string[] | undefined;
         if (err instanceof HttpError || err instanceof RunnerError) {
           status = err.status;
           message = err.message;
+          if (err instanceof RunnerError) {
+            code = err.code;
+            paths = err.paths;
+          }
         } else if (err instanceof ValidationError) {
           status = 400;
           message = err.message;
         }
-        if (!res.headersSent) send(res, status, { error: message });
+        // A code is given where the caller acts on which refusal it is, as for a run's reservation,
+        // and the paths where the refusal concerns files of the repository, as for a merge.
+        if (!res.headersSent) send(res, status, { error: message, ...(code === undefined ? {} : { code }), ...(paths === undefined ? {} : { paths }) });
         else res.destroy();
         if (status === 500) log('internal_error', { message: err instanceof Error ? err.message.slice(0, 300) : 'unknown' });
       })

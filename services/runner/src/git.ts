@@ -3,7 +3,7 @@
 // global configuration, hooks off and only http(s) as a transport. A
 // credential reaches git through GIT_CONFIG_* variables of that one process.
 
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,9 +15,20 @@ export class GitError extends Error {
   constructor(
     message: string,
     readonly code: number | null,
+    /** timeout when git ran past timeoutMs, output when it wrote more than maxBuffer. Both kill it. */
+    readonly reason?: 'timeout' | 'output',
+    /** The signal that ended git, when the runner did not send it. */
+    readonly signal?: string,
+    /** What git wrote to its standard error, the last 800 bytes of it at most. */
+    readonly stderr = '',
   ) {
     super(message);
   }
+}
+
+/** The git command among the arguments, after any -c settings, for messages. */
+function commandOf(args: readonly string[]): string {
+  return args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? '';
 }
 
 export interface GitOptions {
@@ -29,6 +40,8 @@ export interface GitOptions {
   input?: string | Buffer;
   maxBuffer?: number;
   timeoutMs?: number;
+  /** With BOUNDED_SETTINGS and BOUNDED_ENV, as the merge and the check of a settling run ask for. */
+  bounded?: boolean;
 }
 
 // Settings on every call. Repository settings cannot turn these back on,
@@ -53,6 +66,24 @@ export const SAFE_SETTINGS = [
 ];
 
 /**
+ * Settings that bound what git holds beside what it reads, however a fetch
+ * stored the objects: at most 1 MiB of delta bases kept for reuse, and at
+ * most 8 MiB of pack files mapped, in windows of 1 MiB. A version stored as
+ * a delta against a larger one is read by building the larger one first,
+ * which git would otherwise keep, and a pack holding a long history would
+ * otherwise be mapped whole.
+ */
+export const BOUNDED_SETTINGS = ['core.deltaBaseCacheLimit=1m', 'core.packedGitLimit=8m', 'core.packedGitWindowSize=1m'];
+
+/**
+ * Has the C library give back to the system every buffer of 128 KiB or more
+ * that git frees, such as the larger version a delta was applied to, rather
+ * than keep the space for reuse, where small buffers made since could hold
+ * it.
+ */
+export const BOUNDED_ENV: Readonly<Record<string, string>> = { GLIBC_TUNABLES: 'glibc.malloc.mmap_threshold=131072' };
+
+/**
  * An identity for git commands that record one without making a commit,
  * such as git am --abort, which writes a reflog entry and fails without
  * one. The reflogs of the clean clone are emptied after every apply.
@@ -73,7 +104,7 @@ export function basicAuthHeader(token: Secret): string {
   return `Authorization: Basic ${Buffer.from(`x-access-token:${token.reveal()}`).toString('base64')}`;
 }
 
-export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string, string> {
+export function gitEnv(options: Pick<GitOptions, 'env' | 'auth' | 'bounded'>): Record<string, string> {
   const env: Record<string, string> = {
     PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',
     HOME: '/nonexistent',
@@ -82,6 +113,7 @@ export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string
     GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
+    ...(options.bounded === true ? BOUNDED_ENV : {}),
     ...options.env,
   };
   if (options.auth !== undefined) {
@@ -92,15 +124,35 @@ export function gitEnv(options: Pick<GitOptions, 'env' | 'auth'>): Record<string
   return env;
 }
 
+/**
+ * The program the runner starts as git. Only tests change it, to put in a
+ * stand-in that fails as git can fail on what a repository holds, whatever
+ * the version of git on the machine.
+ */
+export const gitProgram = { file: 'git' };
+
+function settingsFor(options: Pick<GitOptions, 'bounded'>): readonly string[] {
+  return options.bounded === true ? [...SAFE_SETTINGS, ...BOUNDED_SETTINGS] : SAFE_SETTINGS;
+}
+
 export function git(args: string[], options: GitOptions): Promise<string> {
   return gitBuffer(args, options).then((b) => b.toString('utf8'));
 }
 
 export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> {
-  const full = [...SAFE_SETTINGS.flatMap((s) => ['-c', s]), ...args];
+  return gitStatus(args, options, [0]).then((r) => r.stdout);
+}
+
+/**
+ * Runs git and resolves with its exit status and output when the status is
+ * one of accept, as for git merge-tree, which exits with 1 when the merge has
+ * conflicts. Any other status rejects with a GitError.
+ */
+export function gitStatus(args: string[], options: GitOptions, accept: readonly number[]): Promise<{ code: number; stdout: Buffer }> {
+  const full = [...settingsFor(options).flatMap((s) => ['-c', s]), ...args];
   return new Promise((resolve, reject) => {
     const child = execFile(
-      'git',
+      gitProgram.file,
       full,
       {
         cwd: options.cwd,
@@ -111,7 +163,14 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
       },
       (err, stdout, stderr) => {
         if (err === null) {
-          resolve(stdout);
+          resolve({ code: 0, stdout });
+          return;
+        }
+        const code = typeof err.code === 'number' ? err.code : null;
+        const reason = err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'output' : err.killed ? 'timeout' : undefined;
+        const signal = reason === undefined && typeof err.signal === 'string' ? err.signal : undefined;
+        if (code !== null && reason === undefined && accept.includes(code)) {
+          resolve({ code, stdout });
           return;
         }
         // stderr can name paths and refs. It never holds the header, which
@@ -121,12 +180,97 @@ export function gitBuffer(args: string[], options: GitOptions): Promise<Buffer> 
           const b64 = Buffer.from(`x-access-token:${options.auth.token.reveal()}`).toString('base64');
           detail = options.auth.token.redact(detail, b64);
         }
-        const code = typeof err.code === 'number' ? err.code : null;
-        reject(new GitError(`git ${args[0] ?? ''} failed${detail === '' ? '' : `: ${detail}`}`, code));
+        reject(new GitError(`git ${commandOf(args)} failed${detail === '' ? '' : `: ${detail}`}`, code, reason, signal, detail));
       },
     );
     if (options.input !== undefined) child.stdin?.end(options.input);
     else child.stdin?.end();
+  });
+}
+
+/**
+ * The time left before a deadline, given as milliseconds since the epoch, for
+ * one git command among several that share it. Throws the GitError of a git
+ * command that ran out of time once none is left.
+ */
+export function timeLeft(deadline: number, now: () => number = Date.now): number {
+  const left = deadline - now();
+  if (left <= 0) throw new GitError('the time limit passed before git was run', null, 'timeout');
+  return left;
+}
+
+/**
+ * Runs git and hands each NUL-ended field of its output to onField as it
+ * arrives, so that a long listing is never held whole in memory. A field
+ * longer than maxField, by default 1 MiB, ends git with a GitError whose
+ * reason is output, and one past timeoutMs with reason timeout. An error
+ * that onField throws ends git and is passed on.
+ */
+export function gitFields(args: string[], options: Omit<GitOptions, 'auth' | 'maxBuffer'> & { maxField?: number }, onField: (field: Buffer) => void): Promise<void> {
+  const full = [...settingsFor(options).flatMap((s) => ['-c', s]), ...args];
+  const maxField = options.maxField ?? 1024 * 1024;
+  return new Promise((resolve, reject) => {
+    const child = spawn(gitProgram.file, full, { cwd: options.cwd, env: gitEnv(options), stdio: ['pipe', 'pipe', 'pipe'] });
+    let carry = Buffer.alloc(0);
+    let stderr = '';
+    let reason: 'timeout' | 'output' | undefined;
+    let thrown: { err: unknown } | undefined;
+    let done = false;
+    const finish = (err?: unknown): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (err === undefined) resolve();
+      else reject(err instanceof Error ? err : new Error('git could not be read'));
+    };
+    const stop = (why: 'timeout' | 'output' | undefined, err?: unknown): void => {
+      reason ??= why;
+      if (err !== undefined) thrown ??= { err };
+      child.kill('SIGKILL');
+    };
+    const timer = setTimeout(() => {
+      stop('timeout');
+    }, options.timeoutMs ?? 300_000);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (reason !== undefined || thrown !== undefined) return;
+      const data = carry.length === 0 ? chunk : Buffer.concat([carry, chunk]);
+      let start = 0;
+      try {
+        for (let nul = data.indexOf(0, start); nul !== -1; nul = data.indexOf(0, start)) {
+          if (nul - start > maxField) {
+            stop('output');
+            return;
+          }
+          onField(data.subarray(start, nul));
+          start = nul + 1;
+        }
+      } catch (err) {
+        stop(undefined, err);
+        return;
+      }
+      // A copy, so that the chunk it came from can be freed.
+      carry = Buffer.from(data.subarray(start));
+      if (carry.length > maxField) stop('output');
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString('utf8')).slice(-800);
+    });
+    child.on('error', (err) => {
+      finish(err);
+    });
+    child.on('close', (code, signal) => {
+      if (thrown !== undefined) return finish(thrown.err);
+      if (reason !== undefined) return finish(new GitError(`git ${commandOf(args)} failed`, code, reason));
+      if (code !== 0) return finish(new GitError(`git ${commandOf(args)} failed${stderr.trim() === '' ? '' : `: ${stderr.trim()}`}`, code, undefined, signal ?? undefined, stderr.trim()));
+      try {
+        if (carry.length > 0) onField(carry);
+      } catch (err) {
+        return finish(err);
+      }
+      finish();
+    });
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(options.input);
   });
 }
 

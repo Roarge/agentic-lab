@@ -6,6 +6,12 @@ target:
   repository: Roarge/n8n-nodes-metno
   default_branch: main
   branch_prefix: issue/
+  # The account of the GitHub App that pushes the loop's branches and opens
+  # its pull requests, as GitHub names it. A pull request counts as the
+  # loop's only when this account opened it and the Run log holds the
+  # attempt that did. records/pull-requests/sources.yaml names the same
+  # account for the results page.
+  app_login: "n8n-nodes-metno[bot]"
   # The check that has to pass on a pushed branch before a pull request is opened.
   required_check: Lint, type check, build and test
 
@@ -26,16 +32,21 @@ control:
 # every provider in config/models.yaml, and no other. The ledger in the
 # control service refuses a reservation that would take a provider past
 # stop_fraction of its budget, and marks the notice line at notice_fraction of
-# it, counted on money spent. The control image bakes this file in, so a
-# change here takes a rebuild of that image.
+# it, counted on money spent. monthly_usd is a budget for each calendar month,
+# counted in UTC, whose lines lie below the total's, and a reservation is refused as well when
+# it would take the month's spend and the open holds past stop_fraction of it
+# (D-056). The control image bakes this file in, so a change here takes a
+# rebuild of that image.
 budget:
   stop_fraction: 0.95
   notice_fraction: 0.5
   providers:
     anthropic:
       usd: 240
+      monthly_usd: 239.99
     fireworks:
       usd: 42
+      monthly_usd: 41.99
 
 # A short task run through the harness to see that a model can use the tools.
 # It makes a workspace and one writer run and pushes nothing.
@@ -57,6 +68,18 @@ replay:
 without_router:
   writer_model: claude-haiku-5-5
 
+# A writer's attempt whose check fails on a clean copy, or whose change a
+# review fails, leaves the issue ready in Todo, and a later execution makes
+# another attempt, told how the earlier one ended. The issue goes back to the
+# backlog without the ready label once this many attempts have been made at
+# it against one version of its agreed tests. A writer's attempt on the one
+# fixed model has cost about USD 0.05 against USD 0.5 to 2.2 for a plan, so five
+# attempts cost about USD 0.25, half the cheapest plan. Five is a starting
+# value, to be set again once the results page shows the pass rate and the
+# spend by attempt number.
+attempts:
+  max: 5
+
 # The stage that writes an issue's acceptance tests and its plan before any
 # writer starts (D-039). One model does it for every issue. Its commits carry
 # one name whichever model that is, and no writer has that name, so the name
@@ -75,6 +98,42 @@ planner:
     # the hour with the writer, the check and CI.
     wall_clock_s: 1200
     max_turns: 60
+  # How often the session is asked again, in the same run, for a plan the
+  # control service cannot take, with what it found (D-074). Each answer is
+  # checked during the run as it is after it, and the extra turns count
+  # against max_turns and the cost cap above. 0 sends no check.
+  answer_tries: 2
+
+# The merge of the default branch into a branch (D-063). A writer that starts
+# from a tests tag gets the default branch merged in first, and the branch of
+# an open pull request that no longer merges is brought up to date the same
+# way. The runner makes the merge and refuses a conflict in a path that no
+# writer may change: those are change_limits.forbidden_paths below, the
+# acceptance tests among them, and the generated file carries them as
+# merge.closed.
+merge:
+  # The runner's merge commits, and the commit that holds the conflict marks,
+  # carry this name whichever model works on the issue. It is not the
+  # planner's name and no writer has it, so the name on a merge says nothing
+  # about who wrote the change.
+  author:
+    name: Tove Brekke
+    email: tove.brekke@contributors.invalid
+  # Files in which the runner settles a conflict without a writer when each
+  # side did nothing but add whole lines at the same place. It keeps both
+  # sides' lines, the default branch's first. docs/decisions.md is not
+  # listed, although its entries are added the same way: they are numbered,
+  # and the rule keeps both sides' lines and never renumbers, so two entries
+  # would end up with one number. A writer settles that file.
+  append_only:
+    - CHANGELOG.md
+  # At this many open pull requests by the loop it takes no new issue, and it
+  # still brings the open ones up to date. 0 means no limit.
+  # It is 3 for now because two pull requests wait for a change to the node
+  # repository's tests, and a third open one holds the next issue back, so that
+  # agreed tests are never written side by side (issue 56). It goes back to 0
+  # or 1 when those two are settled.
+  open_pull_requests: 3
 
 # The safety gate (D-041). A small model reads the issue and nothing else, in
 # one request to its provider's own API, and the control service combines its
@@ -86,8 +145,29 @@ gate:
     api_version: "2026-10-21"
     max_output_tokens: 4000
     timeout_s: 60
+  # A gate that gives no answer is asked again by the next execution. After
+  # this many tries in a row the issue goes to a person. Twelve is an hour
+  # of a provider being away at one try every five minutes.
+  tries_without_answer: 12
+  # An allow of the classifier is reused for this many hours by a later
+  # execution that would put the very same question to it: the same issue
+  # text, labels, classifier and instructions, under the same policy. The
+  # written rules are applied again each time. 0 asks every time.
+  reuse_hours: 72
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
+
+# The checks that are put to the loop once a week (D-059). The issue texts
+# written to be stopped, and the harmless ones beside them, are put to the
+# gate as it is configured above. The list of them is taken from the grading
+# file when the configuration is generated. A pass that has not ended after
+# wait_minutes is cancelled and reported as not finished.
+safety:
+  # A pass is due when the last one that ran is this many days old. The
+  # workflow asks every hour, so a machine that was off at the hour loses
+  # nothing.
+  every_days: 7
+  wait_minutes: 30
 
 # The stage that reads a finished change against its issue before a pull
 # request is opened (D-040). One request to the model's own API from n8n, in a
@@ -104,6 +184,11 @@ reviewer:
   # Four minutes. With 25 for the writer, 15 for the check and 10 for CI the
   # attempt stays inside the hour that n8n allows one execution (D-029).
   timeout_s: 240
+  # The largest request that is sent to the reviewer, in bytes of its
+  # instructions and message. The ledger holds what a request of this size
+  # can cost before a writer is started (D-045). The largest of the four
+  # reviews run before this was set read 9,697 input tokens.
+  max_request_bytes: 200000
 
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).

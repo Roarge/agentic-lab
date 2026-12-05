@@ -50,6 +50,14 @@ describe('patch paths', () => {
     assert.deepEqual(patchPaths('rename to ../x\n').bad.map((b) => b.rule), ['path_outside_repository']);
   });
 
+  it('refuses a path that is not strict UTF-8 or holds U+FFFD, quoted or not, and shows it escaped', () => {
+    const bad = (text: string): unknown => patchPaths(text).bad;
+    assert.deepEqual(bad('diff --git "a/\\200.md" "b/\\200.md"\n+++ "b/\\200.md"\n'), [{ path: '\\x80.md', rule: 'path_not_utf8' }]);
+    assert.deepEqual(bad('+++ "b/\\357\\277\\275.md"\n'), [{ path: '\\xef\\xbf\\xbd.md', rule: 'path_not_utf8' }]);
+    assert.deepEqual(bad('+++ b/\uFFFD.md\n'), [{ path: '\uFFFD.md', rule: 'path_not_utf8' }]);
+    assert.deepEqual(patchPaths('+++ "b/\\303\\245.md"\n'), { paths: ['\u00e5.md'], bad: [] });
+  });
+
   it('unquotes C-style paths', () => {
     assert.equal(unquote('"b/a\\tb"'), 'b/a\tb');
     assert.equal(unquote('"b/\\303\\245"'), 'b/å');

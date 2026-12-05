@@ -30,6 +30,20 @@ describe('agent options', () => {
     assert.equal(options.env?.['CLAUDE_CODE_MAX_OUTPUT_TOKENS'], '16000');
   });
 
+  it('keep no session and take the task\'s turns, unless the answer is checked and a step asks again', () => {
+    const plain = agentOptions(task, env, new AbortController(), () => undefined);
+    assert.equal(plain.persistSession, false);
+    assert.equal(plain.maxTurns, 5);
+    assert.equal(plain.resume, undefined);
+    const checked = validateTask({ ...task, answer_tries: 2 });
+    const first = agentOptions(checked, env, new AbortController(), () => undefined, { prompt: 'p', maxTurns: 5, resume: null });
+    assert.equal(first.persistSession, true);
+    assert.equal(first.resume, undefined);
+    const again = agentOptions(checked, env, new AbortController(), () => undefined, { prompt: 'Again.', maxTurns: 2, resume: 'session-1' });
+    assert.equal(again.maxTurns, 2);
+    assert.equal(again.resume, 'session-1');
+  });
+
   it('are recorded for result.json without the key', () => {
     const applied = appliedFor(task, env);
     assert.equal(applied.effort, 'low');

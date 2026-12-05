@@ -2,8 +2,10 @@
 // an error names the field at fault without repeating its value, because
 // values hold prompts.
 
+import type { AnswerCheckRequest } from './answers.js';
 import { globProblem } from './glob.js';
 import { MAX_TERMS, termProblem } from './identity.js';
+import { pathProblem } from './patch.js';
 
 export class ValidationError extends Error {
   override name = 'ValidationError';
@@ -66,9 +68,22 @@ const PLAIN_TEXT = (s: string): boolean => !s.includes('\u0000');
 
 // ------------------------------------------------------------- workspaces
 
+/**
+ * A merge of the default branch into the ref when the workspace is made
+ * (D-063). author makes the runner's merge commit. append_only names the
+ * files the append-only rule may settle, and closed the paths that may not
+ * be in conflict at all.
+ */
+export interface MergeRequest {
+  author: { name: string; email: string };
+  append_only: string[];
+  closed: string[];
+}
+
 export interface WorkspaceRequest {
   repo: string;
   ref: string;
+  merge?: MergeRequest;
 }
 
 const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -76,13 +91,44 @@ const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const REF = (s: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(s) && !s.includes('..') && !s.includes('//') && !s.endsWith('/') && !s.endsWith('.lock') && !s.endsWith('.');
 
+/** The most paths merge.append_only may name, and the longest. */
+export const MAX_APPEND_ONLY = 20;
+const MAX_EXACT_PATH = 1024;
+
+/**
+ * Why a path or glob of a merge request cannot name a path that git holds:
+ * U+FFFD, or a lone surrogate, which UTF-8 can only write as U+FFFD. The
+ * runner refuses a merge that touches a path that is not strict UTF-8 or
+ * holds U+FFFD, so a request that names one stands for no path it merges.
+ */
+function replacementProblem(p: string): string | undefined {
+  return /[\uFFFD]|\p{Cs}/u.test(p) ? 'holds U+FFFD or a lone surrogate, which stand for no path the runner merges' : undefined;
+}
+
+/** Why a string is not an exact path of a file in the repository, if it is not. No glob characters. */
+export function exactPathProblem(p: string): string | undefined {
+  if (p.length === 0 || p.length > MAX_EXACT_PATH) return `must be 1 to ${String(MAX_EXACT_PATH)} characters`;
+  if (/[\p{Cc}*?[\]\\]/u.test(p)) return 'holds a character that is not allowed in an exact path';
+  if (pathProblem(p) !== undefined) return 'is not a path inside the repository';
+  return replacementProblem(p);
+}
+
 export function parseWorkspaceRequest(input: unknown): WorkspaceRequest {
-  const obj = fields(input, 'body', ['repo', 'ref']);
+  const obj = fields(input, 'body', ['repo', 'ref', 'merge']);
   const repo = str(obj, 'repo', 'body', REPO, 201);
   if (repo.split('/').some((part) => part === '.' || part === '..' || part.endsWith('.git'))) {
     throw new ValidationError('body.repo is not in the accepted form');
   }
-  return { repo, ref: str(obj, 'ref', 'body', REF, 200) };
+  const request: WorkspaceRequest = { repo, ref: str(obj, 'ref', 'body', REF, 200) };
+  if (obj['merge'] !== undefined) {
+    const m = fields(obj['merge'], 'body.merge', ['author', 'append_only', 'closed']);
+    request.merge = {
+      author: parseAuthor(m['author'], 'body.merge.author'),
+      append_only: m['append_only'] === undefined ? [] : stringList(m, 'append_only', 'body.merge', MAX_APPEND_ONLY, exactPathProblem),
+      closed: m['closed'] === undefined ? [] : stringList(m, 'closed', 'body.merge', 200, (g) => replacementProblem(g) ?? globProblem(g)),
+    };
+  }
+  return request;
 }
 
 // ------------------------------------------------------------- agent runs
@@ -106,6 +152,12 @@ export interface Policy {
 }
 
 export interface RunRequest {
+  /**
+   * The ledger's ref of the reservation the run spends under. The runner
+   * reads it from the control service before it starts the run, and the
+   * amount held there is the run's cost cap.
+   */
+  reservation_ref: string;
   role: string;
   upstream: string;
   upstream_host: string;
@@ -113,7 +165,8 @@ export interface RunRequest {
   model: string;
   prices: PriceSet;
   long_prompt?: PriceSet & { threshold_tokens: number };
-  caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
+  /** The cost cap is not among them: it is the amount the reservation holds. */
+  caps: { requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
   allowed_betas: string[];
   drop_system_blocks?: string[];
   max_structural_tokens?: number;
@@ -125,9 +178,16 @@ export interface RunRequest {
   disable_experimental_betas: boolean;
   policy: Policy;
   identity_terms: string[];
+  /**
+   * Set for a planning run: the answer the harness would hand over is
+   * checked by the control service during the run, and the session is asked
+   * again with what was found (D-074).
+   */
+  answer_check?: AnswerCheckRequest;
 }
 
 const RUN_FIELDS = [
+  'reservation_ref',
   'role',
   'upstream',
   'auth_header',
@@ -146,9 +206,12 @@ const RUN_FIELDS = [
   'disable_experimental_betas',
   'policy',
   'identity_terms',
+  'answer_check',
 ] as const;
 const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
 
+// The form of a ref in the ledger of the control service.
+export const RESERVATION_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
 const ROLE = /^[a-z][a-z0-9_-]{0,31}$/;
 const BETA_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
@@ -182,8 +245,34 @@ function upstream(value: unknown, allowedHosts: ReadonlySet<string>): { url: str
   return { url: value.replace(/\/+$/, ''), host: url.host };
 }
 
+// The forms the control service takes for an issue key and a criterion id.
+const ISSUE_KEY = /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/;
+const CRITERION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+export const MAX_ANSWER_TRIES = 3;
+const MAX_AGAIN_PROMPT = 16 * 1024;
+const FINDINGS_PLACE = '{{findings}}';
+
+function parseAnswerCheck(input: unknown): AnswerCheckRequest {
+  const where = 'body.answer_check';
+  const obj = fields(input, where, ['kind', 'issue_key', 'criteria', 'tries', 'again_prompt']);
+  if (obj['kind'] !== 'plan') throw new ValidationError(`${where}.kind must be "plan"`);
+  const criteria = stringList(obj, 'criteria', where, 50, (c) => (CRITERION_ID.test(c) ? undefined : 'is not a criterion id'), 1);
+  if (new Set(criteria).size !== criteria.length) throw new ValidationError(`${where}.criteria names a criterion twice`);
+  const again = str(obj, 'again_prompt', where, PLAIN_TEXT, MAX_AGAIN_PROMPT);
+  if (again.split(FINDINGS_PLACE).length !== 2) throw new ValidationError(`${where}.again_prompt must hold ${FINDINGS_PLACE} once`);
+  return {
+    kind: 'plan',
+    issue_key: str(obj, 'issue_key', where, ISSUE_KEY, 20),
+    criteria,
+    tries: int(obj, 'tries', where, 1, MAX_ANSWER_TRIES),
+    again_prompt: again,
+  };
+}
+
 export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string>): RunRequest {
   const obj = fields(input, 'body', RUN_FIELDS);
+  // First, so that a caller from before the reservation was asked for is told what is missing.
+  const reservationRef = str(obj, 'reservation_ref', 'body', RESERVATION_REF, 64);
   const role = str(obj, 'role', 'body', ROLE, 32);
   const up = upstream(obj['upstream'], allowedHosts);
   const auth = obj['auth_header'];
@@ -198,9 +287,9 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     longPrompt = { ...(lp as unknown as PriceSet), threshold_tokens: int(lpObj, 'threshold_tokens', 'body.long_prompt', 1, 100_000_000) };
   }
 
-  const capsObj = fields(obj['caps'], 'body.caps', ['cost_usd', 'requests', 'max_in_flight', 'wall_clock_s', 'max_turns']);
+  // A cost cap in the request is refused, not ignored: the cap is the amount the reservation holds.
+  const capsObj = fields(obj['caps'], 'body.caps', ['requests', 'max_in_flight', 'wall_clock_s', 'max_turns']);
   const caps = {
-    cost_usd: num(capsObj, 'cost_usd', 'body.caps', 0, MAX_PRICE, true),
     requests: int(capsObj, 'requests', 'body.caps', 1, 10_000_000),
     max_in_flight: int(capsObj, 'max_in_flight', 'body.caps', 1, 16),
     wall_clock_s: int(capsObj, 'wall_clock_s', 'body.caps', 10, 86_400),
@@ -225,10 +314,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   const prompt = str(obj, 'prompt', 'body', PLAIN_TEXT, MAX_PROMPT);
   if (systemPrompt.trim() === '' || prompt.trim() === '') throw new ValidationError('body.system_prompt and body.prompt must not be blank');
 
-  const authorObj = fields(obj['git_author'], 'body.git_author', ['name', 'email']);
-  const name = str(authorObj, 'name', 'body.git_author', AUTHOR_NAME, 200);
-  if (name !== name.trim()) throw new ValidationError('body.git_author.name is not in the accepted form');
-  const email = str(authorObj, 'email', 'body.git_author', AUTHOR_EMAIL, 301);
+  const { name, email } = parseAuthor(obj['git_author'], 'body.git_author');
 
   const effort = obj['effort'];
   if (typeof effort !== 'string' || !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
@@ -249,6 +335,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   const identityTerms = parseTerms(obj['identity_terms'], 'body.identity_terms');
 
   const run: RunRequest = {
+    reservation_ref: reservationRef,
     role,
     upstream: up.url,
     upstream_host: up.host,
@@ -267,9 +354,32 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     identity_terms: identityTerms,
   };
   if (longPrompt !== undefined) run.long_prompt = longPrompt;
+  if (obj['answer_check'] !== undefined) run.answer_check = parseAnswerCheck(obj['answer_check']);
   if (dropSystemBlocks !== undefined) run.drop_system_blocks = dropSystemBlocks;
   if (maxStructuralTokens !== undefined) run.max_structural_tokens = maxStructuralTokens;
   return run;
+}
+
+/**
+ * What git 2.43 counts as crud (ident.c) and removes from both ends of a
+ * name and of an address when it writes an author or committer: a byte up to
+ * the space, and , : ; < > " \ and '. Inside, it drops a line feed, < and >.
+ * The forms above already refuse spaces at the ends, controls, < and >.
+ */
+const GIT_CRUD_END = /^[,:;"\\']|[,:;"\\']$/;
+
+/**
+ * A git author, as the harness accepts git_author: a name and an address, in
+ * the same forms for a run and a merge, and only as git writes them, so that
+ * a commit's author is the one asked for.
+ */
+export function parseAuthor(value: unknown, where: string): { name: string; email: string } {
+  const authorObj = fields(value, where, ['name', 'email']);
+  const name = str(authorObj, 'name', where, AUTHOR_NAME, 200);
+  if (name !== name.trim() || GIT_CRUD_END.test(name)) throw new ValidationError(`${where}.name is not in the accepted form`);
+  const email = str(authorObj, 'email', where, AUTHOR_EMAIL, 301);
+  if (GIT_CRUD_END.test(email)) throw new ValidationError(`${where}.email is not in the accepted form`);
+  return { name, email };
 }
 
 /** identity_terms: required, may be an explicit empty list. Errors never repeat a term. */

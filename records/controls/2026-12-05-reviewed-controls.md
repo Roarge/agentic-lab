@@ -1,0 +1,99 @@
+# Reviewed controls, 5 December 2026
+
+The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and two new controls, each handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository, on its branch `harness-step-scope` as `git log origin/main..HEAD` showed it at 04:20 UTC on 5 December 2026. The branch may have gained commits since. Token counts are totals reported by the harness at the end of each round. The defects of the second entry and what was left open are taken from the final reports of the builder and the reviewer, and the commits from git.
+
+## The workflow's update of a pull request: what three passes missed
+
+| | |
+|---|---|
+| Guards | The hand-back of an issue whose pull request of the loop no longer merges with the default branch (D-063, D-068) |
+| Reviewed | Three passes on 4 December 2026, recorded under the workflow's update of a pull request in the record for that day |
+| Missed | `Choose a hand-back` took an issue back only from In Review, or from Todo once the hand-back had moved it there itself. When the loop opened a pull request it set In Review, and Linear's GitHub integration then moved the issue to In Progress. Pull request 12, for ROA-14, stopped merging when pull request 11 was merged at 00:44 UTC on 5 December 2026, six executions looked at it and handed nothing back, and the Run log held no row of the stage `update` (D-073, GitHub issue 55) |
+| Found by | The first live case, not a review |
+| Fix | `d050b30`, exported in `e7e5e26`. An issue In Progress without the ready label counts as waiting on its pull request. Built on 5 December 2026 by `claude-opus-5-5` and saved in n8n as a draft that is not published. No independent review of the fix is recorded |
+
+**Why the passes missed it.** The reviewer had the code, its tests and the properties to break, and not the state a live issue is in. Every case put the issue In Review, which is the state the code sets, and nothing given to the reviewer said that Linear moves it on. That fact had been in D-036 since 4 December 2026, outside what the reviewer read. A review of the code against its own tests cannot find a precondition about another system that the code and the tests share (D-073).
+
+## The node repository's guard and step scope
+
+| | |
+|---|---|
+| Guards | In the node's repository, that an issue's own step definitions win in its agreed acceptance features, and that a pull request cannot add or change a feature or step file outside the issue's own directory, reach code outside `nodes/` and `credentials/` from node code by an import, or change the files that decide what passes (D-075, GitHub issue 56) |
+| Code | `.github/scripts/pr-guard.sh`, `.github/scripts/test-paths.sh`, `.github/scripts/test-markers.sh`, `.github/scripts/pr-guard-test.sh`, `.github/workflows/ci.yml`, `test/support/step-scope.mts`, `test/support/no-skip-reporter.mts`, `vitest.config.mts`, `AGENTS.md` and `test/acceptance/README.md` in the node's repository. From `be5d6c67` to `e30aa6c1` on `harness-step-scope`, open as pull request 20 and not merged |
+| Built by | `claude-opus-5-5`, effort not recorded. 349,295 tokens in 249 tool uses, then 93,633 in 265, then 231,224 in 62 |
+| Builder's tests at review | Not recorded. The pull request's description gives 36 files and 445 tests passing on the default branch as it stood, and the job "Lint, type check, build and test" passed on the pull request. The job "Protected files and frozen acceptance tests" fails on it by design, since it changes those files |
+| Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it. 282,162 tokens in 81 tool uses after its first pass and 337,897 in 20 after its second |
+| Passes | Two. The fix of the second pass's finding (`2b8418a1`) has not been attacked again |
+
+The severities were not recorded.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Credential code could load a module through an import computed at run time, which no check on an import's text could follow | Not recorded | `a48f3684`. A dynamic `import(` in a `.ts` file under `nodes/` or `credentials/` is refused |
+| The checks of file extensions depended on letter case, so a name that differed only in case passed | Not recorded | `a48f3684`. Protected names are compared in lower case, and only `.ts`, `.json`, `.svg` and `.png` files are accepted under `nodes/` and `credentials/` |
+| `npm-shrinkwrap.json`, which npm reads before the lockfile, was not protected | Not recorded | `a48f3684` |
+
+### Second pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Node code could still reach code outside the checked folders by a static import of a helper | Not recorded | `2b8418a1`. Every import and export in an added or changed `.ts` file under `nodes/` or `credentials/` must name a package, a file under those two folders, or `package.json` at the top |
+
+Four ways round the guard stay open:
+
+- The code under test runs in the same process as the tests, so node code can still reach the test framework by a route that no check on the text of a file closes.
+- Any tag named like a tag of agreed tests is trusted.
+- A branch without an issue key passes the guard with a notice.
+- A unit test file can neutralise its own tests.
+
+The fixes are commits in the node's repository, so the rule of D-060 that a fix and this record change in one commit cannot hold for them.
+
+## The review's fourth basis, a weakened check
+
+| | |
+|---|---|
+| Guards | A review may block on a weakened check only for a file that is exactly one of the change's files and a way that is exactly one of four, any other is a comment, such a change goes to a person with a draft and is not sent round, and nothing new reaches the reviewer (D-077, GitHub issue 58) |
+| Code | The weakened basis in `schemas/review-verdict.schema.json`, `checkReviewVerdict` and `WEAKENED_CHECKS` in `services/control/src/decisions.ts`, `prompts/reviewer.system.md`, and `Pick one issue`, `Assess the review`, `Compose pull request` and `Build the record` in `workflows/src/issue-to-pull-request.js`. From `5d2fc0c` to `68ed63c` on `58-review-blocks-weakened-checks` for the first pass, and to `a71f8dd` for the second |
+| Built by | `claude-opus-5-5`, effort and tokens not recorded |
+| Builder's tests at review | At `68ed63c`, as CI ran them: 473 tests of the control service, 390 of the runner, 118 of the egress proxy and 68 of the harness, 1,084 cases in 9 workflow test files, 44 of them in `workflows/test/weakened-check.test.mjs`, and 126 tests of the scripts, all passing. At `a71f8dd`, for the second pass, CI run 47495149185 passed, and its counts are not recorded here |
+| Attacked by | `claude-opus-5-5`, effort and tokens not recorded. What it was given is not recorded here |
+| Passes | Two. The second found the fixes of the first in place, caught all four faults it planted, and found five more defects, whose fixes have not been attacked |
+
+The severities are the reviewer's.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A writer could keep its file from being named. The runner lets into a change a path with Latin-1 letters, spaces or control characters, and the schema took a path of `[A-Za-z0-9._/@+-]` only, so a step file such as `features/steps/målinger.steps.mts` could not be named in `path` or `rests_on.file`. Naming it made the whole verdict invalid, and not naming it left a pass or a `review_blocking` that goes round | Medium | The commit that adds this row. A path in a verdict, in `changed_paths` and in `tree_paths` takes every path the runner admits, up to 4,096 characters, judged by exact membership, and the reviewer's list of files gives a name that would not show plainly on its line as an escaped JSON string |
+| One badly written way or file voided the whole review. A way of `"changes_test_run "`, `"Changes_test_run"`, `""` or `"__proto__"`, or over 64 characters, and a file with `./`, `..`, a doubled, trailing or leading slash, a backslash, a look-alike letter or another Unicode normal form, each made the verdict invalid, while D-077, the runbook and the change log said that an unknown way made a comment | Low | The commit that adds this row. The schema takes any string as `file` and `does`, up to the size of a body the service takes, and exact membership alone decides, so such a finding is a comment and the rest of the verdict stands |
+| The note of `Assess the review` printed the file of a weakened check raw inside backticks, twice in the pull request's text and once in Linear's comment, where the lines of the findings put the same path through `inert`. A path could end the code and start a mention or a link | Low | The commit that adds this row. The note prints a path with copies of `inert`, `plain` and `shown` that a test holds word for word to those of `Compose pull request`, `plain` also turns control characters into spaces, and the findings' own paths and the file of a test basis can no longer end their code |
+| With more than five findings on a weakened check only five were named, and "There are 3 more" counted findings, not files. A file named in two findings was listed twice, while D-077 and the runbook said each such file was named. The comment of an update named the files in conflict after saying that a file weakens a check | Low | The commit that adds this row. Each file is named once with each of its ways, up to five, the files past them are counted, and an update's comment names the files the review found |
+| The row of `review_weakened_check` was written after Linear was told. Had the Run log not taken it, the attempt would not have been counted, and after a person put the label back the attempt's number would have repeated and the next writer would not have been told the findings | Low | The commit that adds this row. The row is written first, `Check the row` stops the execution with nothing said in Linear when it is not taken, and the runbook has the row entered before the label goes back |
+| Accepting a way outside the four failed one test of the control service and one case of the workflow | A gap in the tests | The commit that adds this row. Eight cases of the workflow take a blocking finding on such a way as an ordinary blocking finding, seven of them alone and one beside a weakened check that stands, and a new test of the control service tries fifteen such ways beside a finding that stands |
+
+### Second pass
+
+It reviewed `a71f8dd` and found nothing that stops a deployment. Its severities are not recorded, and the message that passed the five defects on called them small.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| One long comment emptied `review_findings`. `Build the record` kept the findings in the review's order until the JSON passed 30,000 characters and then stopped, and the file and the way of a weakened check may be any string up to the size of a body. A comment with a `file` of 40,000 characters placed first stored `[]`, the blocking finding after it was lost, and the next writer was told that what the review found was not available | Not recorded | The commit that adds this row. Each string of a finding takes at most 1,000 characters of the cell and ends in ` (cut)` when it was cut, the blocking findings go first and are all kept, with their strings cut to 100 when they would not fit otherwise, and a comment that does not fit is passed over for those after it. The runbook states the bounds |
+| A cut could leave half a character. `shown` cut at 200 code units and the note's `one` at 1,000, and a path may hold a character outside the first plane, so a path of 204 characters left half of one in the pull request and in Linear's comment, and one of 1,004 in the note to the next writer | Not recorded | The commit that adds this row. Every cut from the start of a text in the workflows goes through `cut`, which steps back before a pair it would split, in 28 Code nodes of `Issue to pull request`, 4 of `Probe a writer` and 1 of `When the loop fails`. `workflows/test/cuts.test.mjs` fails on any other such cut that is not of a list or of text that is ASCII by the way it is made |
+| Format characters passed `plain`, which took out only control characters and white space, so U+202E, U+200F, U+00AD and the like reached the pull request, Linear's comment and the Run log through a path, though D-077 said that a path was made harmless | Not recorded | The commit that adds this row. `plain` takes out what `clean` takes out of a writer's note, by the same characters word for word in `Assess the review` and `Compose pull request`, the paths in the comment of an update do the same, and the Run log writes each such character as its escape |
+| The escaped list hid a term from the scan of the request: `nodes/cl` and `aude.ts` with U+200B between them gave one hit as the raw line and none as the escaped one. Only a file already in the repository can carry such a name, and the scan of the verdict still caught it | Not recorded | The commit that adds this row. The scan of the request also reads each escaped name as git gives it, and both scans also read each line without the characters that `clean` takes out, which closes for the review the older gap of format characters that are not default-ignorable, such as U+FFF9, U+0600 and U+13430. The runner's own checks still miss those, which `docs/ideas.md` records |
+| `services/control/README.md` still said that a finding's `path` must be ASCII | Not recorded | The commit that adds this row |
+
+## What is uncertain in this record
+
+1. The effort of the builder and the reviewer of the guard is not recorded, nor the severity of any of its defects.
+2. The severities of the second pass on the review's fourth basis are not recorded, nor what its reviewer was given.
+3. Which of the builder's three rounds made which commit is not matched. `4b2ee740` and `1fe3ecb3` carry the same time as `a48f3684`, and no finding is recorded for them.
+4. Which of the four open ways round the guard the reviewer raised is not recorded.
+5. `a48f3684` fixes all three defects of the first pass together with other changes, and its message does not say which change answers which defect. The fixes above are placed from that message and the pull request's description.
+
+## What the reviews show
+
+The update of a pull request went through three passes on 4 December 2026, and its first live case on 5 December found what none of them could: a precondition about Linear that the code and its tests shared. The guard's two passes each found at least one way through, four defects in all, each with the commit that fixed it, and the fix of the last has not been attacked. Four ways round the guard are known and stay open, the first of them one that no check on the text of a file can close. The review's fourth basis had two passes. The first found five defects, one of them Medium, and a gap in the tests. The second found those fixes in place, caught all four faults it planted, and found five more defects, and their fixes have not been attacked. Every reviewer was a model, and no person has attacked any of the three controls.

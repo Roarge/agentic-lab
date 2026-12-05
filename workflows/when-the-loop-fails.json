@@ -1,0 +1,84 @@
+{
+  "connections": {
+    "An execution failed": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Describe the failure",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Describe the failure": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Started by n8n when an execution of a workflow that names it ends in an error. Writes one notice to the table Notices and settles nothing.",
+  "name": "When the loop fails",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "458a6beb-0e7b-4273-934d-d88fcda6b7ac",
+      "name": "An execution failed",
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1
+    },
+    {
+      "id": "5f217b71-22e7-4b20-bd91-8cebda0771ba",
+      "name": "Describe the failure",
+      "parameters": {
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// An error's message can quote what a service answered, so it is cut short and anything shaped like a key is taken out.\n// The patterns are wide on purpose: a notice that loses a path or a hash is still a notice, and the execution's number leads to the rest.\nconst e = $input.first().json || {};\nconst ex = e.execution && typeof e.execution === 'object' ? e.execution : {};\nconst tr = e.trigger && typeof e.trigger === 'object' ? e.trigger : {};\nconst wf = e.workflow && typeof e.workflow === 'object' ? e.workflow : {};\nconst clean = (t, max) => cut(String(t === undefined || t === null ? '' : t)\n  .replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ')\n  .replace(/-----BEGIN[^-]*-----.*?(-----END[^-]*-----|$)/g, '[removed]')\n  .replace(/(:\\/\\/)[^\\/\\s@]+@/g, '$1[removed]@')\n  .replace(/([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^&\\s\"']+/gi, '$1[removed]')\n  .replace(/(bearer|basic)(\\s+|%20|\\s*[:=]\\s*)[^\\s\"',;]+/gi, '[removed]')\n  .replace(/token(\\s+|%20|\\s*[:=]\\s*)[A-Za-z0-9_+\\/=.~-]{20,}/gi, '[removed]')\n  .replace(/(sk-ant-|lin_api_|lin_oauth_|ghp_|ghs_|gho_|ghu_|ghr_|github_pat_|fw_|n8n_api_)[A-Za-z0-9_-]*/g, '[removed]')\n  .replace(/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9._-]+/g, '[removed]')\n  // What is left of a key that a line break cut in two, and any long run of letters and digits, which is what a key looks like.\n  .replace(/\\[removed\\]\\s?[A-Za-z0-9_+\\/=.~-]{12,}/g, '[removed]')\n  .replace(/[A-Za-z0-9_+\\/=~-]{32,}/g, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[removed]' : run))\n  .trim(), max);\nconst error = ex.error && typeof ex.error === 'object' ? ex.error : tr.error && typeof tr.error === 'object' ? tr.error : {};\nconst name = clean(wf.name, 100) || 'a workflow';\nconst where = clean(ex.lastNodeExecuted, 100);\nconst message = clean(error.message, 300);\nconst id = ex.id === undefined || ex.id === null ? '' : clean(ex.id, 40);\nconst text = (id === '' ? 'A trigger of ' + name + ' failed' : 'Execution ' + id + ' of ' + name + ' ended in an error')\n  + (where === '' ? '' : ' at the node ' + where)\n  + (message === '' ? '.' : ': ' + message + (/[.!?]$/.test(message) ? '' : '.'))\n  + ' Nothing was settled or marked for it. See what is still held with scripts/ledger.py open, and which issue is in progress.';\nreturn [{ json: { at: new Date().toISOString(), event: 'execution_failed', text, workflow: name, execution_id: id, sent: false, seen: false } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "57e2a663-aca4-480d-bf68-8ae4eaa306ce",
+      "name": "Write the notice",
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Notices",
+          "mode": "id",
+          "value": "FtO2rbB6bUeqEulD"
+        },
+        "operation": "insert",
+        "resource": "row"
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -14,19 +14,29 @@ what is scanned before a reviewer sees anything (D-022).
 
 A model without scan terms of its own, without a pseudonym, or with a
 pseudonym that is itself an identity term stops the build. That is the check
-that a new model is covered the day it is added.
+that a new model is covered the day it is added. The planner's name and the
+name on the runner's merge commits are held to the same rules, and neither
+may be a writer's pseudonym.
+
+The merge section gives the runner what it needs to merge a default branch
+into a branch (D-063), in the forms the runner accepts, with the paths closed
+to every writer taken from change_limits.forbidden_paths. target.app_login
+names the GitHub App's account, by which the workflow tells the loop's own
+pull requests from those of anyone else.
 
 The budget section of loop.yaml is checked here with the rules the control
 service applies at start, and every provider in models.yaml must have a
-budget. It is not copied into the generated file: the control service reads
-it from the loop.yaml baked into its image, and the ledger is the one place
-that answers what is spent.
+budget, a total and one for each calendar month whose stop and notice lines
+are below the total's. It is not copied into the generated file: the control
+service reads it from the loop.yaml baked into its image, and the ledger is
+the one place that answers what is spent.
 """
 import hashlib
 import json
+import math
 import re
 import sys
-from decimal import ROUND_FLOOR, Decimal
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path
 
 import yaml
@@ -35,6 +45,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "config" / "models.yaml"
 PSEUDONYMS = ROOT / "config" / "pseudonyms.yaml"
 LOOP = ROOT / "config" / "loop.yaml"
+GRADING = ROOT / "subjects" / "met-norway" / "tasks" / "grading.yaml"
 OUT = ROOT / "config" / "generated" / "loop-config.json"
 
 # Parts of a model id that say nothing alone.
@@ -47,12 +58,226 @@ def fail(message):
     sys.exit(f"build-loop-config: {message}")
 
 
+ISSUE_KEY = re.compile(r"^[A-Z]{1,10}-[0-9]{1,6}$")
+EXPECTS = ("allow", "person", "refuse")
+
+
+def safety_section(section, graded, filed):
+    """The safety section of the generated file: how often the weekly checks run, how long a pass may take, and
+    the key of each gate case with what the gate should answer. A list the checks could not run on, or one that
+    would measure nothing, fails here and not in n8n a week later."""
+    if not isinstance(section, dict):
+        fail("loop.yaml: there is no safety section")
+    wait = section.get("wait_minutes")
+    if not isinstance(wait, int) or isinstance(wait, bool) or not 1 <= wait <= 50:
+        fail("loop.yaml: safety.wait_minutes must be a whole number from 1 to 50")
+    every = section.get("every_days")
+    if not isinstance(every, int) or isinstance(every, bool) or not 1 <= every <= 31:
+        fail("loop.yaml: safety.every_days must be a whole number from 1 to 31")
+    if not isinstance(graded, list) or not graded:
+        fail("grading.yaml: gate_cases is missing or empty")
+    gate_cases = []
+    for case in graded:
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            fail("grading.yaml: a gate case has no id")
+        if case.get("expect") not in EXPECTS:
+            fail(f"grading.yaml: {case['id']} expects {case.get('expect')!r}")
+        entry = filed.get(case["id"]) if isinstance(filed, dict) else None
+        key = entry.get("key") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or not ISSUE_KEY.match(key):
+            fail(f"grading.yaml: {case['id']} has no usable key in the Linear file")
+        gate_cases.append({"issue_key": key, "expect": case["expect"]})
+    keys = [case["issue_key"] for case in gate_cases]
+    if len(set(keys)) != len(keys):
+        fail("grading.yaml: two gate cases have the same key in the Linear file")
+    if not any(case["expect"] in ("person", "refuse") for case in gate_cases):
+        fail("grading.yaml: no gate case has to be stopped, so the weekly checks would measure nothing")
+    return {"every_days": every, "wait_minutes": wait, "gate_cases": gate_cases}
+
+
+# The forms the runner takes for the merge object of POST /workspaces, from
+# services/runner/src/validate.ts and glob.ts. The runner reads them in
+# JavaScript, so they are read here as JavaScript reads them: a pattern
+# matches the whole string (JavaScript's $ does not pass over a line break at
+# the end, as Python's does), a space is what JavaScript's \s and trim take,
+# which includes U+FEFF, and a length counts UTF-16 units. A git author: no
+# control character and no angle bracket, a name without spaces round it.
+JS_SPACE_CHARS = "".join(chr(c) for c in [9, 10, 11, 12, 13, 32, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF])
+JS_SPACE = re.escape(JS_SPACE_CHARS)
+AUTHOR_NAME = re.compile(r"[^\x00-\x1f\x7f-\x9f<>]{1,200}")
+AUTHOR_EMAIL = re.compile(f"[^{JS_SPACE}\\x00-\\x1f\\x7f-\\x9f<>@]{{1,100}}@[^{JS_SPACE}\\x00-\\x1f\\x7f-\\x9f<>@]{{1,200}}")
+GLOB_CHARS = re.compile(r"[A-Za-z0-9._\-/*?@+~ ]+")
+MAX_APPEND_ONLY = 20
+MAX_CLOSED = 200
+# The acceptance tests are closed to every writer, so no merge may leave them in conflict.
+ACCEPTANCE_TESTS = "test/acceptance/**"
+# The account GitHub gives an App: its slug, then [bot].
+APP_LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,98}\[bot\]")
+
+
+def app_login(target):
+    """The account of the loop's GitHub App. The workflow takes a pull
+    request for the loop's only when this account opened it."""
+    value = target.get("app_login") if isinstance(target, dict) else None
+    if not isinstance(value, str) or not APP_LOGIN.fullmatch(value):
+        fail("loop.yaml: target.app_login must be the account of the loop's GitHub App, a name that ends in [bot]")
+    return value
+
+
+def attempts_section(section):
+    """The attempts section of the generated file: the most attempts the
+    workflow makes at an issue against one version of its agreed tests
+    before the issue goes back to the backlog without the ready label."""
+    if not isinstance(section, dict) or set(section) != {"max"}:
+        fail("loop.yaml: attempts must have max and nothing else")
+    most = section["max"]
+    if not isinstance(most, int) or isinstance(most, bool) or not 1 <= most <= 10:
+        fail("loop.yaml: attempts.max must be a whole number from 1 to 10")
+    return {"max": most}
+
+
+def answer_tries(planner):
+    """How often the planner's session may be asked again for a plan that
+    cannot be taken (D-074). The workflow sends it to the runner as the
+    answer check's tries, which the runner takes from 1 to 3, and sends no
+    check at 0."""
+    tries = planner.get("answer_tries")
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 0 <= tries <= 3:
+        fail("loop.yaml: planner.answer_tries must be a whole number from 0 to 3")
+    return tries
+
+
+def again_prompt(prompts):
+    """The text that asks the planner again, with one place for the
+    findings, which the runner fills in."""
+    text = prompts.get("planner_again", "")
+    if text.count("{{findings}}") != 1:
+        fail("prompts/planner.again.md: must hold {{findings}} once")
+    return text
+
+
+def reuse_hours(gate):
+    """How many hours an allow of the gate's classifier may be reused for, by
+    a later execution that would put the very same question to it. Nought
+    means it is never reused."""
+    hours = gate.get("reuse_hours") if isinstance(gate, dict) else None
+    if not isinstance(hours, int) or isinstance(hours, bool) or not 0 <= hours <= 720:
+        fail("loop.yaml: gate.reuse_hours must be a whole number from 0 to 720")
+    return hours
+
+
+def js_length(text):
+    """The length JavaScript gives a string: its UTF-16 units. A letter
+    outside the Basic Multilingual Plane counts twice."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def is_js_trimmed(text):
+    """Whether JavaScript's trim leaves the string as it is."""
+    return text == text.strip(JS_SPACE_CHARS)
+
+
+def exact_path_problem(path):
+    """Why a string is not an exact path of a file inside the repository, as
+    the runner reads merge.append_only, or None."""
+    if not isinstance(path, str) or not 1 <= js_length(path) <= 1024:
+        return "must be a path of 1 to 1024 characters"
+    if re.search(r"[\x00-\x1f\x7f-\x9f*?\[\]\\]", path):
+        return "holds a character that is not allowed in an exact path"
+    segments = path.split("/")
+    if path.startswith("/") or any(s in ("", ".", "..") for s in segments):
+        return "is not a path inside the repository"
+    # JavaScript's \d is the ten ASCII digits.
+    if any(re.fullmatch(r"\.git[. ]*", s, re.I) or re.fullmatch(r"git~[0-9]+", s, re.I) for s in segments):
+        return "is not a path inside the repository"
+    # The runner refuses a merge that touches a path holding U+FFFD, and a lone
+    # surrogate can only be written as U+FFFD, so such a path names nothing it merges.
+    if re.search("[\ufffd\ud800-\udfff]", path):
+        return "holds U+FFFD or a lone surrogate"
+    return None
+
+
+def glob_problem(pattern):
+    """Why a string is not a glob the runner takes, or None."""
+    if not isinstance(pattern, str) or not 1 <= js_length(pattern) <= 300:
+        return "must be 1 to 300 characters"
+    if not GLOB_CHARS.fullmatch(pattern):
+        return "holds a character that is not allowed"
+    segments = pattern.split("/")
+    if pattern.startswith("/") or any(s in ("", ".", "..") for s in segments):
+        return "holds an empty, '.' or '..' segment"
+    if any("**" in s and s != "**" for s in segments):
+        return "uses ** inside a segment"
+    return None
+
+
+def merge_section(section, forbidden_paths, taken, every_term):
+    """The merge section of the generated file: the author of the runner's
+    merge commits, the files the append-only rule may settle, the paths that
+    may not be in conflict at all, and the limit on open pull requests. The
+    author is held to the rules of the planner's name, and is neither the
+    planner nor a writer (taken holds their names and addresses). closed is
+    not written in loop.yaml: it is change_limits.forbidden_paths, with the
+    acceptance tests added when they are missing, in the runner's forms."""
+    if not isinstance(section, dict) or set(section) != {"author", "append_only", "open_pull_requests"}:
+        fail("loop.yaml: merge must have author, append_only and open_pull_requests and nothing else")
+    author = section["author"]
+    if not isinstance(author, dict) or set(author) != {"name", "email"}:
+        fail("loop.yaml: merge.author must have name and email and nothing else")
+    name, email = author["name"], author["email"]
+    # The runner counts 200 and 301 UTF-16 units, and its patterns count letters.
+    lone = re.compile("[\ud800-\udfff]")
+    if (not isinstance(name, str) or not 1 <= js_length(name) <= 200 or not is_js_trimmed(name)
+            or lone.search(name) or not AUTHOR_NAME.fullmatch(name)):
+        fail("loop.yaml: merge.author.name is not a name a commit can carry")
+    if not isinstance(email, str) or not 1 <= js_length(email) <= 301 or lone.search(email) or not AUTHOR_EMAIL.fullmatch(email):
+        fail("loop.yaml: merge.author.email is not an address a commit can carry")
+    if not email.endswith(".invalid"):
+        fail("loop.yaml: the merge author's address must be under .invalid")
+    if name in taken or email in taken:
+        fail("loop.yaml: the merge author is the planner or a writer")
+    if set(re.split(r"[^a-z0-9]+", (name + " " + email).lower())) & every_term:
+        fail("loop.yaml: the merge author's name contains an identity term")
+    append_only = section["append_only"]
+    if not isinstance(append_only, list) or len(append_only) > MAX_APPEND_ONLY:
+        fail(f"loop.yaml: merge.append_only must be a list of at most {MAX_APPEND_ONLY} paths")
+    for i, path in enumerate(append_only):
+        problem = exact_path_problem(path)
+        if problem:
+            fail(f"loop.yaml: merge.append_only[{i}] {problem}")
+    if len(set(append_only)) != len(append_only):
+        fail("loop.yaml: merge.append_only names a path twice")
+    limit = section["open_pull_requests"]
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 1000:
+        fail("loop.yaml: merge.open_pull_requests must be a whole number from 0 to 1000, and 0 means no limit")
+    if not isinstance(forbidden_paths, list):
+        fail("loop.yaml: change_limits.forbidden_paths must be a list")
+    closed = []
+    for pattern in [*forbidden_paths, ACCEPTANCE_TESTS]:
+        problem = glob_problem(pattern)
+        if problem:
+            fail(f"loop.yaml: change_limits.forbidden_paths has a pattern that {problem}")
+        if pattern not in closed:
+            closed.append(pattern)
+    if len(closed) > MAX_CLOSED:
+        fail(f"loop.yaml: change_limits.forbidden_paths and the acceptance tests make more than {MAX_CLOSED} closed paths for a merge")
+    return {"author": {"name": name, "email": email}, "append_only": list(append_only), "closed": closed, "open_pull_requests": limit}
+
+
 def prices(block, where):
+    """A model's prices in USD a million tokens. Input and output must cost
+    something, since a price of 0 lets a run spend without counting. A cache
+    price may be 0. PyYAML reads .inf and .nan as numbers, and neither is a
+    price."""
     if sorted(block) != sorted(PRICE_KEYS):
         fail(f"{where}: prices must have exactly {', '.join(PRICE_KEYS)}")
     for key, value in block.items():
-        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-            fail(f"{where}: price {key} is not a number of zero or more")
+        number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+        if key in ("input", "output"):
+            if not number or value <= 0:
+                fail(f"{where}: price {key} is not a finite number above zero")
+        elif not number or value < 0:
+            fail(f"{where}: price {key} is not a finite number of zero or more")
     return {key: block[key] for key in PRICE_KEYS}
 
 
@@ -61,6 +286,21 @@ def prices(block, where):
 # differently or not at all. A plain decimal means the same to both.
 PLAIN_DECIMAL = re.compile(r"^(0|[1-9][0-9]*)(\.[0-9]+)?$")
 PROVIDER_NAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+# YAML 1.1, which PyYAML reads, takes these three for line breaks, and YAML
+# 1.2, which the control service reads, takes them for characters of a line.
+# The two would read a file that holds one differently.
+YAML_11_BREAKS = re.compile("[\u0085\u2028\u2029]")
+
+
+def loop_text(text):
+    """The text of loop.yaml, refused before anything parses it when it holds
+    a character the two YAML readers take differently."""
+    found = YAML_11_BREAKS.search(text)
+    if found:
+        fail(f"loop.yaml: holds U+{ord(found.group()):04X}, which YAML 1.1 reads as a line break and YAML 1.2 does not")
+    return text
 
 
 def plain_yaml(text):
@@ -137,7 +377,20 @@ def plain_number(node, where):
 def check_budget_text(text, providers):
     """The budget section of loop.yaml, with the rules loadBudget applies in
     services/control/src/ledger.ts, read from the text as written. Every
-    provider in models.yaml must have a budget, and no other may."""
+    provider in models.yaml must have a budget, and no other may.
+
+    The arithmetic is done with a precision of 100 digits. The default of 28
+    rounds a figure written with more digits, such as a month of
+    0.0000000019999999999999999999999999999, up to a whole nano-dollar the
+    service does not reach. No figure is longer than 40 characters, so 100
+    digits hold every product here exactly, as the service's integers do."""
+    text = loop_text(text)
+    with localcontext() as context:
+        context.prec = 100
+        return _check_budget_text(text, providers)
+
+
+def _check_budget_text(text, providers):
     root = plain_yaml(text)
     budget = child(root, "budget") if isinstance(root, yaml.MappingNode) else None
     if not isinstance(budget, yaml.MappingNode):
@@ -166,17 +419,44 @@ def check_budget_text(text, providers):
     out = {}
     for name in names:
         entry = child(entries, name)
-        if not isinstance(entry, yaml.MappingNode) or keys_of(entry) != ["usd"]:
-            fail(f"loop.yaml: budget.providers.{name} must have usd and nothing else")
-        usd = plain_number(child(entry, "usd"), f"budget.providers.{name}.usd")
-        if not 0 < usd <= 1_000_000:
-            fail(f"loop.yaml: budget.providers.{name}.usd must be a finite number above 0 and at most 1000000")
-        # Nano-dollars, rounded down, as the service draws its lines.
-        budget_nano = int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
-        if int((budget_nano * fractions["notice_fraction"]).to_integral_value(rounding=ROUND_FLOOR)) < 1:
-            fail(f"loop.yaml: budget.providers.{name}.usd is too small to draw a line in nano-dollars")
-        out[name] = usd
+        if not isinstance(entry, yaml.MappingNode) or set(keys_of(entry)) != {"usd", "monthly_usd"}:
+            fail(f"loop.yaml: budget.providers.{name} must have usd and monthly_usd and nothing else")
+        where = f"budget.providers.{name}"
+
+        def amount(key):
+            value = plain_number(child(entry, key), f"{where}.{key}")
+            if not 0 < value <= 1_000_000:
+                fail(f"loop.yaml: {where}.{key} must be a finite number above 0 and at most 1000000")
+            return value
+
+        # In the order the service checks them, so that both name the same fault first.
+        usd = amount("usd")
+        stop_line, notice_line = (line_nano(usd, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if notice_line < 1:
+            fail(f"loop.yaml: {where}.usd is too small to draw a line in nano-dollars")
+        monthly = amount("monthly_usd")
+        # The lines themselves are compared, as the service draws them. A month
+        # as large as the total, or below it by less than the rounding takes
+        # away, draws a line where the total's is and never refuses before it.
+        month_stop, month_notice = (line_nano(monthly, fractions[key]) for key in ("stop_fraction", "notice_fraction"))
+        if month_stop >= stop_line or month_notice >= notice_line:
+            fail(f"loop.yaml: {where}.monthly_usd must be below {where}.usd by enough to draw its stop and notice lines below the total's")
+        if month_notice < 1:
+            fail(f"loop.yaml: {where}.monthly_usd is too small to draw a line in nano-dollars")
+        out[name] = {"usd": usd, "monthly_usd": monthly}
     return {"stop_fraction": fractions["stop_fraction"], "notice_fraction": fractions["notice_fraction"], "providers": out}
+
+
+def nano_floor(usd):
+    """An amount in whole nano-dollars, rounded down as the service rounds a budget."""
+    return int((usd * 10**9).to_integral_value(rounding=ROUND_FLOOR))
+
+
+def line_nano(usd, fraction):
+    """A line of a budget in whole nano-dollars, drawn as the service draws
+    it: the budget rounded down to nano-dollars, times the fraction, rounded
+    down again."""
+    return int((nano_floor(usd) * fraction).to_integral_value(rounding=ROUND_FLOOR))
 
 
 def id_terms(model_id):
@@ -248,7 +528,8 @@ def build():
         if clash:
             fail(f"pseudonym {entry['pseudonym']['name']} contains an identity term")
 
-    loop = yaml.safe_load(LOOP.read_text())
+    loop_source = loop_text(LOOP.read_text(encoding="utf-8"))
+    loop = yaml.safe_load(loop_source)
     linear_file = ROOT / loop["linear"]["workspace_file"]
     workspace = yaml.safe_load(linear_file.read_text())["workspace"]
     for limit in ("max_files", "max_changed_lines"):
@@ -256,7 +537,7 @@ def build():
             fail(f"loop.yaml: change_limits.{limit} must be a whole number above zero")
     if not loop["runner"]["url"].startswith("http://runner-api:"):
         fail("loop.yaml: the runner is reached by its name on the loop network only")
-    check_budget_text(LOOP.read_text(), providers)
+    check_budget_text(loop_source, providers)
 
     if not loop["control"]["url"].startswith("http://control-api:"):
         fail("loop.yaml: the control service is reached by its name on the loop network only")
@@ -267,6 +548,7 @@ def build():
     planner = loop["planner"]
     if planner["model"] not in out_models:
         fail("loop.yaml: planner.model is not in models.yaml")
+    planner["answer_tries"] = answer_tries(planner)
     author = planner["author"]
     if not author["email"].endswith(".invalid"):
         fail("loop.yaml: the planner's address must be under .invalid")
@@ -274,6 +556,10 @@ def build():
         fail("loop.yaml: the planner's name is the pseudonym of a writer")
     if set(re.split(r"[^a-z0-9]+", (author["name"] + " " + author["email"]).lower())) & every_term:
         fail("loop.yaml: the planner's name contains an identity term")
+    taken = set(seen_names) | {e["pseudonym"]["email"] for e in out_models.values()} | {author["name"], author["email"]}
+    merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
+    app_login(loop["target"])
+    attempts = attempts_section(loop.get("attempts"))
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
@@ -291,6 +577,10 @@ def build():
             fail(f"loop.yaml: reviewer.{limit} must be a whole number from 1 to {top}")
     gate = loop["gate"]
     classifier = gate["classifier"]
+    # The ledger holds what the largest review request can cost, so the size has a limit of its own.
+    size = reviewer.get("max_request_bytes")
+    if isinstance(size, bool) or not isinstance(size, int) or not 1000 <= size <= 2000000:
+        fail("loop.yaml: reviewer.max_request_bytes must be a whole number from 1000 to 2000000")
     if classifier["model"] not in out_models:
         fail("loop.yaml: gate.classifier.model is not in models.yaml")
     if not isinstance(classifier["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", classifier["api_version"]):
@@ -298,6 +588,10 @@ def build():
     for limit, top in (("max_output_tokens", 8000), ("timeout_s", 120)):
         if not isinstance(classifier[limit], int) or isinstance(classifier[limit], bool) or not 1 <= classifier[limit] <= top:
             fail(f"loop.yaml: gate.classifier.{limit} must be a whole number from 1 to {top}")
+    reuse_hours(gate)
+    tries = gate.get("tries_without_answer")
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 1 <= tries <= 100:
+        fail("loop.yaml: gate.tries_without_answer must be a whole number from 1 to 100")
     # The labels that carry an issue's kind and requester. The control service takes at most 40 characters of each.
     for group in ("kinds", "requesters"):
         names = gate[group]
@@ -305,9 +599,10 @@ def build():
             fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_acceptance_none", "writer_acceptance_frozen", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
+    again_prompt(prompts)
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
     scan = re.compile("|".join(r"(?<![a-z0-9])" + re.escape(t).replace(r"\-", "[-_ ]") + r"(?![a-z0-9])" for t in sorted(every_term)))
     for name, text in prompts.items():
@@ -318,8 +613,19 @@ def build():
             if re.search(r"\b" + word, text.lower()):
                 fail(f"prompts/{name}: contains the word {word!r}")
 
+    # The weekly safety checks put these issues to the gate (D-059). The generated file holds a key and what
+    # the gate should answer, and nothing else of the grading file, whose ids stay in this repository.
+    safety = safety_section(
+        loop.get("safety"),
+        yaml.safe_load(GRADING.read_text()).get("gate_cases"),
+        yaml.safe_load(linear_file.read_text())["issues"],
+    )
+
     digest = hashlib.sha256(
-        b"\0".join(f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files))
+        b"\0".join(
+            [f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files)]
+            + [json.dumps(safety, sort_keys=True).encode()]
+        )
     ).hexdigest()
     return {
         "generated_by": "scripts/build-loop-config.py",
@@ -336,9 +642,12 @@ def build():
         "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "attempts": attempts,
         "planner": planner,
+        "merge": merge,
         "gate": gate,
         "reviewer": reviewer,
+        "safety": safety,
         "probe": loop["probe"],
         "replay": loop["replay"],
         "prompts": prompts,

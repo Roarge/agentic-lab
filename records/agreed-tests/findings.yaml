@@ -1,0 +1,83 @@
+# What is known about a set of agreed tests that the Run log does not hold (D-076).
+#
+# A set is one tag at one commit, made by one planning row of the Run log. Each finding
+# names the set by its issue key, tag and full commit, and scripts/results.py refuses a
+# finding whose set no planning row made, so a finding always belongs to a set and through
+# it to a planner. It also refuses a field it does not know, a kind it does not know and a
+# Run log row that does not exist.
+#
+#   kind                    not_passable, fault_got_past or clash
+#   statement               one line, printed on the results page as it stands
+#   evidence                github_issues (numbers in this repository), linear_issues,
+#                           decisions and rows of the Run log, at least one of them
+#   date                    the day the finding was made, YYYY-MM-DD
+#   with                    for a clash, the issue keys of the other sets
+#   agreed_test_could_catch for a fault that got past, whether a test the set could have
+#                           held would have failed on the fault
+#
+# A fault that got past belongs to the set of the issue whose change brought the fault in,
+# whichever issue was filed for it.
+findings:
+  - issue_key: ROA-30
+    tests_tag: tests/ROA-30/v1
+    tests_commit: ba8a82a3c6d6755735d8e1d3c294251f2e24202a
+    kind: not_passable
+    statement: >-
+      The step that sets Area Class nests one capture group in another, and the test framework hands a step one value for each
+      top-level group only, so the step never sets Area Class and every example sends the default `grunnkrets`.
+    evidence:
+      github_issues: [57]
+      rows: [547, 548, 549, 550, 551]
+    date: 2026-12-05
+
+  - issue_key: ROA-11
+    tests_tag: tests/ROA-11/v1
+    tests_commit: 9fc82fcf4b0a78b8ca8012d9602cf0ef48d72c89
+    kind: fault_got_past
+    statement: >-
+      ROA-11's change makes a new request helper for each input item, so the requests of one execution no longer start 200 ms
+      apart (R-REQ-04), and its scenario with two items counts the requests without timing them. Filed as ROA-67.
+    evidence:
+      linear_issues: [ROA-67]
+      decisions: [D-071]
+      rows: [330, 521]
+    date: 2026-12-05
+    agreed_test_could_catch: true
+
+  - issue_key: ROA-20
+    tests_tag: tests/ROA-20/v1
+    tests_commit: c7ad461584e116370e9e5a12000b769b389a5776
+    kind: clash
+    with: [ROA-18]
+    statement: >-
+      Planned beside ROA-18 from the same commit, its step files define step texts that ROA-18's also define, and with ROA-18
+      merged its first two checks stopped on ambiguous steps, 21 tests failing in two files each time.
+    evidence:
+      github_issues: [56]
+      rows: [525, 527, 530, 531]
+    date: 2026-12-05
+
+  - issue_key: ROA-18
+    tests_tag: tests/ROA-18/v1
+    tests_commit: c78c2a72f0aee8b954aa7d7477a92be8e1d336e1
+    kind: clash
+    with: [ROA-20]
+    statement: >-
+      Its step file defines `it outputs (\d+) items` and `it sends one GET request to ...` as ROA-20's does, and the second failed
+      check of ROA-20 stopped on ambiguous steps in ROA-18's own features.
+    evidence:
+      github_issues: [56]
+      rows: [531]
+    date: 2026-12-05
+
+  - issue_key: ROA-14
+    tests_tag: tests/ROA-14/v1
+    tests_commit: f0a9e0f96d874673012a733205bacfff1b4ce5b0
+    kind: clash
+    with: [ROA-18, ROA-20]
+    statement: >-
+      Its step file defines two step texts exactly as ROA-18's does and six as ROA-20's does, as the files at the three tags show.
+      No check has run it beside either, since pull request 12 has been neither updated nor merged.
+    evidence:
+      github_issues: [56]
+    date: 2026-12-05

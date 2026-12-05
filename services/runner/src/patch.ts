@@ -3,11 +3,13 @@
 // can carry a diff of its own, so every header line that names a path is
 // read, wherever it stands, and each path is checked on its own.
 
+import { isUtf8Path, pathText } from './gitpath.js';
+
 export interface PatchPaths {
   /** Paths as the patch names them after the a/ or b/ prefix, deduplicated. */
   paths: string[];
-  /** Paths that leave the repository or reach into .git. */
-  bad: { path: string; rule: 'path_outside_repository' | 'git_metadata_path' }[];
+  /** Paths that leave the repository, reach into .git, or are not strict UTF-8 or hold U+FFFD. */
+  bad: { path: string; rule: 'path_outside_repository' | 'git_metadata_path' | 'path_not_utf8' }[];
 }
 
 const ESCAPES: Record<string, string> = { a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '"': '"', '\\': '\\' };
@@ -15,6 +17,11 @@ const ESCAPES: Record<string, string> = { a: '\x07', b: '\b', f: '\f', n: '\n', 
 /** Undoes git's C-style quoting of a path. */
 export function unquote(text: string): string {
   if (!text.startsWith('"') || !text.endsWith('"') || text.length < 2) return text;
+  return unquoteBytes(text).toString('utf8');
+}
+
+/** The bytes of a path git quoted in C style. */
+function unquoteBytes(text: string): Buffer {
   const inner = text.slice(1, -1);
   const bytes: number[] = [];
   for (let i = 0; i < inner.length; i++) {
@@ -33,7 +40,27 @@ export function unquote(text: string): string {
       i += 1;
     }
   }
-  return Buffer.from(bytes).toString('utf8');
+  return Buffer.from(bytes);
+}
+
+/**
+ * A path as a patch names it: its text, whether its bytes are strict UTF-8
+ * with no U+FFFD, and how it is shown. A quoted path keeps its bytes, and is
+ * shown with pathText's escapes. An unquoted one was read from text already
+ * decoded, so a byte that was not UTF-8 is a U+FFFD in it.
+ */
+interface Named {
+  text: string;
+  utf8: boolean;
+  shown: string;
+}
+
+function named(token: string): Named {
+  if (token.startsWith('"') && token.endsWith('"') && token.length >= 2) {
+    const bytes = unquoteBytes(token);
+    return { text: bytes.toString('utf8'), utf8: isUtf8Path(bytes), shown: pathText(bytes) };
+  }
+  return { text: token, utf8: !/[\uFFFD]|\p{Cs}/u.test(token), shown: token };
 }
 
 function stripPrefix(path: string): string {
@@ -41,25 +68,25 @@ function stripPrefix(path: string): string {
 }
 
 /** Removes the tab and timestamp that may follow a path on --- and +++ lines. */
-function headerPath(rest: string): string {
+function headerPath(rest: string): Named {
   const trimmed = rest.startsWith('"') ? rest.slice(0, rest.indexOf('"', 1) + 1 || rest.length) : (rest.split('\t')[0] ?? rest);
-  return unquote(trimmed.replace(/\r$/, ''));
+  return named(trimmed.replace(/\r$/, ''));
 }
 
-function diffGitPaths(rest: string): string[] {
+function diffGitPaths(rest: string): Named[] {
   const line = rest.replace(/\r$/, '');
   if (line.startsWith('"')) {
     const end = line.indexOf('" ', 1);
-    if (end === -1) return [unquote(line)];
-    return [unquote(line.slice(0, end + 1)), unquote(line.slice(end + 2))];
+    if (end === -1) return [named(line)];
+    return [named(line.slice(0, end + 1)), named(line.slice(end + 2))];
   }
   // a/X b/X with the same X on both sides, which holds for every diff that
   // is not a rename. Otherwise take both halves at the last " b/".
   const half = (line.length - 1) / 2;
-  if (Number.isInteger(half) && line.slice(2, half) === line.slice(half + 3)) return [line.slice(0, half), line.slice(half + 1)];
+  if (Number.isInteger(half) && line.slice(2, half) === line.slice(half + 3)) return [named(line.slice(0, half)), named(line.slice(half + 1))];
   const split = line.lastIndexOf(' b/');
-  if (split === -1) return [line];
-  return [line.slice(0, split), line.slice(split + 1)];
+  if (split === -1) return [named(line)];
+  return [named(line.slice(0, split)), named(line.slice(split + 1))];
 }
 
 /** Why a path, as git apply would see it, is not acceptable, if it is not. */
@@ -73,29 +100,36 @@ export function pathProblem(path: string): 'path_outside_repository' | 'git_meta
 }
 
 export function patchPaths(text: string): PatchPaths {
-  const raw = new Set<string>();
+  // Keyed by what is shown as well, so two paths that decode alike both stay.
+  const raw = new Map<string, Named>();
+  const add = (n: Named): void => {
+    raw.set(`${n.text}\0${n.shown}`, n);
+  };
   for (const line of text.split('\n')) {
     if (line.startsWith('diff --git ')) {
-      for (const p of diffGitPaths(line.slice('diff --git '.length))) raw.add(p);
+      for (const p of diffGitPaths(line.slice('diff --git '.length))) add(p);
     } else if (line.startsWith('--- ') || line.startsWith('+++ ')) {
       const p = headerPath(line.slice(4));
-      if (p !== '/dev/null') raw.add(p);
+      if (p.text !== '/dev/null') add(p);
     } else {
       const m = /^(rename|copy) (from|to) (.*)$/.exec(line);
-      if (m?.[3] !== undefined) raw.add(`b/${headerPath(m[3])}`);
+      if (m?.[3] !== undefined) {
+        const p = headerPath(m[3]);
+        add({ text: `b/${p.text}`, utf8: p.utf8, shown: `b/${p.shown}` });
+      }
     }
   }
   const paths = new Set<string>();
   const bad: PatchPaths['bad'] = [];
   const seenBad = new Set<string>();
-  for (const full of raw) {
+  for (const { text: full, utf8, shown: fullShown } of raw.values()) {
     // A line that only looks like a header, such as "--- " in a message
     // body, lands here too. It is checked the same way.
     if (full.trim() === '' || full === '-' || /^-+$/.test(full)) continue;
     const stripped = stripPrefix(full);
     // git apply strips one leading component, so both forms are checked.
-    const problem = pathProblem(stripped) ?? (full.startsWith('a/') || full.startsWith('b/') ? undefined : pathProblem(full));
-    const shown = stripped.replace(/[\p{Cc}]/gu, '?').slice(0, 300);
+    const problem = pathProblem(stripped) ?? (full.startsWith('a/') || full.startsWith('b/') ? undefined : pathProblem(full)) ?? (utf8 ? undefined : 'path_not_utf8');
+    const shown = stripPrefix(fullShown).replace(/[\p{Cc}]/gu, '?').slice(0, 300);
     if (problem !== undefined) {
       if (!seenBad.has(shown)) bad.push({ path: shown, rule: problem });
       seenBad.add(shown);

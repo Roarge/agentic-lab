@@ -43,13 +43,15 @@ const prepareProbe = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const row = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const row = $input.first().json;
 const config = JSON.parse(row.value);
 const asked = $('Receive request').first().json.body || {};
 const modelId = typeof asked.model === 'string' ? asked.model : '';
 const model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;
 if (!model) {
-  return [{ json: { known: false, model_id: modelId.slice(0, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];
+  return [{ json: { known: false, model_id: cut(modelId, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];
 }
 const run = config.run;
 const caps = config.probe.caps;
@@ -74,8 +76,26 @@ const runBody = {
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
+// The probe's cost cap is held in the ledger first, under a ref of its own that says it is for a run. The runner takes the
+// cap from that hold, so the body that starts the run names the ref and carries no cap for the cost (D-064).
+const startedAt = new Date().toISOString();
+const usd = Math.ceil(Number(caps.cost_usd) * 1e6) / 1e6;
+if (!(usd > 0)) throw new Error('the configuration has no cost cap for a probe');
+const hold = {
+  ref: 'p' + $execution.id + '-' + startedAt.replace(/[^0-9T]/g, '').slice(0, 15) + '-run',
+  kind: 'run',
+  provider: model.provider,
+  usd,
+  model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(modelId) ? modelId.slice(0, 100) : 'other',
+  source: 'probe',
+};
+const startCaps = { ...caps };
+delete startCaps.cost_usd;
 return [{ json: {
   known: true,
+  control: config.control.url,
+  hold,
+  start_body: { ...runBody, caps: startCaps, reservation_ref: hold.ref },
   model_id: modelId,
   provider: model.provider,
   pseudonym: model.pseudonym.name,
@@ -83,8 +103,7 @@ return [{ json: {
   runner: config.runner.url,
   repository: config.target.repository,
   default_branch: config.target.default_branch,
-  run_body: runBody,
-  started_at: new Date().toISOString(),
+  started_at: startedAt,
   config_sha: row.inputs_sha256,
 } }];`
     }
@@ -99,6 +118,65 @@ const modelKnown = ifElse({
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
         conditions: [{ leftValue: expr('{{ $json.known }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// Nothing is made or started before the ledger holds the probe's cost cap. A refusal, or no answer, ends the probe.
+const reserveTheBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Reserve the budget', position: [896, 560],
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Prepare probe").first().json.control }}/ledger/reserve'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Prepare probe").first().json.hold) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+const assessTheBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the budget', position: [1120, 560],
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const hold = $('Prepare probe').first().json.hold;
+const a = $input.first().json || {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const ok = a.statusCode === 200 && b.allowed === true && b.ref === hold.ref && b.provider === hold.provider;
+const refused = a.statusCode === 409 && b.allowed === false;
+const free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';
+return [{ json: {
+  ok,
+  // The ledger says which line it kept: the provider's total, or its line for the calendar month.
+  cause: ok ? '' : (refused ? (b.line === 'month' ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
+  detail: ok ? '' : (refused ? hold.provider + ': ' + hold.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : '') : (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer')),
+  // An answer that never came, or a fault inside the ledger, may hide a hold that was made. It is closed at the end like one that was confirmed.
+  lost: !ok && !refused && (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200),
+} }];`
+    }
+  }
+});
+
+const budgetHeld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Budget held?', position: [1344, 560],
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -132,14 +210,16 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const probe = $('Prepare probe').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const probe = $('Prepare probe').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const ok = res.statusCode === 201 && typeof body.workspace_id === 'string';
 return [{ json: {
   ok,
   cause: ok ? '' : 'workspace_failed',
-  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  detail: ok ? '' : ('status ' + res.statusCode + ' ' + cut(body.error || '', 300)),
   workspace_id: ok ? body.workspace_id : '',
   base_sha: ok ? body.base_sha : '',
   provider: probe.provider,
@@ -189,7 +269,7 @@ const startWriterAnthropic = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Prepare probe").first().json.run_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Prepare probe").first().json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -208,7 +288,7 @@ const startWriterFireworks = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Prepare probe").first().json.run_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Prepare probe").first().json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -222,14 +302,18 @@ const noteTheRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
 return [{ json: {
   started,
   run_id: started ? body.run_id : 'none',
   start_status: res.statusCode,
-  start_error: started ? '' : String(body.error || '').slice(0, 300),
+  // The runner names its reason when it starts nothing because of the reservation or the ledger.
+  start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
+  start_error: started ? '' : cut(body.error || '', 300),
 } }];`
     }
   }
@@ -292,7 +376,9 @@ const buildTheRecord = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const probe = $('Prepare probe').first().json;
@@ -310,11 +396,14 @@ const requests = usage.requests || {};
 const stats = (run && run.stats) || {};
 let cause = '';
 let detail = '';
+const budget = first('Assess the budget');
 if (!probe.known) { cause = 'model_unknown'; }
+else if (budget && !budget.ok) { cause = budget.cause; detail = budget.detail; }
 else if (prep && !prep.ok) { cause = prep.cause; detail = prep.detail; }
-else if (!note || !note.started) { cause = 'run_not_started'; detail = note ? 'status ' + note.start_status + ' ' + note.start_error : ''; }
+else if (!note || !note.started) { cause = 'run_not_started'; detail = note ? ('status ' + note.start_status + ' ' + note.start_code + ' ' + note.start_error).replace(/  +/g, ' ') : ''; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + (got ? got.statusCode : 'none'); }
-else if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }
+// A run the runner ended before its proxy was armed names why, in a word from its own list.
+else if (run.status !== 'done') { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
 else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }
@@ -359,6 +448,10 @@ const row = {
   verify_ms: null,
   cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
   requests: n(requests.forwarded),
+  requests_unmetered: (() => {
+    const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (typeof requests[k] === 'number' && Number.isFinite(requests[k]) && requests[k] >= 0 ? requests[k] : null));
+    return counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);
+  })(),
   input_tokens: n(tokens.input),
   output_tokens: n(tokens.output),
   cache_read_tokens: n(tokens.cache_read),
@@ -374,9 +467,78 @@ const row = {
   config_sha: probe.config_sha,
   execution_id: String($execution.id),
 };
-const diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? diffRes.body.diff.slice(0, 4000) : '';
-const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 2000) : '';
+const diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? cut(diffRes.body.diff, 4000) : '';
+const summary = typeof result.final_message === 'string' ? cut(result.final_message, 2000) : '';
 return [{ json: { row, answer: { ...row, diff, summary } } }];`
+    }
+  }
+});
+
+// What the probe's hold is settled with: the metered cost of the run, all that was held where the cost may be
+// incomplete, and nothing where the runner certainly started nothing.
+const closeTheBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Close the budget', position: [3136, 560],
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const probe = $('Prepare probe').first().json;
+const budget = first('Assess the budget');
+const row = $('Build the record').first().json.row;
+// No hold was asked for, or the ledger refused it: nothing to close.
+if (!probe.known || !budget || (!budget.ok && !budget.lost)) return [{ json: { none: true } }];
+const hold = probe.hold;
+const paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const start = first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key');
+let usd = 0;
+if (budget.ok && start) {
+  const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';
+  const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable' || [400, 401, 403, 404, 409, 413, 422, 429].includes(start.statusCode);
+  const metered = row.requests_unmetered === 0;
+  // A start that got no answer may have begun, and so may one that failed on the runner's side.
+  if (typeof start.statusCode !== 'number') usd = hold.usd;
+  else if (start.statusCode < 200 || start.statusCode > 299) usd = notStarted ? 0 : hold.usd;
+  else if (metered && paid(row.cost_usd)) usd = row.cost_usd;
+  else if (metered && row.cost_usd === 0 && row.requests === 0) usd = 0;
+  else usd = Math.max(hold.usd, paid(row.cost_usd) ? row.cost_usd : 0);
+}
+return [{ json: { none: false, ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, source: 'probe' } }];`
+    }
+  }
+});
+
+const somethingToSettle = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Something to settle?', position: [3360, 560],
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none === false }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const settleTheBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Settle the budget', position: [3584, 560],
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Prepare probe").first().json.control }}/ledger/settle'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, source: $json.source }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
     }
   }
 });
@@ -389,7 +551,22 @@ const runLogRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `return [{ json: $input.first().json.row }];`
+      jsCode: `// The row, with what the ledger held for the probe and what it counted at the end.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const row = { ...$('Build the record').first().json.row };
+const probe = $('Prepare probe').first().json;
+const budget = first('Assess the budget');
+const closing = first('Close the budget');
+const a = first('Settle the budget');
+const b = a && a.body && typeof a.body === 'object' ? a.body : {};
+const settled = Boolean(a) && a.statusCode === 200 && b.settled === true && b.ref === closing.ref && typeof b.spent_usd === 'number' && Number.isFinite(b.spent_usd);
+row.budget_reserved_usd = budget && budget.ok ? probe.hold.usd : null;
+row.budget_settled_usd = settled ? b.spent_usd : null;
+row.budget_notice = settled && b.notice_crossed_now === true ? closing.provider : '';
+// A hold that was not settled stays open in the ledger, and somebody has to settle it by hand.
+row.budget_open = closing && closing.none === false && !settled ? closing.ref + ' ' + (a && typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer') : '';
+return [{ json: row }];`
     }
   }
 });
@@ -433,7 +610,8 @@ const answer = node({
   }
 });
 
-const record = buildTheRecord.to(runLogRow).to(writeRunLog).to(removeWorkspace).to(answer);
+const closed = runLogRow.to(writeRunLog).to(removeWorkspace).to(answer);
+const record = buildTheRecord.to(closeTheBudget).to(somethingToSettle.onTrue(settleTheBudget.to(closed)).onFalse(closed));
 
 const follow = noteTheRun.to(waitForWriter).to(getRun).to(
   runFinished.onTrue(getDiff.to(buildTheRecord)).onFalse(waitForWriter)
@@ -444,10 +622,12 @@ export default workflow('probe-a-writer', 'Probe a writer')
   .to(readConfiguration)
   .to(prepareProbe)
   .to(modelKnown
-    .onTrue(createWorkspace.to(prepareRun).to(workspaceReady
-      .onTrue(anthropicModel
-        .onTrue(startWriterAnthropic.to(follow))
-        .onFalse(startWriterFireworks.to(follow)))
+    .onTrue(reserveTheBudget.to(assessTheBudget).to(budgetHeld
+      .onTrue(createWorkspace.to(prepareRun).to(workspaceReady
+        .onTrue(anthropicModel
+          .onTrue(startWriterAnthropic.to(follow))
+          .onFalse(startWriterFireworks.to(follow)))
+        .onFalse(buildTheRecord)))
       .onFalse(buildTheRecord)))
     .onFalse(buildTheRecord))
   .add(record);

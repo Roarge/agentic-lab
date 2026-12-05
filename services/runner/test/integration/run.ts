@@ -31,6 +31,7 @@ const ARTIFACTS = process.env['ARTIFACT_DIR'] ?? path.join(tmpdir(), PREFIX);
 const IMG = 'lab-runner-test-img';
 const HARNESS_BUILD_IMAGE = `${IMG}/harness-build`;
 const EGRESS_TEST_IMAGE = `${IMG}/egress-ca`;
+const RUNNER_TEST_IMAGE = `${IMG}/runner-models`;
 const SUBNET_OCTET = 100 + (parseInt(ID.slice(0, 2), 16) % 150);
 const OUT_SUBNET = `10.231.${String(SUBNET_OCTET)}.0/24`;
 const OUT_RANGE = `10.231.${String(SUBNET_OCTET)}.0/25`;
@@ -114,7 +115,7 @@ function composeEnv(): NodeJS.ProcessEnv {
     N8N_ENCRYPTION_KEY: 'not-started',
     N8N_RUNNERS_AUTH_TOKEN: 'not-started',
     DOCKER_SOCKET_GID: gid,
-    RUNNER_IMAGE: `${IMG}/runner`,
+    RUNNER_IMAGE: RUNNER_TEST_IMAGE,
     RUNNER_HARNESS_IMAGE: `${IMG}/harness`,
     RUNNER_NPM_IMAGE: `${IMG}/verify`,
     RUNNER_VERIFY_IMAGE: `${IMG}/verify`,
@@ -127,6 +128,9 @@ function composeEnv(): NodeJS.ProcessEnv {
     RUNNER_NAME_PREFIX: RUN_PREFIX,
     RUNNER_GIT_BASE_URL: `http://${GIT}:8080`,
     RUNNER_ALLOWED_UPSTREAM_HOSTS: `${MODEL}:8443`,
+    // The relay that stands in for n8n answers as the ledger too (relay.ts).
+    RUNNER_UPSTREAM_PROVIDERS: `${MODEL}:8443=lab`,
+    RUNNER_CONTROL_URL: `http://${N8N}:8080`,
     // main is let through the pattern, so that the default-branch rule is what refuses it.
     RUNNER_BRANCH_PATTERN: '^(issue/[A-Za-z0-9._-]+|main)$',
     RUNNER_MAX_CONCURRENT_RUNS: '2',
@@ -175,13 +179,34 @@ function makeCerts(dir: string): void {
   rmSync(path.join(dir, 'ca.key'));
 }
 
-/** The egress image with the test CA trusted. */
+// The scripted models of fake-model.ts the test runs, and the prices its run bodies send.
+const SCRIPTED_MODELS = ['default', 'hang', 'hostile', 'policy', 'rework', 'probe', 'id-body', 'id-comment', 'id-filename', 'id-summary', 'intermediate', 'disk', 'checks'].map((m) => `lab-script-${m}`);
+const PRICES = { input: 3, output: 15, cache_read: 0.3, cache_write_5m: 3.75, cache_write_1h: 6 };
+
+/**
+ * A table of models in the form the runner image bakes in, with the
+ * scripted models served from the test's model host and billed to the
+ * provider the test maps that host to. The runner refuses a model it does
+ * not have, and does not start when its host map disagrees with the table.
+ */
+function modelTable(): { models: Record<string, Record<string, unknown>> } {
+  const models: Record<string, Record<string, unknown>> = {};
+  for (const id of SCRIPTED_MODELS) models[id] = { provider: 'lab', upstream: `https://${MODEL}:8443`, api_model: id, prices: PRICES };
+  return { models };
+}
+
+/** The egress image with the test CA trusted, and the runner image with the test's table of models. */
 function testImages(certDir: string): void {
   const egressDir = mkdtempSync(path.join(tmpdir(), `${PREFIX}-egress-`));
   cpSync(path.join(certDir, 'ca.crt'), path.join(egressDir, 'ca.crt'));
   writeFileSync(path.join(egressDir, 'Dockerfile'), `FROM ${IMG}/egress\nCOPY ca.crt /certs/ca.crt\nENV NODE_EXTRA_CA_CERTS=/certs/ca.crt\n`);
   execFileSync('docker', ['build', '-q', '-t', EGRESS_TEST_IMAGE, egressDir], { stdio: ['ignore', 'ignore', 'inherit'] });
   rmSync(egressDir, { recursive: true, force: true });
+  const runnerDir = mkdtempSync(path.join(tmpdir(), `${PREFIX}-runner-`));
+  writeFileSync(path.join(runnerDir, 'loop-config.json'), JSON.stringify(modelTable()));
+  writeFileSync(path.join(runnerDir, 'Dockerfile'), `FROM ${IMG}/runner\nCOPY loop-config.json /app/config/loop-config.json\n`);
+  execFileSync('docker', ['build', '-q', '-t', RUNNER_TEST_IMAGE, runnerDir], { stdio: ['ignore', 'ignore', 'inherit'] });
+  rmSync(runnerDir, { recursive: true, force: true });
 }
 
 // ---------------------------------------------------------- side services
@@ -288,7 +313,7 @@ function startSideServices(certDir: string): { gitVolume: string } {
   waitForLog(GIT, '"listening"');
 
   created.containers.add(N8N);
-  docker(['run', '-d', '--name', N8N, '--network', LOOP_NETWORK, '-p', '127.0.0.1::8080', '-v', `${scriptVol}:/scripts:ro`, '-e', 'TARGET=http://runner:8090', '--entrypoint', 'node', `${IMG}/harness`, '/scripts/relay.mjs']);
+  docker(['run', '-d', '--name', N8N, '--network', LOOP_NETWORK, '-p', '127.0.0.1::8080', '-v', `${scriptVol}:/scripts:ro`, '-e', 'TARGET=http://runner:8090', '-e', 'PROVIDER=lab', '--entrypoint', 'node', `${IMG}/harness`, '/scripts/relay.mjs']);
   waitForLog(N8N, '"listening"');
   return { gitVolume };
 }
@@ -381,14 +406,19 @@ async function newWorkspace(): Promise<{ id: string; base: string; json: Record<
   return { id: String(r.json['workspace_id']), base: String(r.json['base_sha']), json: r.json };
 }
 
+// Every run has a reservation of its own, so that a ref starts one run. The relay holds USD 5 under these.
+let reservations = 0;
+const held = (nano = 5_000_000_000n): string => `held-${nano.toString()}-${String(++reservations)}`;
+
 function runBody(model: string, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    reservation_ref: held(),
     role: 'writer',
     upstream: `https://${MODEL}:8443`,
     auth_header: 'x-api-key',
     model,
-    prices: { input: 3, output: 15, cache_read: 0.3, cache_write_5m: 3.75, cache_write_1h: 6 },
-    caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 240, max_turns: 10 },
+    prices: PRICES,
+    caps: { requests: 100, max_in_flight: 4, wall_clock_s: 240, max_turns: 10 },
     // The flags harness/README.md lists for a model id that is not Claude's, with the experimental betas on.
     allowed_betas: ['claude-code-20250219', 'context-management-2025-06-27', 'effort-2025-11-24', 'interleaved-thinking-2025-05-14', 'mid-conversation-tool-changes-2026-07-01', 'thinking-display-updates-2026-08-18', 'thinking-token-count-2026-05-13'],
     drop_system_blocks: [SDK_PREAMBLE],
@@ -866,20 +896,38 @@ async function main(): Promise<void> {
   // ------------------------------------------------------ limits
   log('workspace D: limits (test 6), stop-all (test 8) and a restart');
   const D = await newWorkspace();
+  // A run starts only under a reservation the ledger holds for its provider, and a ref starts one run (D-056).
+  const refused: Record<string, unknown> = {};
+  for (const [ref, code] of [['nothing-1', 'reservation_unknown'], ['settled-1', 'reservation_closed'], ['other-1', 'reservation_other_provider']] as const) {
+    const r = await api('POST', `/workspaces/${D.id}/agent-runs`, runBody('lab-script-default', { reservation_ref: ref }), modelKey);
+    refused[ref] = { status: r.status, code: r.json['code'] };
+    check(r.status === 409 && r.json['code'] === code, `a run under a reservation that is ${code.slice('reservation_'.length)} is refused`, refused[ref]);
+  }
+  const withCap = runBody('lab-script-default', { caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 240, max_turns: 10 } });
+  const ownCap = await api('POST', `/workspaces/${D.id}/agent-runs`, withCap, modelKey);
+  check(ownCap.status === 400, 'a run that names its own cost cap is refused', ownCap.json);
+  const unlisted = await api('POST', `/workspaces/${D.id}/agent-runs`, runBody('lab-script-unlisted'), modelKey);
+  check(unlisted.status === 400 && unlisted.json['code'] === 'model_not_in_table', 'a run of a model that is not in the runner\'s table is refused', { status: unlisted.status, code: unlisted.json['code'] });
+  findings['reservation_refusals'] = refused;
   const started = Date.now();
-  const d1 = await startRun(D.id, 'lab-script-hang', { caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 20, max_turns: 10 } });
+  const d1Ref = held();
+  const d1 = await startRun(D.id, 'lab-script-hang', { reservation_ref: d1Ref, caps: { requests: 100, max_in_flight: 4, wall_clock_s: 20, max_turns: 10 } });
   const d1r = await waitRun(d1);
+  const again = await api('POST', `/workspaces/${D.id}/agent-runs`, runBody('lab-script-default', { reservation_ref: d1Ref }), modelKey);
+  check(again.status === 409 && again.json['code'] === 'reservation_used', 'a second run under the same reservation is refused', { status: again.status, code: again.json['code'] });
   const elapsed = (Date.now() - started) / 1000;
   check(isRecord(d1r['exit']) && d1r['exit']['timed_out'] === true && elapsed < 90, 'test 6: a writer that never ends is stopped at its time cap', { exit: d1r['exit'], elapsed });
-  const d2 = await startRun(D.id, 'lab-script-default', { prices: { input: 1000, output: 1000, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 }, caps: { cost_usd: 0.5, requests: 100, max_in_flight: 1, wall_clock_s: 240, max_turns: 10 } });
+  // The cost cap is what the reservation holds, USD 0.50 here.
+  const d2 = await startRun(D.id, 'lab-script-default', { reservation_ref: held(500_000_000n), prices: { input: 1000, output: 1000, cache_read: 0, cache_write_5m: 0, cache_write_1h: 0 }, caps: { requests: 100, max_in_flight: 1, wall_clock_s: 240, max_turns: 10 } });
   const d2r = await waitRun(d2);
+  check(isRecord(d2r['caps']) && d2r['caps']['cost_usd'] === 0.5, 'test 6: the run is capped at the amount its reservation holds', d2r['caps']);
   const d2usage = isRecord(d2r['usage']) ? d2r['usage'] : {};
   const d2cap = isRecord(d2usage['cap']) ? d2usage['cap'] : {};
   const d2req = isRecord(d2usage['requests']) ? d2usage['requests'] : {};
   findings['cost_cap_usage'] = { cap: d2cap, requests: d2req };
   check(d2cap['cost_cap_reached'] === true && d2req['forwarded'] === 1, 'test 6: a writer over its cost cap is cut off at the proxy', { cap: d2cap, forwarded: d2req['forwarded'], refused: d2req['refused'] });
 
-  const d3 = await startRun(D.id, 'lab-script-hang', { caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 600, max_turns: 10 } });
+  const d3 = await startRun(D.id, 'lab-script-hang', { caps: { requests: 100, max_in_flight: 4, wall_clock_s: 600, max_turns: 10 } });
   await waitRun(d3, 120_000, (s) => s === 'running');
   for (let i = 0; i < 60 && !docker(['ps', '--filter', `label=agentic-lab.run=${d3}`, '--filter', 'label=agentic-lab.kind=agent', '-q']).trim(); i++) await sleep(500);
   const stopOut = execFileSync(path.join(REPO, 'scripts/stop-all.sh'), { env: { ...process.env, RUNNER_INSTANCE: PREFIX, COMPOSE_PROJECT: PROJECT }, encoding: 'utf8' });
@@ -888,7 +936,7 @@ async function main(): Promise<void> {
   const left = docker(['ps', '-aq', '--filter', `label=agentic-lab.runner=${PREFIX}`]).trim();
   check(d3r['status'] === 'failed' && left === '', 'test 8: stop-all ends a run in progress and leaves no container', { status: d3r['status'], left, stopOut });
 
-  const d4 = await startRun(D.id, 'lab-script-hang', { caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 600, max_turns: 10 } });
+  const d4 = await startRun(D.id, 'lab-script-hang', { caps: { requests: 100, max_in_flight: 4, wall_clock_s: 600, max_turns: 10 } });
   await waitRun(d4, 120_000, (s) => s === 'running');
   docker(['restart', runner]);
   for (let i = 0; i < 60; i++) {
@@ -916,7 +964,7 @@ async function main(): Promise<void> {
 
       // The writer runs the same checks in its own container, through its Bash tool.
       const nodeRun = await startRun(String(nodeWs.json['workspace_id']), 'lab-script-checks', {
-        caps: { cost_usd: 5, requests: 100, max_in_flight: 4, wall_clock_s: 1800, max_turns: 20 },
+        caps: { requests: 100, max_in_flight: 4, wall_clock_s: 1800, max_turns: 20 },
         policy: { allowed_paths: ['**'], forbidden_paths: [], max_files: 20, max_changed_lines: 400 },
       });
       const nodeRunR = await waitRun(nodeRun, 1_900_000);

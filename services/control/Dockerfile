@@ -26,8 +26,9 @@ COPY tsconfig.base.json eslint.config.js ./
 COPY services/control/ services/control/
 RUN npm run build --workspace services/control
 
-# The tests read the schemas, compose.yaml, the policy and the backlog's
-# issue texts from the repository root, as they do in CI. npm test covers the
+# The tests read the schemas, compose.yaml, the policy, the backlog's issue
+# texts and what is expected of each from the repository root, as they do in
+# CI. None of it reaches the runtime stage unless that stage copies it. npm test covers the
 # service on its fixture policy. npm run test:policy holds policy/policy.yaml
 # to account, and this stage needs that file.
 FROM build AS test
@@ -36,6 +37,7 @@ COPY config/loop.yaml config/
 COPY schemas/ schemas/
 COPY policy/policy.yaml policy/
 COPY subjects/met-norway/issues/ subjects/met-norway/issues/
+COPY subjects/met-norway/tasks/grading.yaml subjects/met-norway/tasks/
 RUN npm run typecheck --workspace services/control && npm run lint --workspace services/control \
  && npm test --workspace services/control && npm run test:policy --workspace services/control
 

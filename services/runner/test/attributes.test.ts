@@ -19,6 +19,7 @@ import { Runner } from '../src/runner.js';
 import { EXPORT_SCRIPT } from '../src/sandbox.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
 import { apply, makeRepo, sh } from './helpers.js';
+import { testTable } from './table.js';
 
 // working-tree-encoding is given for *.ts only: with *, git add itself
 // refuses every other file of the test's own commits for want of a BOM.
@@ -115,7 +116,7 @@ describe('in-tree attributes', () => {
       await store.saveWorkspace({ id: 'wattr', repo: 'o/n', ref: 'main', base_sha: start, default_branch: 'main', head_sha: head, created_at: new Date().toISOString(), deps: { key: null, status: 'none' }, last_inspection: null, created_branches: [], pushes: [], tags: [], active_run: null, runs: [], identity_terms: [] } as unknown as WorkspaceRecord);
       const config = loadConfig({ RUNNER_BIND: '127.0.0.1', RUNNER_DATA_DIR: data, RUNNER_DATA_VOLUME: 'unused', RUNNER_OUT_NETWORK: 'unused', RUNNER_HARNESS_IMAGE: 'unused', RUNNER_EGRESS_IMAGE: 'unused', RUNNER_NPM_IMAGE: 'unused' });
       const docker: Docker = { request: () => Promise.resolve({ status: 200, body: Buffer.from('[]') }) };
-      const runner = new Runner(config, docker, store, () => undefined);
+      const runner = new Runner(config, docker, store, () => undefined, testTable());
       for (const forReview of [false, true]) {
         const { diff } = (await runner.diff('wattr', undefined, forReview)) as { diff: string };
         // (3)

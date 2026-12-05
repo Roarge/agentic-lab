@@ -19,9 +19,15 @@ export interface Task {
   effort: Effort;
   max_output_tokens: number;
   disable_experimental_betas: boolean;
+  /**
+   * How many answers are checked during the run, and so how often the
+   * session may be asked again (D-074). 0, the default, for no check.
+   */
+  answer_tries: number;
 }
 
 export const MAX_TURNS_LIMIT = 1000;
+export const MAX_ANSWER_TRIES = 3;
 // Claude Code caps the output limit at 128000 for a model id it does not
 // know, and lowers a value above a known model's cap to that cap.
 export const MAX_OUTPUT_TOKENS_LIMIT = 128000;
@@ -35,6 +41,7 @@ const TASK_FIELDS = new Set([
   'effort',
   'max_output_tokens',
   'disable_experimental_betas',
+  'answer_tries',
 ]);
 const AUTHOR_FIELDS = new Set(['name', 'email']);
 
@@ -102,6 +109,10 @@ export function validateTask(input: unknown): Task {
   const disableBetas = input['disable_experimental_betas'];
   if (typeof disableBetas !== 'boolean') throw new TaskError('disable_experimental_betas must be true or false');
 
+  const tries = input['answer_tries'] ?? 0;
+  if (typeof tries !== 'number' || !Number.isInteger(tries)) throw new TaskError('answer_tries must be an integer');
+  if (tries < 0 || tries > MAX_ANSWER_TRIES) throw new TaskError(`answer_tries must be between 0 and ${String(MAX_ANSWER_TRIES)}`);
+
   return {
     model,
     system_prompt: systemPrompt,
@@ -111,6 +122,7 @@ export function validateTask(input: unknown): Task {
     effort: effort as Effort,
     max_output_tokens: maxOutput,
     disable_experimental_betas: disableBetas,
+    answer_tries: tries,
   };
 }
 

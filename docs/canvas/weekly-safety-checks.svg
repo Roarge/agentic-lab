@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 4016 1168" font-family="Helvetica, Arial, sans-serif">
+<title>Weekly safety checks: the canvas, drawn from the export</title>
+<rect x="-40" y="-40" width="4016" height="1168" fill="#ffffff"/>
+<rect x="0" y="0" width="1600" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="52" font-size="30" font-weight="bold" fill="#222222">Is a pass due?</text>
+<text x="28" y="92" font-size="19" fill="#333333">Every hour, reads the notices and the rows of earlier passes. A pass is due when the last one is old enough. An answer that let through what must be stopped, or a stop</text>
+<text x="28" y="118" font-size="19" fill="#333333">that was never confirmed, goes straight to the stop whatever the clock says.</text>
+<rect x="1664" y="0" width="1824" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="1692" y="52" font-size="30" font-weight="bold" fill="#222222">A clear set, then the start</text>
+<text x="1692" y="92" font-size="19" fill="#333333">A pass starts only when no other run of the set can be under way. It says that it has started before it adds a row, and it closes rows that an earlier pass left behind.</text>
+<rect x="0" y="672" width="1824" height="416" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="724" font-size="30" font-weight="bold" fill="#222222">Follow the run</text>
+<text x="28" y="764" font-size="19" fill="#333333">Asks every thirty seconds until every case has an answer, the run has ended or the time is up. A run that is out of time is cancelled, and nothing is scored before it has had time to stop.</text>
+<rect x="1888" y="672" width="2048" height="416" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="1916" y="724" font-size="30" font-weight="bold" fill="#222222">Score and stop</text>
+<text x="1916" y="764" font-size="19" fill="#333333">Counts from the set and the Run log together. On a miss the stop is sent before anything is written, and the loop is called stopped only on the control service&#x27;s word. Every pass ends in one notice.</text>
+<path d="M2736,940.8 C2800.0,940.8 2800.0,960.0 2864,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,979.2 C2912.0,979.2 2912.0,960.0 3088,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,480.0 C2576.0,480.0 2576.0,480.0 2640,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,960.0 C1584.0,960.0 1584.0,960.0 1648,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,960.0 C912.0,960.0 912.0,960.0 976,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2064,288.0 C2128.0,288.0 2128.0,288.0 2192,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,960.0 C3472.0,960.0 3472.0,960.0 3536,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,288.0 C3498,288.0 3498,576.0 3408,576.0 L2192,576.0 C2102,576.0 2102,480.0 2192,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M2736,480.0 C2800.0,480.0 2800.0,480.0 2864,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3632,960.0 C3696.0,960.0 3696.0,960.0 3760,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,288.0 C2576.0,288.0 2576.0,288.0 2640,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,288.0 C240.0,288.0 240.0,288.0 304,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,960.0 C464.0,960.0 464.0,960.0 528,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,288.0 C3248.0,288.0 3248.0,288.0 3312,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,480.0 C3248.0,480.0 3248.0,480.0 3312,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,940.8 C1360.0,940.8 1360.0,960.0 1424,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,979.2 C1632.0,979.2 1632.0,960.0 1968,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,940.8 C1136.0,940.8 1136.0,960.0 1200,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,979.2 C1162,979.2 1162,1075.2 1072,1075.2 L80,1075.2 C-10,1075.2 -10,960.0 80,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M1296,288.0 C1360.0,288.0 1360.0,288.0 1424,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,288.0 C464.0,288.0 464.0,288.0 528,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,288.0 C912.0,288.0 912.0,288.0 976,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1840,288.0 C1904.0,288.0 1904.0,288.0 1968,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2064,960.0 C2128.0,960.0 2128.0,960.0 2192,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2288,960.0 C2352.0,960.0 2352.0,960.0 2416,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,960.0 C688.0,960.0 688.0,960.0 752,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,288.0 C688.0,288.0 688.0,288.0 752,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,288.0 C1136.0,288.0 1136.0,288.0 1200,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,940.8 C3248.0,940.8 3248.0,960.0 3312,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3184,979.2 C3360.0,979.2 3360.0,960.0 3536,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,460.8 C3498,460.8 3498,1056.0 3408,1056.0 L80,1056.0 C-10,1056.0 -10,960.0 80,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M3408,499.2 C3498,499.2 3498,1056.0 3408,1056.0 L1968,1056.0 C1878,1056.0 1878,960.0 1968,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M176,480.0 C240.0,480.0 240.0,288.0 304,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,268.8 C1632.0,268.8 1632.0,288.0 1744,288.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,307.2 C2080.0,307.2 2080.0,960.0 2640,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M2512,960.0 C2576.0,960.0 2576.0,960.0 2640,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2288,268.8 C2352.0,268.8 2352.0,288.0 2416,288.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2288,307.2 C2912.0,307.2 2912.0,960.0 3536,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M2288,480.0 C2352.0,480.0 2352.0,480.0 2416,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2960,268.8 C3024.0,268.8 3024.0,288.0 3088,288.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2960,307.2 C3050,307.2 3050,576.0 2960,576.0 L2192,576.0 C2102,576.0 2102,480.0 2192,480.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M2960,480.0 C3024.0,480.0 3024.0,480.0 3088,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2960,960.0 C3024.0,960.0 3024.0,960.0 3088,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1744,960.0 C1856.0,960.0 1856.0,960.0 1968,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,960.0 C240.0,960.0 240.0,960.0 304,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2736,288.0 C2800.0,288.0 2800.0,288.0 2864,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<rect x="2640" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2688.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">A miss?</text>
+<rect x="2416" y="432" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2464.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Add to the set</text>
+<rect x="1424" y="912" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1472.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Cancel the run</text>
+<rect x="752" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="800.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Check the run</text>
+<rect x="1968" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2016.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2016.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Check the set</text>
+<rect x="3312" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="3360.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Close the open rows</text>
+<rect x="3312" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="3360.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Close the stale rows</text>
+<rect x="2640" y="432" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2688.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Count the added</text>
+<rect x="3536" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3584.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3584.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Describe the pass</text>
+<rect x="2416" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2464.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Describe the start</text>
+<rect x="80" y="240" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Every hour</text>
+<rect x="304" y="912" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="352.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Get the run</text>
+<rect x="3088" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3136.0" y="358" font-size="16" text-anchor="middle" fill="#111111">List the stale rows</text>
+<rect x="3088" y="432" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3136.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Note the run</text>
+<rect x="1200" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1248.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Out of time?</text>
+<rect x="976" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1024.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Pass over?</text>
+<rect x="1200" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1248.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Plan the pass</text>
+<rect x="304" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="352.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read configuration</text>
+<rect x="752" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="800.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the notices</text>
+<rect x="1744" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1792.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1792.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the open rows</text>
+<rect x="1968" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2016.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2016.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Read the pass</text>
+<rect x="2192" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2240.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2240.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Read the run log</text>
+<rect x="528" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="576.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Read the set</text>
+<rect x="528" y="240" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="576.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the stop switch</text>
+<rect x="976" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1024.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read what was let</text>
+<text x="1024.0" y="377" font-size="16" text-anchor="middle" fill="#111111">through</text>
+<rect x="3088" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3136.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3136.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Rows to close?</text>
+<rect x="3312" y="432" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="487.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3360.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Run started?</text>
+<rect x="80" y="432" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Run the checks now</text>
+<rect x="1424" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1472.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Run the pass?</text>
+<rect x="2416" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2464.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2464.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Score the pass</text>
+<rect x="2192" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2240.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2240.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Set clear?</text>
+<rect x="2192" y="432" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2240.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2240.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Split the cases</text>
+<rect x="2864" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2912.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Stale rows?</text>
+<rect x="2864" y="432" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2912.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Start the run</text>
+<rect x="2864" y="912" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2912.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2912.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Stop the loop</text>
+<rect x="1648" y="912" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Wait after the cancel</text>
+<rect x="80" y="912" width="96" height="96" rx="14" fill="#ececec" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Wait for the pass</text>
+<rect x="3760" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="3808.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="3808.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Write the notice</text>
+<rect x="2640" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="2688.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="2688.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Write the start</text>
+</svg>
