@@ -10,7 +10,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
-    "results": "python3 scripts/results.py"
+    "results": "python3 scripts/results.py && python3 scripts/routing-table.py"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -1,13 +1,39 @@
 # The rules by which the loop chooses a writer for an issue, and by which a
-# default changes. Every change to this file is merged by hand.
+# default changes. Every change to this file is merged by hand and comes with
+# its numbers in records/routing/table.md, which scripts/routing-table.py
+# writes from this file and the Run log, and which CI checks. D-030 gives the
+# reasoning behind each rule and D-078 what was settled before the merge.
 #
-# Nothing here is a result. The table these rules work on is computed from the
-# run log, and from the published figures in seeds.yaml until the run log has
-# more to say. D-030 gives the reasoning behind each rule.
+# Designed and not built. No router reads this file yet, and every issue goes
+# to the writer of the fixed period (fixed_period below) until one does.
+#
+# Nothing here is a result. The table these rules work on is counted from the
+# Run log, from the rows that meet all four of these and no others:
+#   - stage write, from a writer that ran (a cost or a run id),
+#   - source loop or replay, never probe,
+#   - with agreed tests: a tests tag and the commit of the set of agreed tests
+#     that tag pointed at when the run started,
+#   - on an issue whose split in subjects/met-norway/tasks/grading.yaml is
+#     calibration.
+# Rows on held-back issues never set the table, from any source, because
+# those issues are kept for comparing the router with fixed rules (D-023,
+# D-072). Rows on the tasks outside the set of thirty, split none, do not set
+# it either (D-071). Until a cell has counted rows the published figures in
+# seeds.yaml stand in for them, as pseudo-runs that are never reported as
+# results.
+#
+# A counted run passes when its check on a clean copy passed and its review
+# found no blocking finding. CI is no condition of its own: a live run is
+# reviewed only after CI passed, and a replay pushes nothing, so has no CI.
+# A counted run fails when its check failed or timed out, its review failed
+# the change, its CI did not pass, or it ended on a cause that counts against
+# the writer: identity_leak, letters_not_allowed, change_not_allowed or
+# no_change. A run that ended without a verdict on its change, such as one
+# whose review could not be made, is left out and listed in the record.
 
 # A writer variant is a model at an effort level. The table has one cell per
-# difficulty and variant. Difficulty is the planner's own estimate for the
-# issue: simple, medium or hard.
+# difficulty and variant. Difficulty is the planner's own estimate, in the plan
+# of the set of agreed tests the run worked against: simple, medium or hard.
 variants:
   - { model: claude-haiku-5-5, effort: medium }
   - { model: claude-sonnet-5-5, effort: medium }
@@ -22,11 +48,21 @@ variants:
   - { model: kimi-k3p1-pro, effort: medium }
   - { model: kimi-k3, effort: medium }
 
-# A variant is chosen only when its model has status in_use in models.yaml,
-# which it gets by passing the harness probe.
+# The router chooses only a variant whose model is admitted and not held out
+# below. The eleven models first configured were admitted by the harness probe
+# of 4 December 2026 (D-037). A model added after them starts with the status
+# candidate in models.yaml, which the router never chooses, and is admitted
+# only by writing the merged issues again in replays (D-057). The harness probe
+# admits no further model.
+admission:
+  held_out:
+    # Fireworks' page for this model links to a model card with another name,
+    # so which weights the endpoint serves is not established (D-028). It is
+    # neither chosen nor trained on until that is.
+    - { model: qwen4-max, decision: D-028 }
 
-# The variant every other one is measured against, and the last step of every
-# escalation.
+# The variant every other one is measured against, and the last attempt at an
+# issue under attempts.max.
 reference: { model: claude-opus-5-5, effort: medium }
 
 seeds:
@@ -44,17 +80,22 @@ seeds:
     hard: 1.0
     medium: 0.5
     simple: 0.25
-  # Figures measured in another harness with reasoning off say too little
-  # about a model in this harness. These models start without a seed: they
-  # are tried in training, cheapest first, and can become a default only on
-  # their own runs.
-  without_seed: [minimax-m3, hy4-flash]
+  # The eight other entries ran in Claude Code at maximum effort. These three
+  # ran in mini-swe-agent, the first two with reasoning off and qwen4-max at its
+  # highest effort, and say too little about a model in this harness. They
+  # start without a seed and can become a default only on their own runs.
+  without_seed: [minimax-m3, hy4-flash, qwen4-max]
 
 cost:
   # What one attempt costs: the writer's run and the review of it, in USD,
-  # as the mean over the cell's runs. A cell without runs takes the mean
-  # token counts of the reference variant's runs at the same difficulty,
-  # priced with the variant's own list prices, and is marked as estimated.
+  # as the mean over the cell's counted runs. A run whose check failed had no
+  # review and costs its run alone. A cell without counted runs takes the mean
+  # token counts of the reference variant's counted runs at the same
+  # difficulty, priced with the variant's own list prices, and is marked as
+  # estimated. Where the reference variant has no counted run at a difficulty,
+  # no cell there without runs of its own can be priced and E(reference) has
+  # no value, so the rule makes no choice at that difficulty and the writer of
+  # the fixed period stays its default.
   includes: [writer, review]
   # Time has no price yet. A value above zero adds this much per hour of an
   # attempt, from picking the issue to the verdict.
@@ -71,17 +112,20 @@ rule:
   # the plan's rule: its pass rate has to exceed its price as a share of the
   # current writer's price.
   #
-  # The first default for a difficulty is the variant with the lowest E on
-  # the seeded table.
+  # The first default for a difficulty is the admitted variant with a seed
+  # and the lowest E on the seeded table, once E(reference) has a value
+  # there. An empty cell, with no counted run, has its seed and an estimated
+  # cost, or nothing at all for a model without a seed, and is no evidence
+  # either way.
   #
   # After that a challenger replaces the default when all three hold:
-  #   - the challenger has minimum_runs real runs in the cell,
+  #   - the challenger has minimum_runs counted runs in the cell,
   #   - E(challenger), with its pass rate taken at the lower confidence
   #     bound, is below (1 - margin) * E(default),
   #   - the default's E is taken at its plain estimate.
   # The same comparison runs in both directions, so a default that gets
   # worse loses to the reference by the same rule that promoted it.
-  confidence: 0.95        # one-sided, exact binomial bound on real runs
+  confidence: 0.95        # one-sided, exact binomial bound on counted runs
   margin: 0.10
   minimum_runs: 5
 
@@ -89,22 +133,72 @@ training:
   # A cell is open while the rule could still go either way: the challenger
   # has not replaced the default, and E(challenger) with its pass rate at
   # the upper confidence bound is not yet above (1 + margin) * E(default).
-  # Training runs go to open cells only, lowest cost(v) first, and a cell
-  # closes at this many runs whatever the rule says.
+  # Training runs are replays of calibration issues, go to open cells only,
+  # lowest cost(v) first, and a cell closes at this many runs whatever the
+  # rule says.
+  #
+  # No training run starts before the proposal in D-042 has an answer, which
+  # may set a lower ceiling. This one, on the eight Fireworks models at the
+  # price of a simple issue, would cost about USD 202 (D-042), against a
+  # month's stop line on Fireworks of USD 39.8905 (D-065). Training cannot pass
+  # the month's budget: the runner starts no run without a reservation, and
+  # the ledger refuses one past the month's stop line (D-064).
   maximum_runs_per_cell: 18
+  waits_for: D-042
 
+# What the next attempt gets after one fails. How many attempts an issue gets
+# is attempts.max in config/loop.yaml, counted per set of agreed tests, and
+# every attempt starts again from the agreed tests, told how the earlier one
+# ended (D-069). No attempt builds on an earlier attempt's branch.
+#   same_variant      the variant of the failed attempt writes again
+#   stronger_variant  the next admitted variant with a higher pass estimate in
+#                     the cell, or the reference when there is none
+#   person            no further attempt by itself, a person decides
+# A failed check carries no judgement of the author, so it goes to the same
+# variant. A review that fails the change says same_author or stronger_author
+# without knowing who the author is (D-022). A fail that the control service
+# worked out again from the findings carries neither and is read as
+# same_author. A weakened check goes to a person (D-077), and so does every
+# cause that the runbook does not send round. The last attempt under
+# attempts.max goes to the reference variant, unless the cause sends the issue
+# to a person.
 escalation:
-  # After a failed review the reviewer says whether the same author can fix
-  # it or a stronger one is needed, without knowing who the author is.
-  #   same_author      the same variant reworks from the findings
-  #   stronger_author  the next variant with a higher pass estimate in this
-  #                    cell takes the issue from a clean branch
-  # The last attempt allowed always goes to the reference variant.
-  maximum_attempts: 3
-  maximum_rework_rounds: 2
+  check_failed: same_variant
+  check_timed_out: same_variant
+  review_blocking:
+    same_author: same_variant
+    stronger_author: stronger_variant
+    none: same_variant
+  review_weakened_check: person
+  last_attempt: reference
 
 override:
   # The planner may route against the default with a reason of its own. The
   # route records the default it overrode, and an override is scored like
   # any other route.
   allowed: true
+
+# Routing is switched on only after a period in which every issue goes to one
+# writer named before the period began (D-055), which is without_router in
+# config/loop.yaml. The period lasts until this many changes written in it
+# have been merged, counted as D-058 counts merged changes. Since D-072 it
+# takes held-back issues too. What switches routing on is deploying the
+# router, which is designed and not built. Whether the count is met is in the
+# record.
+fixed_period:
+  merged_changes: 10
+  writer: { model: claude-haiku-5-5, effort: medium }
+
+# The planner's model and effort come under the same rule, with the same
+# confidence, margin and minimum_runs (D-054). Its table has one cell per
+# variant and none per difficulty, since the difficulty is the planner's own
+# estimate. One run of a planner is one set of agreed tests, and its cost is
+# the planning run with every ask within it (D-074). Two planners are compared
+# on cost only when neither is worse than the other on the five figures of
+# D-076, over at least rule.minimum_runs sets each. rule.minimum_runs is the
+# number D-076 reads. Designed and not built: no second planner has planned an
+# issue, and planning stays on the reference below, which is planner in
+# config/loop.yaml.
+planner:
+  reference: { model: claude-opus-5-5, effort: high }
+  includes: [planner]

@@ -84,3 +84,5 @@ jobs:
         run: python scripts/draw-canvas.py --check
       - name: The results page is what the records give
         run: python scripts/results.py --check
+      - name: The routing rules hold, and their numbers are what the records give
+        run: python scripts/routing-table.py --check

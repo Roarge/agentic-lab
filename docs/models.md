@@ -11,7 +11,7 @@ This file is the state on 4 December 2026, and it changes whenever a stage's mod
 | Gate | `claude-haiku-5-5` | none set | Chosen on 4 December 2026 from three classifiers put to all 58 issue texts (`records/gate/2026-12-04-classifiers.md`). It was first set without a comparison (D-041) |
 | Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
 | Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
-| Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). Ten more models may be chosen once the routing rules are merged |
+| Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). The router that may choose among the others under `config/routing.yaml`, `qwen4-max` apart, is designed and not built (D-030, D-078) |
 | Settle a merge | `claude-haiku-5-5` | medium | The writer's model and effort, set with the update of a pull request (D-068). Compared with no other, and not yet run live |
 | Review | `claude-opus-5-5` | high | Set with the review stage (D-040). Compared with no other |
 
@@ -109,7 +109,7 @@ A fifth review, later the same day, is the first that failed a change. ROA-5 wri
 
 ### Where the routing table will start
 
-The rules for choosing a writer are proposed in pull request 34 and wait to be merged by hand. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
+The rules for choosing a writer are in `config/routing.yaml` (D-030, D-078), and the router that would apply them is designed and not built. Until the table has runs of its own it starts from published figures (D-023, D-028). The public Terminal-Bench 4.1 leaderboard is the only place where all eleven models appear, read on 3 December 2026 and kept in `config/seeds.yaml` with the source of each figure. None of these is a result of this project.
 
 | Model | Terminal-Bench 4.1 | Harness and effort of that entry |
 |---|---|---|
@@ -125,9 +125,11 @@ The rules for choosing a writer are proposed in pull request 34 and wait to be m
 | `hy4-flash` | 11.8% ± 2.8 | mini-swe-agent, reasoning off |
 | `minimax-m3` | 7.6% ± 2.8 | mini-swe-agent, reasoning off |
 
-The last two rows were measured in another harness with reasoning off, so the proposed rules give those two models no seed at all. They are seeded as unknown and not as weak, and can become a default only on their own runs. That matters for `hy4-flash`, which has the lowest published figure but one and the lowest measured cost.
+The last two rows were measured in another harness with reasoning off, and the row of `qwen4-max` in the same harness at its highest effort, so the rules give those three models no seed at all. They are seeded as unknown and not as weak, and can become a default only on their own runs. That matters for `hy4-flash`, which has the lowest published figure but one and the lowest measured cost.
 
-One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established.
+`records/routing/table.md` gives the runs that count in each cell, which are writer runs with agreed tests on calibration issues (D-078). On the Run log to row 558, on 5 December 2026, four of the 36 cells hold any: `claude-haiku-5-5` at medium effort with 3 at simple, all passed, 12 at medium, 7 passed, and 1 at hard, passed, and `hy4-flash` at medium effort with 3 replays at simple, all passed. The reference, `claude-opus-5-5` at medium effort, has none, so no cell can yet move a default.
+
+One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established. The routing rules hold it out of the router's choice and of training until it is (D-078).
 
 ## Review
 
