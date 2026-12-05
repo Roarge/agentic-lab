@@ -176,8 +176,17 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | The return path for a failed attempt and the reuse of a gate answer, two rounds of fixes and the cap of five | Opus 5.5, effort not recorded | 284,101 in 162 tool uses for the build, 274,793 in 151 and 222,388 in 117 for the fixes, 255,946 in 21 for the cap | D-069, D-070 |
 | Review of the return path and the reuse, two passes | Opus 5.5, effort not recorded | 338,811 in 72 tool uses, then 231,817 in 56 | D-069, D-070 |
 | The branches merged, the images built, git's peaks measured on both versions of git, and the deployment | Opus 5.5, effort not recorded | 126,571 in 53 tool uses, 227,485 in 69 and 285,889 in 36, as reported. Which round each belongs to is not matched, and the deployment's figure was not yet reported | D-068 |
+| The hand-back of an issue In Progress without the ready label (GitHub issue 55) | Opus 5.5, effort not recorded | 328,354 in 41 tool uses | D-073 |
+| That hand-back saved in n8n as a draft that is not published, then the limit of three open pull requests of the loop | Opus 5.5, effort not recorded | 327,537 in 29 tool uses, then about 344,000 in 20 | D-073, D-075 |
+| The check of a plan during its run (GitHub issue 54), the workflow's side | Opus 5.5, effort not recorded | 179,019 in 72 tool uses | D-075 |
+| The check of a plan during its run, the runner's side | Opus 5.5, effort not recorded | 205,237 in 170 tool uses | D-075 |
+| Review of the runner's side of that check | Opus 5.5, effort not recorded | 289,263 in 40 tool uses | D-075 |
+| The node repository's test harness and guard, which keep step files in the issue's own directory (GitHub issue 56, pull request 20 there), three rounds | Opus 5.5, effort not recorded | 349,295 in 249 tool uses, then 93,633 in 265, then 231,224 in 62 | D-075 |
+| Review of that harness and guard, two passes | Opus 5.5, effort not recorded | 282,162 in 81 tool uses, then 337,897 in 20 | D-075 |
 
-`records/controls/2026-12-04-reviewed-controls.md` lists, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
+The rows from the hand-back of issue 55 on are work of 5 December 2026, all on `claude-opus-5-5`, and give the totals the harness reported at the end of each round. The check of a plan during its run is built and not deployed, and its fix round after the review is not finished.
+
+`records/controls/2026-12-04-reviewed-controls.md` and `records/controls/2026-12-05-reviewed-controls.md` list, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 
 Two small documentation lookups ran on Claude Haiku 5.5, because the agent type used for them runs on it by default.
 

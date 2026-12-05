@@ -5,8 +5,8 @@
 
 For every repository in records/pull-requests/sources.yaml this asks GitHub,
 through `gh api`, for the pull requests, their commits, their reviews, the
-check runs of the first commit of each, and the commits on the default
-branch. It writes records/pull-requests/<owner>-<name>.json, which
+check runs of the first commit of each, the paths each changes, and the
+commits on the default branch. It writes records/pull-requests/<owner>-<name>.json, which
 scripts/results.py reads. Nothing is asked of a model.
 
 Three things on the page are worked out here, because they need GitHub or
@@ -154,6 +154,8 @@ def snapshot(source, clone):
             "first_push_passed": (all(c["conclusion"] in ("success", "skipped", "neutral") for c in ended) if wanted else None),
             "reviews": [{"author": r["user"]["login"], "state": r["state"], "submitted_at": r["submitted_at"]}
                         for r in gh(f"repos/{name}/pulls/{p['number']}/reviews")],
+            # The paths the pull request changes, so that upkeep of the checks can be told apart (sources.yaml).
+            "files": sorted(f["filename"] for f in gh(f"repos/{name}/pulls/{p['number']}/files")),
         })
     branch = repo["default_branch"]
     history = [{"sha": c["sha"], "date": c["commit"]["committer"]["date"], "reverts": reverted_ids(c["commit"]["message"])}
