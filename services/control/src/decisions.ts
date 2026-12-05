@@ -4,7 +4,7 @@
 // invalid decision never yields a value.
 
 import { readModelOutput, type ModelOutputProblem } from './json.js';
-import { pathProblem } from './paths.js';
+import { changePathProblem, pathProblem } from './paths.js';
 import { evaluateGate, stricter, type Issue, type Outcome, type Policy } from './policy.js';
 import type { Schemas, ValidationIssue } from './schemas.js';
 
@@ -16,6 +16,9 @@ const PARSE_MESSAGES: Record<ModelOutputProblem, string> = {
   too_many_tokens: 'has more structure than accepted',
   duplicate_key: 'repeats a key in one object',
 };
+
+/** The rules of a finding on the answer as a whole, one for each way readModelOutput can refuse it. */
+export const PARSE_RULES = Object.keys(PARSE_MESSAGES) as ModelOutputProblem[];
 
 export interface Checked<T> {
   valid: boolean;
@@ -146,6 +149,44 @@ function hasDotSegment(p: string): boolean {
   return p.split('/').some((segment) => segment.startsWith('.'));
 }
 
+/**
+ * Every rule a finding of checkPlan can name: the ways the answer as a
+ * whole can fail, the keywords of the plan schema and the plan's own rules.
+ * The runner, which checks a planner's answer during its run, writes a text
+ * of its own for each and none for any other (D-074), and
+ * scripts/test_plan_rules.py fails when its list and this one differ. The
+ * tests of this service fail when checkPlan or the schema can give a rule
+ * that is not here.
+ */
+export const PLAN_RULES = [
+  'too_long',
+  'not_one_object',
+  'not_json',
+  'too_deep',
+  'too_many_tokens',
+  'duplicate_key',
+  'additionalProperties',
+  'required',
+  'type',
+  'enum',
+  'pattern',
+  'uniqueItems',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'issue_key',
+  'unknown_criterion',
+  'criterion_repeated',
+  'path',
+  'dot_segment',
+  'acceptance_folder',
+  'test_file',
+  'test_repeated',
+  'test_shared',
+  'criterion_unmapped',
+] as const;
+
 export function checkPlan(schemas: Schemas, output: unknown, issueKey: string, criterionIds: readonly string[]): Checked<Plan> {
   const checked = read<Plan>(schemas, 'plan', output);
   if (!checked.valid || checked.value === null) return checked;
@@ -245,7 +286,17 @@ export type Basis =
   | { kind: 'acceptance_criterion'; criterion: string }
   | { kind: 'test'; file: string; name: string }
   | { kind: 'policy_rule'; rule: string }
-  | { kind: 'behavioural_defect'; expected: string; observed: string };
+  | { kind: 'behavioural_defect'; expected: string; observed: string }
+  | { kind: 'weakened_check'; file: string; does: string };
+
+/**
+ * The ways a file of a change can weaken a check that a review may block on
+ * (D-077). The list is closed: a blocking finding that names another way, or
+ * a file that is not in the change, is treated as a comment. Each is a thing
+ * a reviewer can see in the diff. The prompt in prompts/reviewer.system.md
+ * names the same four, which a test holds it to.
+ */
+export const WEAKENED_CHECKS = ['overrides_agreed_step', 'changes_test_run', 'node_reaches_tests', 'loosens_existing_test'] as const;
 
 export interface Finding {
   severity: 'blocking' | 'comment';
@@ -277,6 +328,7 @@ export const DOWNGRADE_REASONS = {
   test: 'It names a test that is not one of the agreed tests.',
   rule: 'It names a policy rule that is not a diff rule of the policy in force.',
   defect: 'It names a behavioural defect without a file, or in a file that is neither changed nor in the repository.',
+  weakened: 'It names a weakened check in a file that is not in the change, or in a way that is not one of those listed.',
 } as const;
 
 export interface CheckedReview extends Checked<ReviewVerdict> {
@@ -315,6 +367,12 @@ function downgradeReason(f: Finding, ctx: ReviewContext): string | undefined {
       if (ctx.changedPaths.includes(f.path)) return undefined;
       if (ctx.treePaths === undefined) return undefined;
       return ctx.treePaths.includes(f.path) ? undefined : DOWNGRADE_REASONS.defect;
+    case 'weakened_check':
+      // Only a file the change adds, alters or removes can be what weakens a
+      // check, and only in one of the listed ways. The tree is no help here.
+      // Both are compared exactly, so a file written in another form, case or
+      // Unicode normalisation, or a way with a space or a capital, is a comment.
+      return ctx.changedPaths.includes(b.file) && (WEAKENED_CHECKS as readonly string[]).includes(b.does) ? undefined : DOWNGRADE_REASONS.weakened;
   }
 }
 
@@ -325,12 +383,16 @@ export function checkReviewVerdict(schemas: Schemas, output: unknown, ctx: Revie
   const verdict = checked.value;
   const extra: ValidationIssue[] = [];
   verdict.findings.forEach((f, i) => {
+    // A finding names a file as the change has it, and the runner lets far more into a change than a narrow form of a path
+    // would take, so the path of a finding is held only to what the runner refuses (D-077).
     if (f.path !== undefined) {
-      const problem = pathProblem(f.path);
+      const problem = changePathProblem(f.path);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/path`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
+    // The file of a weakened check is not held to the form of a path: any file that is not exactly one of the change's
+    // makes that finding a comment below, and the rest of the verdict stands (D-077).
     if (f.rests_on?.kind === 'test') {
-      const problem = pathProblem(f.rests_on.file);
+      const problem = changePathProblem(f.rests_on.file);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/rests_on/file`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
   });

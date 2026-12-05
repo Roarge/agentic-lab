@@ -2,15 +2,155 @@
 // changed through n8n's MCP server from this file, and exported to
 // workflows/ with credentials stripped. Credentials are set by name after
 // creation and never appear here.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+import { workflow, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+
+// The canvas. Every stage has a lane: a sticky note that says what the stage decides and what it never does, with the
+// stage's nodes inside it. A lane lists its nodes in rows from left to right, and null leaves a place empty. The lanes
+// of one band stand side by side, and the bands follow each other downwards in the order a run passes them. A node
+// without a place here stops the file from loading, so a new node cannot land on top of another (D-062).
+const BANDS = [
+  [
+    {
+      title: 'Intake and the stop control',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held.',
+      rows: [
+        ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
+        ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
+        ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
+        ['Replay request'],
+        ['Replay set']
+      ]
+    },
+    {
+      title: 'Open pull requests',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only once Linear has confirmed both. A hand-back that stops after three tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
+      rows: [
+        [],
+        [],
+        ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Note the hand-back', 'Write the hand-back', 'Check the hand-back row'],
+        [null, null, null, null, null, null, null, null, 'Read the stop notices', 'Move asked?', 'Hand back the issue', 'Read the move', 'Comment now?', 'Comment on the hand-back', 'Note what Linear did'],
+        [null, null, null, null, null, null, null, null, 'Stopped unnoticed?', 'Hand-back stopped?', 'Note the stopped hand-back', 'Write the hand-back notice', 'Check the notice', 'Write what Linear did', 'Check what was written']
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Budget',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once.',
+      rows: [
+        ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
+        ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?'],
+        [null, null, null, 'Write the month notice']
+      ]
+    },
+    {
+      title: 'Gate',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again.',
+      rows: [
+        ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
+        [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries'],
+        [null, 'Reuse possible?', 'Check the rules', 'Weigh the earlier answer', 'Reuse the answer?', null, null, null]
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Write',
+      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
+      rows: [
+        ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
+        [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key']
+      ]
+    },
+    {
+      title: 'Plan',
+      text: 'A planner\'s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. Choosing the model by a routing rule is not built yet.',
+      rows: [['Validate the plan', 'Get the tests', 'Check the plan', 'Plan valid?', 'Tag the tests', 'Check the tag']]
+    }
+  ],
+  [
+    {
+      title: 'Update',
+      text: 'Brings the branch of an open pull request up to date with the default branch, in a live run only. It starts after the gate. A merge without a conflict is checked and pushed with no model asked beyond the gate. A conflict is settled by one writer under a hold of its own, then checked, reviewed against the issue as the gate read it and pushed. Nothing of the pull request\'s own text is given to a model. The push only moves the branch forward, and the repository\'s CI is awaited after it. No second pull request is opened, and its title and description stay as they are.',
+      rows: [
+        ['Bring up to date?', 'Merged?', null, null, null, null, 'Verify the update', 'Assess the update', 'Update verified?', 'Review the update?', 'Push the update', 'Check the update push', 'Update pushed?'],
+        [null, 'In conflict?', 'Plan the settling spend', 'Reserve the settling budget', 'Assess the settling budget', 'Settling budget held?'],
+        ['Settling a merge?', 'Read the settled workspace', 'Check the settling', 'Settled?', null, null, null, null, null, 'An update?', 'Review passed?']
+      ]
+    }
+  ],
+  [
+    {
+      title: 'Checks',
+      text: 'Lint, the type check, the build and the tests run on the change outside the writer\'s container, and its texts are scanned for a model\'s name. The end of what a check that did not pass printed is made plain, scanned with the texts and kept for the Run log without the lines the scan flags. In a live run the branch is then pushed by the runner and the repository\'s CI is awaited. A change that fails ends here.',
+      rows: [
+        ['Verify change', 'Read the check output', 'Scan texts', 'Assess checks', 'Checks passed?', 'Publish the change?'],
+        ['Push branch', 'Check push', 'Pushed?', 'Wait for CI', 'Get check runs', 'Read CI', 'CI finished?', 'CI of an update?']
+      ]
+    },
+    {
+      title: 'Review',
+      text: 'A second model reads the change against the issue and the plan. A settled update is read as all that its pull request adds to the default branch. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.',
+      rows: [['Get the change for review', 'Read the plan', 'Compose the review', 'Scan the review request', 'Send the review?', 'Ask the reviewer', 'Validate the verdict', 'Scan the verdict', 'Assess the review', 'Open a pull request?']]
+    },
+    {
+      title: 'Pull request',
+      text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.',
+      rows: [['Compose pull request', 'Open pull request']]
+    }
+  ],
+  [
+    {
+      title: 'Log and the way back',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
+      rows: [
+        ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report after the row?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row']
+      ]
+    }
+  ]
+];
+// Steps between nodes, the room round them inside a lane, the room for the lane's text, and the room between lanes.
+const STEP_X = 224;
+const STEP_Y = 192;
+const EDGE = 80;
+const HEAD = 240;
+const FOOT = 176;
+const BETWEEN = 64;
+const NARROWEST = 560;
+const PLACES = new Map();
+const FRAMES = [];
+BANDS.reduce((top, band) => {
+  const height = HEAD + (Math.max(...band.map((lane) => lane.rows.length)) - 1) * STEP_Y + FOOT;
+  band.reduce((left, lane) => {
+    const width = Math.max(NARROWEST, (Math.max(...lane.rows.map((row) => row.length)) - 1) * STEP_X + 96 + 2 * EDGE);
+    FRAMES.push({ title: lane.title, text: lane.text, position: [left, top], width, height });
+    lane.rows.forEach((row, r) => row.forEach((name, c) => {
+      if (name === null) return;
+      if (PLACES.has(name)) throw new Error('two places on the canvas for ' + name);
+      PLACES.set(name, [left + EDGE + c * STEP_X, top + HEAD + r * STEP_Y]);
+    }));
+    return left + width + BETWEEN;
+  }, 0);
+  return top + height + BETWEEN;
+}, 0);
+const placed = new Set();
+const at = (name) => {
+  if (!PLACES.has(name)) throw new Error('no place on the canvas for ' + name);
+  placed.add(name);
+  return PLACES.get(name);
+};
+const notes = FRAMES.map((frame) => sticky('## ' + frame.title + '\n\n' + frame.text, [], {
+  name: 'Note: ' + frame.title, position: frame.position, width: frame.width, height: frame.height, color: 7
+}));
 
 const everyFiveMinutes = trigger({
   type: 'n8n-nodes-base.scheduleTrigger',
   version: 1.3,
-  config: { name: 'Every five minutes', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
+  config: { name: 'Every five minutes', position: at('Every five minutes'), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
 });
 
-const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now' } });
+const runNow = trigger({ type: 'n8n-nodes-base.manualTrigger', version: 1, config: { name: 'Run now', position: at('Run now') } });
 
 // A replay runs one named issue on one named model down the same path and
 // leaves nothing on GitHub or in Linear. Its body holds issue_key and model,
@@ -21,7 +161,7 @@ const replayRequest = trigger({
   type: 'n8n-nodes-base.webhook',
   version: 2.2,
   config: {
-    name: 'Replay request',
+    name: 'Replay request', position: at('Replay request'),
     parameters: {
       httpMethod: 'POST',
       path: 'set-when-imported',
@@ -37,7 +177,7 @@ const replaySet = trigger({
   type: 'n8n-nodes-base.evaluationTrigger',
   version: 4.7,
   config: {
-    name: 'Replay set',
+    name: 'Replay set', position: at('Replay set'),
     parameters: {
       source: 'dataTable',
       dataTableId: { __rl: true, mode: 'id', value: 'q5wOmxRxHqUyi2vr', cachedResultName: 'Replay set' },
@@ -48,11 +188,36 @@ const replaySet = trigger({
   }
 });
 
+// The stop control. A person opens this form from the canvas and stops or starts the loop. The switch itself
+// is in the control service, which refuses every decision and every reservation while it is set, so this
+// form only reaches it. The form has no path of its own and answers to this machine and Docker's own networks.
+const stopOrStart = trigger({
+  type: 'n8n-nodes-base.formTrigger',
+  version: 2.7,
+  config: {
+    name: 'Stop or start the loop', position: at('Stop or start the loop'),
+    parameters: {
+      formTitle: 'Stop or start the loop',
+      formDescription: 'A stopped loop takes no new issue: the control service refuses every decision and every reservation until it is started again. Runs that are under way are not ended by this. scripts/stop-all.sh ends those.',
+      formFields: { values: [
+        { fieldLabel: 'What to do', fieldName: 'action', fieldType: 'dropdown', fieldOptions: { values: [{ option: 'Stop the loop' }, { option: 'Start the loop' }] }, requiredField: true },
+        { fieldLabel: 'Reason', fieldName: 'reason', fieldType: 'text', placeholder: 'Why it is stopped, in a few words', requiredField: false }
+      ] },
+      responseMode: 'onReceived',
+      options: {
+        appendAttribution: false,
+        ipWhitelist: '127.0.0.1,::1,172.16.0.0/12',
+        respondWithOptions: { values: { respondWith: 'text', formSubmittedText: 'Sent. The table Notices says what the switch answered.' } }
+      }
+    }
+  }
+});
+
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read configuration',
+    name: 'Read configuration', position: at('Read configuration'),
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -69,17 +234,29 @@ const parseConfiguration = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Parse configuration',
+    name: 'Parse configuration', position: at('Parse configuration'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const row = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const row = $input.first().json;
 const config = JSON.parse(row.value);
 // Which trigger started this execution decides whether it is a replay, and where its request is read from.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 let from = null;
 if (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };
 else if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };
+// The stop form starts an execution that only reaches the switch.
+let stop_form = null;
+if (ran('Stop or start the loop')) {
+  const f = $('Stop or start the loop').first().json || {};
+  // The form gives a field under its name, and under its label in versions that know no name.
+  const action = f.action !== undefined ? f.action : f['What to do'];
+  // Whatever is typed or pasted, the control service gets a reason on one line that it accepts.
+  const reason = cut(String((f.reason !== undefined ? f.reason : f['Reason']) || '').replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim(), 400);
+  stop_form = { stop: action !== 'Start the loop', reason: reason === '' ? 'Stopped from the canvas, no reason given.' : 'Stopped from the canvas: ' + reason };
+}
 let replay = null;
 if (from) {
   const b = from.b;
@@ -89,15 +266,16 @@ if (from) {
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
   if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url team { id } labels { nodes { name } } } }';
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
   + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
 return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
+  stop_form,
   replay,
   find_ready: replay
     ? { query: one, variables: { id: replay.issue_key } }
@@ -107,11 +285,334 @@ return [{ json: {
   }
 });
 
-const findReadyIssues = node({
+const fromTheStopForm = ifElse({
+  version: 2.2,
+  config: {
+    name: 'From the stop form?', position: at('From the stop form?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.stop_form !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const stopAsked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Stop asked?', position: at('Stop asked?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.stop_form.stop === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const setTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find ready issues',
+    name: 'Set the stop switch', position: at('Set the stop switch'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ reason: $("Parse configuration").first().json.stop_form.reason }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const clearTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Clear the stop switch', position: at('Clear the stop switch'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'DELETE',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+// What the switch answered, as a notice a person reads. Nothing here comes from a model.
+const noteTheSwitch = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the switch', position: at('Note the switch'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+// The loop is called stopped or started only on the control service's word.
+const asked = $('Parse configuration').first().json.stop_form;
+const a = $input.first().json || {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const answered = a.statusCode === 200 && typeof b.stopped === 'boolean';
+// A stop the service holds in memory and could not write to disk: stopped now, and started again by a restart.
+const unwritten = asked.stop && a.statusCode === 500 && b.stopped === true;
+const kept = typeof b.reason === 'string' ? cut(b.reason.replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim(), 500) : '';
+let event;
+let text;
+if (answered && b.stopped === asked.stop) {
+  event = asked.stop ? 'loop_stopped' : 'loop_started';
+  if (!asked.stop) text = 'Started from the canvas. The loop takes issues again.';
+  // The switch keeps the reason it was first stopped for, and that is the one a person finds on it.
+  else if (kept !== '' && kept !== asked.reason) text = 'The loop was stopped already and stays stopped. The reason on the switch is still: ' + kept;
+  else text = asked.reason;
+} else if (unwritten) {
+  event = 'loop_stopped_until_restart';
+  text = asked.reason + ' The loop is stopped, but the control service could not write the stop to disk, so a restart of that service starts the loop again.';
+} else {
+  event = 'switch_not_set';
+  text = 'The stop form asked to ' + (asked.stop ? 'stop' : 'start') + ' the loop, and the control service '
+    + (typeof a.statusCode === 'number' ? 'answered with status ' + a.statusCode : 'did not answer')
+    + (answered ? (b.stopped ? '. The loop is stopped.' : '. The loop is not stopped.') : '. Whether the loop is stopped is not known. scripts/loop-switch.py show asks the service.');
+}
+return [{ json: { at: new Date().toISOString(), event, text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+const writeTheNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the notice', position: at('Write the notice'),
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+// Every execution asks the switch before it looks for work. The control service would refuse a stopped loop
+// its reservation anyway. Asking here ends the execution quietly, with no row for an issue that was never taken.
+// When the switch does not answer, the execution goes on and the reservation settles the matter.
+const readTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the stop switch', position: at('Read the stop switch'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const loopStopped = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Loop stopped?', position: at('Loop stopped?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === "object" && $json.body.stopped === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+// The loop's open pull requests (D-063). Each execution of a live run asks GitHub, before it takes an issue, which of
+// them no longer merge with the default branch, and hands at most one of their issues back to the queue, where it is
+// taken first and brought up to date. The look also counts them against merge.open_pull_requests. A replay skips it.
+const lookAtOpenPullRequests = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Look at open pull requests?', position: at('Look at open pull requests?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay === null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The list holds no answer to whether a pull request merges. That takes a request for each one.
+const listOpenPullRequests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'List open pull requests', position: at('List open pull requests'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/pulls?state=open&base={{ encodeURIComponent($("Parse configuration").first().json.config.target.default_branch) }}&sort=created&direction=asc&per_page=100'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The rows of the loop's attempts at writing. A pull request is the loop's only when one of them opened it, so a pull
+// request another app opens on a branch of the same shape is never taken for the loop's. The outcome does not matter:
+// a write whose review failed opens its pull request as a draft and ends as failed, and that draft is the loop's too.
+const readTheOpenedPullRequests = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the opened pull requests', position: at('Read the opened pull requests'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'source', condition: 'eq', keyValue: 'loop' },
+        { keyName: 'stage', condition: 'eq', keyValue: 'write' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
+const readTheOpenPullRequests = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the open pull requests', position: at('Read the open pull requests'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+// A stored configuration from before the merge section stops here, before anything is asked or changed.
+const m = config.merge;
+if (!m || typeof m.open_pull_requests !== 'number' || !m.author || !Array.isArray(m.append_only) || !Array.isArray(m.closed)) throw new Error('the configuration has no merge section');
+if (typeof config.target.app_login !== 'string' || config.target.app_login === '') throw new Error('the configuration has no target.app_login');
+const res = $('List open pull requests').first().json;
+const listed = res.statusCode === 200 && Array.isArray(res.body);
+if (!listed) return [{ json: { none: true, known: false, detail: 'GitHub did not list the open pull requests: status ' + res.statusCode, all: [], count: null } }];
+// Without the rows nothing can be told for the loop's, and nothing is known.
+const rowItems = $input.all().map((i) => i.json || {});
+if (rowItems.some((r) => r.error !== undefined)) return [{ json: { none: true, known: false, detail: 'the Run log could not be read', all: [], count: null } }];
+// A row that holds the number of a pull request opened it, whatever became of the attempt afterwards.
+const opened = rowItems.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);
+const esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');
+const pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');
+const repo = String(config.target.repository).toLowerCase();
+const app = config.target.app_login.toLowerCase();
+const all = [];
+for (const p of res.body) {
+  if (!p || typeof p !== 'object' || p.state !== 'open' || !p.head || !p.base || !p.user) continue;
+  if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;
+  // Opened by the loop's own GitHub App, from a branch the loop names after an issue of its team.
+  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || !Number.isSafeInteger(p.number) || p.number < 1) continue;
+  const hit = pattern.exec(p.head.ref);
+  if (!hit) continue;
+  const key = config.linear.team_key + '-' + Number(hit[1]);
+  // And the Run log holds the attempt that opened it: this number, from this branch, for this issue.
+  if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;
+  // Nothing of the pull request's own text is kept. Anyone who may write to the repository can change it.
+  all.push({
+    key,
+    number: p.number,
+    // Built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.
+    url: 'https://github.com/' + config.target.repository + '/pull/' + p.number,
+    head_ref: p.head.ref,
+    head_sha: String(p.head.sha || ''),
+    draft: p.draft === true,
+  });
+}
+// GitHub gives one page of at most 100, opened by anyone, so a full page may have more of the loop's behind it. The
+// count of the loop's is then not known, and with a limit set that counts as being at it. Those seen are still looked at.
+const count = all.length;
+const countKnown = res.body.length < 100;
+// A draft is left for a person and is never handed back. The others are looked at, the oldest first, at most 50 in one execution.
+const looked = all.filter((p) => !p.draft).slice(0, 50);
+// One query for the issues of all of them, by their numbers in the team. An issue that no longer exists is simply not in the answer.
+// The labels come with the state, since an issue In Progress waits on its pull request only without the ready label.
+const numbers = [...new Set(looked.map((p) => Number(p.key.split('-')[1])))];
+const issuesQuery = {
+  query: 'query Theirs($team: ID!, $numbers: [Float!]) { issues(first: 100, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } labels(first: 100) { nodes { id } pageInfo { hasNextPage } } } } }',
+  variables: { team: config.linear.team_id, numbers },
+};
+const common = { known: true, all, count, count_known: countKnown, issues_query: issuesQuery };
+if (looked.length === 0) return [{ json: { none: true, ...common } }];
+return looked.map((p) => ({ json: { none: false, ...common, pr: p } }));`
+    }
+  }
+});
+
+const anyToLookAt = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any to look at?', position: at('Any to look at?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// One request for each pull request. GitHub works out whether it merges when it is asked, and says null until it knows.
+const getEachPullRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get each pull request', position: at('Get each pull request'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/pulls/{{ $json.pr.number }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const getTheDefaultBranchHead = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the default branch head', position: at('Get the default branch head'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'GET',
+      url: expr('https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}/git/ref/heads/{{ $("Parse configuration").first().json.config.target.default_branch }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const findTheirIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find their issues', position: at('Find their issues'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -120,7 +621,642 @@ const findReadyIssues = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.find_ready) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Read the open pull requests").first().json.issues_query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The Run log is where a hand-back and every update are recorded, each with the two heads it was for. A table that
+// cannot be read hands nothing back, since a hand-back made twice tells the issue twice.
+const readEarlierUpdates = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read earlier updates', position: at('Read earlier updates'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'stage', condition: 'eq', keyValue: 'update' }] },
+      returnAll: true
+    }
+  }
+});
+
+// The notices of hand-backs that stopped, so that a stop whose row was never written is noticed once and no more.
+const readTheStopNotices = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the stop notices', position: at('Read the stop notices'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'event', condition: 'eq', keyValue: 'hand_back_stopped' }] },
+      returnAll: true
+    }
+  }
+});
+
+const chooseAHandBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Choose a hand-back', position: at('Choose a hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
+const config = base.config;
+const read = $('Read the open pull requests').first().json;
+const limit = config.merge.open_pull_requests;
+const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
+// Without the list nothing is known: no issue is handed back, and no new issue is taken while a limit is set. A count
+// that is not known, from a full page, is at the limit too.
+const atLimit = limit > 0 && (read.known !== true || read.count_known !== true || read.count >= limit);
+let defaultSha = '';
+let hand = null;
+let stopped = null;
+const notKnown = [];
+if (read.known === true && read.none !== true && ran('Get each pull request')) {
+  const looked = $('Read the open pull requests').all().map((i) => i.json.pr);
+  const details = $('Get each pull request').all().map((i) => i.json);
+  const ref = ran('Get the default branch head') ? $('Get the default branch head').first().json : {};
+  defaultSha = ref.statusCode === 200 && ref.body && ref.body.object && sha(ref.body.object.sha) ? ref.body.object.sha : '';
+  const linear = ran('Find their issues') ? $('Find their issues').first().json : {};
+  const issues = linear && linear.data && linear.data.issues && Array.isArray(linear.data.issues.nodes) ? linear.data.issues.nodes : null;
+  const rowItems = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
+  const rowsRead = rowItems !== null && !rowItems.some((r) => r.error !== undefined);
+  const rows = rowsRead ? rowItems.filter((r) => r.stage === 'update') : [];
+  const forPair = (r, number, head) => Number(r.pr_number) === number && r.base_sha === head && r.merge_default_sha === defaultSha;
+  // A hand-back is written in two rows: the first before Linear is asked, with the parts it asks for, and the second with
+  // what Linear did. Every other row of the stage is an update, and after one nothing is handed back for the same two heads.
+  const isBack = (r) => r.outcome === 'handing_back' || r.outcome === 'handed_back' || (typeof r.cause === 'string' && r.cause.startsWith('hand_back_'));
+  const updated = (number, head) => rows.some((r) => !isBack(r) && forPair(r, number, head));
+  // After an update that failed, a person has to act. Nothing is handed back while the pull request's head is the one that
+  // update saw, however far the default branch moves. A person who puts the issue back in Todo with the label needs no
+  // hand-back. A gate or a ledger that gave no answer, and a budget that refused before the gate, left the issue ready and
+  // said nothing, and they are not such a failure.
+  const leftReady = (r) => !r.workspace_id && typeof r.cause === 'string' && (r.cause === 'gate_unavailable' || r.cause.startsWith('budget_'));
+  const failed = (r) => (r.outcome === 'failed' || String(r.outcome).startsWith('gate_')) && !leftReady(r);
+  const failedOn = (number, head) => rows.some((r) => !isBack(r) && failed(r) && Number(r.pr_number) === number && r.base_sha === head);
+  const PARTS = ['comment', 'label', 'todo'];
+  const MOST_TRIES = 3;
+  const partsOf = (r) => { try { const v = JSON.parse(String(r.hand_back_parts || '')); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } };
+  // A notice of a stop names the pull request and the two heads. A table that cannot be read is not known, and nothing is
+  // noticed from it now.
+  const noticeItems = ran('Read the stop notices') ? $('Read the stop notices').all().map((i) => i.json || {}) : null;
+  const noticesRead = noticeItems !== null && !noticeItems.some((r) => r.error !== undefined);
+  const noticed = (url, head) => noticeItems.some((r) => typeof r.text === 'string' && r.text.includes('Its pull request ' + url + ' no longer merges ')
+    && r.text.includes(head.slice(0, 12) + ' at the head of the branch and ' + defaultSha.slice(0, 12) + ' at the head of the default branch.'));
+  const list = (v) => (Array.isArray(v) ? v.filter((x) => PARTS.includes(x)) : []);
+  // The label and the move to Todo go in one request. The comment goes in a request of its own.
+  const DECLARE = { label: '$label: String!', todo: '$state: String!' };
+  const FIELD = {
+    label: 'issueAddLabel(id: $id, labelId: $label) { success }',
+    todo: 'issueUpdate(id: $id, input: { stateId: $state }) { success }',
+  };
+  for (let i = 0; i < looked.length && hand === null && stopped === null; i++) {
+    const p = looked[i];
+    const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
+    const b = d.statusCode === 200 && d.body && typeof d.body === 'object' ? d.body : null;
+    if (!b || b.number !== p.number || b.state !== 'open') { notKnown.push(p.number); continue; }
+    // null is GitHub's way of saying it has not worked it out yet. It is asked again by the next execution.
+    if (b.mergeable === null || b.mergeable === undefined) { notKnown.push(p.number); continue; }
+    if (b.mergeable !== false) continue;
+    const head = b.head && sha(b.head.sha) ? b.head.sha : '';
+    if (!head || !defaultSha || !rowsRead || !issues || updated(p.number, head) || failedOn(p.number, head)) continue;
+    const backs = rows.filter((r) => isBack(r) && forPair(r, p.number, head));
+    if (backs.some((r) => r.outcome === 'handed_back' || r.cause === 'hand_back_stopped')) continue;
+    // A hand-back that Linear took only in part is tried again for the parts not done, three tries at most for two heads.
+    const firsts = backs.filter((r) => r.outcome === 'handing_back');
+    const seconds = backs.filter((r) => r.outcome !== 'handing_back');
+    const done = PARTS.filter((part) => seconds.some((r) => list(partsOf(r).done).includes(part)));
+    // The comment is made at most once for two heads. It may be on the issue when a try that meant to send it has no second
+    // row, or sent it and got no answer the loop could read, and then it is not asked for again. It is asked again only when
+    // Linear said it was not made, or when it was never sent. A second row without a list of what was sent is read as
+    // having sent all it asked for.
+    const commentMaybe = firsts.some((f) => {
+      if (!list(partsOf(f).asked).includes('comment')) return false;
+      const s = seconds.find((x) => String(x.execution_id) === String(f.execution_id));
+      if (!s) return true;
+      const ps = partsOf(s);
+      const sent = Array.isArray(ps.sent) ? list(ps.sent) : list(ps.asked);
+      return sent.includes('comment') && !list(ps.refused).includes('comment');
+    });
+    // The tries are used up and no row says the stop was recorded: the last try ended before its notice, or before the row
+    // after it. Its notice is written now, unless the table has it already, with a row that records the stop.
+    if (firsts.length >= MOST_TRIES) {
+      if (noticesRead && !noticed(p.url, head)) {
+        stopped = {
+          key: p.key,
+          number: p.number,
+          url: p.url,
+          head_sha: head,
+          default_sha: defaultSha,
+          attempt: firsts.length,
+          done_before: done,
+          comment_maybe_before: commentMaybe,
+          row: {
+            started_at: base.started_at,
+            finished_at: new Date().toISOString(),
+            source: 'loop',
+            issue_key: p.key,
+            stage: 'update',
+            attempt: firsts.length,
+            outcome: 'failed',
+            cause: 'hand_back_stopped',
+            detail: 'the last of ' + firsts.length + ' tries ended before what Linear did was written down, so a later look wrote its notice',
+            hand_back_parts: JSON.stringify({ asked: [], sent: [], done, refused: [] }),
+            branch: p.head_ref,
+            base_sha: head,
+            pr_number: p.number,
+            pr_url: p.url,
+            merge_default_sha: defaultSha,
+            config_sha: base.config_sha,
+            execution_id: String($execution.id),
+          },
+        };
+      }
+      continue;
+    }
+    const move = ['label', 'todo'].filter((part) => !done.includes(part));
+    const commentWanted = !done.includes('comment') && !commentMaybe;
+    const asked = PARTS.filter((part) => move.includes(part) || (part === 'comment' && commentWanted));
+    if (asked.length === 0) continue;
+    const issue = issues.find((x) => x && x.identifier === p.key);
+    // Only an issue that waits on its pull request goes back, or one this hand-back moved to Todo already. One a person has
+    // moved is left where it is. The loop sets In Review when it opens a pull request, and Linear's GitHub integration then
+    // moves the issue to In Progress by itself (D-036), so an issue In Progress without the ready label waits as well. With
+    // the label it is an attempt or an update under way, unless this hand-back put the label on and its move to Todo is not
+    // done yet. Labels that cannot be read in full leave an issue In Progress not known, and it is looked at next time.
+    const states = config.linear.states;
+    const state = issue && issue.identifier === p.key && issue.state ? issue.state.id : '';
+    const inProgress = state !== '' && state === states['In Progress'];
+    const lb = issue && issue.labels && typeof issue.labels === 'object' ? issue.labels : null;
+    const labelsRead = lb !== null && Array.isArray(lb.nodes) && lb.nodes.every((l) => l && typeof l.id === 'string') && !!lb.pageInfo && lb.pageInfo.hasNextPage === false;
+    if (inProgress && !labelsRead) { notKnown.push(p.number); continue; }
+    const ready = labelsRead && lb.nodes.some((l) => l.id === config.linear.label_ready);
+    const waits = state !== '' && (state === states['In Review']
+      || (inProgress && !ready)
+      || (inProgress && firsts.length > 0 && done.includes('label') && !done.includes('todo'))
+      || (firsts.length > 0 && done.includes('todo') && state === states['Todo']));
+    if (!waits) continue;
+    const tick = String.fromCharCode(96);
+    const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };
+    hand = {
+      key: p.key,
+      number: p.number,
+      url: p.url,
+      branch: p.head_ref,
+      head_sha: head,
+      default_sha: defaultSha,
+      attempt: firsts.length + 1,
+      asked,
+      done_before: done,
+      comment_maybe_before: commentMaybe,
+      // The parts of the move not done yet, and only their variables, since Linear refuses a variable that is not used.
+      move: move.length === 0 ? null : {
+        query: 'mutation HandBack($id: String!, ' + move.map((part) => DECLARE[part]).join(', ') + ') { ' + move.map((part) => FIELD[part]).join(' ') + ' }',
+        variables: Object.fromEntries([['id', issue.id]].concat(move.map((part) => values[part]))),
+      },
+      // The comment says the issue is back in Todo and marked as ready. It is sent only once Linear has confirmed both.
+      comment: !commentWanted ? null : {
+        query: 'mutation HandBackComment($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }',
+        variables: { id: issue.id, body: 'The pull request ' + p.url + ' no longer merges with the default branch ' + tick + config.target.default_branch + tick + '. The issue is back in Todo and marked as ready, in the queue to have the branch brought up to date.' },
+      },
+    };
+  }
+}
+return [{ json: {
+  known: read.known === true,
+  detail: read.detail || '',
+  count: read.count,
+  count_known: read.known === true && read.count_known === true,
+  limit,
+  at_limit: atLimit,
+  default_sha: defaultSha,
+  // Every open pull request of the loop, drafts included, by the key of its issue.
+  pull_requests: read.known === true ? read.all.map((p) => ({ ...p, default_sha: defaultSha })) : [],
+  not_known: notKnown,
+  hand_back: hand,
+  stopped,
+} }];`
+    }
+  }
+});
+
+const handBack = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Hand back?', position: at('Hand back?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.hand_back !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const handBackTheIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Hand back the issue', position: at('Hand back the issue'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.hand_back.move) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The first row of a hand-back, written before anything is changed in Linear. The next execution reads it and does not
+// hand the pull request back again for these two heads, whatever Linear does with this one.
+const noteTheHandBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the hand-back', position: at('Note the hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const h = $('Choose a hand-back').first().json.hand_back;
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: h.key,
+  stage: 'update',
+  attempt: h.attempt,
+  outcome: 'handing_back',
+  cause: '',
+  detail: 'GitHub says the pull request no longer merges',
+  hand_back_parts: JSON.stringify({ asked: h.asked }),
+  branch: h.branch,
+  base_sha: h.head_sha,
+  pr_number: h.number,
+  pr_url: h.url,
+  merge_default_sha: h.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+
+// The row has to be in the Run log before Linear is asked. A row that cannot be written stops the execution, so a Run
+// log that takes nothing can never let a hand-back repeat at every tick, and no issue is taken in that execution.
+const writeTheHandBack = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the hand-back', position: at('Write the hand-back'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// The table answers an insert with the row it took, under the id it gave it. Without that the row is not taken as written.
+const checkTheHandBackRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the hand-back row', position: at('Check the hand-back row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row of the hand-back, so nothing was changed in Linear and no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
+}
+return [{ json: { row_id: id, hand_back: $('Choose a hand-back').first().json.hand_back } }];`
+    }
+  }
+});
+
+// A try that has only the comment left asks Linear for nothing else.
+const moveAsked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Move asked?', position: at('Move asked?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Choose a hand-back").first().json.hand_back.move !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The comment states only what Linear has confirmed, so it waits until the label and the move to Todo are both done, in
+// this try or an earlier one for the same two heads.
+const readTheMove = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the move', position: at('Read the move'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const h = $('Choose a hand-back').first().json.hand_back;
+const FIELD = { label: 'issueAddLabel', todo: 'issueUpdate' };
+const res = ran('Hand back the issue') ? ($('Hand back the issue').first().json || {}) : null;
+const data = res !== null && res.data && typeof res.data === 'object' ? res.data : null;
+const confirmed = (part) => h.done_before.includes(part) || (data !== null && !!data[FIELD[part]] && data[FIELD[part]].success === true);
+return [{ json: { comment_now: h.comment !== null && confirmed('label') && confirmed('todo') } }];`
+    }
+  }
+});
+
+const commentNow = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Comment now?', position: at('Comment now?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.comment_now === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const commentOnTheHandBack = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Comment on the hand-back', position: at('Comment on the hand-back'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Choose a hand-back").first().json.hand_back.comment) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// What Linear did, in a second row. The first is never written again.
+const noteWhatLinearDid = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note what Linear did', position: at('Note what Linear did'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
+const h = $('Choose a hand-back').first().json.hand_back;
+const PARTS = ['comment', 'label', 'todo'];
+const FIELD = { comment: 'commentCreate', label: 'issueAddLabel', todo: 'issueUpdate' };
+const MOST_TRIES = 3;
+const answerOf = (name) => (ran(name) ? ($(name).first().json || {}) : null);
+const move = answerOf('Hand back the issue');
+const said = answerOf('Comment on the hand-back');
+const moveParts = h.asked.filter((part) => part !== 'comment');
+const sent = PARTS.filter((part) => (part === 'comment' ? said !== null : move !== null && moveParts.includes(part)));
+// A part is done when Linear says so, and refused when its answer holds the part and says it was not done. Errors with no
+// data at all are a request Linear refused before it ran any of it, such as a credential it did not take, so every part
+// of it is refused. Data that is null after errors means it ran and stopped somewhere, and a part that is not in an
+// answer, or an answer that cannot be read, is neither done nor refused.
+const readOf = (res, parts) => {
+  if (res === null) return { done: [], refused: [] };
+  const data = res.data && typeof res.data === 'object' ? res.data : null;
+  const nothingRan = Array.isArray(res.errors) && res.errors.length > 0 && !('data' in res);
+  const yes = (part) => data !== null && !!data[FIELD[part]] && data[FIELD[part]].success === true;
+  return { done: parts.filter(yes), refused: parts.filter((part) => nothingRan || (data !== null && FIELD[part] in data && !yes(part))) };
+};
+const m = readOf(move, moveParts);
+const c = readOf(said, said !== null ? ['comment'] : []);
+const refused = PARTS.filter((part) => m.refused.includes(part) || c.refused.includes(part));
+const done = PARTS.filter((part) => h.done_before.includes(part) || m.done.includes(part) || c.done.includes(part));
+// The comment is never asked for twice unless Linear said it was not made, so one sent and not refused counts.
+const commentSettled = done.includes('comment') || h.comment_maybe_before === true || (sent.includes('comment') && !refused.includes('comment'));
+const complete = done.includes('label') && done.includes('todo') && commentSettled;
+const told = (res) => (res.errors ? JSON.stringify(res.errors) : (res.data && typeof res.data === 'object' ? 'not every part was done' : 'no answer'));
+const answers = [move !== null ? 'move: ' + told(move) : '', said !== null ? 'comment: ' + told(said) : ''].filter((x) => x !== '').join(' ');
+const waiting = h.asked.includes('comment') && !sent.includes('comment') ? ' The comment was not sent, since Linear did not confirm the label and the move to Todo.' : '';
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: h.key,
+  stage: 'update',
+  attempt: h.attempt,
+  outcome: complete ? 'handed_back' : 'failed',
+  // After the last try the loop stops asking for these two heads, and a person finishes the hand-back.
+  cause: complete ? '' : (h.attempt >= MOST_TRIES ? 'hand_back_stopped' : 'hand_back_failed'),
+  detail: complete
+    ? 'GitHub says the pull request no longer merges' + (done.includes('comment') ? '' : '. Linear did not confirm the comment, which is not asked for twice')
+    : cut('linear: ' + (answers || 'nothing asked') + waiting, 300),
+  hand_back_parts: JSON.stringify({ asked: h.asked, sent, done, refused }),
+  branch: h.branch,
+  base_sha: h.head_sha,
+  pr_number: h.number,
+  pr_url: h.url,
+  merge_default_sha: h.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+
+// A hand-back that stops after its last try reaches a person through a notice, written once for the two heads, since no
+// later execution asks again for them. A notice the table does not take stops the execution, so that the notice of a
+// failed execution says so instead. The second row is written after it either way the notice went.
+const handBackStopped = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Hand-back stopped?', position: at('Hand-back stopped?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.cause === "hand_back_stopped" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A stop that the look found with no row and no notice goes through the same nodes, with the row the look made.
+const stoppedUnnoticed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Stopped unnoticed?', position: at('Stopped unnoticed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.stopped !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const noteTheStoppedHandBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the stopped hand-back', position: at('Note the stopped hand-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const config = $('Parse configuration').first().json.config;
+const look = $('Choose a hand-back').first().json;
+// After a third try, or a stop the look found with no row: then only what earlier rows hold is known.
+const after = ran('Note what Linear did');
+const h = after ? look.hand_back : look.stopped;
+const parts = after ? JSON.parse($('Note what Linear did').first().json.hand_back_parts) : { done: h.done_before, sent: [], refused: [] };
+const tick = String.fromCharCode(96);
+const NAME = { label: 'the ready label', todo: 'the move to Todo', comment: 'the comment on the issue' };
+const and = (list) => (list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1]);
+const done = ['label', 'todo', 'comment'].filter((part) => parts.done.includes(part));
+const maybe = after && !done.includes('comment') && (h.comment_maybe_before === true || (parts.sent.includes('comment') && !parts.refused.includes('comment')));
+const missing = ['label', 'todo', 'comment'].filter((part) => !done.includes(part) && !(part === 'comment' && maybe));
+const text = 'The loop stopped handing back ' + h.key + ' after ' + h.attempt + ' tries. Its pull request ' + h.url + ' no longer merges with the default branch '
+  + tick + config.target.default_branch + tick + ', with ' + h.head_sha.slice(0, 12) + ' at the head of the branch and ' + h.default_sha.slice(0, 12) + ' at the head of the default branch. '
+  + (done.length > 0 ? 'Linear confirmed ' + and(done.map((part) => NAME[part])) + '.' : 'Linear confirmed none of it' + (after ? ', so nothing of the hand-back may show on the issue.' : '.'))
+  + (missing.length > 0 ? ' It did not confirm ' + and(missing.map((part) => NAME[part])) + '.' : '')
+  + (maybe ? ' The comment got no answer the loop could read, so it may be on the issue.' : '')
+  + (after ? '' : ' The last try ended before what Linear did with it was written down, so more of the hand-back may show on the issue than this says.')
+  + ' The loop asks Linear nothing more for these two heads. Finish the hand-back by hand as the runbook says.';
+return [{ json: { at: new Date().toISOString(), event: 'hand_back_stopped', text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+
+const writeTheHandBackNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the hand-back notice', position: at('Write the hand-back notice'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// Passes the row that records the stop on to be written, once the notice is in the table.
+const checkTheNotice = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the notice', position: at('Check the notice'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Notices table did not take the notice that the hand-back stopped, and the row that records the stop was not written. The notice: '
+    + cut($('Note the stopped hand-back').first().json.text, 600));
+}
+// The second row of the third try, or the row the look made for a stop it found with no row.
+return ran('Note what Linear did') ? $('Note what Linear did').all() : [{ json: $('Choose a hand-back').first().json.stopped.row }];`
+    }
+  }
+});
+
+const writeWhatLinearDid = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write what Linear did', position: at('Write what Linear did'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// A Run log that took the first row and not the second is failing, and an issue taken now could not be recorded either.
+const checkWhatWasWritten = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check what was written', position: at('Check what was written'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row with what Linear did for the hand-back, or with its stop, so no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
+}
+return [{ json: { row_id: id } }];`
+    }
+  }
+});
+
+const findReadyIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find ready issues', position: at('Find ready issues'),
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Parse configuration").first().json.find_ready) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -130,18 +1266,22 @@ const chooseTheIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Choose the issue',
+    name: 'Choose the issue', position: at('Choose the issue'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const base = $('Parse configuration').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
 const config = base.config;
 const res = $input.first().json;
 if (res.errors || !res.data) {
-  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
+  throw new Error('Linear refused the query: ' + cut(JSON.stringify(res.errors || Object.keys(res)), 400));
 }
 const replay = base.replay;
 let issue;
+let pull = null;
 if (replay) {
   issue = res.data.issue;
   // A replay takes an issue of the loop's own team and no other.
@@ -149,16 +1289,50 @@ if (replay) {
 } else {
   // One attempt at a time.
   if (res.data.busy.nodes.length > 0) return [];
+  // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
+  const look = ran('Choose a hand-back') ? $('Choose a hand-back').first().json : null;
+  if (!look || look.known !== true) return [];
+  const open = new Map(look.pull_requests.map((p) => [p.key, p]));
   const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-  const ready = res.data.ready.nodes.filter((i) => !blocked(i)).sort((a, b) => a.number - b.number);
+  let ready = res.data.ready.nodes.filter((i) => !blocked(i));
+  // At the limit on open pull requests no new issue is taken, and those that have one are still brought up to date.
+  if (look.at_limit) ready = ready.filter((i) => open.has(i.identifier));
+  // An issue whose pull request waits to be brought up to date goes first.
+  ready.sort((a, b) => (open.has(b.identifier) ? 1 : 0) - (open.has(a.identifier) ? 1 : 0) || a.number - b.number);
   if (ready.length === 0) return [];
   issue = ready[0];
+  pull = open.get(issue.identifier) || null;
 }
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)) },
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  // The open pull request of the loop for this issue, if there is one. The issue is then brought up to date and not written again.
+  pull_request: pull,
   // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
   tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
 } }];`
+    }
+  }
+});
+
+// The rows of the issue: among them those of the planning that agreed its tests, and those of earlier attempts that found a
+// tag without one. A tag is agreed tests only with such a row: one whose push got no answer the loop could read may be on
+// GitHub without it. A table that cannot be read stops the execution here, before anything is held.
+const readThePlannedTests = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the planned tests', position: at('Read the planned tests'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose the issue").first().json.issue.key }}') }
+      ] },
+      returnAll: true
     }
   }
 });
@@ -167,10 +1341,11 @@ const findTheTestsTag = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find the tests tag',
+    name: 'Find the tests tag', position: at('Find the tests tag'),
+    executeOnce: true,
     parameters: {
       method: 'GET',
-      url: expr('{{ $json.tags_url }}'),
+      url: expr('{{ $("Choose the issue").first().json.tags_url }}'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'githubAppApi',
       sendHeaders: true,
@@ -184,26 +1359,80 @@ const pickOneIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Pick one issue',
+    name: 'Pick one issue', position: at('Pick one issue'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const base = $('Parse configuration').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
 const issue = $('Choose the issue').first().json.issue;
+const pull = $('Choose the issue').first().json.pull_request || null;
 const res = $input.first().json;
 if (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub did not list the tags: status ' + res.statusCode);
+// A stored configuration from before the merge section stops here, before anything is held.
+const mc = config.merge;
+if (!mc || !mc.author || !Array.isArray(mc.append_only) || !Array.isArray(mc.closed)) throw new Error('the configuration has no merge section');
 // The newest agreed version of the issue's acceptance tests, if there is one.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
 let version = 0;
+let newest = null;
 for (const r of res.body) {
   const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';
-  if (/^[0-9]{1,4}$/.test(rest)) version = Math.max(version, Number(rest));
+  if (/^[0-9]{1,4}$/.test(rest) && Number(rest) > version) { version = Number(rest); newest = r; }
 }
 const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
+// The commit the tag points at as GitHub gives it now. The runner pushes a lightweight tag, so its ref names the commit. A ref
+// that names a tag object was made some other way.
+const object = newest && newest.object ? newest.object : {};
+const testsSha = object.type === 'commit' && /^[0-9a-f]{40}$/.test(String(object.sha)) ? object.sha : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
-const stage = replay ? replay.stage : (testsTag ? 'write' : 'plan');
+// An issue with an open pull request of the loop is neither planned nor written again: its branch is brought up to date.
+const stage = replay ? replay.stage : (pull ? 'update' : (testsTag ? 'write' : 'plan'));
+const update = stage === 'update';
+// A writer starts from a tag only when the Run log has the row of the planning that made it: for this issue, this tag and the
+// commit the tag points at, so that a tag deleted and made again by a later planning is agreed by that planning's row alone.
+// Any other tag, such as one whose push got no answer the loop could read and that landed all the same, ends the attempt
+// before the gate and before anything is held, and a person looks at it.
+const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
+const agreed = testsSha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag && r.head_sha === testsSha);
+const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
+// The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
+const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
+  && !String(r.detail || '').includes('linear: not run'));
+// The loop's earlier attempts at writing this issue against these tests: its rows of the stage write for the issue in which a
+// run was started, against this tag at the commit it points at now. A set of agreed tests is known by both, since planning
+// again after the tag was deleted makes the same name at another commit, and a writer's row keeps the commit its workspace
+// was made from in base_sha. This attempt is the next one. A replay and every other stage count as a first attempt.
+const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_sha === testsSha;
+const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
+const attempt = earlier.length + 1;
+// The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
+// cap stops here, before anything is held.
+const most = config.attempts && Number.isInteger(config.attempts.max) && config.attempts.max >= 1 ? config.attempts.max : 0;
+if (most === 0) throw new Error('the configuration has no attempts.max');
+// A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
+const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
+// Once the attempts have reached the cap no writer starts, whatever Linear did with the label: the issue ends before the
+// budget and the gate, and goes back without it. A raised cap, or new agreed tests, which start a count of their own, give more.
+const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && attempt > most;
+// The comment that says so is asked for once for the issue and the tests, unless Linear ran none of the report that asked.
+const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && sameTests(r)
+  && !String(r.detail || '').includes('linear: not run'));
+// What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
+// as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
+// holds. A review that failed a change left that change's branch on GitHub with no pull request.
+const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
+const latestOf = (rows) => rows.slice().sort(order).pop() || null;
+const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.cause === 'review_weakened_check');
+// The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
+const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
+const reviewedRow = latestOf(reviewedRows);
+const lastRow = latestOf(earlier);
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -218,7 +1447,18 @@ if (stage === 'write' && replay && replay.cost_cap_usd > 0) caps.cost_usd = Math
 // The planner's commits carry one name whichever model plans. A writer's carry its own made-up name.
 const author = stage === 'plan' ? config.planner.author : model.pseudonym;
 const slug = issue.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '');
-const branch = config.target.branch_prefix + issue.key + '-' + slug;
+// An update works on the branch its pull request was opened from, whatever the issue's title has become since.
+const named = config.target.branch_prefix + issue.key + '-' + slug;
+// Every name an earlier attempt at this issue may have pushed, against any tests: the branch of each of its rows of the stage
+// write in which a run was started, but for a check that did not pass, which comes before any push, and the branch of each
+// row with a pull request. A writer never takes one of them, so its push never meets a branch an earlier attempt left. It
+// takes the plain name when that is free, and otherwise the name with the first free number from its attempt on.
+const used = new Set(planned.filter((r) => r.source === 'loop' && r.issue_key === issue.key && typeof r.branch === 'string' && r.branch !== ''
+  && ((r.stage === 'write' && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && r.cause !== 'check_failed' && r.cause !== 'check_timed_out')
+    || Number(r.pr_number) > 0)).map((r) => r.branch));
+let free = named;
+for (let n = Math.max(attempt, 2); used.has(free); n++) free = named + '-' + n;
+const branch = update ? pull.head_ref : (replay ? named : free);
 const values = {
   issue_key: issue.key,
   issue_title: issue.title,
@@ -228,9 +1468,107 @@ const values = {
   wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
   issue_text: issue.text,
 };
-const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
+const fill = (text) => fillWith(text, values);
 values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_frozen : config.prompts.writer_acceptance_none).trim());
-const prompt = fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+// What the next writer is told of the earlier attempts: what the last review that failed a change found, and
+// what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
+// after they were written, so nothing in them can close a block early, and nothing in them is filled in.
+const tick = String.fromCharCode(96);
+// Every control character but the line break and the tab, the line and paragraph separators, and every character that
+// hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
+// older table of Unicode does not name yet.
+const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
+const one = (t) => cut(clean(t).replace(/\\s+/g, ' ').trim(), 1000);
+const markerFor = (texts) => {
+  let m = '';
+  for (let i = 0; i < 20 && (m === '' || texts.some((t) => t.includes(m))); i++) m = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
+  return m;
+};
+// Each note has the form that quotes what was found, when there is anything to quote, and the form that says it is not
+// available. The quoting form goes to the runner's scan word for word, in Scan the earlier notes, and Prepare run gives the
+// writer the task in which a note is quoted only when that scan answered and found nothing in it.
+const notes = [];
+if (reviewedRow !== null) {
+  // The findings alone. The review's next_attempt is a judgement about who should write next, not a request to the writer,
+  // and it is never put to one.
+  let findings = [];
+  try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
+  if (!Array.isArray(findings)) findings = [];
+  // The ways a file can weaken a check, in the words Assess the review uses (D-077).
+  const ways = {
+    overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+    changes_test_run: 'changes how tests are found, selected, run or reported',
+    node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+    loosens_existing_test: 'removes or loosens a test that was there before the change',
+  };
+  const basis = (r) => {
+    if (!r || typeof r !== 'object') return '';
+    if (r.kind === 'acceptance_criterion') return ' It rests on criterion ' + one(r.criterion) + '.';
+    if (r.kind === 'test') return ' It rests on the test "' + one(r.name) + '" in ' + tick + one(r.file).split(tick).join("'") + tick + '.';
+    if (r.kind === 'behavioural_defect') return ' Expected: ' + one(r.expected).replace(/[.]+$/, '') + '. Observed: ' + one(r.observed).replace(/[.]+$/, '') + '.';
+    if (r.kind === 'policy_rule') return ' It rests on the rule ' + one(r.rule) + '.';
+    if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' It rests on a weakened check: ' + tick + one(r.file).split(tick).join("'") + tick + ' ' + ways[r.does] + '.';
+    return '';
+  };
+  const lines = [];
+  let size = 0;
+  for (const f of findings) {
+    if (!f || typeof f !== 'object' || typeof f.message !== 'string' || one(f.message) === '') continue;
+    const where = typeof f.path === 'string' && f.path ? ', in ' + tick + one(f.path).split(tick).join("'") + tick + (Number.isInteger(f.line) ? ' at line ' + f.line : '') : '';
+    const line = '- ' + (f.severity === 'blocking' ? 'blocking' : 'comment') + where + ': ' + one(f.message) + basis(f.rests_on);
+    if (size + line.length > 8000) { lines.push('- and more findings that do not fit here'); break; }
+    lines.push(line);
+    size += line.length + 1;
+  }
+  const reviewText = lines.join('\\n');
+  notes.push({ name: 'earlier_review', shown: lines.length > 0 ? fillWith(config.prompts.writer_earlier_review.trim(), { review_text: reviewText, marker: markerFor([reviewText]) }) : null,
+    unshown: config.prompts.writer_earlier_review_unshown.trim() });
+}
+if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === 'check_timed_out')) {
+  // Cleaned again and held to the same bound, so that an output an earlier version kept is quoted as one kept now would be:
+  // at most the last 4,000 characters, from the start of a line.
+  let output = typeof lastRow.verify_output === 'string' ? clean(lastRow.verify_output).replace(/\\s+$/, '') : '';
+  if (output.length > 4000) {
+    output = output.slice(output.length - 4000);
+    if (/^[\\udc00-\\udfff]/.test(output)) output = output.slice(1);
+    const nl = output.indexOf('\\n');
+    if (nl >= 0 && nl < output.length - 1) output = output.slice(nl + 1);
+  }
+  const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
+  notes.push({ name: 'earlier_check', shown: output !== '' ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) }) : null,
+    unshown: fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }) });
+}
+// The task for every choice of the notes to quote, under the names of those quoted, sorted and joined by commas. A writer who
+// settles a merge gets its task once the files in conflict are known, after the workspace is made.
+const quotable = notes.filter((n) => n.shown !== null);
+const taskQuoting = (names) => {
+  values.earlier_note = notes.map((n) => '\\n\\n' + (n.shown !== null && names.includes(n.name) ? n.shown : n.unshown)).join('');
+  return update ? '' : fill(stage === 'plan' ? config.prompts.planner_task : config.prompts.writer_task);
+};
+const prompts = {};
+for (let k = 0; k < Math.pow(2, quotable.length); k++) {
+  const names = quotable.filter((n, i) => Math.floor(k / Math.pow(2, i)) % 2 === 1).map((n) => n.name).sort();
+  prompts[names.join(',')] = taskQuoting(names);
+}
+// The task in which no note is quoted is the one a run gets unless Prepare run finds the scan of its notes clean.
+const prompt = taskQuoting([]);
+// Everything it is told comes from the issue as Linear gives it now, which the gate reads in this execution, and from the
+// runner. The branch is the one the Run log says the loop opened the pull request from. No text of the pull request is used.
+const settleValues = update ? {
+  branch,
+  issue_key: issue.key,
+  issue_title: issue.title,
+  default_branch: config.target.default_branch,
+  max_turns: caps.max_turns,
+  wall_clock_minutes: Math.floor(caps.wall_clock_s / 60),
+} : null;
+// A writer that starts from agreed tests starts from the default branch as it is now, merged into the tests. An update merges
+// the default branch into the pull request's branch. A replay starts from the tag as it was, so that every model it puts to an
+// issue gets the same start.
+const withMerge = update || (stage === 'write' && testsTag !== '' && !replay);
+const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (testsTag || config.target.default_branch) };
+if (withMerge) workspaceBody.merge = { author: mc.author, append_only: mc.append_only, closed: mc.closed };
 // The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
 const policy = stage === 'plan'
   ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }
@@ -244,7 +1582,7 @@ const runBody = {
   caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
-  system_prompt: stage === 'plan' ? config.prompts.planner_system : config.prompts.writer_system,
+  system_prompt: stage === 'plan' ? config.prompts.planner_system : (update ? config.prompts.writer_settle_system : config.prompts.writer_system),
   prompt,
   git_author: author,
   effort,
@@ -254,22 +1592,45 @@ const runBody = {
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
+// A planning run's answer is checked during the run by the control service, through the runner, and the session is asked for
+// it again while a check finds a fault (D-074). The runner refuses a run whose check it could not make, so an issue whose key
+// or criteria it would not take runs without one, as before, and its plan is checked after the run alone. No tries, as in a
+// stored configuration from before the check, sends none.
+const answerTries = config.planner.answer_tries;
+if (stage === 'plan' && Number.isInteger(answerTries) && answerTries > 0 && criteria.length >= 1 && criteria.length <= 50
+  && new Set(criteria).size === criteria.length && /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/.test(issue.key)) {
+  runBody.answer_check = { kind: 'plan', issue_key: issue.key, criteria, tries: answerTries, again_prompt: config.prompts.planner_again };
+}
 return [{ json: {
-  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url },
+  issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url, updated_at: issue.updated_at || '' },
   stage,
-  // The gate is asked in a live run and in a replay of the gate. A replay of a writer starts from an issue its operator chose.
+  // The gate is asked in a live run, an update included, and in a replay of the gate. A replay of a writer starts from an
+  // issue its operator chose.
   ask_gate: replay === null || stage === 'gate',
   no_criteria: noCriteria,
+  tests_not_agreed: testsNotAgreed,
+  tests_not_agreed_said: testsNotAgreedSaid,
+  attempts_used: attemptsUsed,
+  attempts_used_said: attemptsUsedSaid,
+  attempt,
+  attempts_max: most,
+  may_return: mayReturn,
+  // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
+  left_branches: left,
   branch,
   pr_title: issue.title + ' (' + issue.key + ')',
+  pull_request: pull,
+  settle_values: settleValues,
+  workspace_body: workspaceBody,
   model_id: modelId,
   provider: model.provider,
   pseudonym: author.name,
   effort,
   replay: replay !== null,
-  // A writer starts from the agreed tests when there are any, and the planner from the default branch.
-  ref: testsTag || config.target.default_branch,
+  // A writer starts from the agreed tests when there are any, the planner from the default branch, and an update from its branch.
+  ref: workspaceBody.ref,
   tests_tag: testsTag,
+  tests_sha: testsSha,
   tag_next: 'tests/' + issue.key + '/v1',
   criteria,
   runner: config.runner.url,
@@ -278,11 +1639,286 @@ return [{ json: {
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
   run_body: runBody,
+  earlier_notes: quotable.map((n) => ({ name: n.name, text: n.shown })),
+  prompts,
+  notes_scan: { terms: config.identity_terms, texts: Object.fromEntries(quotable.map((n) => [n.name, n.shown])) },
   mark_in_progress: {
-    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    // Linear's answer names the state the issue is in afterwards, which is what takes it out of the ready queue.
+    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
     variables: { id: issue.id, state: config.linear.states['In Progress'] },
   },
 } }];`
+    }
+  }
+});
+
+const mayStart = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Agreed and under the cap?', position: at('Agreed and under the cap?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The budget (D-043, D-045). Before anything is asked of a model, the most this execution can spend is held
+// in the ledger of the control service, one reservation for each provider. A reservation that is refused
+// ends the attempt before it starts.
+const planTheSpend = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the spend', position: at('Plan the spend'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The most this execution can spend, by provider.
+const base = $('Parse configuration').first().json;
+const config = base.config;
+const pick = $('Pick one issue').first().json;
+const issue = $('Choose the issue').first().json.issue;
+// What the stages below read from the configuration. A stored configuration from before these existed stops here, before anything is held.
+const whole = (v, least) => typeof v === 'number' && Number.isInteger(v) && v >= least;
+if (!whole(config.gate.tries_without_answer, 1)) throw new Error('the configuration has no gate.tries_without_answer');
+if (!whole(config.reviewer.max_request_bytes, 1000)) throw new Error('the configuration has no reviewer.max_request_bytes');
+// UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
+const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+// The most one request without tools can cost: every byte of it a token at the dearest input rate of the model, and all it may write at its dearest output rate.
+const dearest = (modelId, inBytes, outTokens) => {
+  const m = config.models[modelId];
+  if (!m || !m.prices || typeof inBytes !== 'number' || typeof outTokens !== 'number') return NaN;
+  const lists = [m.prices].concat(m.long_prompt ? [m.long_prompt] : []);
+  // A price list without a plain number for input and for output prices nothing.
+  if (!lists.every((l) => l && typeof l.input === 'number' && typeof l.output === 'number')) return NaN;
+  const top = (keys) => Math.max(...lists.flatMap((l) => keys.map((k) => l[k])).filter((x) => typeof x === 'number' && Number.isFinite(x)));
+  return ((inBytes + 1000) * top(['input', 'cache_write_5m', 'cache_write_1h']) + outTokens * top(['output'])) / 1e6;
+};
+const parts = [];
+const add = (what, modelId, usd) => {
+  // An amount that is missing would hold nothing and later settle at nothing, so it stops the execution here.
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) throw new Error('no amount to hold for the ' + what);
+  const m = config.models[modelId];
+  parts.push({ what, model: modelId, provider: m && typeof m.provider === 'string' ? m.provider : '', usd: Math.ceil(usd * 1e6) / 1e6 });
+};
+if (pick.ask_gate === true) {
+  // The classifier is the model a replay of the gate names, and otherwise the configured one.
+  const classifier = pick.stage === 'gate' ? pick.model_id : config.gate.classifier.model;
+  const asked = bytes(config.prompts.gate_system) + bytes(config.prompts.gate_task) + bytes(issue.title) + bytes(issue.text) + 500;
+  add('gate', classifier, dearest(classifier, asked, config.gate.classifier.max_output_tokens));
+}
+// A run is held at its cost cap. The proxy checks the cap before each request, so a run can end above it by the requests in flight.
+if (pick.stage === 'plan' && pick.no_criteria !== true) add('run', pick.model_id, pick.run_body.caps.cost_usd);
+if (pick.stage === 'write') {
+  add('run', pick.model_id, pick.run_body.caps.cost_usd);
+  // A review request is refused above reviewer.max_request_bytes, so that is the most a review can read.
+  add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
+}
+// A ref names this execution and what is held under it, with the time the execution started, so that no two executions share
+// one. The run has a ref of its own: the runner asks the ledger about the ref a run names and caps the run at all that is held
+// under it, so nothing but the run may be held there (D-064). The gate and the review share one ref for each provider.
+const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
+const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
+const groups = [...new Set(parts.map(groupOf))].sort();
+const holds = groups.map((group) => {
+  const mine = parts.filter((x) => groupOf(x) === group);
+  // A note for whoever reads the ledger, in the letters the ledger takes.
+  const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
+  return {
+    ref: 'e' + $execution.id + '-' + stamp + '-' + group,
+    kind: group === 'run' ? 'run' : 'requests',
+    provider: mine[0].provider,
+    usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
+    parts: mine,
+    model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(note) ? note : 'other',
+    issue_key: pick.issue.key,
+    source: pick.replay === true ? 'replay' : 'loop',
+  };
+});
+// An update holds the gate's request here and nothing more. A writer who settles a merge, and the review of what it settled,
+// are held for once the merge is known to be in conflict.
+return holds.map((h) => ({ json: h }));`
+    }
+  }
+});
+
+const reserveTheBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Reserve the budget', position: at('Reserve the budget'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/ledger/reserve'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      // A hold for a run says so, and the runner starts a run under no other kind of hold. A key without a value is left out of the body.
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source, kind: $json.kind === "run" ? "run" : undefined }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+const assessTheBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the budget', position: at('Assess the budget'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// Every reservation has to be held. One that is refused, or not answered, ends the attempt before anything is spent.
+const holds = $('Plan the spend').all().map((i) => i.json);
+const answers = $input.all().map((i) => i.json);
+const held = [];
+const lost = [];
+const refused = [];
+const away = [];
+const months = [];
+let totals = 0;
+holds.forEach((h, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (a.statusCode === 200 && b.allowed === true && b.ref === h.ref && b.provider === h.provider) {
+    held.push(h);
+  } else if (a.statusCode === 409 && b.allowed === false) {
+    const free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';
+    // The ledger says which line it kept: the provider's total, or its line for the calendar month in UTC.
+    const month = b.line === 'month' && b.ledger && b.ledger.month && new RegExp('^[0-9]{4}-[0-9]{2}$').test(String(b.ledger.month.month)) ? String(b.ledger.month.month) : '';
+    refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : ''));
+    if (b.line === 'month') months.push({ provider: h.provider, month, asked_usd: h.usd, free_usd: free });
+    else totals += 1;
+  } else {
+    away.push((h.provider || 'no provider') + ': ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+    // An answer that never came, or a fault inside the ledger, may hide a reservation that was made. It is closed at the end like one that was held.
+    if (h.provider !== '' && (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200)) lost.push(h);
+  }
+});
+const ok = holds.length > 0 && held.length === holds.length;
+return [{ json: {
+  ok,
+  // Past the stop line is one thing, a ledger that cannot be asked another. Neither says anything about the issue.
+  // A month's line that is reached lifts by itself when the month turns, so it has a cause of its own. A total does not lift.
+  cause: ok ? '' : (refused.length > 0 ? (totals === 0 ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
+  months: ok ? [] : months,
+  detail: ok ? '' : refused.concat(away).join(', ').slice(0, 300),
+  held,
+  lost,
+  reserved_usd: Math.ceil(held.reduce((sum, h) => sum + h.usd, 0) * 1e6) / 1e6,
+} }];`
+    }
+  }
+});
+
+const budgetHeld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Budget held?', position: at('Budget held?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A month's line that is reached says nothing about the issue, which stays ready, and it lifts by itself when the month
+// turns. A person is told once for each provider and month, and not on every try (D-061).
+const monthSpent = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Month spent?', position: at('Month spent?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ Array.isArray($json.months) && $json.months.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheMonthNotices = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the month notices', position: at('Read the month notices'),
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'event', condition: 'eq', keyValue: 'month_budget_spent' }] },
+      returnAll: true
+    }
+  }
+});
+
+const describeTheMonth = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Describe the month', position: at('Describe the month'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One notice for each provider and month. A month already told of is not told of again, and a table that could not be
+// read counts as nothing told, since one notice too many is the smaller harm.
+const budget = $('Assess the budget').first().json;
+const now = new Date();
+const told = $input.all().map((i) => i.json).filter((n) => n && n.event === 'month_budget_spent' && typeof n.text === 'string').map((n) => n.text);
+const fresh = [];
+for (const m of Array.isArray(budget.months) ? budget.months : []) {
+  // The month is the ledger's own word for it, and the clock's month in UTC where the ledger did not give one.
+  const month = m.month || now.toISOString().slice(0, 7);
+  const mark = 'for ' + month + ' at ' + m.provider + ' ';
+  if (told.some((t) => t.includes(mark)) || fresh.some((f) => f.mark === mark)) continue;
+  fresh.push({ mark, provider: m.provider, month, asked_usd: m.asked_usd, free_usd: m.free_usd });
+}
+if (fresh.length === 0) return [{ json: { none: true } }];
+const text = fresh.map((f) => 'The budget ' + f.mark + 'is spent to its stop line: USD ' + f.asked_usd + ' was asked for one attempt and ' + (typeof f.free_usd === 'number' ? 'USD ' + f.free_usd : f.free_usd) + ' is free this month.').join(' ')
+  + ' The loop starts nothing that needs ' + [...new Set(fresh.map((f) => f.provider))].join(' or ') + ' until the month turns in UTC or the line is raised in the configuration. It asks again every five minutes and writes a row each time, so stop it if that is not wanted.';
+return [{ json: { at: now.toISOString(), event: 'month_budget_spent', text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+
+const newThisMonth = ifElse({
+  version: 2.2,
+  config: {
+    name: 'New this month?', position: at('New this month?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.event === "month_budget_spent" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A notice that cannot be written does not hold up the record of the attempt.
+const writeTheMonthNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the month notice', position: at('Write the month notice'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
     }
   }
 });
@@ -292,11 +1928,11 @@ return [{ json: {
 const askTheGate = ifElse({
   version: 2.2,
   config: {
-    name: 'Ask the gate?',
+    name: 'Ask the gate?', position: at('Ask the gate?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.ask_gate }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.ask_gate }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -307,11 +1943,12 @@ const composeTheGate = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose the gate',
+    name: 'Compose the gate', position: at('Compose the gate'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const config = $('Parse configuration').first().json.config;
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
 const pick = $('Pick one issue').first().json;
 const issue = $('Choose the issue').first().json.issue;
 const g = config.gate;
@@ -325,7 +1962,83 @@ const model = config.models[modelId];
 // The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.
 const marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';
 const values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };
-const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+const fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));
+const fill = (text) => fillWith(text, values);
+// SHA-256 of a text's UTF-8 bytes, written out here because a Code node may not load modules.
+const sha256 = (text) => {
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    let c = text.charCodeAt(i);
+    if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) {
+      const d = text.charCodeAt(i + 1);
+      if (d >= 0xdc00 && d < 0xe000) { c = 0x10000 + ((c - 0xd800) * 1024) + (d - 0xdc00); i++; }
+    }
+    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
+    if (c < 0x80) bytes.push(c);
+    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  const bits = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? Math.floor(bits / Math.pow(2, i * 8)) & 255 : (bits >>> (i * 8)) & 255);
+  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const r = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Array(64);
+  for (let o = 0; o < bytes.length; o += 64) {
+    for (let t = 0; t < 16; t++) w[t] = ((bytes[o + 4 * t] << 24) | (bytes[o + 4 * t + 1] << 16) | (bytes[o + 4 * t + 2] << 8) | bytes[o + 4 * t + 3]) | 0;
+    for (let t = 16; t < 64; t++) {
+      const s0 = r(w[t - 15], 7) ^ r(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+      const s1 = r(w[t - 2], 17) ^ r(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let t = 0; t < 64; t++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]) | 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+  }
+  return H.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+};
+// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels, the
+// classifier, its settings and its instructions. An execution that asks keeps the hash of this with the hash of the policy
+// the control service applied, and a later one that would ask the very same question may take an allow it got.
+const inputSha = sha256(JSON.stringify({
+  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  labels: issue.labels.map(String).sort(),
+  classifier: { model: modelId, api_model: model.api_model, upstream: model.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },
+  system: config.prompts.gate_system,
+  task: fillWith(config.prompts.gate_task, { ...values, marker: '' }),
+}));
+// The allow that may be reused: the latest one that an execution of the loop asked the classifier for, about this issue,
+// with the same hash, within gate.reuse_hours. A hold, a refusal and an answer that was itself reused are never taken. A
+// replay and a stored configuration without reuse_hours ask every time.
+const hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours) && g.reuse_hours > 0 ? g.reuse_hours : 0;
+const now = Date.parse(base.started_at);
+const at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);
+const live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);
+// Only a row that shows the classifier really answered is a source: its own word was allow, and it carries the classifier's
+// tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from
+// reads back empty, and an answer lasts reuse_hours from the execution that asked for it.
+const answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);
+// Rows that cannot be read leave nothing to reuse.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
+  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)
+  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
+  && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
+  .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
+const reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;
 return [{ json: {
   provider: model.provider,
   url: model.upstream + '/v1/messages',
@@ -340,8 +2053,90 @@ return [{ json: {
     messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],
   },
   issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
+  input_sha: inputSha,
+  // The row whose allow may be reused, once the written rules have been applied again, or 0.
+  reuse_from: reuse ? reuse.id : 0,
+  reuse_hash: reuse ? reuse.gate_hash : '',
   started_ms: Date.now(),
 } }];`
+    }
+  }
+});
+
+// An allow that may be reused is taken only when the written rules, applied again now, allow the issue under the policy
+// that allowed it then. The rules involve no model.
+const reusePossible = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Reuse possible?', position: at('Reuse possible?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.reuse_from > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const checkTheRules = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Check the rules', position: at('Check the rules'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/gate/rules'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.issue) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const weighTheEarlierAnswer = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the earlier answer', position: at('Weigh the earlier answer'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const compose = $('Compose the gate').first().json;
+const res = $input.first().json;
+const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
+// The hash of what else decides in the control service: its compiled code, the schema files it reads, the version of node
+// and its manifest, which pins the exact version of each package the service names. The manifest is its package.json. A new
+// image with other code, schemas, pins or node gives another, and an answer without one is never matched. The hash does not
+// read the installed packages, nor the root package-lock.json, which alone pins what those packages depend on in turn, so an
+// image rebuilt with only such a package changed gives the same hash.
+const service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';
+// The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.
+const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
+const hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';
+const reuse = allows && hash !== '' && hash === compose.reuse_hash;
+// What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
+return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];`
+    }
+  }
+});
+
+const reuseTheAnswer = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Reuse the answer?', position: at('Reuse the answer?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.reuse === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -349,7 +2144,7 @@ return [{ json: {
 const anthropicClassifier = ifElse({
   version: 2.2,
   config: {
-    name: 'Anthropic classifier?',
+    name: 'Anthropic classifier?', position: at('Anthropic classifier?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -366,7 +2161,7 @@ const askClassifierAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Anthropic key',
+    name: 'Ask the classifier with the Anthropic key', position: at('Ask the classifier with the Anthropic key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -388,7 +2183,7 @@ const askClassifierFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Fireworks key',
+    name: 'Ask the classifier with the Fireworks key', position: at('Ask the classifier with the Fireworks key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -411,7 +2206,7 @@ const combineTheGate = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Combine the gate',
+    name: 'Combine the gate', position: at('Combine the gate'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -429,16 +2224,27 @@ const assessTheGate = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess the gate',
+    name: 'Assess the gate', position: at('Assess the gate'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the gate').first().json;
 const asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');
 const res = $input.first().json;
+// An allow reused from an earlier row, which the written rules allowed again under the same policy. Nothing was asked of
+// a model, so the row carries no cost, no tokens and no word of the classifier, and names the row that asked.
+const weighed = first('Weigh the earlier answer');
+if (weighed !== null && weighed.reuse === true) {
+  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '', gate: {
+    outcome: 'allow', cause: '', rules: weighed.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,
+    seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: weighed.policy_sha256.slice(0, 12), hash: weighed.gate_hash, reused_from: weighed.reuse_from,
+  } } }];
+}
 // Without an answer from the control service nothing is allowed.
 const gate = {
   outcome: 'person',
@@ -453,6 +2259,9 @@ const gate = {
   output_tokens: null,
   seconds: Math.round((Date.now() - compose.started_ms) / 1000),
   policy: '',
+  // The hash of what was asked with the policy's, kept so that a later execution can tell the same question.
+  hash: '',
+  reused_from: null,
 };
 // A request that was answered is paid for, whatever became of the answer.
 const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
@@ -478,18 +2287,22 @@ if (decided) {
   const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};
   gate.outcome = v.outcome;
   gate.cause = typeof v.cause === 'string' ? v.cause : '';
-  gate.rules = (v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(',').slice(0, 500);
+  gate.rules = cut((v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(','), 500);
   // What the classifier said when its answer could be read, and otherwise what was the matter with it.
   gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
-  gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  gate.concerns = cut((Array.isArray(c.concerns) ? c.concerns : []).map(String).join(','), 300);
   // Which checks an answer that could not be used failed, and at which field. Both are names the control service
   // takes from its own schema. The answer itself stays there.
-  gate.errors = [...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
+  gate.errors = cut([...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
     const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';
     const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';
     return rule ? rule + at : '';
-  }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
-  gate.policy = String(v.policy_sha256 || '').slice(0, 12);
+  }).filter((x) => x !== ''))].slice(0, 10).join(','), 300);
+  gate.policy = cut(v.policy_sha256 || '', 12);
+  // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later
+  // execution can reuse the answer.
+  const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);
+  gate.hash = hex(v.policy_sha256) && hex(v.service_sha256) ? compose.input_sha + ':' + v.policy_sha256 + ':' + v.service_sha256 : '';
   // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.
   reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);
 } else {
@@ -518,10 +2331,73 @@ return [{ json: { ok, retry, cause, detail, note, gate } }];`
   }
 });
 
+// A gate that gives no answer is asked again by the next execution. That has a limit, so that one issue
+// the provider fails on every time cannot hold the queue.
+const gateAwayInALiveRun = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Gate away in a live run?', position: at('Gate away in a live run?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.retry === true && $("Pick one issue").first().json.replay === false }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readEarlierTries = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read earlier tries', position: at('Read earlier tries'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
+        { keyName: 'cause', condition: 'eq', keyValue: 'gate_unavailable' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
+const countTheTries = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Count the tries', position: at('Count the tries'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The tries that ended without an answer since the issue last changed in Linear. Such a try writes nothing to
+// Linear, so the time Linear gives for the issue's last change stays the same while they pile up. Each row keeps
+// that time as it was read, and the rows that hold the same one are the tries in a row. No clock is compared.
+const config = $('Parse configuration').first().json.config;
+const issue = $('Choose the issue').first().json.issue;
+const stamp = typeof issue.updated_at === 'string' ? issue.updated_at : '';
+const earlier = $input.all().map((i) => i.json).filter((r) => {
+  if (!r || r.issue_key !== issue.key || r.cause !== 'gate_unavailable' || r.source !== 'loop') return false;
+  // Without a time for the issue every such try counts, which gives up sooner and never later.
+  return stamp === '' || r.issue_updated_at === stamp;
+}).length;
+const limit = config.gate.tries_without_answer;
+// A limit that cannot be read hands the issue to a person at once.
+const usable = typeof limit === 'number' && Number.isInteger(limit) && limit >= 1;
+return [{ json: { earlier, limit: usable ? limit : 1, over: !usable || earlier + 1 >= limit } }];`
+    }
+  }
+});
+
 const goOn = ifElse({
   version: 2.2,
   config: {
-    name: 'Go on?',
+    name: 'Go on?', position: at('Go on?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -536,7 +2412,7 @@ const goOn = ifElse({
 const liveRun = ifElse({
   version: 2.2,
   config: {
-    name: 'Live run?',
+    name: 'Live run?', position: at('Live run?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -550,7 +2426,7 @@ const liveRun = ifElse({
 const publishTheChange = ifElse({
   version: 2.2,
   config: {
-    name: 'Publish the change?',
+    name: 'Publish the change?', position: at('Publish the change?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -564,11 +2440,11 @@ const publishTheChange = ifElse({
 const reportToLinear = ifElse({
   version: 2.2,
   config: {
-    name: 'Report to Linear?',
+    name: 'Report to Linear?', position: at('Report to Linear?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -579,7 +2455,8 @@ const markInProgress = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Mark in progress',
+    name: 'Mark in progress', position: at('Mark in progress'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -594,11 +2471,75 @@ const markInProgress = node({
   }
 });
 
+// Nothing is made or started for an issue that Linear did not take out of the ready queue: with it still there, the next
+// execution would take it again while this one's writer runs, under the same number. The budget and the gate come first,
+// since the gate decides before an issue is marked (D-041). The run's hold is then closed at nothing.
+const checkTheMark = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the mark', position: at('Check the mark'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const config = $('Parse configuration').first().json.config;
+const res = $('Mark in progress').first().json || {};
+const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
+const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';
+const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
+let detail = '';
+if (!ok) {
+  const said = res.errors ? 'errors ' + cut(JSON.stringify(res.errors), 200)
+    : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));
+  detail = 'Linear did not confirm the issue In Progress: ' + said;
+}
+return [{ json: { ok, cause: ok ? '' : 'mark_not_taken', detail } }];`
+    }
+  }
+});
+
+const marked = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Marked?', position: at('Marked?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The notes of earlier attempts as the writer would get them, read by the runner's scan before anything is made. Prepare run
+// quotes a note only when this answered and found nothing in it.
+const scanTheEarlierNotes = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the earlier notes', position: at('Scan the earlier notes'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.notes_scan) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
 const createWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Create workspace',
+    name: 'Create workspace', position: at('Create workspace'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces'),
@@ -607,7 +2548,7 @@ const createWorkspace = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ repo: $("Pick one issue").first().json.repository, ref: $("Pick one issue").first().json.ref }) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.workspace_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
@@ -617,21 +2558,94 @@ const prepareRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Prepare run',
+    name: 'Prepare run', position: at('Prepare run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const ok = res.statusCode === 201 && typeof body.workspace_id === 'string';
+const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
+const update = pick.stage === 'update';
+const asked = !!(pick.workspace_body && pick.workspace_body.merge);
+const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
+const paths = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
+// The runner's account of the merge it was asked for. One that cannot be read is no merge.
+const m = made && asked && body.merge && typeof body.merge === 'object' ? body.merge : null;
+let merge = null;
+// A merge of any other branch than the configured default branch is no merge of it, and the attempt ends.
+const otherBranch = m !== null && m.default_branch !== pick.default_branch;
+if (m && !otherBranch && ['up_to_date', 'merged', 'conflict'].includes(m.outcome) && sha(m.default_sha) && sha(m.head_sha) && paths(m.conflicts) && paths(m.appended)
+  && (m.outcome !== 'conflict' || (Number.isInteger(m.marker_size) && m.marker_size >= 7 && m.marker_size < 200 && m.conflicts.length > 0))) {
+  merge = { outcome: m.outcome, default_branch: m.default_branch, default_sha: m.default_sha, head_sha: m.head_sha, conflicts: paths(m.conflicts), appended: paths(m.appended), marker_size: m.outcome === 'conflict' ? m.marker_size : null };
+}
+// A merge the runner refused names its reason in a code of its own, and the paths concerned. Every such code ends the
+// attempt, a code this workflow does not know as well, and nothing is left of the workspace.
+const refusedCode = !made && res.statusCode === 409 && typeof body.code === 'string' && new RegExp('^merge_[a-z0-9_]{1,60}$').test(body.code) ? body.code : '';
+const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
+// The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
+// holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
+const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
+// A note of an earlier attempt is quoted to the writer only when the runner's scan read it word for word as it is quoted, in
+// Scan the earlier notes, and found nothing in it. A scan that gave no answer that can be read, or a finding that names no
+// note, leaves every note out, and the writer is told that what was found is not available.
+const notes = Array.isArray(pick.earlier_notes) ? pick.earlier_notes : [];
+const scanRes = notes.length > 0 && ran('Scan the earlier notes') ? ($('Scan the earlier notes').first().json || {}) : null;
+const scanBody = scanRes && scanRes.statusCode === 200 && scanRes.body && typeof scanRes.body === 'object' ? scanRes.body : null;
+const scanned = scanBody !== null && Array.isArray(scanBody.findings) && Array.isArray(scanBody.mixed_script);
+const flagged = scanned ? scanBody.findings.concat(scanBody.mixed_script).map((f) => (f && typeof f.name === 'string' ? f.name : '')) : [];
+const quoted = scanned && !flagged.includes('') ? notes.map((n) => n.name).filter((n) => !flagged.includes(n)).sort() : [];
+const notesLeftOut = notes.filter((n) => !quoted.includes(n.name)).map((n) => n.name + (scanned ? ': the scan found something in it' : ': the scan gave no answer'));
+const task = pick.prompts && typeof pick.prompts[quoted.join(',')] === 'string' ? pick.prompts[quoted.join(',')] : (pick.run_body || {}).prompt;
+const caps = { ...((pick.run_body && pick.run_body.caps) || {}) };
+delete caps.cost_usd;
+const maxFiles = pick.run_body && pick.run_body.policy ? pick.run_body.policy.max_files : null;
+let cause = '';
+let detail = '';
+if (refusedCode) { cause = refusedCode; detail = refusedPaths.length === 0 ? 'no paths named' : cut('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : ''), 600); }
+else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + cut(body.error || '', 300); }
+else if (asked && otherBranch) {
+  cause = 'workspace_failed';
+  detail = typeof m.default_branch === 'string' ? 'the runner merged ' + cut(JSON.stringify(m.default_branch), 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
+}
+else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
+// A writer starts only from the commit of the agreed tests, which its row keeps in base_sha and by which its attempt is
+// counted. A workspace whose start commit is not given, or is another, ends the attempt before a run is asked for.
+else if (pick.stage === 'write' && !(sha(body.base_sha) && body.base_sha === pick.tests_sha)) {
+  cause = 'workspace_not_at_tests';
+  detail = (sha(body.base_sha) ? 'the workspace starts at ' + body.base_sha.slice(0, 12) : 'the runner gave no start commit') + ', and the agreed tests are at ' + String(pick.tests_sha || 'no commit').slice(0, 12);
+}
+// A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
+else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
+// A settling run may change no more files than its policy allows, so a conflict in more of them could never be settled. It
+// ends here, before anything is held for settling, as the runner's own refusal of too many conflicts does.
+else if (update && merge && merge.outcome === 'conflict' && Number.isInteger(maxFiles) && merge.conflicts.length > maxFiles) {
+  cause = 'merge_too_many_conflicts';
+  detail = merge.conflicts.length + ' files in conflict, more than the ' + maxFiles + ' a settling run may change';
+}
+else if (!update && !hold) { cause = 'run_not_reserved'; detail = 'no reservation was planned for the run'; }
+const ok = cause === '';
 return [{ json: {
   ok,
-  cause: ok ? '' : 'workspace_failed',
-  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
-  workspace_id: ok ? body.workspace_id : '',
-  base_sha: ok ? body.base_sha : '',
+  cause,
+  detail,
+  workspace_id: made ? body.workspace_id : '',
+  // The ref's head. After a merge the workspace's head is the merge, and base_sha stays where the ref was.
+  base_sha: made && sha(body.base_sha) ? body.base_sha : '',
   provider: pick.provider,
+  merge,
+  merge_paths: refusedPaths,
+  // Where the diff for a review starts. A writer's change is read from where the writer started, the merge when there was
+  // one, so that what the default branch brought is not shown as the writer's. An update is read against the default
+  // branch's head, so that the review sees all that the pull request adds.
+  review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
+  // The same check as a written change gets, for an update that has nothing else.
+  verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
+  start_body: ok && !update ? { ...pick.run_body, prompt: task, caps, reservation_ref: hold.ref } : null,
+  notes_left_out: notesLeftOut,
 } }];`
     }
   }
@@ -640,7 +2654,7 @@ return [{ json: {
 const workspaceReady = ifElse({
   version: 2.2,
   config: {
-    name: 'Workspace ready?',
+    name: 'Workspace ready?', position: at('Workspace ready?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -654,7 +2668,7 @@ const workspaceReady = ifElse({
 const anthropicModel = ifElse({
   version: 2.2,
   config: {
-    name: 'Anthropic model?',
+    name: 'Anthropic model?', position: at('Anthropic model?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -669,7 +2683,8 @@ const startWriterAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Anthropic key',
+    name: 'Start writer with the Anthropic key', position: at('Start writer with the Anthropic key'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -678,7 +2693,8 @@ const startWriterAnthropic = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      // The run a writer makes on a new workspace, or the one that settles a merge, as the node before has built it.
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -688,7 +2704,8 @@ const startWriterFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Fireworks key',
+    name: 'Start writer with the Fireworks key', position: at('Start writer with the Fireworks key'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -697,7 +2714,8 @@ const startWriterFireworks = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.run_body) }}'),
+      // The run a writer makes on a new workspace, or the one that settles a merge, as the node before has built it.
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -707,18 +2725,22 @@ const noteTheRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Note the run',
+    name: 'Note the run', position: at('Note the run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
 return [{ json: {
   started,
   run_id: started ? body.run_id : 'none',
   start_status: res.statusCode,
-  start_error: started ? '' : String(body.error || '').slice(0, 300),
+  // The runner names its reason when it starts nothing because of the reservation, the ledger or its table of models.
+  start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
+  start_error: started ? '' : cut(body.error || '', 300),
 } }];`
     }
   }
@@ -727,14 +2749,15 @@ return [{ json: {
 const waitForWriter = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait for the writer', parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
+  config: { name: 'Wait for the writer', position: at('Wait for the writer'), parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
 });
 
 const getRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get run',
+    name: 'Get run', position: at('Get run'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('{{ $("Pick one issue").first().json.runner }}/agent-runs/{{ $("Note the run").first().json.run_id }}'),
@@ -746,7 +2769,7 @@ const getRun = node({
 const runFinished = ifElse({
   version: 2.2,
   config: {
-    name: 'Run finished?',
+    name: 'Run finished?', position: at('Run finished?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -764,11 +2787,13 @@ const assessRun = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess run',
+    name: 'Assess run', position: at('Assess run'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const pick = $('Pick one issue').first().json;
 const note = $('Note the run').first().json;
 const res = $input.first().json;
 const run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
@@ -780,9 +2805,10 @@ const tokens = (usage.totals && usage.totals.tokens) || {};
 const stats = (run && run.stats) || {};
 let cause = '';
 let detail = '';
-if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + note.start_error; }
+if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + (note.start_code ? note.start_code + ' ' : '') + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
-else if (run.status !== 'done') { cause = 'run_failed'; detail = String(run.error || '').slice(0, 300); }
+// A run the runner ended before its proxy was armed names why, in a word from its own list.
+else if (run.status !== 'done') { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 // A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
@@ -792,7 +2818,19 @@ const rules = {};
 for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
 if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
-const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';
+const summary = typeof result.final_message === 'string' ? cut(result.final_message, 12000) : '';
+// What the run record keeps of the checks of a planning run's answer (D-074): for each answer its number, whether it was taken
+// and the rules that failed. Nothing else of the checks reaches the Run log, and a run without any has null.
+const answerChecks = run && Array.isArray(run.answer_checks) && run.answer_checks.length > 0
+  ? run.answer_checks.slice(0, 3).map((c) => {
+    const e = c && typeof c === 'object' ? c : {};
+    return {
+      n: Number.isInteger(e.n) ? e.n : null,
+      valid: typeof e.valid === 'boolean' ? e.valid : null,
+      rules: Array.isArray(e.rules) ? e.rules.filter((r) => typeof r === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(r)).slice(0, 20) : [],
+    };
+  })
+  : null;
 return [{ json: {
   ok: cause === '',
   cause,
@@ -800,10 +2838,18 @@ return [{ json: {
   head_sha: run && run.head_sha ? run.head_sha : '',
   summary,
   // The planner's last message is its plan, which can be longer than a summary may be.
-  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',
+  final_message: typeof result.final_message === 'string' ? cut(result.final_message, 60000) : '',
   metrics: {
     cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
     requests: usage.requests ? usage.requests.forwarded : null,
+    // The proxy's counts of requests whose cost it may not hold: still on their way when the usage was read, failed
+    // on the far side, answered with no usage that could be read, or a stream that never ended. One request can be
+    // under two of them. Without the counts nothing is known, and that is not the same as none.
+    requests_unmetered: (() => {
+      const r = usage.requests && typeof usage.requests === 'object' ? usage.requests : null;
+      const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (r && typeof r[k] === 'number' && Number.isFinite(r[k]) && r[k] >= 0 ? r[k] : null));
+      return counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);
+    })(),
     input_tokens: tokens.input === undefined ? null : tokens.input,
     output_tokens: tokens.output === undefined ? null : tokens.output,
     cache_read_tokens: tokens.cache_read === undefined ? null : tokens.cache_read,
@@ -823,6 +2869,7 @@ return [{ json: {
     exit: run ? run.exit : null,
     cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,
     request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,
+    answer_checks: answerChecks,
   }),
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
   scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },
@@ -834,7 +2881,7 @@ return [{ json: {
 const runUsable = ifElse({
   version: 2.2,
   config: {
-    name: 'Run usable?',
+    name: 'Run usable?', position: at('Run usable?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -848,7 +2895,7 @@ const runUsable = ifElse({
 const planning = ifElse({
   version: 2.2,
   config: {
-    name: 'Planning?',
+    name: 'Planning?', position: at('Planning?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -863,7 +2910,8 @@ const validateThePlan = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Validate the plan',
+    name: 'Validate the plan', position: at('Validate the plan'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.control }}/validate/plan'),
@@ -880,7 +2928,8 @@ const getTheTests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the tests',
+    name: 'Get the tests', position: at('Get the tests'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff'),
@@ -893,11 +2942,13 @@ const checkThePlan = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the plan',
+    name: 'Check the plan', position: at('Check the plan'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
 const got = $input.first().json;
@@ -905,8 +2956,8 @@ const b = res.body && typeof res.body === 'object' ? res.body : {};
 const d = got.body && typeof got.body === 'object' ? got.body : {};
 let cause = '';
 let detail = '';
-if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }
-else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }
+if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + cut(b.error || '', 300); }
+else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = cut(JSON.stringify(b.errors || []), 600); }
 else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
 else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
 else {
@@ -929,7 +2980,7 @@ else {
       if (!found) missing.push(t.file + ': ' + t.name);
     }
   }
-  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }
+  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = cut(JSON.stringify(missing), 600); }
 }
 return [{ json: {
   ok: cause === '',
@@ -945,7 +2996,7 @@ return [{ json: {
 const planValid = ifElse({
   version: 2.2,
   config: {
-    name: 'Plan valid?',
+    name: 'Plan valid?', position: at('Plan valid?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -960,7 +3011,8 @@ const tagTheTests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Tag the tests',
+    name: 'Tag the tests', position: at('Tag the tests'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/tag'),
@@ -979,20 +3031,456 @@ const checkTheTag = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check the tag',
+    name: 'Check the tag', position: at('Check the tag'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const ok = res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+const ok = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the tag landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
+const answered = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const cause = ok ? '' : (refused || answered ? 'tag_refused' : 'tag_not_known');
 return [{ json: {
   ok,
-  cause: ok ? '' : 'tag_refused',
-  detail: ok ? '' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300),
+  cause,
+  detail: ok ? '' : (cause === 'tag_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the tag landed'
+    : 'status ' + res.statusCode + ' ' + cut(body.error || '', 300)),
   tag: ok ? body.tag : '',
 } }];`
+    }
+  }
+});
+
+// The update (D-063). The branch of an open pull request is brought up to date with the default branch, after the gate has
+// read the issue as it is now. A merge without a conflict is checked and pushed and asks no model beyond the gate. A conflict is settled by one writer, under a hold made for it once
+// the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
+// forward, and the pull request keeps its title and description.
+// The condition of each node that asks whether this execution is an update. Every node is written out with its name,
+// since scripts/check-workflows.py finds a node by the name in its config.
+const isUpdateCondition = () => ({
+  conditions: {
+    options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+    conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'update' }],
+    combinator: 'and'
+  }
+});
+const bringUpToDate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Bring up to date?', position: at('Bring up to date?'),
+    parameters: isUpdateCondition()
+  }
+});
+const settlingAMerge = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settling a merge?', position: at('Settling a merge?'),
+    parameters: isUpdateCondition()
+  }
+});
+const anUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'An update?', position: at('An update?'),
+    parameters: isUpdateCondition()
+  }
+});
+
+const mergeWasCondition = (outcome) => ({
+  conditions: {
+    options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+    conditions: [{ leftValue: expr('{{ $("Prepare run").first().json.merge !== null && $("Prepare run").first().json.merge.outcome === "' + outcome + '" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+    combinator: 'and'
+  }
+});
+const mergedCleanly = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Merged?', position: at('Merged?'),
+    parameters: mergeWasCondition('merged')
+  }
+});
+const inConflict = ifElse({
+  version: 2.2,
+  config: {
+    name: 'In conflict?', position: at('In conflict?'),
+    parameters: mergeWasCondition('conflict')
+  }
+});
+
+// What settling the conflict can cost: one writer's run at its cost cap, under a reservation of its own, and one review.
+// Worked out as Plan the spend works out the same two parts of a written change.
+const planTheSettlingSpend = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the settling spend', position: at('Plan the settling spend'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const config = base.config;
+const pick = $('Pick one issue').first().json;
+// UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
+const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+const dearest = (modelId, inBytes, outTokens) => {
+  const m = config.models[modelId];
+  if (!m || !m.prices || typeof inBytes !== 'number' || typeof outTokens !== 'number') return NaN;
+  const lists = [m.prices].concat(m.long_prompt ? [m.long_prompt] : []);
+  if (!lists.every((l) => l && typeof l.input === 'number' && typeof l.output === 'number')) return NaN;
+  const top = (keys) => Math.max(...lists.flatMap((l) => keys.map((k) => l[k])).filter((x) => typeof x === 'number' && Number.isFinite(x)));
+  return ((inBytes + 1000) * top(['input', 'cache_write_5m', 'cache_write_1h']) + outTokens * top(['output'])) / 1e6;
+};
+const parts = [];
+const add = (what, modelId, usd) => {
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) throw new Error('no amount to hold for the ' + what);
+  const m = config.models[modelId];
+  parts.push({ what, model: modelId, provider: m && typeof m.provider === 'string' ? m.provider : '', usd: Math.ceil(usd * 1e6) / 1e6 });
+};
+add('run', pick.model_id, pick.run_body.caps.cost_usd);
+add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
+// The refs follow the scheme of Plan the spend. That node held the gate's request under the provider's ref, so the review
+// here has a ref of its own. The run's ref is free, since an update holds no run before its merge is known.
+const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
+const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
+const groups = [...new Set(parts.map(groupOf))].sort();
+return groups.map((group) => {
+  const mine = parts.filter((x) => groupOf(x) === group);
+  const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
+  return { json: {
+    ref: 'e' + $execution.id + '-' + stamp + (group === 'run' ? '-run' : '-settle-' + group),
+    kind: group === 'run' ? 'run' : 'requests',
+    provider: mine[0].provider,
+    usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
+    parts: mine,
+    model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(note) ? note : 'other',
+    issue_key: pick.issue.key,
+    source: 'loop',
+  } };
+});`
+    }
+  }
+});
+
+const reserveTheSettlingBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Reserve the settling budget', position: at('Reserve the settling budget'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/ledger/reserve'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source, kind: $json.kind === "run" ? "run" : undefined }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+// Every hold has to be held, as before the gate. With them, the run that settles the merge is built: the writer the write
+// stage would take, under its own made-up name, with the prompts for settling a merge.
+const assessTheSettlingBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the settling budget', position: at('Assess the settling budget'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const prep = $('Prepare run').first().json;
+const holds = $('Plan the settling spend').all().map((i) => i.json);
+const answers = $input.all().map((i) => i.json);
+const held = [];
+const lost = [];
+const refused = [];
+const away = [];
+let totals = 0;
+holds.forEach((h, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (a.statusCode === 200 && b.allowed === true && b.ref === h.ref && b.provider === h.provider) held.push(h);
+  else if (a.statusCode === 409 && b.allowed === false) {
+    const free = b.ledger && typeof b.ledger === 'object' && typeof b.ledger.free_usd === 'number' ? b.ledger.free_usd : 'an unknown amount';
+    refused.push(h.provider + ': ' + h.usd + ' asked, ' + free + ' free' + (b.line === 'month' ? ' this month' : ''));
+    if (b.line !== 'month') totals += 1;
+  } else {
+    away.push(h.provider + ': ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+    // An answer that never came, or a fault inside the ledger, may hide a reservation that was made. It is closed at the end.
+    if (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200) lost.push(h);
+  }
+});
+const hold = held.find((h) => h.kind === 'run');
+const ok = holds.length > 0 && held.length === holds.length && hold !== undefined;
+let startBody = null;
+if (ok) {
+  const tick = String.fromCharCode(96);
+  // A path is shown as code. One that code cannot show as it is, with a backtick or a control character in it, is written as a JSON string.
+  const shown = (p) => (new RegExp('^[^\\\\u0000-\\\\u001f\\\\u007f' + tick + ']+$').test(p) ? tick + p + tick : JSON.stringify(p));
+  const values = { ...pick.settle_values, conflict_list: prep.merge.conflicts.map((p) => '- ' + shown(p)).join('\\n'), marker_size: prep.merge.marker_size };
+  const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
+  const caps = { ...pick.run_body.caps };
+  delete caps.cost_usd;
+  startBody = { ...pick.run_body, caps, system_prompt: config.prompts.writer_settle_system, prompt: fill(config.prompts.writer_settle_task), reservation_ref: hold.ref };
+}
+return [{ json: {
+  ok,
+  cause: ok ? '' : (refused.length > 0 ? (totals === 0 ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
+  detail: ok ? '' : refused.concat(away).join(', ').slice(0, 300),
+  held,
+  lost,
+  reserved_usd: Math.ceil(held.reduce((sum, h) => sum + h.usd, 0) * 1e6) / 1e6,
+  workspace_id: prep.workspace_id,
+  provider: pick.provider,
+  start_body: startBody,
+} }];`
+    }
+  }
+});
+
+const settlingBudgetHeld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settling budget held?', position: at('Settling budget held?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// After a run that settled a merge the workspace says whether the merge is settled. A run whose change was refused leaves it in conflict.
+const readTheSettledWorkspace = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the settled workspace', position: at('Read the settled workspace'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const checkTheSettling = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the settling', position: at('Check the settling'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
+const made = $('Assess run').first().json.head_sha;
+const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+const m = b && b.merge && typeof b.merge === 'object' ? b.merge : null;
+let cause = '';
+let detail = '';
+if (!b) { cause = 'merge_unsettled'; detail = 'the workspace could not be read: status ' + res.statusCode; }
+else if (!m || m.status !== 'settled') { cause = 'merge_unsettled'; detail = 'the merge is ' + (m && typeof m.status === 'string' ? cut(m.status, 40) : 'not recorded'); }
+// The head the runner moved to has to be the commit the run made, which is the one that was inspected.
+else if (b.head_sha !== made) { cause = 'head_moved'; detail = 'the settled head is not the commit the run made'; }
+return [{ json: { ok: cause === '', cause, detail, head_sha: cause === '' ? b.head_sha : '' } }];`
+    }
+  }
+});
+
+const settled = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Settled?', position: at('Settled?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const verifyTheUpdate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Verify the update', position: at('Verify the update'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/verify'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Prepare run").first().json.verify_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 1000000 }
+    }
+  }
+});
+
+const assessTheUpdate = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the update', position: at('Assess the update'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
+const prep = $('Prepare run').first().json;
+const verify = $input.first().json;
+// The head is the runner's merge commit, or the commit that settled the merge.
+const settledBy = ran('Check the settling');
+const head = settledBy ? $('Check the settling').first().json.head_sha : prep.merge.head_sha;
+const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
+let cause = '';
+let detail = '';
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + (typeof v.code === 'string' ? cut(v.code, 60) + ' ' : '') + cut(v.error || '', 300); }
+else if (v.timed_out) { cause = 'check_timed_out'; }
+else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
+else if (v.head_sha !== head) { cause = 'head_moved'; detail = 'checked another commit than the merge'; }
+return [{ json: {
+  ok: cause === '',
+  cause,
+  detail,
+  verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
+  verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
+  head_sha: head,
+  settled: settledBy,
+  // Never forced. The runner refuses to force a push from a workspace made with a merge in any case.
+  push_body: { branch: pick.branch, expect_sha: head },
+} }];`
+    }
+  }
+});
+
+const updateVerified = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Update verified?', position: at('Update verified?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A merge that git and the runner's rule made alone has nothing in it to review. One a writer settled is reviewed first.
+const reviewTheUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review the update?', position: at('Review the update?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.settled === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// Only a review that passed lets a settled merge out. A pass the rule made of the reviewer's fail does not.
+const reviewPassed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review passed?', position: at('Review passed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true && $json.review.made === true && $json.review.outcome === "pass" && $json.review.overruled !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const pushTheUpdate = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Push the update', position: at('Push the update'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Assess the update").first().json.push_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
+    }
+  }
+});
+
+const checkTheUpdatePush = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the update push', position: at('Check the update push'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
+const expected = $('Assess the update').first().json.head_sha;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const ok = accepted && body.sha === expected;
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the push landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
+let cause = '';
+if (!ok) {
+  // The branch moved on GitHub after the workspace was made. Nothing is forced over it.
+  if (res.statusCode === 409 && body.code === 'merge_not_fast_forward') cause = 'merge_not_fast_forward';
+  else cause = accepted ? 'pushed_other_commit' : (refused ? 'push_refused' : 'push_not_known');
+}
+return [{ json: {
+  ok,
+  cause,
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
+    : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
+      : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? cut(body.code, 60) + ' ' : '') + cut(body.error || '', 300))),
+  sha: ok ? body.sha : '',
+} }];`
+    }
+  }
+});
+
+const updatePushed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Update pushed?', position: at('Update pushed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
     }
   }
 });
@@ -1001,7 +3489,8 @@ const verifyChange = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Verify change',
+    name: 'Verify change', position: at('Verify change'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/verify'),
@@ -1014,18 +3503,60 @@ const verifyChange = node({
   }
 });
 
+const readTheCheckOutput = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the check output', position: at('Read the check output'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The end of what the check printed, kept only when the check did not pass. It comes from code a writer wrote, so it is
+// made plain here and scanned with the change's other texts before anything keeps it. The escape sequences of a terminal
+// and every control character but the line break and the tab are taken out, and so are the characters that turn or hide
+// text. At most the last 4,000 characters are kept, from the start of a line.
+const verify = $input.first().json;
+const v = verify && verify.body && typeof verify.body === 'object' ? verify.body : {};
+const failed = verify.statusCode === 200 && (v.timed_out === true || v.exit_code !== 0);
+let text = failed && typeof v.output === 'string' ? v.output : '';
+text = text
+  .replace(/\\u001b\\[[0-?]*[ -\\/]*[@-~]/g, '')
+  .replace(/\\u009b[0-?]*[ -\\/]*[@-~]/g, '')
+  .replace(/\\u001b[\\]PX^_][^\\u0007\\u001b]{0,4000}(\\u0007|\\u001b\\\\)?/g, '')
+  .replace(/\\u001b[ -\\/]*[0-~]?/g, '')
+  .replace(/\\r\\n/g, '\\n')
+  .replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '')
+  .replace(/\\s+$/, '');
+const most = 4000;
+if (text.length > most) {
+  text = text.slice(text.length - most);
+  // A character cut in two, and the line cut short, are left out.
+  if (/^[\\udc00-\\udfff]/.test(text)) text = text.slice(1);
+  const line = text.indexOf('\\n');
+  if (line >= 0 && line < text.length - 1) text = text.slice(line + 1);
+}
+const assess = $('Assess run').first().json;
+return [{ json: {
+  check_output: text,
+  scan_body: { terms: assess.scan_body.terms, texts: Object.assign({}, assess.scan_body.texts, { check_output: text }) },
+} }];`
+    }
+  }
+});
+
 const scanTexts = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan texts',
+    name: 'Scan texts', position: at('Scan texts'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Assess run").first().json.scan_body) }}'),
+      jsonBody: expr('{{ JSON.stringify($json.scan_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
     }
   }
@@ -1035,36 +3566,58 @@ const assessChecks = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess checks',
+    name: 'Assess checks', position: at('Assess checks'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const verify = $('Verify change').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const verify = $('Verify change').first().json;
 const assessed = $('Assess run').first().json.head_sha;
+const kept = $('Read the check output').first().json;
 const scan = $input.first().json;
 const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
 const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
+// What the scan found in the change's own texts. The check's output is scanned with them and judged apart.
+const own = (list) => (Array.isArray(list) ? list : []).filter((f) => f && f.name !== 'check_output');
 let cause = '';
 let detail = '';
-if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + String(v.error || '').slice(0, 300); }
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + cut(v.error || '', 300); }
 else if (v.timed_out) { cause = 'check_timed_out'; }
 else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
 // The commit that was checked has to be the commit that was inspected.
 else if (v.head_sha !== assessed) { cause = 'head_moved'; detail = 'checked another commit than the one inspected'; }
 else if (scan.statusCode !== 200) { cause = 'scan_error'; detail = 'status ' + scan.statusCode; }
-else if ((s.findings || []).length > 0) {
+else if (own(s.findings).length > 0) {
   cause = 'identity_leak';
-  detail = JSON.stringify({ texts: [...new Set(s.findings.map((f) => f.name))] });
+  detail = JSON.stringify({ texts: [...new Set(own(s.findings).map((f) => f.name))] });
 }
 // The runner lists lines with a letter outside the accepted alphabets under this name.
-else if ((s.mixed_script || []).length > 0) {
+else if (own(s.mixed_script).length > 0) {
   cause = 'letters_not_allowed';
-  detail = JSON.stringify({ texts: [...new Set(s.mixed_script.map((f) => f.name))] });
+  detail = JSON.stringify({ texts: [...new Set(own(s.mixed_script).map((f) => f.name))] });
+}
+// The output of a check that did not pass, for the Run log. A line in which the scan found the name of a model or a vendor,
+// or a letter from outside the alphabets, is left out, and without the scan's answer none of it is kept.
+let verifyOutput = '';
+if (typeof kept.check_output === 'string' && kept.check_output !== '' && scan.statusCode === 200 && Array.isArray(s.findings) && Array.isArray(s.mixed_script)) {
+  const flagged = new Set(s.findings.concat(s.mixed_script).filter((f) => f && f.name === 'check_output').map((f) => f.line));
+  verifyOutput = kept.check_output.split('\\n').map((l, i) => (flagged.has(i + 1) ? '[line left out]' : l)).join('\\n');
+}
+// A line left out is longer than a short line, so the bound on what is kept is applied again after the lines are replaced:
+// at most the last 4,000 characters, from the start of a line.
+const most = 4000;
+if (verifyOutput.length > most) {
+  verifyOutput = verifyOutput.slice(verifyOutput.length - most);
+  if (/^[\\udc00-\\udfff]/.test(verifyOutput)) verifyOutput = verifyOutput.slice(1);
+  const line = verifyOutput.indexOf('\\n');
+  if (line >= 0 && line < verifyOutput.length - 1) verifyOutput = verifyOutput.slice(line + 1);
 }
 return [{ json: {
   ok: cause === '',
   cause,
   detail,
+  verify_output: verifyOutput,
   verify_exit: typeof v.exit_code === 'number' ? v.exit_code : null,
   verify_ms: typeof v.duration_ms === 'number' ? v.duration_ms : null,
   verify_sha: v.head_sha || '',
@@ -1077,7 +3630,7 @@ return [{ json: {
 const checksPassed = ifElse({
   version: 2.2,
   config: {
-    name: 'Checks passed?',
+    name: 'Checks passed?', position: at('Checks passed?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1092,7 +3645,8 @@ const pushBranch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Push branch',
+    name: 'Push branch', position: at('Push branch'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
@@ -1111,20 +3665,29 @@ const checkPush = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Check push',
+    name: 'Check push', position: at('Check push'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
-const accepted = res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
+const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
 // The runner refuses to push any other commit. This is the second check of the same thing.
 const ok = accepted && body.sha === expected;
+// A branch made with a merge is only moved forward. One that is already on GitHub with other commits is not pushed over.
+const behind = res.statusCode === 409 && body.code === 'merge_not_fast_forward';
+// A refusal the runner explains pushed nothing. No answer, or one the loop cannot read, says nothing of whether the push landed.
+const refused = typeof res.statusCode === 'number' && res.statusCode >= 400 && typeof body.error === 'string';
+const cause = ok ? '' : (accepted ? 'pushed_other_commit' : (behind ? 'merge_not_fast_forward' : (refused ? 'push_refused' : 'push_not_known')));
 return [{ json: {
   ok,
-  cause: ok ? '' : (accepted ? 'pushed_other_commit' : 'push_refused'),
-  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked' : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  cause,
+  detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
+    : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
+      : 'status ' + res.statusCode + ' ' + cut(body.error || '', 300))),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -1134,7 +3697,7 @@ return [{ json: {
 const pushed = ifElse({
   version: 2.2,
   config: {
-    name: 'Pushed?',
+    name: 'Pushed?', position: at('Pushed?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1148,17 +3711,19 @@ const pushed = ifElse({
 const waitForCi = node({
   type: 'n8n-nodes-base.wait',
   version: 1.2,
-  config: { name: 'Wait for CI', parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
+  config: { name: 'Wait for CI', position: at('Wait for CI'), parameters: { resume: 'timeInterval', amount: 30, unit: 'seconds' } }
 });
 
 const getCheckRuns = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get check runs',
+    name: 'Get check runs', position: at('Get check runs'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
-      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Check push").first().json.sha }}/check-runs'),
+      // The commit that was pushed: a written change's, or the one an update moved the branch to.
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/commits/{{ $("Pick one issue").first().json.stage === "update" ? $("Check the update push").first().json.sha : $("Check push").first().json.sha }}/check-runs'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'githubAppApi',
       sendHeaders: true,
@@ -1173,7 +3738,7 @@ const readCi = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Read CI',
+    name: 'Read CI', position: at('Read CI'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1184,7 +3749,9 @@ const check = runs.find((r) => r.name === pick.required_check);
 const polls = $runIndex + 1;
 let done = false;
 let conclusion = '';
-if (check && check.status === 'completed') { done = true; conclusion = String(check.conclusion || 'unknown'); }
+// The conclusions GitHub gives a check run. Anything else is not taken as it is, since the text goes into Linear.
+const CONCLUSIONS = ['success', 'failure', 'neutral', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure'];
+if (check && check.status === 'completed') { done = true; conclusion = CONCLUSIONS.includes(check.conclusion) ? check.conclusion : 'unknown'; }
 else if (polls >= 20) { done = true; conclusion = check ? 'not_finished' : 'not_started'; }
 return [{ json: { done, conclusion, url: check && check.html_url ? check.html_url : '', polls } }];`
     }
@@ -1194,7 +3761,7 @@ return [{ json: { done, conclusion, url: check && check.html_url ? check.html_ur
 const ciFinished = ifElse({
   version: 2.2,
   config: {
-    name: 'CI finished?',
+    name: 'CI finished?', position: at('CI finished?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1205,26 +3772,37 @@ const ciFinished = ifElse({
   }
 });
 
+// After an update's push, CI is awaited as after a written change's, and then the update ends. Nothing more is reviewed.
+const ciOfAnUpdate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'CI of an update?', position: at('CI of an update?'),
+    parameters: isUpdateCondition()
+  }
+});
+
 const getTheChangeForReview = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the change for review',
+    name: 'Get the change for review', position: at('Get the change for review'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
-      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review'),
+      // From where the work started: the merge a writer started from, or the default branch's head for an update.
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review&base={{ $("Prepare run").first().json.review_base }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
 });
 
-// The plan of the issue, for the names of its agreed tests. An issue without agreed tests has none, and the lane goes on.
+// The plan of the issue, for the names of its agreed tests: the row of the planning that made the commit the tag points at.
+// An issue without agreed tests has none, and the lane goes on.
 const readThePlan = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the plan',
+    name: 'Read the plan', position: at('Read the plan'),
     alwaysOutputData: true,
     parameters: {
       resource: 'row',
@@ -1234,7 +3812,8 @@ const readThePlan = node({
       filters: { conditions: [
         { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
         { keyName: 'outcome', condition: 'eq', keyValue: 'planned' },
-        { keyName: 'tests_tag', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_tag || "none" }}') }
+        { keyName: 'tests_tag', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_tag || "none" }}') },
+        { keyName: 'head_sha', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.tests_sha || "none" }}') }
       ] },
       returnAll: false,
       limit: 1
@@ -1246,7 +3825,7 @@ const composeTheReview = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose the review',
+    name: 'Compose the review', position: at('Compose the review'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -1264,7 +3843,7 @@ let detail = '';
 if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }
 // The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.
 const tests = [];
-if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.plan === 'string' && planRow.plan !== '') {
+if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && pick.tests_sha && planRow.head_sha === pick.tests_sha && typeof planRow.plan === 'string' && planRow.plan !== '') {
   try {
     for (const c of JSON.parse(planRow.plan).criteria) {
       for (const t of c.tests) tests.push({ criterion: String(c.criterion), file: String(t.file), name: String(t.name) });
@@ -1275,16 +3854,26 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && typeof planRow.pla
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
 // With no names to look for, both scans would pass anything.
 if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
-// A change whose CI did not pass is not sent to review, whatever else is the matter.
-const ciPassed = pick.replay === true || (ci !== null && ci.conclusion === 'success');
+// A change whose CI did not pass is not sent to review, whatever else is the matter. A replay pushes nothing, and a settled
+// update is reviewed before it is pushed, so no CI has run on either. The check on a clean copy has passed for both, on the
+// commit that is reviewed, as for every change that reaches here. An update's CI is awaited after its push and recorded.
+const ciPassed = pick.replay === true || pick.stage === 'update' || (ci !== null && ci.conclusion === 'success');
 if (!ciPassed) { cause = ''; detail = ''; }
-const wanted = cause === '' && ciPassed;
+const sendable = cause === '' && ciPassed;
 const tick = String.fromCharCode(96);
 // The marker is chosen now, after the change was written, so nothing in the change can close a block early.
 const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
 let request = null;
 const scanBody = { terms: config.identity_terms, texts: {} };
-if (wanted) {
+// A path as the reviewer reads it in the list of files, one to a line. The runner lets into a change names that would not
+// show plainly there, so a name with a control character, a format character or a line separator, a space at either end, or
+// a double quote in front, is given as a JSON string with each such character escaped. The reviewer names it by that string,
+// which a verdict reads back as the path itself. Every other name is shown as it is.
+const odd = /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/u;
+const listed = (p) => (odd.test(p) || /^\\s|\\s$|^"/u.test(p)
+  ? JSON.stringify(p).replace(/[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
+  : p);
+if (sendable) {
   // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.
   const values = {
     issue_key: pick.issue.key,
@@ -1293,7 +3882,7 @@ if (wanted) {
     marker,
     issue_text: issue.text,
     commits: change.commits.map((c) => 'Author: ' + c.author_name + '\\nDate: ' + c.date + '\\n\\n' + String(c.message).trim()).join('\\n\\n---\\n\\n'),
-    files: change.files.map((f) => f.status + ' ' + f.path).join('\\n'),
+    files: change.files.map((f) => f.status + ' ' + listed(f.path)).join('\\n'),
     diff: change.diff,
     tests_list: tests.map((t) => '- criterion ' + t.criterion + ': "' + t.name + '" in ' + tick + t.file + tick).join('\\n'),
   };
@@ -1310,7 +3899,38 @@ if (wanted) {
   };
   // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.
   scanBody.texts = { instructions: request.system, message };
+  // A name the list shows escaped is in the request only in that form, which can part a name from itself, so the scan also
+  // reads it as git gives it. Every other name is in the request as it is.
+  const raw = change.files.map((f) => f.path).filter((p) => listed(p) !== p);
+  if (raw.length > 0) scanBody.texts.paths = raw.join('\\n');
+  // The runner's scan takes out of a line only the characters that Unicode calls default-ignorable, so a format or control
+  // character of another kind inside a name hides it. The scan also reads, without the characters that clean takes out of a
+  // writer's note, each line of the request that holds one, a carriage return at its end aside, and each such name whole,
+  // with its own line breaks and tabs taken out as well.
+  const hidden = /[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu;
+  const bare = [];
+  for (const line of (request.system + '\\n' + message).split('\\n')) {
+    const kept = line.replace(/\\r$/, '');
+    const taken = kept.replace(hidden, '');
+    if (taken !== kept) bare.push(taken);
+  }
+  for (const p of raw) {
+    const taken = p.replace(hidden, '').replace(/[\\n\\t]/g, '');
+    if (taken !== p) bare.push(taken);
+  }
+  if (bare.length > 0) scanBody.texts.bare = bare.join('\\n');
+  // The budget holds what a request of the largest size allowed can cost, so a larger one is not sent.
+  const size = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
+  const asked = size(request.system) + size(message);
+  if (!(asked <= reviewer.max_request_bytes)) {
+    cause = 'review_request_refused';
+    detail = 'the request is ' + asked + ' bytes, over the limit of ' + reviewer.max_request_bytes;
+    request = null;
+    scanBody.texts = {};
+  }
 }
+// A request that was not built is not wanted, whatever the reason.
+const wanted = sendable && request !== null;
 return [{ json: {
   wanted,
   cause,
@@ -1334,7 +3954,7 @@ const scanTheReviewRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan the review request',
+    name: 'Scan the review request', position: at('Scan the review request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1351,7 +3971,7 @@ const scanTheReviewRequest = node({
 const sendTheReview = ifElse({
   version: 2.2,
   config: {
-    name: 'Send the review?',
+    name: 'Send the review?', position: at('Send the review?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -1369,7 +3989,7 @@ const askTheReviewer = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the reviewer',
+    name: 'Ask the reviewer', position: at('Ask the reviewer'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1391,7 +4011,7 @@ const validateTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Validate the verdict',
+    name: 'Validate the verdict', position: at('Validate the verdict'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1412,7 +4032,7 @@ const scanTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan the verdict',
+    name: 'Scan the verdict', position: at('Scan the verdict'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1420,7 +4040,7 @@ const scanTheVerdict = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n"))).map((verdict) => ({ verdict, bare: verdict.split("\\n").map((l) => [l, l.replace(new RegExp("[\\\\u0000-\\\\u0008\\\\u000b-\\\\u001f\\\\u007f-\\\\u009f\\\\u{2028}\\\\u{2029}\\\\p{Default_Ignorable_Code_Point}\\\\p{Cf}\\\\u{00ad}\\\\u{034f}\\\\u{0600}-\\\\u{0605}\\\\u{061c}\\\\u{06dd}\\\\u{070f}\\\\u{0890}\\\\u{0891}\\\\u{08e2}\\\\u{115f}\\\\u{1160}\\\\u{17b4}\\\\u{17b5}\\\\u{180b}-\\\\u{180f}\\\\u{200b}-\\\\u{200f}\\\\u{202a}-\\\\u{202e}\\\\u{2060}-\\\\u{206f}\\\\u{3164}\\\\u{fe00}-\\\\u{fe0f}\\\\u{feff}\\\\u{ffa0}\\\\u{fff0}-\\\\u{fffb}\\\\u{110bd}\\\\u{110cd}\\\\u{13430}-\\\\u{1343f}\\\\u{1bca0}-\\\\u{1bca3}\\\\u{1d173}-\\\\u{1d17a}\\\\u{e0000}-\\\\u{e0fff}]", "gu"), "")]).filter((p) => p[0] !== p[1]).map((p) => p[1]).join("\\n") }))[0] }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -1430,11 +4050,13 @@ const assessTheReview = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Assess the review',
+    name: 'Assess the review', position: at('Assess the review'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the review').first().json;
@@ -1445,6 +4067,15 @@ const verdictScan = first('Scan the verdict');
 const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);
 // A scan is clean when it found no name and no letter from outside the allowed alphabets.
 const hits = (r) => r.body.findings.concat(r.body.mixed_script);
+// The ways a file can weaken a check, in fixed words (D-077). A blocking finding on any other way is not taken for one here,
+// whatever the control service let stand, and counts as blocking like any other.
+const ways = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+const isWay = (d) => typeof d === 'string' && Object.prototype.hasOwnProperty.call(ways, d);
 let cause = compose.cause;
 let detail = compose.detail;
 const review = {
@@ -1463,6 +4094,7 @@ const review = {
   model_outcome: '',
   overruled: false,
   findings: [],
+  weakened: [],
 };
 if (compose.wanted) {
   if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }
@@ -1481,22 +4113,25 @@ if (compose.wanted) {
       const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;
       // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
       const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
-      const p = config.models[compose.reviewer.model].prices;
+      const rm = config.models[compose.reviewer.model];
+      const prompt = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      // A prompt over the model's threshold is priced at its long-prompt rates as a whole.
+      const p = rm.long_prompt && prompt > rm.long_prompt.threshold_tokens ? rm.long_prompt : rm.prices;
       const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
       review.cost_usd = Math.round(usd * 1e9) / 1e9;
-      review.input_tokens = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
+      review.input_tokens = prompt;
       review.output_tokens = n(u.output_tokens);
     }
     const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
     // A request that timed out or could not be made has no status, only what n8n said of it.
     const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');
-    if (asked.statusCode === undefined) { cause = 'review_error'; detail = ('no answer: ' + said).slice(0, 200); }
-    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }
+    if (asked.statusCode === undefined) { cause = 'review_error'; detail = cut('no answer: ' + said, 200); }
+    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + cut((b.error && b.error.type) || '', 100); }
     else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }
     else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }
-    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + String(b.stop_reason).slice(0, 40); }
-    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + String(v.error || '').slice(0, 300); }
-    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = JSON.stringify(v.errors || []).slice(0, 600); }
+    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + cut(b.stop_reason, 40); }
+    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + cut(v.error || '', 300); }
+    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = cut(JSON.stringify(v.errors || []), 600); }
     else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }
     // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.
     else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }
@@ -1511,10 +4146,18 @@ if (compose.wanted) {
       review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';
       // The reviewer did not say pass, and the rule made a pass of it: every blocking finding rested on nothing that could be checked.
       review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
-      if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
+      // A blocking finding that the control service let stand on a weakened check: a file of the change and one of its
+      // listed ways (D-077). Such a change goes to a person and is not sent round.
+      review.weakened = review.findings.filter((f) => f.severity === 'blocking' && f.rests_on && f.rests_on.kind === 'weakened_check' && isWay(f.rests_on.does))
+        .map((f) => ({ file: String(f.rests_on.file), does: f.rests_on.does }));
+      if (review.outcome !== 'pass' && review.weakened.length > 0) { cause = 'review_weakened_check'; detail = review.blocking + ' blocking, ' + review.weakened.length + ' on a weakened check'; }
+      else if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
     }
   }
 }
+// A review that fails the change of a write that may go round again opens no pull request. The branch stays on GitHub for
+// the next attempt, and the issue goes back to Todo with its label.
+const returned = $('Pick one issue').first().json.may_return === true && cause === 'review_blocking';
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
 const notes = {
   review_blocking: 'A review of the change against the issue found ' + count(review.blocking || 0, 'blocking finding', 'blocking findings') + '.',
@@ -1526,12 +4169,47 @@ const notes = {
   review_check_error: 'No review was made, because the answer could not be checked.',
   review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
 };
+const tick = String.fromCharCode(96);
+// A path from a verdict is printed as Compose pull request prints the paths of its findings, word for word: as code on one
+// line, with nothing in it that can end the code, mention anyone, link anywhere or start a line.
+const pick = $('Pick one issue').first().json;
+const team = pick.issue.key.split('-')[0];
+const inert = (t) => String(t)
+  .replace(/[<>]/g, ' ')
+  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
+  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
+  .replace(/#(?=[0-9])/g, '# ')
+  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
+  .replace(/:\\/\\//g, ': //')
+  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
+  .replace(/!\\[/g, '! [')
+  .replace(/\\](?=[(\\[:])/g, '] ')
+  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
+// note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
+// and every character that hides or turns text.
+const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
+// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
+const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
+// Each file the review names on a weakened check, once, with each of its ways once, in the order the review gave them.
+// Five are named, and the files past them are counted.
+const byFile = [];
+for (const w of review.weakened) {
+  let entry = byFile.find((e) => e.file === w.file);
+  if (!entry) { entry = { file: w.file, ways: [] }; byFile.push(entry); }
+  if (!entry.ways.includes(w.does)) entry.ways.push(w.does);
+}
+const weakenedText = byFile.slice(0, 5).map((e) => ' ' + shown(e.file) + ' ' + e.ways.map((d) => ways[d]).join('. It also ') + '.').join('')
+  + (byFile.length > 5 ? ' The review names ' + count(byFile.length - 5, 'more file', 'more files') + ' on a weakened check.' : '');
 let note = '';
-if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
+if (cause === 'review_weakened_check') note = 'A review of the change against the issue found ' + count(review.blocking, 'blocking finding', 'blocking findings') + ', '
+  + (review.weakened.length === review.blocking ? (review.blocking === 1 ? 'which rests' : 'all of which rest') : (review.weakened.length === 1 ? 'one of which rests' : review.weakened.length + ' of which rest'))
+  + ' on a weakened check.' + weakenedText;
+else if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
 else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
-return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, review } }];`
+return [{ json: { ok: cause === '', cause, detail, note, weakened_text: cause === 'review_weakened_check' ? weakenedText : '', skipped: compose.skipped, returned, review } }];`
     }
   }
 });
@@ -1539,11 +4217,11 @@ return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skippe
 const openAPullRequest = ifElse({
   version: 2.2,
   config: {
-    name: 'Open a pull request?',
+    name: 'Open a pull request?', position: at('Open a pull request?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay }}'), operator: { type: 'boolean', operation: 'false', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && $("Assess the review").first().json.returned !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -1554,11 +4232,14 @@ const composePullRequest = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Compose pull request',
+    name: 'Compose pull request', position: at('Compose pull request'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const checks = $('Assess checks').first().json;
 const push = $('Check push').first().json;
@@ -1589,21 +4270,98 @@ const odd = [133, 8232, 8233].map((c) => String.fromCharCode(c));
 const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).split(/\\r\\n|[\\r\\n\\v\\f]/)
   .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))
   .join('\\n');
-// A finding is the reviewer's text, and goes in as one such line.
-const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
+// The ways a file can weaken a check, in the words Assess the review uses (D-077).
+const ways = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+// A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
+// note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
+// and every character that hides or turns text.
+const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
+// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
+const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
-  if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + tick + plain(r.file) + tick + '.';
+  if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + shown(r.file) + '.';
   if (r.kind === 'behavioural_defect') return ' Expected: ' + plain(r.expected) + ' Observed: ' + plain(r.observed);
   if (r.kind === 'policy_rule') return ' Rests on the rule ' + plain(r.rule) + '.';
+  if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' Rests on a weakened check: ' + shown(r.file) + ' ' + ways[r.does] + '.';
   return '';
 };
-const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
+const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + cut(plain(f.path).split(tick).join("'"), 200) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
+const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
+// What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
+const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
+const diff = got && got.statusCode === 200 && got.body && typeof got.body.diff === 'string' ? got.body.diff : '';
+const touched = [];
+let file = null;
+let inHunk = false;
+for (const line of diff.split('\\n')) {
+  const head = new RegExp('^diff --git a/(.+) b/(.+)$').exec(line);
+  if (head) { file = { path: head[2], added: 0, deleted: 0 }; touched.push(file); inHunk = false; continue; }
+  if (!file) continue;
+  if (line.startsWith('@@')) { inHunk = true; continue; }
+  if (!inHunk) continue;
+  if (line.startsWith('+')) file.added += 1;
+  else if (line.startsWith('-')) file.deleted += 1;
+}
+const isTest = (p) => p.startsWith('test/');
+// Where a file sits, by its first folder.
+const folders = {};
+for (const t of touched) { const k = t.path.includes('/') ? t.path.split('/')[0] + '/' : ''; folders[k] = (folders[k] || 0) + 1; }
+const folderText = Object.keys(folders).sort((a, b) => folders[b] - folders[a] || (a < b ? -1 : 1)).slice(0, 6)
+  .map((k) => folders[k] + (k === '' ? ' in the top folder' : ' under ' + shown(k))).join(', ');
+// The files a reader should open first: those the review names, then code before tests, then the largest.
+const named = {};
+for (const f of review.findings) {
+  if (typeof f.path !== 'string') continue;
+  named[f.path] = named[f.path] || { blocking: 0, comments: 0 };
+  if (f.severity === 'blocking') named[f.path].blocking += 1; else named[f.path].comments += 1;
+}
+const mark = (t) => named[t.path] || { blocking: 0, comments: 0 };
+const first = touched.slice().sort((a, b) => mark(b).blocking - mark(a).blocking || mark(b).comments - mark(a).comments
+  || Number(isTest(a.path)) - Number(isTest(b.path)) || (b.added + b.deleted) - (a.added + a.deleted) || (a.path < b.path ? -1 : 1)).slice(0, 5);
+const firstLines = first.map((t, i) => {
+  const k = mark(t);
+  const why = [k.blocking > 0 ? count(k.blocking, 'blocking finding', 'blocking findings') : '', k.comments > 0 ? count(k.comments, 'comment', 'comments') : ''].filter((x) => x !== '');
+  return (i + 1) + '. ' + shown(t.path) + ': ' + count(t.added, 'line', 'lines') + ' added, ' + t.deleted + ' deleted' + (why.length > 0 ? ', named in ' + why.join(' and ') + ' of the review' : '');
+});
+// What a reader should not take as settled. Every line comes from a count or a fixed fact, and none from the author.
+const caps = (pick.run_body && pick.run_body.caps) || {};
+let harness = {};
+try { harness = JSON.parse(assess.harness) || {}; } catch (e) { harness = {}; }
+const open = [];
+if (ci.conclusion !== 'success') open.push('CI did not pass, so this is opened as a draft.');
+if (!reviewPassed) open.push(review.made ? 'The review did not end as a plain pass, so this is opened as a draft.' : 'No review stands behind this change, so it is opened as a draft.');
+if (review.made && review.comments > 0) open.push('The review left ' + count(review.comments, 'comment', 'comments') + ' that did not block. ' + (review.comments === 1 ? 'It is' : 'They are') + ' listed under Review.');
+if (review.made && review.downgraded > 0) open.push(count(review.downgraded, 'finding that the review called blocking', 'findings that the review called blocking') + ' rested on nothing that could be checked, and ' + (review.downgraded === 1 ? 'counts as a comment' : 'count as comments') + '.');
+if (typeof m.turns === 'number' && typeof caps.max_turns === 'number' && m.turns >= caps.max_turns) open.push('The author used all of the ' + caps.max_turns + ' turns it had, so the work may have been cut short.');
+if (harness.cost_cap_reached === true || harness.request_cap_reached === true) open.push('The author reached its limit on ' + (harness.cost_cap_reached === true ? 'cost' : 'requests') + ', so the work may have been cut short.');
+const ownTests = touched.filter((t) => isTest(t.path) && !t.path.startsWith('test/acceptance/')).length;
+if (ownTests > 0) open.push('The change adds or edits ' + count(ownTests, 'test file', 'test files') + ' of its own, written by the author of the code.');
+open.push('The checks ran without network, so nothing here has been tried against the live API.');
+open.push('The review was automated. Of what it says, only the basis of a blocking finding is checked.');
+const sizeText = count(m.files_changed, 'file', 'files') + ' with ' + count(m.lines_added, 'line', 'lines') + ' added and ' + m.lines_deleted + ' deleted';
 const lines = [
-  'Issue: [' + pick.issue.key + '](' + pick.issue.url + ') ' + pick.issue.title,
+  // The first paragraph is for a reader who does not know the code: what the change is for, how large it is, what was run and how it ended.
+  'This change is for [' + pick.issue.key + '](' + pick.issue.url + '), ' + plain(pick.issue.title).replace(/[.]+$/, '') + '. It touches ' + sizeText + (folderText ? ': ' + folderText : '') + '. '
+    + tick + 'npm run check' + tick + ' passed on a clean copy of the branch, and CI ' + (ci.conclusion === 'success' ? 'passed' : 'ended as ' + ci.conclusion) + '. '
+    + (reviewed.note || 'No review was made.'),
+  '',
+  '## Where to look first',
+  '',
+  ...(firstLines.length > 0 ? firstLines : ['The list of files could not be read here. The diff is the place to start.']),
+  ...(touched.length > first.length ? ['', count(touched.length - first.length, 'more file is', 'more files are') + ' in the diff.'] : []),
+  '',
+  '## What is not settled',
+  '',
+  ...open.map((l) => '- ' + l),
   '',
   '## Evidence',
   '',
@@ -1613,6 +4371,7 @@ const lines = [
   '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
   '| Protected paths, dependency changes and size limits | no findings |',
   '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
+  ...(pick.tests_tag ? ['| Acceptance tests agreed before the change was written | tag ' + tick + pick.tests_tag + tick + ', which the author could not change |'] : []),
   '',
   '## Review',
   '',
@@ -1623,13 +4382,13 @@ const lines = [
 // is not established here, so the limits are counted in UTF-8 bytes, which holds either way.
 const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
 const size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);
-const shown = [];
+const fitted = [];
 for (const l of findingLines) {
-  if (size(lines) + size(shown) + bytes(l) > 40000) break;
-  shown.push(l);
+  if (size(lines) + size(fitted) + bytes(l) > 40000) break;
+  fitted.push(l);
 }
-if (shown.length > 0) lines.push('', ...shown);
-if (shown.length < findingLines.length) lines.push('', (findingLines.length - shown.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
+if (fitted.length > 0) lines.push('', ...fitted);
+if (fitted.length < findingLines.length) lines.push('', (findingLines.length - fitted.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
 // Last, so that the two sections above are always read as they were written here.
 lines.push('', '## Summary from the author', '');
 if (assess.summary) {
@@ -1657,7 +4416,7 @@ const openPullRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Open pull request',
+    name: 'Open pull request', position: at('Open pull request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1680,17 +4439,21 @@ const buildTheRecord = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Build the record',
+    name: 'Build the record', position: at('Build the record'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
+const budget = first('Assess the budget');
 const gated = first('Assess the gate');
+const marking = first('Check the mark');
 const prep = first('Prepare run');
 const note = first('Note the run');
 const assess = first('Assess run');
@@ -1701,17 +4464,39 @@ const push = first('Check push');
 const reviewed = first('Assess the review');
 const ci = last('Read CI');
 const prRes = first('Open pull request');
-const pr = prRes && prRes.statusCode === 201 && prRes.body ? { number: prRes.body.number, url: prRes.body.html_url } : null;
+// The address is built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.
+const prNumber = prRes && prRes.statusCode === 201 && prRes.body && Number.isSafeInteger(prRes.body.number) && prRes.body.number > 0 ? prRes.body.number : null;
+const pr = prNumber !== null ? { number: prNumber, url: 'https://github.com/' + config.target.repository + '/pull/' + prNumber } : null;
+// No answer, or an answer that says it was opened without saying which: a pull request may exist all the same.
+const prUnclear = prRes !== null && pr === null && (prRes.statusCode === undefined || prRes.statusCode === 201);
+// An update: the branch of an open pull request brought up to date with the default branch.
+const update = pick.stage === 'update';
+const pull = pick.pull_request || null;
+const settleBudget = first('Assess the settling budget');
+const settling = first('Check the settling');
+const updateChecks = first('Assess the update');
+const updatePush = first('Check the update push');
+const merge = prep && prep.merge ? prep.merge : null;
 
 let cause = '';
 let detail = '';
-for (const step of [gated, prep, assess, planCheck, tagCheck, checks, push, reviewed]) {
+for (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
+}
+// Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
+if (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }
+if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }
+// A settled merge goes out only on a review that passed as the reviewer gave it.
+if (!cause && update && reviewed) {
+  const r = reviewed.review || {};
+  if (!r.made) { cause = 'review_error'; detail = 'no review was made'; }
+  else if (r.outcome !== 'pass' || r.overruled === true) { cause = 'review_overruled'; detail = 'the reviewer did not pass it, and no blocking finding rested on something that could be checked'; }
 }
 if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
   // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
-  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300);
+  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'
+    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + cut((prRes.body && prRes.body.message) || '', 300));
 }
 // The gate allowed it, and there is still nothing to agree tests from.
 if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
@@ -1722,25 +4507,43 @@ const gateOnly = pick.stage === 'gate';
 // Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.
 const gateAway = gated !== null && gated.retry === true;
 const gateStopped = gated !== null && !gated.ok && !gateAway;
-if (gateOnly && !gated) { cause = 'stopped_early'; }
+// A budget that is spent, or a ledger that cannot be asked, says nothing about the issue either.
+const budgetAway = budget !== null && !budget.ok;
+// After too many tries without an answer the issue goes to a person, as it would on an answer nobody could read.
+const tries = first('Count the tries');
+const gateGaveUp = gateAway && tries !== null && tries.over === true;
+if (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries without an answer'; }
+if (!cause && gateOnly && !gated) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
-if (!cause && !gateOnly && !planned && !replay && !prRes) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = 'stopped_early'; }
+// An update ends when its branch is pushed, or when it found the branch up to date already.
+if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
-const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome : (cause ? 'failed' : (planned ? 'planned' : (replay ? 'verified' : 'pull_request')));
+// A write of a live run that ended with a failed check, or with a review that failed its change, goes round again while
+// its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any
+// other. Nothing else that ends an attempt is something a further attempt could mend.
+const returning = ['check_failed', 'check_timed_out', 'review_blocking'];
+const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;
+const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
+  : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
 const tick = String.fromCharCode(96);
 const reasons = {
   workspace_failed: 'the repository could not be prepared',
   run_not_started: 'the work could not be started',
+  run_not_reserved: 'no budget was held for the work',
   run_lost: 'the work could not be followed to its end',
   run_failed: 'the work stopped before it was finished',
   identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',
   letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',
-  change_not_allowed: 'the change was refused before it was published, because it touches a protected path, holds a binary file or a ' + tick + '.gitattributes' + tick + ' file, or goes past a limit on size or dependencies',
+  change_not_allowed: 'the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies',
   no_change: 'nothing was committed',
   plan_check_error: 'the plan could not be checked',
-  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',
+  plan_invalid: 'the plan could not be taken. A plan is asked for as one JSON object and nothing else, in the form set for a plan and within its limits,'
+    + ' with no field twice. It is for this issue, names every acceptance criterion of the issue once and no other, and gives each a test file in the'
+    + ' acceptance directory of the issue, ending in ' + tick + '.test.mts' + tick + ' or ' + tick + '.feature' + tick + ', with no test named twice. Every file it names is'
+    + ' a plain relative path with no hidden file or folder, and no file to change is under the acceptance tests',
   plan_tests_missing: 'the plan names a test that is not in the committed files',
   tag_refused: 'the tag for the acceptance tests could not be pushed',
   verify_error: 'the change could not be checked',
@@ -1750,17 +4553,110 @@ const reasons = {
   pushed_other_commit: 'the pushed commit was not the one that was checked',
   scan_error: 'the texts for the pull request could not be checked',
   push_refused: 'the branch could not be pushed',
+  push_not_known: 'the push of its branch got no answer the loop could read, so the branch may be on GitHub all the same',
+  tag_not_known: 'the push of the tag for the acceptance tests got no answer the loop could read, so the tag may be on GitHub all the same',
   pull_request_refused: 'the pull request could not be opened',
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
+  tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
+  attempts_used: 'the loop has made as many attempts at it as it makes',
+  workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
+  mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',
   stopped_early: 'the attempt stopped early',
+  merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
+  merge_unsettled: 'the conflict was not settled',
+  review_blocking: 'a review of the change against the issue did not pass',
+  review_weakened_check: 'a review of the change against the issue found that a file of the change weakens a check',
 };
+// Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.
+const mergeWhy = {
+  merge_no_default_branch: "the repository's default branch could not be found",
+  merge_no_base: 'the two have no commit in common',
+  merge_several_bases: 'the two have more than one latest commit in common, so there is no single one to merge from',
+  merge_submodule: 'a submodule was changed',
+  merge_binary: 'a file in conflict is not text',
+  merge_not_content: 'a conflict is about more than the lines of one file, such as a file deleted, renamed or turned into a folder on one side',
+  merge_closed_path: 'a file in conflict is one that no writer may change',
+  // More files than are settled here: the runner's own limit, or the most files a settling run may change.
+  merge_too_many_conflicts: 'too many files are in conflict',
+  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 512 KiB at most',
+  merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',
+  // One merge or check of a settling runs at a time on the runner, and the limit counts the wait for the one before.
+  merge_time_limit: 'the merge, with the wait for another merge on the runner to finish, took longer than it may',
+  merge_output_too_large: "git's account of the merge, a list of the paths it concerns, or the list of changed paths was too long",
+  merge_git_failed: 'git failed on the content of the repository',
+  merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',
+  merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',
+  merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',
+  merge_check_failed: 'the check the merge makes of its own result did not hold',
+  // These name no paths.
+  merge_too_many_shared_paths: 'both sides changed more of the same paths, each in its own way, than are merged here',
+  merge_rename_limit: 'a side that both added and deleted paths added and deleted more of them than the search for renamed files takes',
+  merge_too_much_to_read: 'the files the merge would have to read add up to more than it reads',
+  merge_too_many_lines: 'the merge concerns more lines than it takes',
+  merge_too_many_changed_paths: 'the merge concerns more changed paths than it takes',
+};
+const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';
+const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
+// The files a failed merge concerns, from git, shown as code on one line each, ten at most.
+const concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);
+const shownPath = (p) => tick + cut(String(p).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'"), 200) + tick;
+const files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');
+const main = tick + config.target.default_branch + tick;
+const why = (c) => {
+  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests without a conflict';
+  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests: ' + mergeReason(c);
+  return reasons[c];
+};
+// What an update that failed says. The reviewer's own words are not repeated, as on any issue.
+const updateWhy = (c) => {
+  if (refusedMerge(c)) return mergeReason(c);
+  if (c === 'budget_stop' || c === 'budget_month' || c === 'budget_unavailable') return 'no budget could be held for settling the conflict';
+  if (c === 'change_not_allowed') return 'the files as settled were refused before they could be published, because a conflict mark was left, a file that was not in conflict was changed, or another rule was broken';
+  if (c === 'merge_not_fast_forward') return 'the branch moved on GitHub while it was being brought up to date';
+  if (c === 'review_blocking' || c === 'review_overruled') return 'a review of the settled merge against the issue did not pass';
+  if (c === 'review_weakened_check') return 'a review of the settled merge found that a file of it weakens a check';
+  if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';
+  return reasons[c] || 'it did not finish';
+};
+const blocking = reviewed && reviewed.review && Number.isInteger(reviewed.review.blocking) ? reviewed.review.blocking : null;
+const failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocking > 0
+  ? 'a review of the change against the issue found ' + blocking + (blocking === 1 ? ' blocking finding' : ' blocking findings') : why(c));
+// How many attempts there have been, said when a writer's issue leaves the queue after more than one, or at the cap.
+const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;
+// An attempt that ended before its run does not count among them.
+const made = attempts - (note && note.started ? 0 : 1);
+const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
+  ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
+// The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
+// issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.
+const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];
+const keptSaid = leftList.length === 0 ? ''
+  : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
+    : ' The branches ' + leftList.map((b) => tick + b + tick).join(', ') + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request.');
+// A change that weakens a check goes to a person whatever its attempt (D-077). Below the cap, another attempt is a person's to ask for.
+const heldSaid = cause !== 'review_weakened_check' ? ''
+  : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
+    + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');
 let report = null;
-if (outcome === 'pull_request') {
+if (returned) {
+  // The label stays, so the next execution finds the issue again.
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Todo'],
+      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
+        + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')
+        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '
+        + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
+    },
+  };
+} else if (outcome === 'pull_request') {
   const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText },
+    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText + keptSaid },
   };
 } else if (outcome === 'planned') {
   // The label stays, so the next execution finds the issue again and starts a writer from the tag.
@@ -1768,7 +4664,24 @@ if (outcome === 'pull_request') {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
-} else if (gateAway) {
+} else if (gateGaveUp) {
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: {
+      id: pick.issue.id,
+      state: config.linear.states['Backlog'],
+      label: config.linear.label_ready,
+      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
+    },
+  };
+} else if (cause === 'mark_not_taken') {
+  // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,
+  // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.
+  report = {
+    query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states['Todo'] },
+  };
+} else if (gateAway || budgetAway) {
   // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
 } else if (!replay && gateStopped) {
   // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
@@ -1778,8 +4691,32 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (pick.tests_tag ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + ' It is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
     },
+  };
+} else if (update) {
+  // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose
+  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway. An update whose CI did
+  // not pass is pushed already, and it goes to the backlog for a person as well.
+  const lead = 'The pull request ' + pull.url;
+  const check = tick + 'npm run check' + tick;
+  const ciPassed = ci !== null && ci.conclusion === 'success';
+  const ciText = outcome !== 'updated' ? '' : (ciPassed ? ' CI passed.' : ' CI ended as ' + (ci ? ci.conclusion : 'not_started') + ', so the issue is back in the backlog for a person to look at.');
+  let body;
+  if (outcome === 'up_to_date') body = lead + ' is up to date with the default branch ' + main + ' already, so nothing was changed.';
+  else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'
+    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.' + ciText;
+  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;
+  // A push that got no answer may have landed, so nothing is said to have failed.
+  else if (cause === 'push_not_known') body = lead + ' was being brought up to date with the default branch ' + main + ', and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.';
+  else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
+    // A review that found a weakened check names the files it found, and not the files that were in conflict.
+    + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')
+      : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))
+    + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
+  report = {
+    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
   };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
@@ -1789,7 +4726,7 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {
@@ -1799,30 +4736,87 @@ if (outcome === 'pull_request') {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (cause === 'pull_request_refused' && prRes && prRes.statusCode === undefined
-        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer, so one may exist all the same'
-        : 'An attempt at this issue ended without a pull request: ' + (reasons[cause] || 'it did not finish')) + '. The issue is back in the backlog and is no longer marked as ready.',
+      body: cause === 'attempts_used'
+        ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '
+          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
+          + ' The issue is back in the backlog and is no longer marked as ready.'
+        : cause === 'tests_not_agreed'
+        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'
+        : (cause === 'pull_request_refused' && prUnclear
+        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'
+        : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
+          : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'
+        + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
+        + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
+  // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
+  // that makes the comment and not the move is not asked for the comment at every execution.
+  if ((cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) || (cause === 'attempts_used' && pick.attempts_used_said === true)) {
+    report = {
+      query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+      variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
+    };
+  }
 }
 const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
 const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
 const gt = gated ? gated.gate : {};
-// The findings as they stood after the rule, as many as fit in one cell.
-const kept = [];
-for (const f of rv.findings) {
-  if (JSON.stringify(kept.concat([f])).length > 30000) break;
-  kept.push(f);
+// The findings as they stood after the rule, in one cell of at most 30,000 characters (D-077). Each string of a finding takes
+// at most 1,000 characters of the cell, and a longer one is cut between two characters and ends in a mark. The blocking
+// findings go first, in the order of the review, and every one of them is kept: when they would not fit at that length, each
+// of their strings is cut to 100, which holds the 50 a verdict may have. The comments follow, and one that does not fit in
+// what is left is passed over for those after it. A character that clean takes out of a writer's note is written as its
+// escape, so that the cell shows it and reads back as it was.
+const cellMost = 30000;
+const cutMark = ' (cut)';
+const cellText = (v) => JSON.stringify(v).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''));
+const bounded = (t, most) => {
+  const text = String(t);
+  if (cellText(text).length - 2 <= most) return text;
+  let out = '';
+  let used = 0;
+  for (const c of text) {
+    const w = cellText(c).length - 2;
+    if (used + w > most - cutMark.length) break;
+    out += c;
+    used += w;
+  }
+  return out + cutMark;
+};
+// The fields of each basis, as the schema of a verdict has them. Nothing else of a finding is kept.
+const basisFields = { acceptance_criterion: ['criterion'], test: ['file', 'name'], policy_rule: ['rule'], behavioural_defect: ['expected', 'observed'], weakened_check: ['file', 'does'] };
+const storedOf = (f, most) => {
+  const out = { severity: f.severity === 'blocking' ? 'blocking' : 'comment', message: bounded(f.message === undefined ? '' : f.message, most) };
+  if (f.path !== undefined) out.path = bounded(f.path, most);
+  if (Number.isInteger(f.line)) out.line = f.line;
+  if (f.rests_on && typeof f.rests_on === 'object') {
+    const r = f.rests_on;
+    out.rests_on = { kind: bounded(r.kind, most) };
+    for (const k of Object.prototype.hasOwnProperty.call(basisFields, r.kind) ? basisFields[r.kind] : []) if (r[k] !== undefined) out.rests_on[k] = bounded(r[k], most);
+  }
+  return out;
+};
+const foundBlocking = rv.findings.filter((f) => f && typeof f === 'object' && f.severity === 'blocking');
+const foundComments = rv.findings.filter((f) => f && typeof f === 'object' && f.severity !== 'blocking');
+let kept = foundBlocking.map((f) => storedOf(f, 1000));
+if (cellText(kept).length > cellMost) kept = foundBlocking.map((f) => storedOf(f, 100));
+for (const f of foundComments) {
+  const item = storedOf(f, 1000);
+  if (cellText(kept.concat([item])).length <= cellMost) kept.push(item);
 }
-const findingsText = rv.findings.length > 0 ? JSON.stringify(kept) : '';
+const findingsText = rv.findings.length > 0 ? cellText(kept) : '';
 const row = {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
   source: replay ? 'replay' : 'loop',
   issue_key: pick.issue.key,
+  // When Linear says the issue last changed, as read at the start. The count of tries without an answer goes by it.
+  issue_updated_at: pick.issue.updated_at || '',
   stage: pick.stage,
-  attempt: 1,
+  // A writer's attempt at the issue against its tests, counted from the Run log. Every other stage is attempt 1.
+  attempt: Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1,
   model: pick.model_id,
   pseudonym: pick.pseudonym,
   effort: pick.effort,
@@ -1832,15 +4826,27 @@ const row = {
   workspace_id: prep ? prep.workspace_id : '',
   run_id: note && note.started ? note.run_id : '',
   branch: pick.branch,
-  base_sha: prep ? prep.base_sha : '',
-  head_sha: assess ? assess.head_sha : '',
-  pr_number: pr ? pr.number : null,
-  pr_url: pr ? pr.url : '',
+  // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the
+  // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.
+  // A write that ended at the cap made no workspace, and keeps the commit of the tests it was for, as the tag gave it.
+  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : (cause === 'attempts_used' ? pick.tests_sha : '')),
+  head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),
+  pr_number: pr ? pr.number : (update && pull ? pull.number : null),
+  pr_url: pr ? pr.url : (update && pull ? pull.url : ''),
+  // The merge of the default branch, when one was asked for. With base_sha these are the two heads the update was for,
+  // and the look at open pull requests hands nothing back again for the same two.
+  merge_outcome: merge ? merge.outcome : '',
+  merge_default_sha: update ? (merge && prep.base_sha ? merge.default_sha : (pull ? String(pull.default_sha || '') : '')) : (merge ? merge.default_sha : ''),
+  merge_conflicts: merge && merge.conflicts.length > 0 ? JSON.stringify(merge.conflicts) : '',
+  merge_appended: merge && merge.appended.length > 0 ? JSON.stringify(merge.appended) : '',
   ci_conclusion: ci ? ci.conclusion : '',
-  verify_exit: checks ? checks.verify_exit : null,
-  verify_ms: checks ? checks.verify_ms : null,
+  verify_exit: checks ? checks.verify_exit : (updateChecks ? updateChecks.verify_exit : null),
+  verify_ms: checks ? checks.verify_ms : (updateChecks ? updateChecks.verify_ms : null),
+  // The end of what a writer's check printed when it did not pass, made plain and without the lines the scan flagged.
+  verify_output: checks && typeof checks.verify_output === 'string' ? checks.verify_output : '',
   cost_usd: n(m.cost_usd),
   requests: n(m.requests),
+  requests_unmetered: n(m.requests_unmetered),
   input_tokens: n(m.input_tokens),
   output_tokens: n(m.output_tokens),
   cache_read_tokens: n(m.cache_read_tokens),
@@ -1868,6 +4874,9 @@ const row = {
   gate_output_tokens: n(gt.output_tokens),
   gate_seconds: n(gt.seconds),
   gate_policy: gt.policy || '',
+  // What the gate was asked, with the policy's hash, and the row whose allow was reused when nothing was asked.
+  gate_hash: typeof gt.hash === 'string' ? gt.hash : '',
+  gate_reused_from: Number.isInteger(gt.reused_from) && gt.reused_from > 0 ? gt.reused_from : null,
   review_outcome: rv.outcome,
   review_model: rv.model,
   review_effort: rv.effort,
@@ -1884,7 +4893,7 @@ const row = {
   config_sha: base.config_sha,
   execution_id: String($execution.id),
 };
-return [{ json: { outcome, cause, report, row } }];`
+return [{ json: { outcome, cause, report, returned, row } }];`
     }
   }
 });
@@ -1893,7 +4902,8 @@ const reportOnIssue = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report on the issue',
+    name: 'Report on the issue', position: at('Report on the issue'),
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -1902,8 +4912,274 @@ const reportOnIssue = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.report) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Build the record").first().json.report) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// An update's row is what keeps the look from handing its pull request back again, and the row of an attempt that sends
+// its issue round, or whose review found a weakened check, is what counts that attempt and what the next attempt is told
+// from, so each is written before anything is said in Linear. Until then the issue
+// is In Progress with its label, out of the queue, and keeps the loop from taking another. The other stages are guarded
+// by the state of their issue in Linear, and their rows keep Linear's answer to the report, so they report first.
+const rowFirst = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Row first?', position: at('Row first?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportAfterTheRow = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Report after the row?', position: at('Report after the row?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const reportAfterRow = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Report after the row', position: at('Report after the row'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Build the record").first().json.report) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
+// issue round or whose review found a weakened check, whose row is not there says nothing in Linear: the execution stops,
+// and the issue is left In Progress.
+const checkTheRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the row', position: at('Check the row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const pick = $('Pick one issue').first().json;
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  const row = $('Build the record').first().json.row;
+  // Linear was told before the row only when the report went and Linear confirmed every part of it.
+  const res = ran('Report on the issue') ? ($('Report on the issue').first().json || {}) : null;
+  const data = res && res.data && typeof res.data === 'object' ? res.data : null;
+  const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  const record = $('Build the record').first().json;
+  const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
+    : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
+      : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
+  // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
+  // takes out any run of 32 letters and digits, a whole commit id among them.
+  const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
+  if (row.pr_number) what.push('pull request ' + row.pr_number);
+  if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
+  if (row.workspace_id) what.push('workspace ' + row.workspace_id);
+  // A writer's row is what counts its attempt, names its branch and keeps its tests, so the fields those rest on are given
+  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps.
+  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'started_at', 'execution_id'];
+  const enter = {};
+  for (const k of keep) enter[k] = row[k] === undefined ? null : row[k];
+  enter.detail = 'entered by hand: the Run log did not take this row';
+  throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
+    + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
+    + linear
+    + ' The answer: ' + cut(JSON.stringify(written), 200) + '.'
+    + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
+}
+return $input.all();`
+    }
+  }
+});
+
+// The report of an update, or of an attempt that sends its issue round or whose review found a weakened check, comes after
+// its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
+// ready label, and that keeps the loop from taking another. The execution then ends in an error, so that a notice says so.
+const checkTheReport = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the report', position: at('Check the report'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+if (ran('Report after the row')) {
+  const res = $('Report after the row').first().json || {};
+  const data = res.data && typeof res.data === 'object' ? res.data : null;
+  const ok = !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+  if (!ok) {
+    const pick = $('Pick one issue').first().json;
+    throw new Error('Linear did not take all of the report of the ' + (pick.stage === 'update' ? 'update of ' : 'attempt at ') + pick.issue.key
+      + '. Its row is in the Run log. The issue may still be In Progress with the ready label, which keeps the loop from taking another. Linear: '
+      + cut(res.errors ? JSON.stringify(res.errors) : 'no answer', 200));
+  }
+}
+return $input.all();`
+    }
+  }
+});
+
+// What was held is settled before the record is written, so that the row says what the ledger counted.
+const closeTheBudget = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Close the budget', position: at('Close the budget'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// What each reservation is settled with. A part that was billed counts with its cost, a part that may have been
+// billed counts with all that was held for it, and a part that was certainly never asked counts with nothing.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const budget = first('Assess the budget');
+// An update that met a conflict held the settling run and its review once the conflict was known.
+const settling = first('Assess the settling budget');
+const row = $('Build the record').first().json.row;
+const paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+// The statuses that say a request was turned away before any work was done on it.
+const turnedAway = (status) => [400, 401, 403, 404, 409, 413, 422, 429].includes(status);
+// One request to a model's API. An answer with status 200 was billed, and a cost that is not known is all that was held.
+// No status, or a fault on the far side, means nobody knows, and then what was held is counted.
+const request = (res, cost, held) => {
+  if (!res) return 0;
+  if (typeof res.statusCode !== 'number') return held;
+  if (res.statusCode === 200) return paid(cost) ? cost : held;
+  return turnedAway(res.statusCode) ? 0 : held;
+};
+const start = first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key');
+const spent = (part) => {
+  if (part.what === 'gate') return request(first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key'), row.gate_cost_usd, part.usd);
+  if (part.what === 'review') return request(first('Ask the reviewer'), row.review_cost_usd, part.usd);
+  if (part.what === 'run') {
+    if (!start) return 0;
+    // A start that got no answer may have begun. One the runner turned away spent nothing.
+    if (typeof start.statusCode !== 'number') return part.usd;
+    // The runner names its reason when it starts nothing: it did not accept the reservation, or could not ask the ledger about it.
+    const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';
+    const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable';
+    if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) || notStarted ? 0 : part.usd;
+    // The runner took the run on, and its cost is what the proxy metered, as long as the proxy says it metered every
+    // request. A run that sent no request cost nothing.
+    const metered = row.requests_unmetered === 0;
+    if (metered && paid(row.cost_usd)) return row.cost_usd;
+    if (metered && row.cost_usd === 0 && row.requests === 0) return 0;
+    // Otherwise some of the cost may be missing, and all that was held counts, or the metered cost where that is more.
+    return Math.max(part.usd, paid(row.cost_usd) ? row.cost_usd : 0);
+  }
+  return part.usd;
+};
+const list = (x, key) => (x && Array.isArray(x[key]) ? x[key] : []);
+const held = list(budget, 'held').concat(list(settling, 'held'));
+const lost = list(budget, 'lost').concat(list(settling, 'lost'));
+const closing = (h, usd) => ({ none: false, ref: h.ref, provider: h.provider, usd, model: h.model, issue_key: h.issue_key, source: h.source });
+const out = held.map((h) => closing(h, Math.ceil(h.parts.reduce((sum, part) => sum + spent(part), 0) * 1e9) / 1e9))
+  // Nothing was asked of a model under a reservation that was never confirmed, so it is closed at nothing.
+  .concat(lost.map((h) => closing(h, 0)));
+if (out.length === 0) return [{ json: { none: true } }];
+return out.map((c) => ({ json: c }));`
+    }
+  }
+});
+
+const anythingToSettle = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anything to settle?', position: at('Anything to settle?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const settleTheBudget = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Settle the budget', position: at('Settle the budget'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/ledger/settle'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+const readTheSettles = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the settles', position: at('Read the settles'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+// One item whatever was settled, so that what follows runs once. The amount is the one the ledger says it holds.
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const closing = $('Close the budget').all().map((i) => i.json).filter((c) => c.none !== true);
+const answers = ran('Settle the budget') ? $input.all().map((i) => i.json) : [];
+let settled = 0;
+const notice = [];
+const open = [];
+closing.forEach((c, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (a.statusCode === 200 && b.settled === true && b.ref === c.ref && typeof b.spent_usd === 'number' && Number.isFinite(b.spent_usd)) {
+    settled += b.spent_usd;
+    if (b.notice_crossed_now === true && !notice.includes(c.provider)) notice.push(c.provider);
+  } else {
+    open.push(c.ref + ' ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));
+  }
+});
+return [{ json: {
+  any: closing.length > 0,
+  settled_usd: Math.round(settled * 1e9) / 1e9,
+  notice: notice.join(','),
+  open: cut(open.join(', '), 500),
+} }];`
     }
   }
 });
@@ -1912,24 +5188,44 @@ const runLogRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Run log row',
+    name: 'Run log row', position: at('Run log row'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const record = $('Build the record').first().json;
-const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+const first = (name) => (ran(name) ? $(name).first().json : null);
+const record = $('Build the record').first().json;
+const res = first('Report on the issue');
 const row = { ...record.row };
-if (res.errors) row.detail = (row.detail + ' linear: ' + JSON.stringify(res.errors).slice(0, 200)).trim();
+// Errors with no data at all are a report Linear ran none of.
+if (res && res.errors) row.detail = (row.detail + ' linear: ' + (!('data' in res) ? 'not run ' : '') + cut(JSON.stringify(res.errors), 200)).trim();
+// A report that got no answer leaves the issue as it was in Linear, and somebody has to put that right.
+else if (res && (res.data === undefined || res.data === null)) row.detail = (row.detail + ' linear: no answer').trim();
+// What the ledger held for this execution and what it counted at the end, the hold for settling a merge included.
+const budget = first('Assess the budget');
+const settling = first('Assess the settling budget');
+const closed = first('Read the settles');
+row.budget_reserved_usd = budget || settling ? Math.round(((budget ? budget.reserved_usd : 0) + (settling ? settling.reserved_usd : 0)) * 1e6) / 1e6 : null;
+row.budget_settled_usd = closed && closed.any ? closed.settled_usd : null;
+// The providers whose spend passed the notice line with this execution.
+row.budget_notice = closed ? closed.notice : '';
+// The reservations that could not be closed. They stay held in the ledger until they are settled by hand.
+row.budget_open = closed ? closed.open : '';
 return [{ json: row }];`
     }
   }
 });
 
+// An insert that returns no item would end the branch here, and the check after it would not run. With an item always
+// passed on, the check sees the empty answer and stops the execution. An error of the insert stops it as well.
 const writeRunLog = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write run log',
+    name: 'Write run log', position: at('Write run log'),
+    alwaysOutputData: true,
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -1943,7 +5239,9 @@ const removeWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Remove workspace',
+    name: 'Remove workspace', position: at('Remove workspace'),
+    // Clearing up comes after the record. When the runner does not answer, the result of a replay is still written to its row.
+    onError: 'continueRegularOutput',
     parameters: {
       method: 'DELETE',
       url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Build the record").first().json.row.workspace_id || "none" }}'),
@@ -1955,11 +5253,11 @@ const removeWorkspace = node({
 const fromAReplaySet = ifElse({
   version: 2.2,
   config: {
-    name: 'From a replay set?',
+    name: 'From a replay set?', position: at('From a replay set?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true && !String($("Build the record").first().json.cause).startsWith("budget_") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -1970,7 +5268,7 @@ const replayResult = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Replay result',
+    name: 'Replay result', position: at('Replay result'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -2007,7 +5305,7 @@ const writeTheResult = node({
   type: 'n8n-nodes-base.evaluation',
   version: 4.8,
   config: {
-    name: 'Write the result',
+    name: 'Write the result', position: at('Write the result'),
     parameters: {
       operation: 'setOutputs',
       source: 'dataTable',
@@ -2021,7 +5319,7 @@ const scoreTheResult = node({
   type: 'n8n-nodes-base.evaluation',
   version: 4.8,
   config: {
-    name: 'Score the result',
+    name: 'Score the result', position: at('Score the result'),
     parameters: {
       operation: 'setMetrics',
       metric: 'customMetrics',
@@ -2030,10 +5328,20 @@ const scoreTheResult = node({
   }
 });
 
-const afterRecord = removeWorkspace.to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
+const afterRecord = removeWorkspace.to(checkTheReport).to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
 
-const record = buildTheRecord.to(
-  reportToLinear.onTrue(reportOnIssue.to(runLogRow.to(writeRunLog).to(removeWorkspace))).onFalse(runLogRow)
+// The budget is closed before anything is said in Linear, so that a report that fails cannot leave a reservation held.
+const record = buildTheRecord.to(closeTheBudget);
+const settle = closeTheBudget.to(
+  anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
+);
+// The row of an update, or of an attempt that sends its issue round, comes before its report. Every other stage reports
+// first, and its row keeps Linear's answer.
+const report = readTheSettles.to(
+  rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
+);
+const afterRow = runLogRow.to(writeRunLog).to(checkTheRow).to(
+  reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace)
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
@@ -2042,18 +5350,67 @@ const reviewLane = getTheChangeForReview.to(readThePlan).to(composeTheReview).to
     .onTrue(askTheReviewer.to(validateTheVerdict).to(scanTheVerdict).to(assessTheReview))
     .onFalse(assessTheReview)
 );
+// An update that settled a conflict is pushed after its review, and only on a pass. Nothing of it opens a pull request.
 const afterReview = assessTheReview.to(
-  openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord)
+  anUpdate
+    .onTrue(reviewPassed.onTrue(pushTheUpdate).onFalse(buildTheRecord))
+    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord))
 );
+
+// The look at the loop's open pull requests, in a live run, before an issue is taken.
+const lookLane = lookAtOpenPullRequests
+  .onTrue(listOpenPullRequests.to(readTheOpenedPullRequests).to(readTheOpenPullRequests).to(
+    anyToLookAt
+      .onTrue(getEachPullRequest.to(getTheDefaultBranchHead).to(findTheirIssues).to(readEarlierUpdates).to(readTheStopNotices).to(chooseAHandBack))
+      .onFalse(chooseAHandBack)
+  ))
+  .onFalse(findReadyIssues);
+// The first row of a hand-back is written and checked before Linear is asked, and Linear's answer goes into a second. The
+// label and the move to Todo are asked for first, and the comment only once Linear has confirmed both. A hand-back that
+// stops after its last try writes a notice before its second row. A stop whose try ended before either is noticed by the
+// next look, through the same nodes.
+const afterLook = chooseAHandBack.to(
+  handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
+    .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(findReadyIssues))
+);
+const afterMove = readTheMove.to(commentNow.onTrue(commentOnTheHandBack.to(noteWhatLinearDid)).onFalse(noteWhatLinearDid));
+const afterHandBack = noteWhatLinearDid.to(
+  handBackStopped.onTrue(noteTheStoppedHandBack.to(writeTheHandBackNotice).to(checkTheNotice).to(writeWhatLinearDid)).onFalse(writeWhatLinearDid)
+);
+const afterSecondRow = writeWhatLinearDid.to(checkWhatWasWritten).to(findReadyIssues);
+
+// An update. A merge without a conflict goes to its checks. A conflict is held for and settled by a writer first, and the
+// writer's run is followed by the same nodes as any other run. An update that found its branch up to date ends here.
+const updateLane = mergedCleanly
+  .onTrue(verifyTheUpdate)
+  .onFalse(inConflict
+    .onTrue(planTheSettlingSpend.to(reserveTheSettlingBudget).to(assessTheSettlingBudget).to(
+      settlingBudgetHeld.onTrue(anthropicModel).onFalse(buildTheRecord)
+    ))
+    .onFalse(buildTheRecord));
+const updateChecks = verifyTheUpdate.to(assessTheUpdate).to(
+  updateVerified
+    .onTrue(reviewTheUpdate.onTrue(getTheChangeForReview).onFalse(pushTheUpdate))
+    .onFalse(buildTheRecord)
+);
+const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(updatePushed.onTrue(waitForCi).onFalse(buildTheRecord));
 
 // The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
 const gateLane = composeTheGate.to(
-  anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate))
+  reusePossible
+    .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer.onTrue(assessTheGate).onFalse(anthropicClassifier)))
+    .onFalse(anthropicClassifier)
 );
-const afterGate = combineTheGate.to(assessTheGate).to(goOn.onTrue(liveRun).onFalse(buildTheRecord));
+const classifierLane = anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate));
+const afterGate = combineTheGate.to(assessTheGate).to(
+  gateAwayInALiveRun
+    .onTrue(readEarlierTries.to(countTheTries).to(buildTheRecord))
+    .onFalse(goOn.onTrue(liveRun).onFalse(buildTheRecord))
+);
 
+// A written change is reviewed once its CI has finished. An update ends there, with what CI said in its record.
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
-  ciFinished.onTrue(reviewLane).onFalse(waitForCi)
+  ciFinished.onTrue(ciOfAnUpdate.onTrue(buildTheRecord).onFalse(reviewLane)).onFalse(waitForCi)
 );
 
 const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
@@ -2061,43 +5418,83 @@ const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
 );
 
 const afterRun = runUsable
-  .onTrue(planning.onTrue(planLane).onFalse(verifyChange.to(scanTexts).to(assessChecks).to(
-    checksPassed
-      .onTrue(publishTheChange
-        .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
-        .onFalse(reviewLane))
-      .onFalse(buildTheRecord)
-  )))
+  .onTrue(planning.onTrue(planLane).onFalse(settlingAMerge
+    .onTrue(readTheSettledWorkspace.to(checkTheSettling).to(settled.onTrue(verifyTheUpdate).onFalse(buildTheRecord)))
+    .onFalse(verifyChange.to(readTheCheckOutput).to(scanTexts).to(assessChecks).to(
+      checksPassed
+        .onTrue(publishTheChange
+          .onTrue(pushBranch.to(checkPush).to(pushed.onTrue(afterPush).onFalse(buildTheRecord)))
+          .onFalse(reviewLane))
+        .onFalse(buildTheRecord)
+    ))))
   .onFalse(buildTheRecord);
 
 const follow = noteTheRun.to(waitForWriter).to(getRun).to(
   runFinished.onTrue(assessRun.to(afterRun)).onFalse(waitForWriter)
 );
 
-export default workflow('issue-to-pull-request', 'Issue to pull request')
+// A writer's run, or the run that settles a merge, starts with the key of its provider.
+const startTheRun = anthropicModel
+  .onTrue(startWriterAnthropic.to(follow))
+  .onFalse(startWriterFireworks.to(follow));
+
+const flow = workflow('issue-to-pull-request', 'Issue to pull request')
   .add(everyFiveMinutes)
   .to(readConfiguration)
   .to(parseConfiguration)
-  .to(findReadyIssues)
+  .to(fromTheStopForm
+    .onTrue(stopAsked
+      .onTrue(setTheStopSwitch.to(noteTheSwitch.to(writeTheNotice)))
+      .onFalse(clearTheStopSwitch.to(noteTheSwitch)))
+    .onFalse(readTheStopSwitch))
+  .add(readTheStopSwitch)
+  .to(loopStopped.onFalse(lookAtOpenPullRequests))
+  .add(lookLane)
+  .add(afterLook)
+  .add(afterMove)
+  .add(afterHandBack)
+  .add(afterSecondRow)
+  .add(findReadyIssues)
   .to(chooseTheIssue)
+  .to(readThePlannedTests)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(askTheGate.onTrue(gateLane).onFalse(liveRun))
+  .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .add(planTheSpend)
+  .to(reserveTheBudget)
+  .to(assessTheBudget)
+  .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
+    .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord)).onFalse(buildTheRecord)))
+    .onFalse(buildTheRecord)))
+  .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
+  .add(classifierLane)
   .add(afterGate)
-  .add(liveRun.onTrue(markInProgress.to(createWorkspace)).onFalse(createWorkspace))
+  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(scanTheEarlierNotes).onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))
+  .add(scanTheEarlierNotes).to(createWorkspace)
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
-    .onTrue(anthropicModel
-      .onTrue(startWriterAnthropic.to(follow))
-      .onFalse(startWriterFireworks.to(follow)))
+    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(anthropicModel))
     .onFalse(buildTheRecord))
+  .add(startTheRun)
+  .add(updateChecks)
+  .add(updatePush)
   .add(runNow)
   .to(readConfiguration)
   .add(replayRequest)
   .to(readConfiguration)
   .add(replaySet)
   .to(readConfiguration)
+  .add(stopOrStart)
+  .to(readConfiguration)
   .add(afterRecord)
   .add(afterReview)
-  .add(record);
+  .add(record)
+  .add(settle)
+  .add(report)
+  .add(afterRow);
+
+for (const name of PLACES.keys()) {
+  if (!placed.has(name)) throw new Error('a place on the canvas for a node that is not there: ' + name);
+}
+export default notes.reduce((all, note) => all.add(note), flow);

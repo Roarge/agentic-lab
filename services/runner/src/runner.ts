@@ -23,15 +23,19 @@ import {
   stopContainer,
   waitContainer,
 } from './docker.js';
+import { type AnswerChecker, httpAnswerChecker, watchAnswers } from './answers.js';
 import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
-import { listUntrustedFiles, measureTrees, readUntrusted, removeTree, type TreeOver, writeAtomic } from './fsutil.js';
-import { abortAm, cloneReachable, dropUnreachable, git, isAuthRefusal, resetAttributes, SHA } from './git.js';
-import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters } from './identity.js';
-import { capFindings, commitsBetween, type Finding } from './inspect.js';
+import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, writeAtomic } from './fsutil.js';
+import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
+import { pathText, splitZ } from './gitpath.js';
+import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
+import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
+import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
 import type { Logger } from './log.js';
+import { armPrices, type ModelTable } from './models.js';
 import { pickStaticAddress } from './net.js';
 import {
   agentSpec,
@@ -49,8 +53,9 @@ import {
 } from './sandbox.js';
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
-import type { RunRecord, Store, WorkspaceRecord } from './store.js';
-import type { PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
+import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
+import type { MergeRequest, PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -72,16 +77,100 @@ function remoteFailure(err: unknown, what: string): RunnerError {
   return isAuthRefusal(err) ? new RunnerError(401, AUTH_REFUSED) : new RunnerError(502, `${what}: ${short(err)}`);
 }
 
-/** An error with an HTTP status, for refusals the caller should see. */
+/** An error with an HTTP status, for refusals the caller should see, and a code where a caller acts on which refusal it is. */
 export class RunnerError extends Error {
   override name = 'RunnerError';
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
+    /** The repository paths a refusal concerns, as for a merge that cannot be made. */
+    readonly paths?: string[],
   ) {
     super(message);
   }
 }
+
+/** The refusal of a verification, push or tag while a merge waits for a run to settle its conflicts. */
+export const MERGE_UNSETTLED = 'the merge has conflicts that no run has settled yet';
+
+/** What POST /workspaces answers about a merge. */
+export interface MergeAnswer {
+  outcome: MergeRecord['outcome'];
+  default_branch: string;
+  default_sha: string;
+  /** The workspace head after the merge: the merge commit when merged, otherwise the ref's head. */
+  head_sha: string;
+  conflicts: string[];
+  appended: string[];
+  marker_size: number;
+}
+
+/**
+ * The refusals of a run start that concern its reservation, with the code
+ * each is answered with. None of them starts anything or spends anything.
+ * The texts never repeat the ref.
+ */
+export const RESERVATION_REFUSALS = {
+  reservation_used: 'the reservation has already started a run',
+  reservation_unknown: 'the ledger holds nothing under reservation_ref',
+  reservation_closed: 'the reservation is settled or released, so nothing is held under it',
+  reservation_other_provider: 'the reservation is for another provider than the one the run spends at',
+  reservation_not_for_a_run: 'the reservation was not made with the kind run, so it may hold spending that is not the run\'s',
+  reservation_too_small: 'the reservation holds less than the smallest cost cap, USD 0.000001',
+  reservation_too_large: 'the reservation holds more than the egress proxy takes as a cost cap, USD 1000000',
+  ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
+} as const;
+export type ReservationRefusal = keyof typeof RESERVATION_REFUSALS;
+
+/** A run request whose model the runner's table of models does not have at the request's upstream host. The model is not repeated. */
+export const MODEL_NOT_IN_TABLE = 'the model is not in the runner\'s table of models at the run\'s upstream host';
+
+function refusal(code: ReservationRefusal): RunnerError {
+  return new RunnerError(code === 'ledger_unavailable' ? 503 : 409, RESERVATION_REFUSALS[code], code);
+}
+
+/** The egress proxy takes a cost cap in whole micro-dollars, from above 0 to USD 1,000,000. */
+const MAX_CAP_MICRO = 1_000_000n * 1_000_000n;
+
+/**
+ * The cost cap for a reservation of so many nano-dollars: the amount held,
+ * rounded down to the micro-dollar the egress proxy counts in, so that the
+ * cap is never above what is held. Exported for tests.
+ */
+export function capOf(nano: bigint): number {
+  const micro = nano / 1000n;
+  if (micro < 1n) throw refusal('reservation_too_small');
+  if (micro > MAX_CAP_MICRO) throw refusal('reservation_too_large');
+  // Six decimals at most, and at most 13 digits in all, which a double holds exactly enough for String to give them back.
+  return Number(`${(micro / 1_000_000n).toString()}.${(micro % 1_000_000n).toString().padStart(6, '0')}`);
+}
+
+/**
+ * The cost cap that an answer of the ledger allows a run at the provider,
+ * or the refusal. The same checks, in the same order, at the start and at
+ * the second read.
+ */
+function capUnder(held: ReservationAnswer, provider: string): number {
+  if (held.kind === 'unavailable') throw refusal('ledger_unavailable');
+  if (held.kind === 'unknown') throw refusal('reservation_unknown');
+  if (held.provider !== provider) throw refusal('reservation_other_provider');
+  if (held.kind === 'closed') throw refusal('reservation_closed');
+  // The run is capped at all the reservation holds, so it must hold the run's spend and nothing else.
+  if (!held.forRun) throw refusal('reservation_not_for_a_run');
+  return capOf(held.nano);
+}
+
+/**
+ * The usage of a run that the ledger stopped at the second read. The proxy
+ * was never armed, so it forwarded nothing, and no writer was started. The
+ * counts are the runner's own, in the form the proxy's /usage gives them.
+ */
+const NOTHING_SENT = {
+  state: 'unarmed',
+  totals: { cost_usd: '0' },
+  requests: { forwarded: 0, in_flight: 0, upstream_failures: 0, unmetered_success_responses: 0, incomplete_streams: 0 },
+} as const;
 
 const MAX_PATCHES = 500;
 export const MAX_PATCH_BYTES = 64 * 1024 * 1024;
@@ -109,6 +198,9 @@ function now(): string {
 function newId(prefix: 'w' | 'r' | 'v'): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
+
+/** The form of a workspace id that newId gives. */
+const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -182,6 +274,8 @@ export interface AppliedRecord {
   undo: () => Promise<void>;
   /** stop-all's signal, checked under the lock before the head moves. */
   signal: AbortSignal;
+  /** termsDigest of the run's identity terms, recorded when the run settles a merge. */
+  termsDigest: string;
 }
 
 /**
@@ -217,7 +311,90 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
   }
   ws.head_sha = outcome.head;
   ws.last_inspection = { run_id: run.id, head_sha: outcome.head, findings: capFindings([...a.findings, ...outcome.whole_findings]) };
+  // A run on a merge in conflict that applied has settled it. Recorded in the
+  // same save as the head, so that no saved state has the settling commit as
+  // the head and the merge still in conflict.
+  if (run.settles === true && ws.merge?.status === 'conflict') {
+    ws.merge.status = 'settled';
+    ws.merge.commit = outcome.head;
+    ws.merge.conflict_sha = null;
+    ws.merge.settled_by = run.id;
+    ws.merge.terms_digest = a.termsDigest;
+    // The export's findings as well, such as a merge commit it left out, since a later run's export cannot see them again.
+    ws.merge.carried = capFindings([...a.findings, ...outcome.whole_findings]);
+  }
   await a.saveWorkspace(ws);
+}
+
+export const IDENTITY_TERMS_CHANGED = 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those';
+
+/**
+ * Refuses a run on a workspace whose merge a run settled with other identity
+ * terms. The settled files were scanned with the settling run's terms, and
+ * later inspections look at the branch from the settling commit, so every
+ * later run, and the push after it, keeps those terms.
+ */
+function termsInForce(ws: WorkspaceRecord, req: RunRequest): void {
+  const settledWith = ws.merge?.terms_digest ?? null;
+  if (settledWith !== null && termsDigest(req.identity_terms) !== settledWith) throw new RunnerError(409, IDENTITY_TERMS_CHANGED, 'identity_terms_changed');
+}
+
+/** The commit a run's work copy is made at: the commit with the marks while a merge is in conflict, otherwise the workspace head. */
+export function startOf(ws: WorkspaceRecord): string {
+  return ws.merge?.status === 'conflict' && ws.merge.conflict_sha !== null ? ws.merge.conflict_sha : ws.head_sha;
+}
+
+/**
+ * Where the inspection of the whole branch starts: the runner's merge commit
+ * or the run's commit that settled the merge, so that what came from the
+ * default branch is never counted as a writer's, and otherwise the workspace
+ * base.
+ */
+export function inspectFrom(ws: WorkspaceRecord): string {
+  const m = ws.merge;
+  return m !== undefined && (m.status === 'merged' || m.status === 'settled') && m.commit !== null ? m.commit : ws.base_sha;
+}
+
+/** The answer about a merge, from the workspace record. */
+export function mergeAnswer(ws: WorkspaceRecord, m: MergeRecord): MergeAnswer {
+  return {
+    outcome: m.outcome,
+    default_branch: m.default_branch,
+    default_sha: m.default_sha,
+    head_sha: ws.head_sha,
+    conflicts: [...m.conflicts],
+    appended: [...m.appended],
+    marker_size: m.marker_size,
+  };
+}
+
+/**
+ * The harness's task.json for a run. A run without answer_check gets the
+ * fields it got before D-074, in the same order, so its file is the same.
+ */
+export function harnessTask(req: RunRequest): {
+  model: string;
+  system_prompt: string;
+  prompt: string;
+  max_turns: number;
+  git_author: RunRequest['git_author'];
+  effort: RunRequest['effort'];
+  max_output_tokens: number;
+  disable_experimental_betas: boolean;
+  answer_tries?: number;
+} {
+  return {
+    model: req.model,
+    system_prompt: req.system_prompt,
+    prompt: req.prompt,
+    max_turns: req.caps.max_turns,
+    git_author: req.git_author,
+    effort: req.effort,
+    max_output_tokens: req.max_output_tokens,
+    disable_experimental_betas: req.disable_experimental_betas,
+    // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
+    ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
+  };
 }
 
 export class Runner {
@@ -233,12 +410,29 @@ export class Runner {
   readonly #locks = new Map<string, Promise<unknown>>();
   readonly #reservedAddresses = new Set<string>();
   readonly #depsBuilds = new Map<string, Promise<void>>();
+  readonly #reservations: Reservations;
+  readonly #answerChecker: AnswerChecker;
+  /** The loop's table of models, baked into the image and checked against the host map before the runner starts. */
+  readonly #models: ModelTable;
+  /** Refs whose run start is being decided, so that two requests with one ref cannot both pass the check before either is recorded. */
+  readonly #startingRefs = new Set<string>();
 
-  constructor(config: Config, docker: Docker, store: Store, log: Logger) {
+  constructor(
+    config: Config,
+    docker: Docker,
+    store: Store,
+    log: Logger,
+    models: ModelTable,
+    reservations: Reservations = httpReservations(config.controlUrl),
+    answerChecker: AnswerChecker = httpAnswerChecker(config.controlUrl),
+  ) {
     this.#config = config;
+    this.#models = models;
     this.#docker = docker;
     this.#store = store;
     this.#log = log;
+    this.#reservations = reservations;
+    this.#answerChecker = answerChecker;
     this.#volume = dataVolume(config.dataVolume);
     this.#slots = new Slots(config.maxConcurrentRuns);
     this.#verifySlots = new Slots(config.maxConcurrentVerify);
@@ -305,13 +499,20 @@ export class Runner {
       await this.#cleanRunFiles(run).catch(() => undefined);
       crashed.set(run.workspace_id, [...(crashed.get(run.workspace_id) ?? []), run.id]);
     }
+    // A workspace whose making was cut short before its record was saved leaves its directory, clean clone and all.
+    for (const name of await fs.readdir(this.#abs('ws'))) {
+      if (WORKSPACE_ID.test(name) && !this.#store.workspaces.has(name)) {
+        await this.#remove(this.#abs(this.#rel(name)));
+        this.#log('workspace_files_removed', { workspace_id: name, reason: 'no_record' });
+      }
+    }
     for (const ws of this.#store.workspaces.values()) {
       if (ws.active_run !== null) {
         ws.active_run = null;
         await this.#store.saveWorkspace(ws);
       }
-      await removeTree(this.#abs(this.#rel(ws.id, 'verify')));
-      await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'verify')));
+      await this.#remove(this.#abs(this.#rel(ws.id, 'work')));
       await this.#repairBase(ws, crashed.get(ws.id) ?? []).catch(() => {
         this.#log('recover_failed', { workspace_id: ws.id });
       });
@@ -323,7 +524,29 @@ export class Runner {
     await fs.access(repo);
     await resetAttributes(repo);
     await abortAm(repo);
+    // A merge cut short leaves the index file it wrote the merged tree with,
+    // and a git command killed in its middle leaves its lock files, which make
+    // every later command fail. Nothing runs git in the clean clone now.
+    const gitDir = path.join(repo, '.git');
+    for (const name of await fs.readdir(gitDir)) {
+      if (/^runner-merge-\d+\.index$/.test(name) || name.endsWith('.lock')) await fs.rm(path.join(gitDir, name), { force: true });
+    }
+    for (const name of await fs.readdir(path.join(gitDir, 'refs'), { recursive: true })) {
+      if (name.endsWith('.lock')) await fs.rm(path.join(gitDir, 'refs', name), { force: true });
+    }
     await git(['checkout', '-q', '-f', '--detach', ws.head_sha], { cwd: repo });
+    // Under refs/runner only what the record accounts for stays, where it says: the commit
+    // with the marks while the merge waits for a run to settle it, and the runner's merge commit.
+    const kept = new Map<string, string>();
+    if (ws.merge?.status === 'conflict' && ws.merge.conflict_sha !== null) kept.set(CONFLICT_REF, ws.merge.conflict_sha);
+    if (ws.merge?.status === 'merged' && ws.merge.commit !== null) kept.set(MERGED_REF, ws.merge.commit);
+    const runnerRefs = (await git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/runner/'], { cwd: repo })).split('\n').filter((l) => l !== '');
+    for (const line of runnerRefs) {
+      const [ref = '', sha = ''] = line.split(' ');
+      const want = kept.get(ref);
+      if (want === undefined) await git(['update-ref', '-d', ref], { cwd: repo });
+      else if (want !== sha) await git(['update-ref', ref, want], { cwd: repo });
+    }
     const scratch = (await git(['for-each-ref', '--format=%(refname)', 'refs/heads/scratch/'], { cwd: repo })).split('\n').filter((l) => l !== '');
     const branches = [...scratch, ...crashedRuns.map((id) => `refs/heads/run/${id}`)];
     for (const ref of branches) {
@@ -356,7 +579,7 @@ export class Runner {
     return ws;
   }
 
-  async createWorkspace(req: WorkspaceRequest, token: Secret): Promise<{ workspace_id: string; base_sha: string; deps: WorkspaceRecord['deps'] }> {
+  async createWorkspace(req: WorkspaceRequest, token: Secret): Promise<{ workspace_id: string; base_sha: string; deps: WorkspaceRecord['deps']; merge?: MergeAnswer }> {
     const id = newId('w');
     const started = Date.now();
     const dir = this.#abs(this.#rel(id));
@@ -399,20 +622,107 @@ export class Runner {
         runs: [],
         identity_terms: [],
       };
+      if (req.merge !== undefined) await this.#mergeDefault(base, ws, req.merge);
       ws.deps = await this.#prepareDeps(ws);
       await this.#recreateWork(ws);
       await this.#store.saveWorkspace(ws);
-      this.#log('workspace_created', { workspace_id: id, base_sha: sha, deps: ws.deps.status, duration_ms: Date.now() - started });
-      return { workspace_id: id, base_sha: sha, deps: ws.deps };
+      this.#log('workspace_created', {
+        workspace_id: id,
+        base_sha: sha,
+        deps: ws.deps.status,
+        ...(ws.merge === undefined ? {} : { merge: ws.merge.outcome, conflicts: ws.merge.conflicts.length, appended: ws.merge.appended.length }),
+        duration_ms: Date.now() - started,
+      });
+      return { workspace_id: id, base_sha: sha, deps: ws.deps, ...(ws.merge === undefined ? {} : { merge: mergeAnswer(ws, ws.merge) }) };
     } catch (err) {
-      await removeTree(dir);
+      await this.#remove(dir);
       this.#log('workspace_failed', {
         duration_ms: Date.now() - started,
         error: err instanceof RunnerError ? err.message : 'internal',
+        ...(err instanceof RunnerError && err.code !== undefined ? { code: err.code } : {}),
         ...(err instanceof RunnerError && err.status === 401 ? { auth_refused: true } : {}),
       });
       throw err;
     }
+  }
+
+  /**
+   * Merges the default branch's head into the ref's head in the clean clone
+   * and records the outcome on the workspace. A refusal throws a RunnerError
+   * with the refusal's code and paths, and createWorkspace then removes the
+   * whole workspace, so nothing half-merged is left. Up to date leaves the
+   * workspace as it would be without a merge. Merged moves the head to the
+   * runner's merge commit, which is inspected here, since no run made it.
+   * Conflict leaves the head at the ref's head and keeps the commit with the
+   * marks under CONFLICT_REF, for the run that settles it.
+   */
+  async #mergeDefault(base: string, ws: WorkspaceRecord, m: MergeRequest): Promise<void> {
+    const refused = (code: 'merge_no_default_branch'): RunnerError => new RunnerError(409, `the merge cannot be made: ${MERGE_REFUSALS[code]}`, code, []);
+    if (ws.default_branch === null) throw refused('merge_no_default_branch');
+    let defaultSha: string;
+    try {
+      defaultSha = (await git(['rev-parse', '--verify', '-q', '--end-of-options', `refs/remotes/origin/${ws.default_branch}^{commit}`], { cwd: base })).trim();
+    } catch {
+      throw refused('merge_no_default_branch');
+    }
+    if (!SHA.test(defaultSha)) throw refused('merge_no_default_branch');
+    let outcome: MergeOutcome;
+    try {
+      outcome = await mergeDefault({
+        repo: base,
+        ref: ws.ref,
+        defaultBranch: ws.default_branch,
+        refSha: ws.base_sha,
+        defaultSha,
+        author: m.author,
+        appendOnly: m.append_only,
+        closed: m.closed,
+        maxFileBytes: this.#config.maxFileBytes,
+        maxReadBytes: this.#config.mergeReadBytes,
+        now: new Date(),
+        log: this.#log,
+      });
+    } catch (err) {
+      if (err instanceof MergeRefused) throw new RunnerError(409, `the merge cannot be made: ${err.message}`, err.code, err.paths);
+      throw err;
+    }
+    const record: MergeRecord = {
+      outcome: outcome.outcome,
+      status: outcome.outcome,
+      default_branch: ws.default_branch,
+      default_sha: defaultSha,
+      ref_sha: ws.base_sha,
+      commit: null,
+      conflicts: [],
+      appended: [],
+      marker_size: DEFAULT_MARKER_SIZE,
+      conflict_sha: null,
+      settled_by: null,
+      terms_digest: null,
+      carried: [],
+    };
+    if (outcome.outcome === 'merged') {
+      record.commit = outcome.commit;
+      record.appended = outcome.appended;
+      record.marker_size = outcome.marker_size;
+      // The merge commit stays reachable from a ref of its own, and the clean clone's HEAD, which copies follow, is put at it.
+      await git(['update-ref', MERGED_REF, outcome.commit], { cwd: base });
+      await git(['checkout', '-q', '-f', '--detach', outcome.commit], { cwd: base });
+      ws.head_sha = outcome.commit;
+      // No run made this commit, so it is inspected here. Its tree holds only
+      // what the two sides held, and its message only the two names.
+      const message = (await readCommits(base, [outcome.commit])).get(outcome.commit)?.message ?? '';
+      record.carried = scanUnusualLetters(message).map((line) => ({ rule: 'unusual_letter', path: `commit:${outcome.commit}`, field: 'message', line }));
+      ws.last_inspection = { run_id: null, head_sha: outcome.commit, findings: capFindings(record.carried) };
+    } else if (outcome.outcome === 'conflict') {
+      record.conflicts = outcome.conflicts;
+      record.appended = outcome.appended;
+      record.marker_size = outcome.marker_size;
+      record.conflict_sha = outcome.conflict_commit;
+    }
+    ws.merge = record;
+    // What the merge wrote and no ref reaches: the trees of a first try with shorter marks, and blobs the rule replaced.
+    await dropUnreachable(base);
   }
 
   async #resolveRef(repo: string, ref: string): Promise<string | undefined> {
@@ -429,14 +739,20 @@ export class Runner {
     return undefined;
   }
 
-  /** Builds the dependency cache for the base commit's lockfile, once per lockfile. */
+  /**
+   * Builds the dependency cache for the lockfile of the commit the first run
+   * starts from, once per lockfile: the workspace base, the runner's merge
+   * commit, or while a merge is in conflict the commit with the marks, whose
+   * manifest and lockfile are never in conflict.
+   */
   async #prepareDeps(ws: WorkspaceRecord): Promise<WorkspaceRecord['deps']> {
     const base = this.#abs(this.#rel(ws.id, 'base'));
+    const from = startOf(ws);
     let lock: string;
     let manifest: string;
     try {
-      lock = await git(['cat-file', 'blob', `${ws.base_sha}:package-lock.json`], { cwd: base });
-      manifest = await git(['cat-file', 'blob', `${ws.base_sha}:package.json`], { cwd: base });
+      lock = await git(['cat-file', 'blob', `${from}:package-lock.json`], { cwd: base });
+      manifest = await git(['cat-file', 'blob', `${from}:package.json`], { cwd: base });
     } catch {
       return { key: null, status: 'none' };
     }
@@ -468,7 +784,7 @@ export class Runner {
   async #buildDeps(key: string, manifest: string, lock: string): Promise<void> {
     const rel = path.posix.join('deps', key);
     const dir = this.#abs(rel);
-    await removeTree(dir);
+    await this.#remove(dir);
     await fs.mkdir(dir, { recursive: true, mode: 0o755 });
     // Only the manifest and the lockfile. No .npmrc, so no registry or
     // credential setting from the repository reaches npm.
@@ -507,15 +823,22 @@ export class Runner {
 
   /**
    * Replaces the work copy with a fresh clone of the clean clone at the
-   * workspace head. The old copy, which an agent may have written, is
-   * removed without running anything in it.
+   * workspace head, or while a merge is in conflict, at the commit with the
+   * marks, fetched by its name since a clone does not copy it. The old copy,
+   * which an agent may have written, is removed without running anything in
+   * it.
    */
   async #recreateWork(ws: WorkspaceRecord): Promise<void> {
     const dir = this.#abs(this.#rel(ws.id));
     const work = path.join(dir, 'work');
-    await removeTree(work);
+    const start = startOf(ws);
+    await this.#remove(work);
     await cloneReachable(path.join(dir, 'base'), work);
-    await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, ws.head_sha], { cwd: work });
+    if (start !== ws.head_sha) {
+      await git(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', `+${CONFLICT_REF}:${CONFLICT_REF}`], { cwd: work });
+    }
+    await git(['checkout', '-q', '-f', '-B', WORK_BRANCH, start], { cwd: work });
+    if (start !== ws.head_sha) await git(['update-ref', '-d', CONFLICT_REF], { cwd: work });
     await git(['remote', 'remove', 'origin'], { cwd: work });
     if (ws.deps.status === 'ready' && ws.deps.key !== null) {
       const nm = await fs.lstat(path.join(work, 'node_modules')).catch(() => null);
@@ -533,7 +856,7 @@ export class Runner {
     await this.#withLock(id, async () => {
       const ws = this.workspace(id);
       if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
-      await removeTree(this.#abs(this.#rel(id)));
+      await this.#remove(this.#abs(this.#rel(id)));
       await this.#store.deleteWorkspace(id);
     });
     this.#log('workspace_deleted', { workspace_id: id });
@@ -553,9 +876,10 @@ export class Runner {
       await resetAttributes(repo);
       const opts = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary'];
       const diff = await git(['diff', ...opts, from, ws.head_sha, '--'], { cwd: repo, maxBuffer: 256 * 1024 * 1024 });
-      const names = (await git(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo })).split('\0');
+      // Each path is read from its bytes, so two paths that are not UTF-8 are never listed as one.
+      const names = splitZ(await gitBuffer(['diff', '--name-status', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', from, ws.head_sha, '--'], { cwd: repo }));
       const files: { status: string; path: string }[] = [];
-      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: names[i] ?? '', path: names[i + 1] ?? '' });
+      for (let i = 0; i + 1 < names.length; i += 2) files.push({ status: (names[i] ?? Buffer.alloc(0)).toString('latin1'), path: pathText(names[i + 1] ?? Buffer.alloc(0)) });
       if (forReview) {
         // Exactly what a reviewer may see: no ids, no model, no cost, no run.
         const commits = (await commitsBetween(repo, from, ws.head_sha)).map((c) => ({
@@ -574,6 +898,8 @@ export class Runner {
   async verify(id: string, req: VerifyRequest): Promise<VerifyResult> {
     const ws = this.workspace(id);
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    // The head is still the ref's, without the default branch, so a verification would answer for the wrong tree.
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
     const vid = newId('v');
     await this.#verifySlots.acquire(vid);
     try {
@@ -655,7 +981,7 @@ export class Runner {
       };
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
-      await removeTree(copy);
+      await this.#remove(copy);
     }
   }
 
@@ -668,6 +994,7 @@ export class Runner {
    * the commit the caller verified.
    */
   #pushable(ws: WorkspaceRecord, expectSha: string): void {
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
     if (ws.head_sha !== expectSha) throw new RunnerError(409, 'the workspace head is not the expected commit');
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
     if (ws.head_sha === ws.base_sha) throw new RunnerError(409, 'no commits have been applied to this workspace');
@@ -715,6 +1042,8 @@ export class Runner {
             fastForward = false;
           }
           if (!fastForward) {
+            // A branch with a merge in it only moves forward: the remote may hold commits the merge never saw.
+            if (ws.merge !== undefined) throw new RunnerError(409, 'the remote branch has diverged, and a workspace made with a merge never forces a push', 'merge_not_fast_forward');
             if (!req.force) throw new RunnerError(409, 'the remote branch has diverged and force was not asked for');
             if (!ours) throw new RunnerError(403, 'force push is refused for a branch this workspace did not create');
             args.push(`--force-with-lease=${ref}:${existing}`);
@@ -785,15 +1114,86 @@ export class Runner {
     return readUntrusted(this.#abs(this.#rel(run.workspace_id, 'runs', run.id, 'out', 'transcript.jsonl')), MAX_TRANSCRIPT_BYTES);
   }
 
+  /**
+   * Starts a run under the reservation it names, or refuses. The ledger is
+   * asked before anything is created: the reservation must be held, for the
+   * provider of the run's upstream host, and no run may have been started
+   * under it before, here or before a restart. The amount held is the cost
+   * cap. A request's own cost cap is refused when it is parsed. The ledger
+   * is asked once more, once the run has its slot and just before its proxy
+   * is armed (#confirmAgain). Before all that, the model must be in the
+   * runner's table of models, and the run is armed with, for each price, the
+   * larger of the request's figure and the table's (armPrices).
+   */
   async startRun(wsId: string, req: RunRequest, key: Secret): Promise<string> {
     this.workspace(wsId);
-    // The same lock as deleteWorkspace, and the checks again once it is held.
-    return this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), req, key));
+    // The model must be in the table baked into the image, at the run's upstream host, and the
+    // proxy counts at no less than the table's prices. Checked before the ledger is asked, so the ref stays free.
+    const model = this.#models.modelFor(req);
+    if (model === undefined) throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
+    // Checked before the ledger is asked as well, so the ref stays free.
+    termsInForce(this.workspace(wsId), req);
+    const priced: RunRequest = { ...req, ...armPrices(req, model) };
+    const ref = req.reservation_ref;
+    // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
+    if (this.#startingRefs.has(ref) || this.#refUsed(ref)) throw refusal('reservation_used');
+    this.#startingRefs.add(ref);
+    try {
+      const provider = this.#config.upstreamProviders.get(req.upstream_host);
+      // loadConfig refuses an allowed host without a provider, so this is a fault of the runner and not of the request.
+      if (provider === undefined) throw new RunnerError(500, 'the upstream host has no provider in RUNNER_UPSTREAM_PROVIDERS');
+      const held = await this.#reservations.read(ref);
+      if (held.kind === 'unavailable') this.#log('reservation_unconfirmed', { workspace_id: wsId, detail: held.detail });
+      const cap = capUnder(held, provider);
+      // The same lock as deleteWorkspace, and the checks again once it is held.
+      return await this.#withLock(wsId, () => this.#startRun(this.workspace(wsId), priced, key, { ref, provider, cap }));
+    } finally {
+      this.#startingRefs.delete(ref);
+    }
   }
 
-  async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret): Promise<string> {
+  /** Whether a run was started under the ref. Run records outlive their workspace and a restart. */
+  #refUsed(ref: string): boolean {
+    for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) return true;
+    return false;
+  }
+
+  /**
+   * The second read of the run's reservation, once the run has its slot and
+   * just before its proxy is armed. A run can wait in the queue for as long
+   * as the run before it takes, and its reservation may be settled, released
+   * or lowered meanwhile, or the loop stopped. The same checks as at the
+   * start apply, and the run is capped at the smaller of the two amounts.
+   * When they fail, the run records the refusal's code as its cause, with
+   * nothing sent and nothing spent, and the error ends it before the key
+   * reaches the proxy and before any writer is made.
+   */
+  async #confirmAgain(run: RunRecord, wsId: string): Promise<void> {
+    try {
+      // Set by #startRun on every run it makes.
+      if (run.reservation_ref === undefined || run.provider === undefined) throw refusal('ledger_unavailable');
+      const held = await this.#reservations.read(run.reservation_ref);
+      if (held.kind === 'unavailable') this.#log('reservation_unconfirmed', { run_id: run.id, workspace_id: wsId, detail: held.detail });
+      const cap = capUnder(held, run.provider);
+      if (cap < run.caps.cost_usd) {
+        run.caps.cost_usd = cap;
+        await this.#store.saveRun(run);
+      }
+    } catch (err) {
+      if (err instanceof RunnerError && err.code !== undefined) {
+        run.cause = err.code;
+        run.usage = structuredClone(NOTHING_SENT);
+        run.cost_usd = '0';
+        this.#log('reservation_refused_at_second_read', { run_id: run.id, workspace_id: wsId, code: err.code });
+      }
+      throw err;
+    }
+  }
+
+  async #startRun(ws: WorkspaceRecord, req: RunRequest, key: Secret, under: { ref: string; provider: string; cap: number }): Promise<string> {
     const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
+    termsInForce(ws, req);
     const id = newId('r');
     const run: RunRecord = {
       id,
@@ -803,10 +1203,14 @@ export class Runner {
       status: 'queued',
       error: null,
       created_at: now(),
-      caps: req.caps,
+      reservation_ref: under.ref,
+      provider: under.provider,
+      // The cap last, so that nothing in the request's caps can stand in for it.
+      caps: { ...req.caps, cost_usd: under.cap },
       policy: req.policy,
       git_author: req.git_author,
-      start_sha: ws.head_sha,
+      start_sha: startOf(ws),
+      ...(ws.merge?.status === 'conflict' ? { settles: true } : {}),
       head_sha: null,
       branch: null,
       applied: false,
@@ -849,7 +1253,7 @@ export class Runner {
       if (signal.aborted) throw new Error('stopped');
       await this.#setStatus(run, 'running');
       // The work copy may hold what a previous agent left. Start clean.
-      run.start_sha = ws.head_sha;
+      run.start_sha = startOf(ws);
       await this.#withLock(ws.id, () => this.#recreateWork(ws));
       await this.#runAgent(run, ws, req, key, signal);
       key.forget();
@@ -893,19 +1297,56 @@ export class Runner {
    * fresh one.
    */
   async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
-    await this.#cleanRunFiles(run);
-    await removeTree(this.#abs(this.#rel(ws.id, 'work')));
+    await this.#cleanRunFiles(run, [this.#rel(ws.id, 'work')]);
   }
 
-  /** Removes the export and the task, keeps what keepRunOutput keeps, and records any cut of the transcript in the run. */
-  async #cleanRunFiles(run: RunRecord): Promise<void> {
-    const runDir = this.#abs(this.#rel(run.workspace_id, 'runs', run.id));
-    await removeTree(path.join(runDir, 'export'));
-    await removeTree(path.join(runDir, 'task'));
-    const cut = await keepRunOutput(path.join(runDir, 'out'), this.#config.keptTranscriptBytes);
-    run.transcript_truncated = cut.truncated;
-    run.transcript_kept_bytes = cut.kept_bytes;
+  /**
+   * Removes the export and the task, keeps what keepRunOutput keeps, records
+   * any cut of the transcript in the run, and removes the other paths given.
+   * Each removal is tried whatever became of the others. What could not be
+   * removed is logged and recorded in the run as files_remain.
+   */
+  async #cleanRunFiles(run: RunRecord, more: readonly string[] = []): Promise<void> {
+    const runRel = this.#rel(run.workspace_id, 'runs', run.id);
+    const runDir = this.#abs(runRel);
+    const remain: string[] = [];
+    const reasons = new Set<string>();
+    const attempt = async (rel: string, removal: () => Promise<void>): Promise<void> => {
+      try {
+        await removal();
+      } catch (err) {
+        remain.push(rel);
+        const message = err instanceof Error ? err.message : '';
+        // not_ended: the removal gave up on a tool that had not ended after it was killed.
+        reasons.add(/had not ended/.test(message) ? 'not_ended' : /took longer/.test(message) ? 'time_limit' : 'failed');
+      }
+    };
+    await attempt(path.posix.join(runRel, 'export'), () => this.#remove(path.join(runDir, 'export')));
+    await attempt(path.posix.join(runRel, 'task'), () => this.#remove(path.join(runDir, 'task')));
+    const outDir = path.join(runDir, 'out');
+    const outRel = path.posix.join(runRel, 'out');
+    // The output directory is kept, so each entry that could not be removed is reported by itself, and the rest are still removed.
+    await attempt(outRel, async () => {
+      const cut = await keepRunOutput(outDir, this.#config.keptTranscriptBytes, (entry) =>
+        attempt(path.posix.join(outRel, path.basename(entry)), () => removeTreeUnder(entry, outDir, { timeoutMs: this.#config.removeTimeoutMs })),
+      );
+      run.transcript_truncated = cut.truncated;
+      run.transcript_kept_bytes = cut.kept_bytes;
+    });
+    for (const rel of more) await attempt(rel, () => this.#remove(this.#abs(rel)));
+    // Only a path that is still there once every attempt has ended is reported.
+    const left: string[] = [];
+    for (const rel of remain) if ((await fs.lstat(this.#abs(rel)).catch(() => null)) !== null) left.push(rel);
+    if (left.length > 0) {
+      run.files_remain = left;
+      this.#log('run_files_remain', { run_id: run.id, workspace_id: run.workspace_id, paths: left, reason: [...reasons].join(',') });
+    }
     await this.#store.saveRun(run);
+  }
+
+  /** Removes a tree on the data volume that a run or a repository could have filled, in a child process and under a time limit. */
+  #remove(target: string): Promise<void> {
+    return removeTreeUnder(target, this.#config.dataDir, { timeoutMs: this.#config.removeTimeoutMs });
   }
 
   async #allocateProxyAddress(): Promise<string> {
@@ -947,16 +1388,7 @@ export class Runner {
     const runDirRel = this.#rel(ws.id, 'runs', run.id);
     for (const sub of ['task', 'out', 'export']) await fs.mkdir(this.#abs(path.posix.join(runDirRel, sub)), { recursive: true, mode: 0o755 });
 
-    const task = {
-      model: req.model,
-      system_prompt: req.system_prompt,
-      prompt: req.prompt,
-      max_turns: req.caps.max_turns,
-      git_author: req.git_author,
-      effort: req.effort,
-      max_output_tokens: req.max_output_tokens,
-      disable_experimental_betas: req.disable_experimental_betas,
-    };
+    const task = harnessTask(req);
     // Read-only twice over: the mount is read-only, and so is the file.
     await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o444 });
 
@@ -1001,6 +1433,9 @@ export class Runner {
       }
       if (!healthy) throw new Error('the egress proxy did not become ready');
 
+      await this.#confirmAgain(run, ws.id);
+      if (signal.aborted) throw new Error('stopped');
+
       const model: Record<string, unknown> = { ...req.prices };
       if (req.long_prompt !== undefined) model['long_prompt'] = req.long_prompt;
       const arm: Record<string, unknown> = {
@@ -1009,7 +1444,8 @@ export class Runner {
         key: key.reveal(),
         allowed_betas: req.allowed_betas,
         models: { [req.model]: model },
-        caps: { cost_usd: req.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
+        // The cost cap is the smaller of what the reservation held at the start and at the second read.
+        caps: { cost_usd: run.caps.cost_usd, requests: req.caps.requests, max_in_flight: req.caps.max_in_flight },
       };
       if (req.drop_system_blocks !== undefined) arm['drop_system_blocks'] = req.drop_system_blocks;
       if (req.max_structural_tokens !== undefined) arm['max_structural_tokens'] = req.max_structural_tokens;
@@ -1059,6 +1495,20 @@ export class Runner {
         full.abort();
         void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
       });
+      const answers =
+        req.answer_check === undefined
+          ? null
+          : watchAnswers({
+              outDir: this.#abs(path.posix.join(runDirRel, 'out')),
+              taskDir: this.#abs(path.posix.join(runDirRel, 'task')),
+              spec: req.answer_check,
+              checker: this.#answerChecker,
+              onCheck: (record) => {
+                run.answer_checks = [...(run.answer_checks ?? []), record];
+                // Saved with the rest of the run once the agent has stopped.
+                this.#log('answer_checked', { run_id: run.id, n: record.n, valid: record.valid, findings: record.findings });
+              },
+            });
       try {
         code = await waitContainer(this.#docker, agentId, AbortSignal.any([signal, timeout, full.signal]));
       } catch (err) {
@@ -1068,6 +1518,7 @@ export class Runner {
         await stopContainer(this.#docker, agentId, full.signal.aborted ? 2 : 5);
       } finally {
         disk.stop();
+        await answers?.stop();
       }
       const state = await inspectContainer(this.#docker, agentId);
       if (state !== null && code === null) code = state.State.ExitCode;
@@ -1214,6 +1665,7 @@ export class Runner {
     }
 
     if (texts.length === 0) {
+      if (run.settles === true) findings.push({ rule: 'merge_unsettled', path: '', detail: 'the run changed nothing, so the merge is still in conflict' });
       run.findings = capFindings(findings);
       run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
       run.no_change = true;
@@ -1227,11 +1679,23 @@ export class Runner {
 
     await this.#withLock(ws.id, async () => {
       if (signal.aborted) throw new Error('stopped');
+      const merge = ws.merge;
+      const settling = run.settles === true;
+      // The settling commit's first parent must be the head, so that the branch only moves forward.
+      if (settling && (merge?.status !== 'conflict' || merge.conflict_sha !== run.start_sha || merge.ref_sha !== ws.head_sha)) throw new Error('the merge this run was to settle is no longer in conflict');
+      const back = ws.head_sha;
+      // The runner's merge commit, or the run's commit that settled the merge: its message is scanned again with this run's terms.
+      const mergeCommit = inspectFrom(ws) === ws.base_sha ? [] : [inspectFrom(ws)];
       const outcome = await applyPatches({
         repo: this.#abs(this.#rel(ws.id, 'base')),
         runId: run.id,
         startSha: run.start_sha,
-        baseSha: ws.base_sha,
+        // A run that settles a merge is the first on its branch beyond the ref's head, and is inspected from the commit with the marks.
+        baseSha: settling ? run.start_sha : inspectFrom(ws),
+        carried: settling ? [] : (merge?.carried ?? []),
+        rescan: settling ? [] : mergeCommit,
+        restoreSha: back,
+        ...(settling && merge !== undefined ? { settle: { conflicts: merge.conflicts, markerSize: merge.marker_size, parents: [merge.ref_sha, merge.default_sha] as const } } : {}),
         mbox: Buffer.concat(texts),
         author: req.git_author,
         policy: req.policy,
@@ -1239,6 +1703,7 @@ export class Runner {
         maxFileBytes: this.#config.maxFileBytes,
         now: new Date(),
         limits: { applyBytes: this.#config.applyMaxBytes, cloneBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs },
+        log: this.#log,
       });
       if (outcome.kind !== 'applied') {
         // The workspace head stays where it was, so the next run starts from it.
@@ -1264,12 +1729,18 @@ export class Runner {
         saveRun: (r) => this.#store.saveRun(r),
         saveWorkspace: (w) => this.#store.saveWorkspace(w),
         undo: async () => {
-          await git(['checkout', '-q', '-f', '--detach', run.start_sha], { cwd: repo });
+          await git(['checkout', '-q', '-f', '--detach', back], { cwd: repo });
           await git(['branch', '-q', '-D', outcome.branch], { cwd: repo });
           await dropUnreachable(repo);
         },
         signal,
+        termsDigest: termsDigest(req.identity_terms),
       });
+      if (settling) {
+        // Settled: the commit with the marks goes, with everything only it reached.
+        await git(['update-ref', '-d', CONFLICT_REF], { cwd: repo });
+        await dropUnreachable(repo);
+      }
     });
   }
 

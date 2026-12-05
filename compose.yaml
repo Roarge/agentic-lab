@@ -133,6 +133,12 @@ services:
       RUNNER_NAME_PREFIX: ${RUNNER_NAME_PREFIX:-sandbox-run}
       RUNNER_GIT_BASE_URL: ${RUNNER_GIT_BASE_URL:-https://github.com}
       RUNNER_ALLOWED_UPSTREAM_HOSTS: ${RUNNER_ALLOWED_UPSTREAM_HOSTS:-api.anthropic.com,api.fireworks.ai}
+      # The provider in the ledger that each allowed host bills, as in
+      # config/models.yaml. A run starts only under a reservation for it.
+      RUNNER_UPSTREAM_PROVIDERS: ${RUNNER_UPSTREAM_PROVIDERS:-api.anthropic.com=anthropic,api.fireworks.ai=fireworks}
+      # The control service, asked on the loop network before every run
+      # whether its reservation is held and for how much (D-056).
+      RUNNER_CONTROL_URL: ${RUNNER_CONTROL_URL:-http://control-api:8091}
       # One run at a time until several at once have been tried on purpose.
       RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-1}
       RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-1}
@@ -158,10 +164,11 @@ services:
       retries: 5
       start_period: 20s
 
-  # Policy rules, schema validation of model decisions, diff checks and the
-  # stop switch. Called by n8n only. It holds no secret, has no Docker access
-  # and publishes no port. The policy and the schemas are baked into the
-  # image, so a policy change takes a rebuild.
+  # Policy rules, schema validation of model decisions, diff checks, the
+  # budget ledger and the stop switch. Called by n8n, and by the runner,
+  # which reads one reservation before it starts a run. It holds no secret,
+  # has no Docker access and publishes no port. The policy and the schemas
+  # are baked into the image, so a policy change takes a rebuild.
   control:
     image: ${CONTROL_IMAGE:-agentic-lab/control}
     restart: unless-stopped

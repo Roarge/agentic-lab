@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
 import { compileTerms } from '../src/identity.js';
-import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, treeFindings } from '../src/inspect.js';
+import { GitError, gitFields } from '../src/git.js';
+import { addedLines, capFindings, commitsBetween, type Finding, identityPathFindings, inspectRange, maskIdentityPaths, readBlobs, treeFindings } from '../src/inspect.js';
 import type { Policy } from '../src/validate.js';
 import { apply, AUTHOR, type Change, makeRepo, sh } from './helpers.js';
+import { byteTree, commitOf, plumb, type Plumb } from './plumbing.js';
 
 const OPEN: Policy = { allowed_paths: ['**'], forbidden_paths: [], max_files: 100, max_changed_lines: 10_000 };
 const NO_TERMS = compileTerms([]);
@@ -281,6 +287,133 @@ describe('treeFindings', () => {
     const f = await treeFindings(repo.dir, tree);
     assert.deepEqual(f.filter((x) => x.rule === 'node_modules_entry').map((x) => x.path).sort(), ['lib/node_modules', 'node_modules', 'pkg/node_modules']);
     assert.deepEqual(await treeFindings(repo.dir, sh(repo.dir, ['rev-parse', `${repo.base}^{tree}`]).trim()), []);
+  });
+
+  it('reads the tree as git lists it, and keeps the findings capFindings would keep', async () => {
+    const d = mkdtempSync(path.join(tmpdir(), 'runner-inspect-'));
+    repos.push(() => {
+      rmSync(d, { recursive: true, force: true });
+    });
+    const p = plumb(path.join(d, 'repo'));
+    // 250 directories that each hold a node_modules file, in a listing far longer than one read of git's output.
+    const many = p.tree(Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`${'p'.repeat(200)}${String(i).padStart(3, '0')}/node_modules`, 'x\n'])));
+    const f = await treeFindings(p.dir, many);
+    assert.equal(f.length, 100);
+    assert.deepEqual(f, capFindings(Array.from({ length: 250 }, (_, i) => ({ rule: 'node_modules_entry', path: `${'p'.repeat(200)}${String(i).padStart(3, '0')}/node_modules` }))));
+    assert.equal(f[99]?.more, 150);
+  });
+});
+
+describe('gitFields', () => {
+  it('hands over each field of git\'s output as it comes, and ends git on a field longer than the cap', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const fields: string[] = [];
+    await gitFields(['ls-tree', '-r', '-z', '--name-only', repo.base], { cwd: repo.dir }, (f) => fields.push(f.toString()));
+    assert.deepEqual(fields, sh(repo.dir, ['ls-tree', '-r', '--name-only', repo.base]).trim().split('\n'));
+    const err = await gitFields(['ls-tree', '-r', '-z', repo.base], { cwd: repo.dir, maxField: 10 }, () => undefined).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError && err.reason === 'output', String(err));
+    const thrown = await gitFields(['ls-tree', '-r', '-z', '--name-only', repo.base], { cwd: repo.dir }, () => {
+      throw new Error('stop here');
+    }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.equal((thrown as Error).message, 'stop here');
+  });
+});
+
+describe('paths that are not strict UTF-8', () => {
+  const X80 = Buffer.from([0x80, 0x2e, 0x6d, 0x64]);
+  const FE = Buffer.from([0xfe, 0x2e, 0x6d, 0x64]);
+  const FF = Buffer.from([0xff, 0x2e, 0x6d, 0x64]);
+
+  function repoWith(): Plumb {
+    const d = mkdtempSync(path.join(tmpdir(), 'runner-inspect-'));
+    repos.push(() => {
+      rmSync(d, { recursive: true, force: true });
+    });
+    return plumb(path.join(d, 'repo'));
+  }
+
+  it('path_not_utf8: a change that adds, changes or deletes one, and each such file is read for itself', async () => {
+    const p = repoWith();
+    const base = commitOf(p, byteTree(p, [['README.md', 'r\n'], [FE, 'old\n']]), [], 'Base');
+    // Three names a lossy decoder reads as one. The first holds a term, a key and a Greek letter.
+    const head = commitOf(p, byteTree(p, [['README.md', 'r\n'], [X80, 'Written by zorblax\nkey AKIAABCDEFGHIJKLMNOP\nK\u03b5strel\n'], [FF, 'clean\n']]), [base], 'Add notes');
+    const f = (await inspectRange(p.dir, base, head, { policy: OPEN, maxFileBytes: 1024 * 1024, identity: compileTerms(TERMS) })).findings;
+    assert.deepEqual(
+      f.filter((x) => x.rule === 'path_not_utf8').map((x) => x.path),
+      ['\\x80.md', '\\xfe.md', '\\xff.md'],
+    );
+    assert.ok(has(f, 'identity_term', '\\x80.md'));
+    assert.ok(has(f, 'credential_pattern', '\\x80.md'));
+    assert.ok(has(f, 'unusual_letter', '\\x80.md'));
+    assert.ok(!has(f, 'identity_term', '\\xff.md'));
+  });
+
+  it('treeFindings: a tree that adds or changes one is refused, and one that was there and is left alone is not', async () => {
+    const p = repoWith();
+    const before = byteTree(p, [['README.md', 'r\n'], [FE, 'there before\n']]);
+    const added = byteTree(p, [['README.md', 'r\n'], [FE, 'there before\n'], [FF, 'added\n']]);
+    const changed = byteTree(p, [['README.md', 'r\n'], [FE, 'changed\n']]);
+    const untouched = byteTree(p, [['README.md', 'changed\n'], [FE, 'there before\n']]);
+    const findings = treeFindings;
+    assert.deepEqual(await findings(p.dir, added, before), [{ rule: 'path_not_utf8', path: '\\xff.md' }]);
+    assert.deepEqual(await findings(p.dir, changed, before), [{ rule: 'path_not_utf8', path: '\\xfe.md' }]);
+    assert.deepEqual(await findings(p.dir, untouched, before), []);
+    // Without a tree to compare with, every such path counts.
+    assert.deepEqual(await findings(p.dir, untouched), [{ rule: 'path_not_utf8', path: '\\xfe.md' }]);
+  });
+});
+
+describe('readBlobs', () => {
+  it('runs under a time limit when one is given, and fails as git ran out of time', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const id = sh(repo.dir, ['rev-parse', `${repo.base}:README.md`]).trim();
+    assert.equal((await readBlobs(repo.dir, [id], 1024)).get(id)?.data?.toString(), '# pkg\n');
+    // A loose object that is a named pipe: git blocks opening it, so the limit is reached whatever the load on the machine.
+    const objects = path.resolve(repo.dir, sh(repo.dir, ['rev-parse', '--git-path', 'objects']).trim());
+    const stuck = `ab${'c'.repeat(38)}`;
+    mkdirSync(path.join(objects, 'ab'), { recursive: true });
+    execFileSync('mkfifo', [path.join(objects, 'ab', 'c'.repeat(38))]);
+    const started = Date.now();
+    const err = await readBlobs(repo.dir, [stuck], 1024, { timeoutMs: 300 }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, String(err));
+    assert.equal(err.reason, 'timeout');
+    assert.ok(Date.now() - started < 30_000);
+  });
+
+  it('gives its two git commands what is left of one deadline, read from the clock it is given', async () => {
+    const repo = makeRepo(BASE_FILES);
+    repos.push(() => {
+      repo.cleanup();
+    });
+    const id = sh(repo.dir, ['rev-parse', `${repo.base}:README.md`]).trim();
+    // A clock that moves a second each time it is read.
+    let t = 0;
+    const ticking = (): number => (t += 1000);
+    assert.equal((await readBlobs(repo.dir, [id], 1024, { deadline: 60_000, clock: ticking })).get(id)?.data?.toString(), '# pkg\n');
+    // A deadline that the first command is within and the second is past.
+    t = 0;
+    const err = await readBlobs(repo.dir, [id], 1024, { deadline: 1500, clock: ticking }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    assert.ok(err instanceof GitError, String(err));
+    assert.equal(err.reason, 'timeout');
+    assert.equal(t, 2000);
   });
 });
 

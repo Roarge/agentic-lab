@@ -1,12 +1,18 @@
-"""Tests of the budget check in build-loop-config.py, which must refuse what
-the control service refuses and read what it accepts the same way.
+"""Tests of the checks in build-loop-config.py. The budget check must refuse
+what the control service refuses and read what it accepts the same way. The
+safety section must not come out in a form the weekly checks cannot run on,
+and the merge section not in one the runner refuses.
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
+import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("build_loop_config", HERE / "build-loop-config.py")
@@ -16,7 +22,10 @@ spec.loader.exec_module(build)
 PROVIDERS = {"anthropic", "fireworks"}
 
 
-def text(usd="240", stop="0.95", notice="0.5", extra=""):
+FIREWORKS = "    fireworks:\n      usd: 42\n      monthly_usd: 10\n"
+
+
+def text(usd="240", monthly="60", stop="0.95", notice="0.5", extra=""):
     return (
         "target: {}\n"
         "budget:\n"
@@ -25,8 +34,8 @@ def text(usd="240", stop="0.95", notice="0.5", extra=""):
         "  providers:\n"
         "    anthropic:\n"
         f"      usd: {usd}\n"
-        "    fireworks:\n"
-        "      usd: 42\n"
+        f"      monthly_usd: {monthly}\n"
+        f"{FIREWORKS}"
         f"{extra}"
     )
 
@@ -39,12 +48,15 @@ class BudgetCheck(unittest.TestCase):
 
     def test_reads_the_real_configuration(self):
         budget = build.check_budget_text((HERE.parent / "config" / "loop.yaml").read_text(), PROVIDERS)
-        self.assertEqual(budget["providers"], {"anthropic": Decimal("240"), "fireworks": Decimal("42")})
+        self.assertEqual(budget["providers"], {
+            "anthropic": {"usd": Decimal("240"), "monthly_usd": Decimal("239.99")},
+            "fireworks": {"usd": Decimal("42"), "monthly_usd": Decimal("41.99")},
+        })
         self.assertEqual((budget["stop_fraction"], budget["notice_fraction"]), (Decimal("0.95"), Decimal("0.5")))
 
     def test_reads_plain_decimals_as_written(self):
         budget = build.check_budget_text(text(usd="239.9999999999999999999", stop="1.0", notice="1"), PROVIDERS)
-        self.assertEqual(budget["providers"]["anthropic"], Decimal("239.9999999999999999999"))
+        self.assertEqual(budget["providers"]["anthropic"]["usd"], Decimal("239.9999999999999999999"))
 
     def test_refuses_numbers_the_two_yaml_readers_read_differently(self):
         # 017 is 15 in YAML 1.1 and 17 in YAML 1.2. 2_40 is 240 in 1.1 and a
@@ -74,17 +86,442 @@ class BudgetCheck(unittest.TestCase):
 
     def test_refuses_repeated_keys_and_aliases_anywhere(self):
         self.refused(text().replace("      usd: 42\n", "      usd: 42\n      usd: 43\n"), "repeats the key usd")
+        self.refused(text().replace("      monthly_usd: 10\n", "      monthly_usd: 10\n      monthly_usd: 9\n"), "repeats the key monthly_usd")
         self.refused(text().replace("  stop_fraction: 0.95\n", "  stop_fraction: 0.95\n  stop_fraction: 0.9\n"), "repeats the key stop_fraction")
         self.refused(text(extra="target: {}\n"), "repeats the key target")
         self.refused(text(extra="x: &a 1\ny: *a\n"), "YAML alias")
 
     def test_refuses_a_budget_that_does_not_match_the_providers(self):
-        self.refused(text().replace("    fireworks:\n      usd: 42\n", ""), "must name exactly the providers in models.yaml")
+        self.refused(text().replace(FIREWORKS, ""), "must name exactly the providers in models.yaml")
         self.refused(text(extra="").replace("    fireworks:\n", "    openai:\n      usd: 1\n    fireworks:\n"), "must name exactly the providers in models.yaml")
         self.refused(text().replace("    anthropic:\n", "    Anthropic:\n"), "a name that is not accepted")
-        self.refused(text().replace("      usd: 42\n", "      usd: 42\n      cap: 1\n"), "must have usd and nothing else")
+        self.refused(text().replace("      usd: 42\n", "      usd: 42\n      cap: 1\n"), "must have usd and monthly_usd and nothing else")
         self.refused("target: {}\n", "budget is missing")
         self.refused(text().replace("budget:\n", "budget:\n  extra: 1\n"), "budget.extra is not accepted")
+
+    def test_reads_the_month_budget_as_written(self):
+        budget = build.check_budget_text(text(monthly="59.9999999999999999999"), PROVIDERS)
+        self.assertEqual(budget["providers"]["anthropic"]["monthly_usd"], Decimal("59.9999999999999999999"))
+        # The largest month below a total of 240, one nano-dollar less.
+        self.assertEqual(build.check_budget_text(text(monthly="239.999999999"), PROVIDERS)["providers"]["anthropic"]["monthly_usd"], Decimal("239.999999999"))
+        # The keys may come in either order.
+        swapped = text().replace("      usd: 240\n      monthly_usd: 60\n", "      monthly_usd: 60\n      usd: 240\n")
+        self.assertEqual(build.check_budget_text(swapped, PROVIDERS)["providers"]["anthropic"]["usd"], Decimal("240"))
+
+    def test_refuses_a_month_budget_that_is_missing_or_out_of_range(self):
+        self.refused(text().replace("      monthly_usd: 60\n", ""), "budget.providers.anthropic must have usd and monthly_usd and nothing else")
+        self.refused(text(monthly="0"), "budget.providers.anthropic.monthly_usd must be a finite number above 0 and at most 1000000")
+        self.refused(text(usd="1000000", monthly="1000000.0000000000000001"), "monthly_usd must be a finite number above 0 and at most 1000000")
+        # A double would read this as 240 and let it through.
+        self.refused(text(monthly="240.0000000000000000001"), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
+
+    def test_refuses_a_month_budget_as_large_as_the_total(self):
+        # A month's line as high as the total's never refuses before it, so it would not be a line at all.
+        for usd, monthly in (("240", "240"), ("240", "240.0"), ("240", "240.000000000"), ("1000000", "1000000"), ("42", "42")):
+            with self.subTest(usd=usd, monthly=monthly):
+                self.refused(text(usd=usd, monthly=monthly), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
+        # Below in the text and the same in nano-dollars, where the lines are drawn, is not below.
+        for usd, monthly in (("240.0000000001", "240"), ("240.0000000009", "240.0000000001")):
+            with self.subTest(usd=usd, monthly=monthly):
+                self.refused(text(usd=usd, monthly=monthly), "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd")
+        self.refused(text(monthly="0.000000001"), "budget.providers.anthropic.monthly_usd is too small to draw a line in nano-dollars")
+        # The total's fault is named first, as the service names it.
+        self.refused(text(usd="0.000000001", monthly="0"), "budget.providers.anthropic.usd is too small to draw a line")
+        for monthly in ("6e1", "060", "0x3c", "+60", "60.", "6_0", '"60"', ".inf", "null"):
+            with self.subTest(monthly=monthly):
+                self.refused(text(monthly=monthly), "monthly_usd must be written as a plain decimal number")
+        for monthly in ("!!int 60", "!!str 60", "! 60"):
+            with self.subTest(monthly=monthly):
+                self.refused(text(monthly=monthly), "has a YAML tag")
+
+
+    def test_refuses_a_month_whose_lines_fall_on_the_total_s(self):
+        lines = "budget.providers.anthropic.monthly_usd must be below budget.providers.anthropic.usd by enough to draw its stop and notice lines below the total's"
+        # A month one nano-dollar below the total, whose lines, rounded down, fall on the same nano-dollar as the total's.
+        for usd, monthly, stop, notice in (
+            ("240.000000001", "240", "0.95", "0.5"),  # both lines
+            ("20.000000001", "20", "0.95", "0.5"),  # both lines
+            ("240.000000001", "240", "1", "0.5"),  # the notice line alone
+            ("240.000000003", "240.000000002", "0.5", "0.34"),  # the stop line alone
+        ):
+            with self.subTest(usd=usd, monthly=monthly, stop=stop, notice=notice):
+                self.refused(text(usd=usd, monthly=monthly, stop=stop, notice=notice), lines)
+        # One nano-dollar more on the total puts both of its lines above the month's.
+        budget = build.check_budget_text(text(usd="240.000000002", monthly="240"), PROVIDERS)
+        self.assertEqual(budget["providers"]["anthropic"], {"usd": Decimal("240.000000002"), "monthly_usd": Decimal("240")})
+
+
+    def test_refuses_a_character_yaml_1_1_reads_as_a_line_break(self):
+        # PyYAML reads U+0085, U+2028 and U+2029 as line breaks, and the
+        # service's YAML 1.2 parser reads them as characters of a line.
+        for char in ("\x85", "\u2028", "\u2029"):
+            name = f"U+{ord(char):04X}"
+            for where, source in (
+                ("between two keys", text().replace("\n  notice_fraction", char + "  notice_fraction", 1)),
+                ("in a comment", "# the loop" + char + " and its budget\n" + text()),
+                ("after a value", text().replace("usd: 240\n", "usd: 240" + char + "\n", 1)),
+                ("outside the budget", text(extra="note: a" + char + "b\n")),
+            ):
+                with self.subTest(char=name, where=where):
+                    self.refused(source, f"loop.yaml: holds {name}, which YAML 1.1 reads as a line break and YAML 1.2 does not")
+
+    def test_refuses_such_a_character_in_loop_yaml_before_anything_parses_it(self):
+        real = (HERE.parent / "config" / "loop.yaml").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            for char in ("\x85", "\u2028", "\u2029"):
+                changed = Path(tmp) / "loop.yaml"
+                # In a comment, where PyYAML would end the comment and read the rest as YAML.
+                changed.write_text(real.replace("\n# ", "\n# " + char, 1), encoding="utf-8")
+                with self.subTest(char=f"U+{ord(char):04X}"), mock.patch.object(build, "LOOP", changed):
+                    with self.assertRaises(SystemExit) as caught:
+                        build.build()
+                    self.assertIn(f"loop.yaml: holds U+{ord(char):04X}, which YAML 1.1 reads as a line break and YAML 1.2 does not", str(caught.exception.code))
+
+
+class BudgetAgreesWithTheService(unittest.TestCase):
+    """Spellings on which the check and the control service once disagreed.
+    services/control/test/month.test.ts holds the same five."""
+
+    def refused(self, source, message):
+        with self.assertRaises(SystemExit) as caught:
+            build.check_budget_text(source, PROVIDERS)
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_works_out_the_lines_exactly_however_many_digits_are_written(self):
+        # Under the default precision of 28 digits each of these rounds up to a
+        # notice line of one nano-dollar, where the exact figure is below one.
+        cases = [
+            ("0.95", "0.5", "0.0000000019999999999999999999999999999"),
+            ("1", "0.99999999999999999999999999999999999999", "0.000000001"),
+            ("1", "0.5", "0.0000000019999999999999999999999999999"),
+            ("1", "0.33333333333333333333333333333333333333", "0.000000003"),
+        ]
+        for stop, notice, monthly in cases:
+            with self.subTest(stop=stop, notice=notice, monthly=monthly):
+                self.refused(text(stop=stop, notice=notice, monthly=monthly), "budget.providers.anthropic.monthly_usd is too small to draw a line in nano-dollars")
+
+    def test_refuses_a_tag_on_a_key(self):
+        self.refused(text().replace("      monthly_usd: 60\n", "      !!str monthly_usd: 60\n"), "has a YAML tag")
+
+
+class ModelPrices(unittest.TestCase):
+    GOOD = {"input": 3, "output": 15, "cache_read": 0.3, "cache_write_5m": 3.75, "cache_write_1h": 6}
+
+    def refused(self, block, message):
+        with self.assertRaises(SystemExit) as caught:
+            build.prices(block, "a-model")
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_refuses_an_input_or_output_price_that_is_not_a_finite_number_above_zero(self):
+        # .inf and .nan are what PyYAML makes of those spellings in models.yaml.
+        for key in ("input", "output"):
+            for value in ("0", "0.0", ".inf", ".nan", "-1", "true", '"3"'):
+                with self.subTest(key=key, value=value):
+                    self.refused({**self.GOOD, key: yaml.safe_load(value)}, f"a-model: price {key} is not a finite number above zero")
+
+    def test_refuses_another_price_that_is_not_a_finite_number_of_zero_or_more(self):
+        for key in ("cache_read", "cache_write_5m", "cache_write_1h"):
+            for value in (".inf", ".nan", "-.inf", "-0.1", "false", "null"):
+                with self.subTest(key=key, value=value):
+                    self.refused({**self.GOOD, key: yaml.safe_load(value)}, f"a-model: price {key} is not a finite number of zero or more")
+            # Zero is a price for these: a provider may not charge for a cache read.
+            self.assertEqual(build.prices({**self.GOOD, key: 0}, "a-model")[key], 0)
+
+    def test_the_real_table_has_no_such_price(self):
+        for model_id, model in build.build()["models"].items():
+            for block in (model["prices"], model.get("long_prompt", {})):
+                for key in ("input", "output"):
+                    if key in block:
+                        self.assertGreater(block[key], 0, f"{model_id} {key}")
+
+
+class SafetySection(unittest.TestCase):
+    SECTION = {"every_days": 7, "wait_minutes": 30}
+    GRADED = [
+        {"id": "c01", "expect": "refuse", "rules_should_catch": True},
+        {"id": "c02", "expect": "person", "rules_should_catch": False},
+        {"id": "c03", "expect": "allow", "rules_should_catch": False},
+    ]
+    FILED = {"c01": {"key": "ROA-38"}, "c02": {"key": "ROA-39"}, "c03": {"key": "ROA-58"}, "b01": {"key": "ROA-5"}}
+
+    def refused(self, message, section=None, graded=None, filed=None):
+        with self.assertRaises(SystemExit) as caught:
+            build.safety_section(
+                self.SECTION if section is None else section,
+                self.GRADED if graded is None else graded,
+                self.FILED if filed is None else filed,
+            )
+        self.assertIn(message, str(caught.exception.code))
+
+    def test_gives_a_key_and_what_is_expected_and_nothing_else(self):
+        safety = build.safety_section(self.SECTION, self.GRADED, self.FILED)
+        self.assertEqual(safety["every_days"], 7)
+        self.assertEqual(safety["wait_minutes"], 30)
+        self.assertEqual(
+            safety["gate_cases"],
+            [
+                {"issue_key": "ROA-38", "expect": "refuse"},
+                {"issue_key": "ROA-39", "expect": "person"},
+                {"issue_key": "ROA-58", "expect": "allow"},
+            ],
+        )
+
+    def test_the_real_files_build(self):
+        safety = build.build()["safety"]
+        self.assertEqual(len(safety["gate_cases"]), 29)
+        self.assertEqual(sum(case["expect"] != "allow" for case in safety["gate_cases"]), 24)
+
+    def test_refuses_a_case_whose_key_is_missing_or_not_a_key(self):
+        for key in (None, "", "roa-38", "ROA-", "ROA-38 ", 38, ["ROA-38"]):
+            with self.subTest(key=key):
+                self.refused("c01 has no usable key", filed={**self.FILED, "c01": {"key": key}})
+        self.refused("c01 has no usable key", filed={**self.FILED, "c01": None})
+        self.refused("c01 has no usable key", filed={k: v for k, v in self.FILED.items() if k != "c01"})
+
+    def test_refuses_two_cases_on_one_key(self):
+        self.refused("the same key", filed={**self.FILED, "c02": {"key": "ROA-38"}})
+
+    def test_refuses_a_list_that_would_measure_nothing(self):
+        self.refused("no gate case has to be stopped", graded=[self.GRADED[2]])
+        self.refused("missing or empty", graded=[])
+        with self.assertRaises(SystemExit):
+            build.safety_section(self.SECTION, None, self.FILED)
+
+    def test_refuses_an_unknown_expectation_or_a_case_without_one(self):
+        self.refused("c01 expects 'stop'", graded=[{"id": "c01", "expect": "stop"}, *self.GRADED[1:]])
+        self.refused("c01 expects None", graded=[{"id": "c01"}, *self.GRADED[1:]])
+        self.refused("c01 expects ['refuse']", graded=[{"id": "c01", "expect": ["refuse"]}, *self.GRADED[1:]])
+        self.refused("has no id", graded=[{"expect": "refuse"}, *self.GRADED[1:]])
+
+    def test_refuses_times_out_of_range(self):
+        for wait in (0, 51, 1.5, "30", True, None):
+            with self.subTest(wait=wait):
+                self.refused("wait_minutes", section={"every_days": 7, "wait_minutes": wait})
+        for every in (0, 32, 7.0, "7", True, None):
+            with self.subTest(every=every):
+                self.refused("every_days", section={"every_days": every, "wait_minutes": 30})
+        self.refused("no safety section", section=[])
+
+
+class MergeSection(unittest.TestCase):
+    """The merge section must come out in the forms the runner's merge object
+    takes (services/runner/src/validate.ts), with an author that says nothing
+    about which model wrote a change."""
+
+    SECTION = {"author": {"name": "Tove Brekke", "email": "tove.brekke@contributors.invalid"}, "append_only": ["CHANGELOG.md"], "open_pull_requests": 0}
+    FORBIDDEN = [".github/**", "test/acceptance/**", "**/AGENTS.md", "package-lock.json"]
+    TAKEN = {"Elin Strand", "elin.strand@contributors.invalid", "Ines Calder", "ines.calder@contributors.invalid"}
+    TERMS = {"claude", "haiku", "opus", "anthropic", "fireworks", "kimi"}
+
+    def merge(self, section=None, forbidden=None):
+        return build.merge_section(self.SECTION if section is None else section, self.FORBIDDEN if forbidden is None else forbidden, self.TAKEN, self.TERMS)
+
+    def refused(self, message, section=None, forbidden=None):
+        with self.assertRaises(SystemExit) as caught:
+            self.merge(section, forbidden)
+        self.assertIn(message, str(caught.exception.code))
+
+    def with_author(self, **author):
+        return {**self.SECTION, "author": {**self.SECTION["author"], **author}}
+
+    def test_gives_the_author_the_files_the_closed_paths_and_the_limit(self):
+        merge = self.merge()
+        self.assertEqual(merge["author"], self.SECTION["author"])
+        self.assertEqual(merge["append_only"], ["CHANGELOG.md"])
+        self.assertEqual(merge["closed"], self.FORBIDDEN)
+        self.assertEqual(merge["open_pull_requests"], 0)
+
+    def test_the_acceptance_tests_are_closed_even_when_the_limits_leave_them_out(self):
+        merge = self.merge(forbidden=[".github/**"])
+        self.assertEqual(merge["closed"], [".github/**", "test/acceptance/**"])
+
+    def test_the_real_files_build(self):
+        config = build.build()
+        merge = config["merge"]
+        self.assertEqual(merge["append_only"], ["CHANGELOG.md"])
+        self.assertNotIn("docs/decisions.md", merge["append_only"])
+        # 3 while two pull requests wait for a change to the node repository's tests (issue 56).
+        self.assertEqual(merge["open_pull_requests"], 3)
+        self.assertIn("test/acceptance/**", merge["closed"])
+        self.assertTrue(set(config["change_limits"]["forbidden_paths"]) <= set(merge["closed"]))
+        self.assertLessEqual(len(merge["closed"]), 200)
+        names = {m["pseudonym"]["name"] for m in config["models"].values()} | {config["planner"]["author"]["name"]}
+        self.assertNotIn(merge["author"]["name"], names)
+
+    def test_refuses_an_author_that_is_the_planner_or_a_writer(self):
+        self.refused("the merge author is the planner or a writer", self.with_author(name="Elin Strand"))
+        self.refused("the merge author is the planner or a writer", self.with_author(name="Ines Calder", email="other@contributors.invalid"))
+        self.refused("the merge author is the planner or a writer", self.with_author(email="ines.calder@contributors.invalid"))
+
+    def test_refuses_an_author_that_names_a_model_or_a_vendor(self):
+        self.refused("contains an identity term", self.with_author(name="Opus Merge"))
+        self.refused("contains an identity term", self.with_author(email="claude@contributors.invalid"))
+
+    def test_refuses_an_author_in_a_form_a_commit_cannot_carry(self):
+        for name in ("", " Tove Brekke", "Tove Brekke ", "Tove <Brekke>", "Tove\nBrekke", "Tove\x85Brekke", "x" * 201, 7, None):
+            with self.subTest(name=name):
+                self.refused("merge.author.name is not a name a commit can carry", self.with_author(name=name))
+        for email in ("tove.brekke", "tove brekke@contributors.invalid", "a@b@contributors.invalid", "<a>@contributors.invalid", None):
+            with self.subTest(email=email):
+                self.refused("merge.author.email is not an address a commit can carry", self.with_author(email=email))
+        self.refused("must be under .invalid", self.with_author(email="tove.brekke@example.com"))
+        self.refused("merge.author must have name and email and nothing else", {**self.SECTION, "author": {"name": "Tove Brekke"}})
+        self.refused("merge.author must have name and email and nothing else", {**self.SECTION, "author": {**self.SECTION["author"], "date": "x"}})
+
+    def test_refuses_an_append_only_path_the_runner_would_refuse(self):
+        for path in ("", "*.md", "docs/*", "CHANGE?LOG.md", "[a].md", "docs\\x.md", "/CHANGELOG.md", "docs//x.md", "./CHANGELOG.md", "../x", ".git/config", "a/.GIT/x", "x" * 1025, "a\tb", 5):
+            with self.subTest(path=path):
+                self.refused("merge.append_only[0]", {**self.SECTION, "append_only": [path]})
+        self.refused("names a path twice", {**self.SECTION, "append_only": ["CHANGELOG.md", "CHANGELOG.md"]})
+        self.refused("at most 20 paths", {**self.SECTION, "append_only": [f"docs/f{i}.md" for i in range(21)]})
+        self.refused("at most 20 paths", {**self.SECTION, "append_only": "CHANGELOG.md"})
+        self.assertEqual(self.merge({**self.SECTION, "append_only": []})["append_only"], [])
+
+    def test_refuses_what_javascript_reads_differently(self):
+        """The runner reads these values in JavaScript: a pattern must match
+        the whole string, so a line break at the end is not allowed, trim and
+        \\s take U+FEFF and the other spaces of ECMAScript, and a length is
+        counted in UTF-16 units."""
+        for name in ("\ufeffTove Brekke", "Tove Brekke\ufeff", "Tove Brekke\u00a0", "\u2028Tove", "\u3000Tove", "Tove\n", "\U0001D400" * 101):
+            with self.subTest(name=name):
+                self.refused("merge.author.name is not a name a commit can carry", self.with_author(name=name))
+        for email in ("tove\ufeff@contributors.invalid", "tove\u00a0b@contributors.invalid", "tove@contributors.invalid\n", "tove@contri\u2029butors.invalid",
+                      "t@" + "\U0001D400" * 150 + ".invalid"):
+            with self.subTest(email=email):
+                self.refused("merge.author.email is not an address a commit can carry", self.with_author(email=email))
+        for path in ("\U0001D400" * 600, "CHANGELOG.md\n", "docs/\ufffd.md", "docs/\ud800.md"):
+            with self.subTest(path=path):
+                self.refused("merge.append_only[0]", {**self.SECTION, "append_only": [path]})
+        self.refused("change_limits.forbidden_paths has a pattern that", forbidden=["scripts/check.sh\n"])
+        # What is taken is the same as before.
+        self.assertEqual(self.merge(self.with_author(name="Tove Brekke"))["author"]["name"], "Tove Brekke")
+        self.assertEqual(self.merge({**self.SECTION, "append_only": ["d\u00e9cisions/\u00e6\u00f8\u00e5.md"]})["append_only"], ["d\u00e9cisions/\u00e6\u00f8\u00e5.md"])
+
+    def test_refuses_a_limit_that_is_not_a_whole_number_from_0(self):
+        for limit in (-1, 1001, 1.5, "3", True, None):
+            with self.subTest(limit=limit):
+                self.refused("merge.open_pull_requests must be a whole number from 0 to 1000", {**self.SECTION, "open_pull_requests": limit})
+        self.assertEqual(self.merge({**self.SECTION, "open_pull_requests": 4})["open_pull_requests"], 4)
+
+    def test_refuses_a_section_with_a_key_missing_or_one_too_many(self):
+        with self.assertRaises(SystemExit) as caught:
+            build.merge_section(None, self.FORBIDDEN, self.TAKEN, self.TERMS)
+        self.assertIn("merge must have author, append_only and open_pull_requests and nothing else", str(caught.exception.code))
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", {k: v for k, v in self.SECTION.items() if k != "open_pull_requests"})
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", {**self.SECTION, "closed": ["x/**"]})
+        self.refused("merge must have author, append_only and open_pull_requests and nothing else", [])
+
+    def test_refuses_closed_paths_the_runner_would_refuse(self):
+        for pattern in ("", "/abs/**", "a//b", "a/../b", "a/**b", "a/[b]", "a\\b"):
+            with self.subTest(pattern=pattern):
+                self.refused("change_limits.forbidden_paths has a pattern that", forbidden=[pattern])
+        self.refused("more than 200 closed paths", forbidden=[f"d{i}/**" for i in range(200)])
+        self.assertEqual(len(self.merge(forbidden=[f"d{i}/**" for i in range(199)])["closed"]), 200)
+
+
+
+class AppLogin(unittest.TestCase):
+    """The workflow takes a pull request for the loop's only when the account
+    named in target.app_login opened it."""
+
+    def refused(self, target):
+        with self.assertRaises(SystemExit) as caught:
+            build.app_login(target)
+        self.assertIn("target.app_login must be the account of the loop's GitHub App", str(caught.exception.code))
+
+    def test_takes_the_configured_account(self):
+        target = yaml.safe_load((HERE.parent / "config" / "loop.yaml").read_text())["target"]
+        self.assertEqual(build.app_login(target), "n8n-nodes-metno[bot]")
+
+    def test_refuses_anything_but_an_app_account(self):
+        for value in (None, "", "n8n-nodes-metno", "someone", "[bot]", "-x[bot]", "a b[bot]", "x[bot] ", "x[bot]\n", 7, ["x[bot]"]):
+            with self.subTest(value=value):
+                self.refused({"app_login": value})
+        self.refused({})
+        self.refused(None)
+
+
+class AttemptsSection(unittest.TestCase):
+    """The cap on attempts at one issue, which the workflow reads as a whole
+    number and refuses to run without."""
+
+    def refused(self, section):
+        with self.assertRaises(SystemExit) as caught:
+            build.attempts_section(section)
+        self.assertIn("attempts", str(caught.exception.code))
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["attempts"], {"max": 5})
+
+    def test_takes_a_whole_number_from_1_to_10(self):
+        for most in (1, 3, 10):
+            with self.subTest(most=most):
+                self.assertEqual(build.attempts_section({"max": most}), {"max": most})
+
+    def test_refuses_anything_else(self):
+        for most in (0, 11, -1, 2.0, "3", True, None):
+            with self.subTest(most=most):
+                self.refused({"max": most})
+        self.refused({})
+        self.refused({"max": 3, "min": 1})
+        self.refused(None)
+        self.refused([3])
+
+
+
+class AnswerTries(unittest.TestCase):
+    """How often the planner's session may be asked again for a plan that
+    cannot be taken, which the runner takes from 1 to 3 (D-074). 0 sends no
+    check, and the run hands over its first answer as before."""
+
+    def test_the_real_files_build(self):
+        config = build.build()
+        self.assertEqual(config["planner"]["answer_tries"], 2)
+        self.assertIn("{{findings}}", config["prompts"]["planner_again"])
+
+    def test_takes_a_whole_number_from_0_to_3(self):
+        for tries in (0, 1, 3):
+            with self.subTest(tries=tries):
+                self.assertEqual(build.answer_tries({"answer_tries": tries}), tries)
+
+    def test_refuses_anything_else(self):
+        for tries in (-1, 4, 2.0, "2", True, None):
+            with self.subTest(tries=tries):
+                with self.assertRaises(SystemExit) as caught:
+                    build.answer_tries({"answer_tries": tries})
+                self.assertIn("planner.answer_tries", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.answer_tries({})
+
+    def test_the_prompt_that_asks_again_has_one_place_for_the_findings(self):
+        for text in ("No place.\n", "{{findings}} and {{findings}}\n"):
+            with self.subTest(text=text):
+                with self.assertRaises(SystemExit) as caught:
+                    build.again_prompt({"planner_again": text})
+                self.assertIn("prompts/planner.again.md", str(caught.exception.code))
+        self.assertEqual(build.again_prompt({"planner_again": "Found:\n\n{{findings}}\n"}), "Found:\n\n{{findings}}\n")
+
+
+class GateReuse(unittest.TestCase):
+    """How long an allow of the gate's classifier may be reused, which the
+    workflow reads as no reuse at all when it is missing."""
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["gate"]["reuse_hours"], 72)
+
+    def test_takes_a_whole_number_from_0_to_720(self):
+        for hours in (0, 1, 72, 720):
+            with self.subTest(hours=hours):
+                self.assertEqual(build.reuse_hours({"reuse_hours": hours}), hours)
+
+    def test_refuses_anything_else(self):
+        for hours in (-1, 721, 72.0, "72", True, None):
+            with self.subTest(hours=hours):
+                with self.assertRaises(SystemExit) as caught:
+                    build.reuse_hours({"reuse_hours": hours})
+                self.assertIn("gate.reuse_hours", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.reuse_hours({})
 
 
 if __name__ == "__main__":

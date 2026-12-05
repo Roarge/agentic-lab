@@ -9,6 +9,7 @@ import { silentLogger } from '../src/log.js';
 import { compilePolicy, loadPolicy, type Issue, type Policy } from '../src/policy.js';
 import { loadSchemas, type Schemas } from '../src/schemas.js';
 import { createControlServer, type ServerLimits } from '../src/server.js';
+import { serviceShaFor } from '../src/service-hash.js';
 import { StopSwitch } from '../src/stop.js';
 
 /** The repository root, found from this file upwards by its schemas directory. */
@@ -32,14 +33,34 @@ export const FIXTURES = path.resolve(import.meta.dirname, '../../test/fixtures')
 /** A small policy that exercises every matcher and outcome. The mechanics tests use it. */
 export const FIXTURE_POLICY_PATH = path.join(FIXTURES, 'policy.yaml');
 
-/** The budget the tests run on: the figures of config/loop.yaml, in a file of its own. */
+/** The budget the tests run on, in a file of its own. Its totals and fractions are those config/loop.yaml held on 4 December 2026. */
 export const FIXTURE_BUDGET_PATH = path.join(FIXTURES, 'budget.yaml');
-/** The real loop configuration, whose budget section the image bakes in. */
+/** The budget the tests of the month's line run on, with each month well below its total. */
+export const FIXTURE_MONTH_BUDGET_PATH = path.join(FIXTURES, 'month-budget.yaml');
+/**
+ * The real loop configuration, whose budget section the image bakes in. The
+ * tests hold it only to what any valid budget must be, so that its figures
+ * can change without a test changing.
+ */
 export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
+/** The real list of models, whose providers the budget must name. The control image's test stage does not hold it. */
+export const REAL_MODELS_PATH = path.join(ROOT, 'config', 'models.yaml');
 
 export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
-export const budget: Budget = loadBudget(FIXTURE_BUDGET_PATH);
+/**
+ * A budget with each month's lines lifted onto its total's, so that a test of
+ * the totals crosses the total's lines alone. The configuration refuses such
+ * a budget, since a month must be below its total. Only the ledger sees it.
+ */
+export function monthAsTotal(b: Budget): Budget {
+  const providers = new Map([...b.providers].map(([name, p]) => [name, { ...p, monthlyUsd: p.usd, monthNano: p.budgetNano, monthStopLineNano: p.stopLineNano, monthNoticeLineNano: p.noticeLineNano }]));
+  return { ...b, providers };
+}
+
+export const budget: Budget = monthAsTotal(loadBudget(FIXTURE_BUDGET_PATH));
 export const schemas: Schemas = loadSchemas(SCHEMA_DIR);
+/** The hash of what decides for the compiled service beside these tests, as main computes it. */
+export const SERVICE_SHA: string = serviceShaFor(path.resolve(import.meta.dirname, '../src'), SCHEMA_DIR);
 export const policySchema: unknown = JSON.parse(readFileSync(POLICY_SCHEMA_PATH, 'utf8'));
 
 export function policyFromText(text: string): Policy {
@@ -75,7 +96,7 @@ export async function startControl(dataDir = tempDir(), limits: ServerLimits = {
   // A fresh test directory has no journal, so the test server may create one
   // unless the test says otherwise.
   const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
-  const server = createControlServer({ policy, schemas, stop, ledger, log: silentLogger, ...limits });
+  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, log: silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {

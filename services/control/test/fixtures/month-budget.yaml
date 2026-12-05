@@ -1,0 +1,18 @@
+# The budget the tests of the month's line run on, in test/month.test.ts. The
+# figures are the tests' own and do not follow config/loop.yaml, so that a
+# change to the real budget does not change what those tests show. They are
+# the figures config/loop.yaml held before D-065, with each month well below
+# its total, so that a test reaches the month's line long before the total's.
+# The month's lines are a stop line of USD 57 and a notice line of USD 30 on
+# anthropic, and USD 9.50 and USD 5 on fireworks. The totals' lines are USD 228
+# and USD 120, and USD 39.90 and USD 21.
+budget:
+  stop_fraction: 0.95
+  notice_fraction: 0.5
+  providers:
+    anthropic:
+      usd: 240
+      monthly_usd: 60
+    fireworks:
+      usd: 42
+      monthly_usd: 10

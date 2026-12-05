@@ -5,11 +5,52 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import type { AnswerCheckRecord } from './answers.js';
 import { writeAtomic } from './fsutil.js';
 import type { CommitInfo, FileChange, Finding } from './inspect.js';
 import type { RunStatus } from './state.js';
 import { isActive } from './state.js';
 import type { Policy } from './validate.js';
+
+/**
+ * The merge of the default branch made when the workspace was made (D-063).
+ * The outcome stays as it was answered. The status moves from conflict to
+ * settled when a run's commit settles the conflicts.
+ */
+export interface MergeRecord {
+  outcome: 'up_to_date' | 'merged' | 'conflict';
+  status: 'up_to_date' | 'merged' | 'conflict' | 'settled';
+  default_branch: string;
+  /** The default branch's head as the clone fetched it. The second parent of the merge commit. */
+  default_sha: string;
+  /** The ref's head, the workspace base and the first parent of the merge commit. */
+  ref_sha: string;
+  /** The runner's merge commit when merged, the run's commit that settled the conflicts when settled, otherwise null. */
+  commit: string | null;
+  /** The paths left in conflict after the append-only rule, which a run must settle. Empty unless the outcome is conflict. */
+  conflicts: string[];
+  /** The paths in conflict that the append-only rule settled. */
+  appended: string[];
+  /** The length of the conflict marks in this merge. */
+  marker_size: number;
+  /** While the status is conflict: the commit with the marks under refs/runner/conflict, which a run starts from and nothing pushes. Null otherwise. */
+  conflict_sha: string | null;
+  /** The run whose commit settled the conflicts. */
+  settled_by: string | null;
+  /**
+   * termsDigest of the identity terms the settling run was given, null until
+   * a run settles the merge. Its lines are scanned only with those terms, so
+   * a later run with others is refused. Never sent in a response.
+   */
+  terms_digest?: string | null;
+  /**
+   * Findings that every later inspection of the branch carries: those of the
+   * merge commit's message, or of the run that settled the conflicts. Later
+   * inspections look at the branch since commit, so these stand in for what
+   * came before it.
+   */
+  carried: Finding[];
+}
 
 export interface WorkspaceRecord {
   id: string;
@@ -17,11 +58,14 @@ export interface WorkspaceRecord {
   ref: string;
   base_sha: string;
   default_branch: string | null;
-  /** The commit the next run starts from: base_sha, or the last applied run's head. */
+  /** The commit the next run starts from: base_sha, the merge commit, or the last applied run's head. In the conflict state it stays base_sha. */
   head_sha: string;
   created_at: string;
   deps: { key: string | null; status: 'none' | 'ready' | 'failed'; error?: string };
-  last_inspection: { run_id: string; head_sha: string; findings: Finding[] } | null;
+  /** run_id is null for the inspection of the runner's merge commit. */
+  last_inspection: { run_id: string | null; head_sha: string; findings: Finding[] } | null;
+  /** Present when the workspace was made with a merge. */
+  merge?: MergeRecord;
   /** Remote branches this workspace created with its first push, which it may force-push. */
   created_branches: string[];
   pushes: { branch: string; sha: string; at: string }[];
@@ -39,11 +83,26 @@ export interface RunRecord {
   model: string;
   status: RunStatus;
   error: string | null;
+  /**
+   * Set when the ledger was asked again, after the run took its slot and
+   * before its proxy was armed, and the run could not go on: the same code a
+   * start would be refused with, such as reservation_closed or
+   * ledger_unavailable. Nothing was armed and no writer started.
+   */
+  cause?: string;
   created_at: string;
+  /** The ledger's ref the run was started under. A ref starts one run. Absent in records from before reservations were asked for. */
+  reservation_ref?: string;
+  /** The provider of the run's upstream host, which the reservation was for. */
+  provider?: string;
+  /** cost_usd is the amount the reservation held, rounded down to the micro-dollar. */
   caps: { cost_usd: number; requests: number; max_in_flight: number; wall_clock_s: number; max_turns: number };
   policy: Policy;
   git_author: { name: string; email: string };
+  /** The commit the work copy was made at: the workspace head, or the commit with the conflict marks for a run that settles them. */
   start_sha: string;
+  /** True for a run started on a workspace whose merge was in conflict. Its commit has two parents. */
+  settles?: boolean;
   head_sha: string | null;
   branch: string | null;
   applied: boolean;
@@ -62,6 +121,12 @@ export interface RunRecord {
   files: FileChange[];
   stats: { commits: number; files: number; added: number; deleted: number } | null;
   findings: Finding[];
+  /**
+   * Set for a run whose answer was checked during the run (D-074): one entry
+   * for each answer the harness wrote, with whether the control service took
+   * it and the rules that failed. No part of the answer is kept.
+   */
+  answer_checks?: AnswerCheckRecord[];
   /** identity_term and unusual_letter hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
   /**
@@ -72,6 +137,12 @@ export interface RunRecord {
   transcript_truncated?: boolean;
   /** The bytes of the transcript kept, before the marker line. Null when there was no transcript. */
   transcript_kept_bytes?: number | null;
+  /**
+   * Set when the end of the run could not remove all it should: the paths,
+   * relative to the data volume, that remain. The work copy is removed again
+   * when the next run on the workspace starts and at a restart.
+   */
+  files_remain?: string[];
 }
 
 export class Store {

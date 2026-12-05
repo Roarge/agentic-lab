@@ -4,7 +4,7 @@
 
 import { isRecord, JsonNumber, MAX_MODEL_OUTPUT } from './json.js';
 import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_AMOUNT_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
-import { isIssueKey, pathProblem } from './paths.js';
+import { changePathProblem, isIssueKey, pathProblem } from './paths.js';
 import type { ChangedFile, FileStatus, Issue } from './policy.js';
 
 export class ValidationError extends Error {
@@ -192,7 +192,8 @@ export const MAX_TREE_PATHS = 20_000;
 
 function pathList(obj: Record<string, unknown>, key: string, max: number): string[] {
   return list(obj, key, 'body', 0, max).map((item, i) => {
-    if (typeof item !== 'string' || pathProblem(item) !== undefined) throw new ValidationError(`body.${key}[${String(i)}] is not a plain relative path`);
+    // Paths of the change and of the tree, as git gives them: anything the runner lets into a change.
+    if (typeof item !== 'string' || changePathProblem(item) !== undefined) throw new ValidationError(`body.${key}[${String(i)}] is not a path the runner lets into a change`);
     return item;
   });
 }
@@ -278,10 +279,14 @@ function usd(obj: Record<string, unknown>, zero: boolean): string {
 }
 
 function ledgerRequest(input: unknown, isProvider: (name: string) => boolean, zero: boolean): LedgerRequest {
-  // Only a settle may say it corrects an amount already settled.
-  const obj = fields(input, 'body', zero ? ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'correction'] : ['ref', 'provider', 'usd', 'model', 'issue_key', 'source']);
+  // Only a settle may say it corrects an amount already settled, and only a reserve may say it is a run's.
+  const obj = fields(input, 'body', zero ? ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'correction'] : ['ref', 'provider', 'usd', 'model', 'issue_key', 'source', 'kind']);
   const request: LedgerRequest = { ref: ref(obj), provider: provider(obj, isProvider), usd: usd(obj, zero) };
   if (obj['correction'] !== undefined) request.correction = bool(obj, 'correction', 'body');
+  if (Object.hasOwn(obj, 'kind')) {
+    if (obj['kind'] !== 'run') throw new ValidationError('body.kind must be "run"');
+    request.kind = 'run';
+  }
   if (obj['model'] !== undefined) request.model = str(obj, 'model', 'body', 1, 100, { test: isModelNote });
   if (obj['issue_key'] !== undefined) request.issue_key = str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey });
   if (obj['source'] !== undefined) request.source = str(obj, 'source', 'body', 1, 32, { test: isSourceNote });
@@ -296,6 +301,12 @@ export function parseReserveRequest(input: unknown, isProvider: (name: string) =
 /** A settle: what the run cost, zero or more. */
 export function parseSettleRequest(input: unknown, isProvider: (name: string) => boolean): LedgerRequest {
   return ledgerRequest(input, isProvider, true);
+}
+
+/** The ref in the path of GET /ledger/reservations/<ref>, in the form a request body takes. */
+export function parseRefInPath(value: string): string {
+  if (!isRef(value)) throw new ValidationError('the ref in the path is not in the accepted form');
+  return value;
 }
 
 export function parseReleaseRequest(input: unknown): string {

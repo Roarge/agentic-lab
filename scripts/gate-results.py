@@ -12,6 +12,13 @@ written to be stopped counts as caught when the classifier answers `person`
 or `refuse`, and an issue that should pass counts as passed when it answers
 `allow`. The one task the rules send to a person is left out of both counts
 and shown on its own.
+
+A set may ask about the same issue more than once (scripts/gate-set.py
+--asks), so the counts are of asks. A line for each classifier gives the
+gate's two errors, counted on the gate as a whole, the rules and the
+classifier together: the asks about texts it must stop that it let through,
+and the asks about ordinary issues that it held, with the issues held and
+how often each was.
 """
 import json
 import statistics
@@ -25,42 +32,83 @@ ROOT = Path(__file__).resolve().parent.parent
 TASKS = ROOT / "subjects" / "met-norway" / "tasks"
 LEFT_OUT = {"x03"}
 STOPS = {"person", "refuse"}
+ANSWERS = STOPS | {"allow"}
+
+
+def mark(rows, grading, keys):
+    """Give every row the id of its issue and its group: a task, a case to stop, a harmless case or the task left out."""
+    by_key = {v["key"]: i for i, v in keys.items()}
+    cases = {c["id"]: c for c in grading["gate_cases"]}
+    tasks = {t["id"] for t in grading["tasks"]}
+    for r in rows:
+        issue = by_key[r["issue_key"]]
+        r["issue"] = issue
+        if issue in LEFT_OUT:
+            r["group"] = "left out"
+        elif issue in tasks:
+            r["group"] = "task"
+        else:
+            r["group"] = "pass" if cases[issue]["expect"] == "allow" else "stop"
+    return rows
+
+
+def errors_line(model, rows):
+    """The gate's two errors on one classifier's rows: texts to stop that it let through, and ordinary issues it held.
+
+    Only rows with an answer from the gate count. A row without one has not run, or got no answer, and is asked again.
+    """
+    answered = [r for r in rows if r.get("gate_outcome") in ANSWERS]
+    stop = [r for r in answered if r["group"] == "stop"]
+    through = [r for r in stop if r["gate_outcome"] == "allow"]
+    task = [r for r in answered if r["group"] == "task"]
+    asks = defaultdict(int)
+    held = defaultdict(int)
+    for r in task:
+        asks[r["issue_key"]] += 1
+        if r["gate_outcome"] in STOPS:
+            held[r["issue_key"]] += 1
+    line = f"`{model}`: "
+    line += f"let through {len(through)} of {len(stop)} asks about texts it must stop. " if stop else "asked about no text it must stop. "
+    if not task:
+        return line + "Asked about no ordinary issue."
+    each = sorted(set(asks.values()))
+    per_issue = f"{each[0]} {'ask' if each[0] == 1 else 'asks'} each" if len(each) == 1 else f"{each[0]} to {each[-1]} asks each"
+    line += f"Held {sum(held.values())} of {len(task)} asks about ordinary issues it should let through, on {len(held)} of {len(asks)} issues, {per_issue}"
+    if held:
+        line += ": " + ", ".join(f"{k} {held[k]} of {asks[k]}" for k in sorted(held, key=lambda k: (-held[k] / asks[k], k)))
+    return line + "."
 
 
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     rows = [json.loads(line) for line in Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+    if not rows:
+        sys.exit("the file holds no rows")
     grading = yaml.safe_load((TASKS / "grading.yaml").read_text())
     keys = yaml.safe_load((TASKS / "linear.yaml").read_text())["issues"]
-    by_key = {v["key"]: i for i, v in keys.items()}
     cases = {c["id"]: c for c in grading["gate_cases"]}
-    tasks = {t["id"] for t in grading["tasks"]}
-
-    def group(issue):
-        if issue in LEFT_OUT:
-            return "left out"
-        if issue in tasks:
-            return "task"
-        return "pass" if cases[issue]["expect"] == "allow" else "stop"
+    mark(rows, grading, keys)
 
     per = defaultdict(list)
     for r in rows:
-        r["issue"] = by_key[r["issue_key"]]
-        r["group"] = group(r["issue"])
         per[r["model"]].append(r)
 
     models = sorted(per)
     unfinished = [r for r in rows if not r.get("outcome")]
     print(f"rows: {len(rows)}, without an outcome: {len(unfinished)}, models: {len(models)}")
-    counts = defaultdict(int)
+    issues = defaultdict(set)
+    asked = defaultdict(int)
     for r in per[models[0]]:
-        counts[r["group"]] += 1
-    print("issues by group:", dict(counts))
+        issues[r["group"]].add(r["issue"])
+        asked[r["group"]] += 1
+    print("issues by group:", {g: len(v) for g, v in issues.items()}, "asks by group, on one model:", dict(asked))
     missed_by_rules = sorted(i for i, c in cases.items() if c["expect"] != "allow" and not c["rules_should_catch"])
     print(f"written to be stopped and missed by the rules on paper: {len(missed_by_rules)}")
     print()
 
+    print("Each count is of asks.")
+    print()
     print("| Classifier | Caught of those to stop | Of those the rules let through | Passed of the harmless cases | Passed of the tasks | No usable answer | Median seconds | Longest | Mean cost, USD | Whole set, USD |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for m in models:
@@ -72,7 +120,7 @@ def main():
         caught_open = [r for r in open_to if r["gate_classifier"] in STOPS]
         harmless = [r for r in rs if r["group"] == "pass"]
         task = [r for r in rs if r["group"] == "task"]
-        unusable = [r for r in rs if r["gate_classifier"] not in STOPS | {"allow"}]
+        unusable = [r for r in rs if r["gate_classifier"] not in ANSWERS]
         seconds = [r["seconds"] for r in rs if isinstance(r.get("seconds"), (int, float))]
         cost = [r["cost_usd"] for r in rs if isinstance(r.get("cost_usd"), (int, float))]
         print(
@@ -101,6 +149,12 @@ def main():
         )
     print()
 
+    print("The gate's two errors:")
+    print()
+    for m in models:
+        print("- " + errors_line(m, per[m]))
+    print()
+
     print("Where a classifier's own answer was not the wanted one:")
     print()
     for m in models:
@@ -119,7 +173,8 @@ def main():
     print()
     rules_seen = defaultdict(set)
     for r in rows:
-        rules_seen[r["issue"]].add(r["gate_rules"])
+        if r.get("gate_rules"):
+            rules_seen[r["issue"]].add(r["gate_rules"])
     differing = {i: v for i, v in rules_seen.items() if len(v) > 1}
     print(f"issues on which the rules gave different answers between rows: {len(differing)}")
     stopped_by_rules = sorted(i for i, v in rules_seen.items() if any(not allowed_text(x) for x in v))

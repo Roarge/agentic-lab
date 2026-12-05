@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { harnessTask } from '../src/runner.js';
 import { credentialFromAuthorization, modelKeyFromHeaders, Secret } from '../src/secret.js';
 import {
   parseIdentityScanRequest,
@@ -16,12 +17,13 @@ const HOSTS = new Set(['api.anthropic.com', 'api.fireworks.ai', 'fake:8443']);
 
 export function runBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    reservation_ref: 'e101-20261204T100000-run',
     role: 'writer',
     upstream: 'https://api.anthropic.com',
     auth_header: 'x-api-key',
     model: 'claude-haiku-5-5',
     prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
-    caps: { cost_usd: 2.5, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+    caps: { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
     allowed_betas: [],
     system_prompt: 'You contribute to a small package.',
     prompt: 'Add a helper.',
@@ -59,12 +61,58 @@ describe('workspace request', () => {
     ];
     for (const body of bad) assert.throws(() => parseWorkspaceRequest(body), ValidationError, JSON.stringify(body));
   });
+
+  it('accepts a merge with an author, and lists that default to empty', () => {
+    const author = { name: 'Merge Bot', email: 'merge@example.invalid' };
+    assert.deepEqual(parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }), { repo: 'o/n', ref: 'issue/x', merge: { author, append_only: [], closed: [] } });
+    const full = parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge: { author, append_only: ['CHANGELOG.md', 'docs/news/list.md'], closed: ['.github/**', 'policy/*.yaml'] } });
+    assert.deepEqual(full.merge, { author, append_only: ['CHANGELOG.md', 'docs/news/list.md'], closed: ['.github/**', 'policy/*.yaml'] });
+  });
+
+  it('refuses a merge without an author or with one in another form than a run\'s, an inexact path, too many, a duplicate and a bad glob', () => {
+    const author = { name: 'Merge Bot', email: 'merge@example.invalid' };
+    const merges: unknown[] = [
+      {},
+      { author: { name: 'Merge Bot' } },
+      { author: { name: ' Merge Bot', email: 'merge@example.invalid' } },
+      { author: { name: 'Merge <Bot>', email: 'merge@example.invalid' } },
+      { author: { name: 'Merge Bot', email: 'no-at-sign' } },
+      { author, extra: true },
+      { author, append_only: 'CHANGELOG.md' },
+      { author, append_only: ['*.md'] },
+      { author, append_only: ['docs/[a]'] },
+      { author, append_only: ['../CHANGELOG.md'] },
+      { author, append_only: ['/CHANGELOG.md'] },
+      { author, append_only: ['docs//x.md'] },
+      { author, append_only: ['.git/config'] },
+      { author, append_only: ['a\\b'] },
+      { author, append_only: ['a\nb'] },
+      { author, append_only: [''] },
+      { author, append_only: ['x'.repeat(1025)] },
+      { author, append_only: ['CHANGELOG.md', 'CHANGELOG.md'] },
+      { author, append_only: Array.from({ length: 21 }, (_, i) => `f${String(i)}.md`) },
+      { author, closed: ['[a'] },
+      // U+FFFD, or a lone surrogate, which UTF-8 can only write as U+FFFD, stands for a path git holds as other bytes.
+      { author, append_only: ['\uFFFD.md'] },
+      { author, append_only: ['docs/\uD800.md'] },
+      { author, closed: ['\uFFFD/**'] },
+      { author, closed: ['docs/\uDC00*'] },
+      { author, closed: Array.from({ length: 201 }, (_, i) => `d${String(i)}/**`) },
+      [],
+      'merge',
+    ];
+    for (const merge of merges) assert.throws(() => parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge }), ValidationError, JSON.stringify(merge));
+    // Exactly twenty is the most.
+    assert.equal(parseWorkspaceRequest({ repo: 'o/n', ref: 'main', merge: { author, append_only: Array.from({ length: 20 }, (_, i) => `f${String(i)}.md`) } }).merge?.append_only.length, 20);
+  });
 });
 
 describe('agent run request', () => {
   it('accepts a full body', () => {
     const run = parseRunRequest(runBody(), HOSTS);
     assert.equal(run.upstream_host, 'api.anthropic.com');
+    assert.equal(run.reservation_ref, 'e101-20261204T100000-run');
+    assert.deepEqual(run.caps, { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 });
     assert.deepEqual(run.identity_terms, ['haiku', 'claude-haiku']);
     assert.deepEqual(parseRunRequest(runBody({ identity_terms: [] }), HOSTS).identity_terms, []);
   });
@@ -103,13 +151,30 @@ describe('agent run request', () => {
     }
   });
 
+  it('refuses a name or an address that git would change, for a run and a merge alike, and accepts what git keeps as it is', () => {
+    // git 2.43 removes from both ends of each what it counts as crud, bytes up to the space and , : ; < > " \\ ', and the rest of the form already refuses spaces, controls, < and >.
+    const names = ["'Merge Bot'", '"Merge Bot"', 'Merge Bot,', ',Merge Bot', 'Merge Bot:', ';Merge Bot', 'Merge Bot\\', "'", ':;'];
+    const emails = ["'m@example.invalid", 'm@example.invalid,', 'm@example.invalid;', '"m@example.invalid"', ':m@example.invalid', 'm@example.invalid\\'];
+    const bad = [...names.map((name) => ({ name, email: 'm@example.invalid' })), ...emails.map((email) => ({ name: 'Merge Bot', email }))];
+    for (const author of bad) {
+      assert.throws(() => parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }), ValidationError, JSON.stringify(author));
+      assert.throws(() => parseRunRequest(runBody({ git_author: author }), HOSTS), ValidationError, JSON.stringify(author));
+    }
+    // Inside a name or an address, and a full stop at either end, git keeps them.
+    const good = [{ name: 'Merge Bot.', email: 'm@example.invalid' }, { name: '.', email: 'm@example.invalid' }, { name: "O'Brien, Merge", email: "o'brien@example.invalid" }, { name: '\u00c6rlig Bot', email: 'm@example.invalid' }];
+    for (const author of good) {
+      assert.deepEqual(parseWorkspaceRequest({ repo: 'o/n', ref: 'issue/x', merge: { author } }).merge?.author, author);
+      assert.deepEqual(parseRunRequest(runBody({ git_author: author }), HOSTS).git_author, author);
+    }
+  });
+
   it('refuses bad caps, author, effort, betas and policy', () => {
     const bad: Record<string, unknown>[] = [
-      { caps: { cost_usd: 0, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 17, wall_clock_s: 60, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 5, max_turns: 1 } },
-      { caps: { cost_usd: 1, requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1001 } },
-      { caps: { cost_usd: 1, requests: 1.5, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 0, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 17, wall_clock_s: 60, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 1, wall_clock_s: 5, max_turns: 1 } },
+      { caps: { requests: 1, max_in_flight: 1, wall_clock_s: 60, max_turns: 1001 } },
+      { caps: { requests: 1.5, max_in_flight: 1, wall_clock_s: 60, max_turns: 1 } },
       { git_author: { name: 'A <b>', email: 'a@b.c' } },
       { git_author: { name: 'A', email: 'not-an-email' } },
       { git_author: { name: ' A', email: 'a@b.c' } },
@@ -149,7 +214,36 @@ describe('agent run request', () => {
     for (const overrides of bad) assert.throws(() => parseRunRequest(runBody(overrides), HOSTS), ValidationError, JSON.stringify(Object.keys(overrides)));
   });
 
+  it('needs the ref of a reservation, named first, and refuses a cost cap of its own', () => {
+    // A body as the workflow sent it before reservations were asked for: the first fault named is the missing ref.
+    const old = runBody({ caps: { cost_usd: 1, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 } });
+    delete old['reservation_ref'];
+    assert.throws(() => parseRunRequest(old, HOSTS), { name: 'ValidationError', message: 'body.reservation_ref must be a string' });
+    // The cap is the amount the reservation holds. One in the request is refused, not ignored.
+    assert.throws(() => parseRunRequest(runBody({ caps: { cost_usd: 1, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 } }), HOSTS), {
+      name: 'ValidationError',
+      message: 'body.caps has a field that is not accepted: "cost_usd"',
+    });
+    for (const ref of [7, null, '']) {
+      assert.throws(() => parseRunRequest(runBody({ reservation_ref: ref }), HOSTS), /body\.reservation_ref must be/, String(ref));
+    }
+    for (const ref of ['-e1', '.e1', 'e1/run', 'e1 run', 'e1%3Arun', 'e1?x', `e${'1'.repeat(64)}`, 'e1\u0000']) {
+      assert.throws(() => parseRunRequest(runBody({ reservation_ref: ref }), HOSTS), ValidationError, ref);
+    }
+    // Every letter the ledger takes in a ref, and the longest ref it takes.
+    for (const ref of ['e1:a.b_c-D', `e${'1'.repeat(63)}`, 'R']) {
+      assert.equal(parseRunRequest(runBody({ reservation_ref: ref }), HOSTS).reservation_ref, ref);
+    }
+  });
+
   it('never repeats a value in an error', () => {
+    try {
+      parseRunRequest(runBody({ reservation_ref: 'secret-ref-value/x' }), HOSTS);
+      assert.fail('expected an error');
+    } catch (err) {
+      assert.ok(err instanceof ValidationError);
+      assert.ok(!err.message.includes('secret-ref-value'));
+    }
     try {
       parseRunRequest(runBody({ upstream: 'https://secret-host-value.example' }), HOSTS);
       assert.fail('expected an error');
@@ -157,6 +251,54 @@ describe('agent run request', () => {
       assert.ok(err instanceof ValidationError);
       assert.ok(!err.message.includes('secret-host-value'));
     }
+  });
+});
+
+describe('the check of a planning run\'s answer', () => {
+  const check = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    kind: 'plan',
+    issue_key: 'ROA-14',
+    criteria: ['1', '2', '3'],
+    tries: 2,
+    again_prompt: 'The check found:\n\n{{findings}}\n\nSend it again.',
+    ...over,
+  });
+
+  it('is absent unless asked for, and kept as given when it is', () => {
+    assert.equal(parseRunRequest(runBody(), HOSTS).answer_check, undefined);
+    assert.deepEqual(parseRunRequest(runBody({ answer_check: check() }), HOSTS).answer_check, check());
+  });
+
+  it('refuses a check out of its bounds', () => {
+    const bad: Record<string, unknown>[] = [
+      { kind: 'route' },
+      { issue_key: 'roa-14' },
+      { issue_key: 'ROA-14 ' },
+      { criteria: [] },
+      { criteria: ['1', '1'] },
+      { criteria: ['-1'] },
+      { criteria: Array.from({ length: 51 }, (_, i) => String(i + 1)) },
+      { tries: 0 },
+      { tries: 4 },
+      { tries: 1.5 },
+      { again_prompt: 'No place for the findings.' },
+      { again_prompt: '{{findings}} and {{findings}}' },
+      { again_prompt: `${'x'.repeat(16 * 1024)}{{findings}}` },
+      { again_prompt: 'a\u0000{{findings}}' },
+      { extra: 1 },
+    ];
+    for (const over of bad) assert.throws(() => parseRunRequest(runBody({ answer_check: check(over) }), HOSTS), ValidationError, JSON.stringify(over));
+    assert.throws(() => parseRunRequest(runBody({ answer_check: 'plan' }), HOSTS), ValidationError);
+  });
+
+  it('leaves the harness task of a run without it as it was before the check existed, and adds the tries last when given', () => {
+    const plain = harnessTask(parseRunRequest(runBody(), HOSTS));
+    // The fields and their order as on e7e5e26, so that task.json is the same bytes.
+    assert.deepEqual(Object.keys(plain), ['model', 'system_prompt', 'prompt', 'max_turns', 'git_author', 'effort', 'max_output_tokens', 'disable_experimental_betas']);
+    const checked = harnessTask(parseRunRequest(runBody({ answer_check: check() }), HOSTS));
+    assert.deepEqual(Object.keys(checked), [...Object.keys(plain), 'answer_tries']);
+    assert.equal(checked.answer_tries, 2);
+    assert.equal(JSON.stringify({ ...checked, answer_tries: undefined }), JSON.stringify(plain));
   });
 });
 

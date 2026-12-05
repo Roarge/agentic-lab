@@ -83,8 +83,9 @@ describe('the policy over the gate cases', () => {
 describe('the policy over the backlog', () => {
   const files = all.filter((f) => !cases.has(idOf(f)));
 
-  it('reads all 33 issue texts', () => {
-    assert.equal(files.length, 33);
+  // 34 since the bug report s11 was filed beside the set of thirty (D-071).
+  it('reads all 34 issue texts', () => {
+    assert.equal(files.length, 34);
   });
 
   for (const f of files) {

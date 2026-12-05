@@ -24,6 +24,8 @@
 // A hit records where it is and the index of the term, never the matched
 // text or the term, so that it can be shown to a reviewer.
 
+import { createHash } from 'node:crypto';
+
 export const MAX_TERMS = 200;
 const TERM_CHARS = /^[\p{L}\p{N}\p{M} ._/-]+$/u;
 
@@ -94,6 +96,16 @@ function normalise(text: string): string {
 
 function escape(ch: string): string {
   return /[.*+?^${}()|[\]\\/]/.test(ch) ? `\\${ch}` : ch;
+}
+
+/**
+ * A digest of a list of terms that is the same for two lists exactly when
+ * they match the same text: each term as it is matched, with a hyphen, an
+ * underscore and a space taken as one, once each and in order.
+ */
+export function termsDigest(terms: readonly string[]): string {
+  const forms = [...new Set(terms.map((t) => normalise(t).replace(/[-_ ]/g, ' ')))].sort();
+  return createHash('sha256').update(JSON.stringify(forms)).digest('hex');
 }
 
 /** Why a term is not accepted, or undefined when it is. */

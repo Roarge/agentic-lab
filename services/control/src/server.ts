@@ -1,6 +1,6 @@
 // The HTTP API. JSON in and out, every route POST except the health check,
-// reading the ledger and reading or clearing the stop. Errors have fixed texts
-// and never repeat a value from the request.
+// reading the ledger or one ref in it, and reading or clearing the stop.
+// Errors have fixed texts and never repeat a value from the request.
 
 import http from 'node:http';
 
@@ -17,6 +17,7 @@ import {
   parseDiffRequest,
   parseIssue,
   parsePlanRequest,
+  parseRefInPath,
   parseReleaseRequest,
   parseReserveRequest,
   parseReviewRequest,
@@ -149,11 +150,23 @@ async function drain(req: http.IncomingMessage, holding: Holding): Promise<void>
 
 export interface ControlDeps extends ServerLimits {
   policy: Policy;
+  /** The hash of what decides, from serviceShaFor. The answers of the gate and /healthz carry it. */
+  serviceSha256: string;
   schemas: Schemas;
   stop: StopSwitch;
   ledger: Ledger;
   log: Logger;
 }
+
+/**
+ * The read of one ref, GET /ledger/reservations/<ref>. The runner asks it
+ * before it starts a run. It is the one route with a value in its path. The
+ * request target is matched as it was sent, before anything parses it, and
+ * the ref in it must have the form a body's ref has. It is logged by this
+ * name, never with the ref.
+ */
+const RESERVATION_TARGET = /^\/ledger\/reservations\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})$/;
+const RESERVATION_ROUTE = '/ledger/reservations/{ref}';
 
 const ROUTES: Record<string, readonly string[]> = {
   '/healthz': ['GET'],
@@ -168,6 +181,7 @@ const ROUTES: Record<string, readonly string[]> = {
   '/ledger/settle': ['POST'],
   '/ledger/release': ['POST'],
   '/ledger/notice/ack': ['POST'],
+  [RESERVATION_ROUTE]: ['GET'],
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
@@ -178,27 +192,52 @@ const ROUTES: Record<string, readonly string[]> = {
 // then knows what a run spent.
 const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle']);
 
+interface Target {
+  route: string;
+  /** The ref of the reservation route. */
+  ref?: string;
+  query: boolean;
+}
+
+/**
+ * The route a request target names, matched on the target as it was sent.
+ * Nothing is decoded or resolved: a percent-escape, a dot segment, a doubled
+ * or trailing slash, a backslash, a fragment or an absolute URL is no route,
+ * so no spelling reaches a route other than the one it reads as. Only a
+ * query after the path of a fixed route is told apart, to be refused with its
+ * own text. The reservation route takes no query, so one there is no route.
+ */
+function targetOf(raw: string): Target | undefined {
+  const reservation = RESERVATION_TARGET.exec(raw);
+  if (reservation?.[1] !== undefined) return { route: RESERVATION_ROUTE, ref: reservation[1], query: false };
+  const mark = raw.indexOf('?');
+  const route = mark === -1 ? raw : raw.slice(0, mark);
+  if (route === RESERVATION_ROUTE || !Object.hasOwn(ROUTES, route)) return undefined;
+  return { route, query: mark !== -1 };
+}
+
 export function createControlServer(deps: ControlDeps): http.Server {
   const { policy, schemas, stop, ledger } = deps;
+  const service = { service_sha256: deps.serviceSha256 };
   const isProvider = (name: string): boolean => ledger.hasProvider(name);
 
   const maxHeld = deps.maxBytesInFlight ?? DEFAULT_MAX_BYTES_IN_FLIGHT;
   let held = 0;
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse, holding: Holding): Promise<string> => {
-    const url = new URL(req.url ?? '/', 'http://control');
-    const route = url.pathname;
-    const method = req.method ?? 'GET';
-    const methods = ROUTES[route];
-    if (methods === undefined) {
+    const target = targetOf(req.url ?? '');
+    const methods = target === undefined ? undefined : ROUTES[target.route];
+    if (target === undefined || methods === undefined) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(404, 'no such route');
     }
+    const { route } = target;
+    const method = req.method ?? 'GET';
     if (!methods.includes(method)) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(405, 'the method is not accepted on this route');
     }
-    if (url.search !== '') {
+    if (target.query) {
       await drain(req, holding).catch(() => undefined);
       throw new HttpError(400, 'no query is accepted');
     }
@@ -272,12 +311,12 @@ export function createControlServer(deps: ControlDeps): http.Server {
     switch (route) {
       case '/healthz':
         await drain(req, holding);
-        return decide({ status: 'ok', policy_sha256: policy.sha256, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
+        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
       case '/gate/rules':
-        return decide(evaluateGate(policy, parseIssue(await body())));
+        return decide({ ...evaluateGate(policy, parseIssue(await body())), ...service });
       case '/gate/combine': {
         const b = parseCombine(await body());
-        return decide(combineGate(policy, schemas, b.issue, b.classifier_output, b.classifier_refused));
+        return decide({ ...combineGate(policy, schemas, b.issue, b.classifier_output, b.classifier_refused), ...service });
       }
       case '/validate/plan': {
         const b = parsePlanRequest(await body());
@@ -304,6 +343,13 @@ export function createControlServer(deps: ControlDeps): http.Server {
       case '/ledger/notice/ack': {
         const provider = parseAckRequest(await body(), isProvider);
         return ledgerAnswer(() => ledger.ack(provider));
+      }
+      case RESERVATION_ROUTE: {
+        // Closed while the loop is stopped, like every route that lets a run
+        // start: the runner starts no run it cannot confirm.
+        await drain(req, holding);
+        const ref = parseRefInPath(target.ref ?? '');
+        return ledgerAnswer(() => ledger.reservation(ref));
       }
       default:
         throw new HttpError(404, 'no such route');

@@ -2,6 +2,7 @@
 // them is followed: a symlink, a FIFO or a device in place of a file is
 // refused, and every read has a size limit.
 
+import { spawn } from 'node:child_process';
 import { constants, type Dir, promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 
@@ -58,26 +59,20 @@ export interface TruncateOutcome {
 /**
  * Cuts a file a container wrote to at most maxBytes, at the end of a whole
  * line, and adds the marker line after the cut. A link, a FIFO or anything
- * else that is not a regular file is removed instead. A missing file is left
- * missing.
+ * else that is not a regular file is left as it is, unread, for the caller to
+ * remove with a bound. A missing file is left missing.
  */
 export async function truncateLines(file: string, maxBytes: number, marker: (keptBytes: number, originalBytes: number) => string): Promise<TruncateOutcome> {
   let handle: fs.FileHandle;
   try {
     handle = await fs.open(file, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { kept_bytes: null, truncated: false };
-    await removeTree(file);
+  } catch {
+    // Missing, a link or anything else that cannot be opened as a file.
     return { kept_bytes: null, truncated: false };
   }
-  let removeIt = false;
   try {
     const stat = await handle.stat();
-    if (!stat.isFile()) {
-      removeIt = true;
-      return { kept_bytes: null, truncated: false };
-    }
+    if (!stat.isFile()) return { kept_bytes: null, truncated: false };
     if (stat.size <= maxBytes) return { kept_bytes: stat.size, truncated: false };
     const head = Buffer.alloc(maxBytes);
     const { bytesRead } = await handle.read(head, 0, maxBytes, 0);
@@ -87,47 +82,126 @@ export async function truncateLines(file: string, maxBytes: number, marker: (kep
     return { kept_bytes: cut, truncated: true };
   } finally {
     await handle.close();
-    if (removeIt) await removeTree(file);
   }
-}
-
-/** Writes a file through a temporary name and a rename, so a reader never sees half of it. */
-export async function writeAtomic(file: string, data: string | Buffer, mode = 0o600): Promise<void> {
-  const tmp = `${file}.${String(process.pid)}.${String(Date.now())}.tmp`;
-  await fs.writeFile(tmp, data, { mode });
-  await fs.rename(tmp, file);
 }
 
 /**
- * Removes a tree that a container may have written. Symlinks are removed and
- * never followed. Directories the container made unwritable are opened up
- * first, which works because the runner has the same uid.
+ * Writes a file through a temporary name and a rename, so a reader never sees
+ * half of it. The temporary file is made afresh, with O_EXCL, so a name that
+ * is already there, a symlink included, fails the write and is never written
+ * through. The name holds a random part, so two writes of one file at once
+ * each have their own.
  */
-export async function removeTree(target: string): Promise<void> {
-  try {
-    await fs.rm(target, { recursive: true, force: true });
-    return;
-  } catch {
-    // Fall through and open up directories first.
-  }
-  await openUp(target);
-  await fs.rm(target, { recursive: true, force: true });
+export async function writeAtomic(file: string, data: string | Buffer, mode = 0o600): Promise<void> {
+  const tmp = `${file}.${String(process.pid)}.${String(Date.now())}.${Math.random().toString(36).slice(2)}.tmp`;
+  await fs.writeFile(tmp, data, { mode, flag: 'wx' });
+  await fs.rename(tmp, file);
 }
 
-async function openUp(target: string): Promise<void> {
-  let stat;
+/** The longest the removal of one tree may take. */
+export const REMOVE_TIMEOUT_MS = 300_000;
+
+/** How long a tool of the removal has to end once it is killed, before the removal gives up waiting for it. */
+export const REMOVE_GRACE_MS = 5_000;
+
+/**
+ * Removes a tree that an agent or a container could have filled, without
+ * walking it in the runner's memory: Node's own recursive removal held about
+ * 735 MB to remove 65,000 empty files with paths of 3,764 bytes. rm -rf runs
+ * in a child process, with no shell and the path as one argument after --,
+ * and is killed at the time limit. The path must lie inside root and must
+ * not be root itself. rm removes a symlink and never follows one. When rm
+ * fails, as it does on directories a container made unwritable, chmod -R
+ * u+rwx opens the tree, which it does only for a real directory, and rm runs
+ * again in what is left of the time. chmod follows no symlink it meets while
+ * it walks. A path that is not there is no failure. Each tool is waited for
+ * until it has ended, killed or not, and the removal is judged by whether the
+ * path is still there after that: a tree rm removed just as its time ran out
+ * was removed, and an error means the path is there. A tool that has not
+ * ended REMOVE_GRACE_MS after the kill, as a process waiting on a disk may
+ * not, is given up, and the error says so, so the removal always ends within
+ * its time limit and the grace. killSignal and graceMs are for tests.
+ */
+export async function removeTreeUnder(
+  target: string,
+  root: string,
+  options: { timeoutMs?: number; rm?: string; killSignal?: NodeJS.Signals; graceMs?: number } = {},
+): Promise<void> {
+  const full = path.resolve(target);
+  const rel = path.relative(path.resolve(root), full);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`the path to remove is not inside ${root}`);
+  const timeoutMs = options.timeoutMs ?? REMOVE_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const late = (): Error => new Error(`the removal took longer than ${String(timeoutMs)} ms`);
+  const left = (): number => {
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw late();
+    return ms;
+  };
+  const rm = options.rm ?? 'rm';
+  const kill = { signal: options.killSignal ?? 'SIGKILL', graceMs: options.graceMs ?? REMOVE_GRACE_MS };
+  const there = async (): Promise<boolean> => (await fs.lstat(full).catch(() => null)) !== null;
   try {
-    stat = await fs.lstat(target);
-  } catch {
-    return;
-  }
-  if (!stat.isDirectory()) return;
-  await fs.chmod(target, 0o700).catch(() => undefined);
-  const entries = await fs.readdir(target, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (entry.isDirectory()) await openUp(path.join(target, entry.name));
+    if ((await runTool(rm, ['-rf', '--', full], left(), late, kill)) === 'done') return;
+    const st = await fs.lstat(full).catch(() => null);
+    if (st?.isDirectory() === true) await runTool('chmod', ['-R', 'u+rwx', '--', full], left(), late, kill);
+    if ((await runTool(rm, ['-rf', '--', full], left(), late, kill)) !== 'done') throw new Error('rm could not remove the tree');
+  } catch (err) {
+    if (!(await there())) return;
+    throw err;
   }
 }
+
+/**
+ * Runs a tool with no shell and no output read, and says whether it ended
+ * with 0. Killed at the time limit, and then an error, but only once it has
+ * ended, so that nothing it does comes after the answer. One that has not
+ * ended graceMs after the kill is given up with an error that says so.
+ */
+function runTool(
+  command: string,
+  args: readonly string[],
+  timeoutMs: number,
+  late: () => Error,
+  kill: { signal: NodeJS.Signals; graceMs: number },
+): Promise<'done' | 'failed'> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: 'ignore', env: { PATH: process.env['PATH'] ?? '/usr/bin:/bin', LC_ALL: 'C' } });
+    let killed = false;
+    let settled = false;
+    let grace: NodeJS.Timeout | undefined;
+    const settle = (end: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(grace);
+      end();
+    };
+    const timer = setTimeout(() => {
+      killed = true;
+      child.kill(kill.signal);
+      grace = setTimeout(() => {
+        // Nothing waits for it any more, and it holds no pipe of the runner's.
+        child.unref();
+        settle(() => {
+          reject(new Error(`${late().message}, and ${path.basename(command)} had not ended ${String(kill.graceMs)} ms after it was killed`));
+        });
+      }, kill.graceMs);
+    }, timeoutMs);
+    child.on('error', (err) => {
+      settle(() => {
+        reject(err);
+      });
+    });
+    child.on('close', (code) => {
+      settle(() => {
+        if (killed) reject(late());
+        else resolve(code === 0 ? 'done' : 'failed');
+      });
+    });
+  });
+}
+
 
 /** The least an entry counts for: one block, so that empty files and inodes are not free. */
 export const MIN_ENTRY_BYTES = 4096;

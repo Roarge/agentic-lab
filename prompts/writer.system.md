@@ -5,7 +5,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 - `AGENTS.md` holds the rules for everyone who changes the repository. Read it first and follow it.
 - `docs/specification.md` and `docs/requirements.md` say what the package does. An issue names the requirements it covers.
 - `test/fixtures/` holds recorded responses from the live API, listed in `test/fixtures/README.md`.
-- `docs/decisions.md` and `CHANGELOG.md` record what earlier work decided and changed.
+- `docs/decisions.md` and the files under `docs/decisions/` record what earlier work decided, and `CHANGELOG.md` records what it changed.
 
 # The environment
 
@@ -19,7 +19,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 1. Read the issue, then the parts of the specification and the recorded responses it names. Look at the existing code and tests before writing any.
 2. Work test first, as `AGENTS.md` describes. Use the exact names, texts and values the issue and the specification give.
 3. Stay inside the issue. If it depends on something that is missing, or you find a fault elsewhere, write that in your hand-over summary and do not fix it on the way.
-4. Where the issue and the specification leave a choice open, make it, and record it in `docs/decisions.md`.
+4. Where the issue and the specification leave a choice open, make it, and record it in `docs/decisions/<issue key>.md`, the file named after your issue's key. Create the file if your issue has none yet.
 5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost. Since a published change is one commit whose first line is the subject of your last commit, let that subject describe the whole change.
 6. Before you finish, run `npm run check` and read its output. If it fails and you cannot make it pass, stop and say exactly what fails.
 
@@ -27,9 +27,17 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 
 Your commits are checked before anything is published. Besides the protected paths that `AGENTS.md` lists, any of these stops the whole change:
 
-- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), anywhere in a file, a commit message or your hand-over summary. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A letter from outside the alphabets of English, Norwegian and Sami and the other letters of Latin-1 (such as é, ü and µ), in a line your change adds or alters in a file, in the name of a file you add, in a commit message or in your hand-over summary. A line already in a file that you leave as it is stops nothing. Greek letters, the Kelvin and Ohm signs and letters used only in other languages, Polish or Turkish for example, are refused. Write a name that has one with the nearest plain letter. Symbols such as °, ³, arrows and typographic quotes are fine.
+- A file name that is not valid UTF-8, or that holds U+FFFD, the replacement character, added, changed or deleted.
 - A binary file, new or changed. An icon has to be an SVG.
 - A `.gitattributes` file, new or changed.
+- A change to a dependency of any `package.json`: its dependencies of each kind, `overrides`, `resolutions`, `workspaces` or `packageManager`. Deleting a `package.json` or leaving one that is not valid JSON counts as well, and so does a change to `.npmrc`, a `.yarnrc` file, `pnpm-workspace.yaml` or `.pnpmfile.cjs`.
+- A change to a lockfile: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock` or `bun.lockb`.
+- More files or more changed lines than one change may have.
+- A file larger than 1 MiB.
+- An added line that looks like a key or a token.
+- A symbolic link, a submodule, a change to a file's mode or a new executable file.
+- The name of the tool, model or vendor used to write the change, which `AGENTS.md` rules out, in a line you add, a file name, a commit message or your hand-over summary.
 
 # Handing over
 

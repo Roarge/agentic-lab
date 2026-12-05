@@ -11,7 +11,6 @@ import { query, type Options, type SDKMessage } from '@anthropic-ai/claude-agent
 
 import { agentEnv } from './env.js';
 import {
-  assistantText,
   buildResult,
   exitCodeFor,
   readInit,
@@ -22,8 +21,10 @@ import {
   type InitReport,
   type ResultReport,
 } from './result.js';
+import { converse, type Step } from './session.js';
 import { parseTask, type Task } from './task.js';
 
+export const TASK_DIR = '/task';
 export const TASK_FILE = '/task/task.json';
 export const WORKSPACE = '/workspace';
 export const OUT_DIR = '/out';
@@ -67,12 +68,13 @@ function sdkVersion(): string | null {
   }
 }
 
-export function agentOptions(task: Task, env: Record<string, string>, abort: AbortController, stderr: (s: string) => void): Options {
+export function agentOptions(task: Task, env: Record<string, string>, abort: AbortController, stderr: (s: string) => void, step?: Step): Options {
   const options: Options = {
     cwd: WORKSPACE,
     model: task.model,
     systemPrompt: task.system_prompt,
-    maxTurns: task.max_turns,
+    // A step that asks again gets only the turns the task has left.
+    maxTurns: step?.maxTurns ?? task.max_turns,
     env,
     settingSources: SETTING_SOURCES,
     settings: INLINE_SETTINGS,
@@ -86,12 +88,15 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
     permissionMode: 'dontAsk',
     // The prompt is delivered as written: no @path expansion and no slash commands.
     verbatimPrompts: true,
-    persistSession: false,
+    // Kept, in the agent's own temporary home, only when the session may be
+    // resumed to ask for its answer again (D-074).
+    persistSession: task.answer_tries > 0,
     // Given for every model, so that no run gets the SDK's per-model default.
     effort: task.effort,
     abortController: abort,
     stderr,
   };
+  if (step?.resume !== undefined && step.resume !== null) options.resume = step.resume;
   return options;
 }
 
@@ -166,40 +171,50 @@ export async function run(): Promise<number> {
     const stderr = (chunk: string): void => {
       stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL);
     };
+    const current = task;
     let assistantMessages = 0;
-    for await (const message of query({ prompt: task.prompt, options: agentOptions(task, env, abort, stderr) })) {
-      appendFileSync(transcript, `${JSON.stringify(message)}\n`);
-      const seenInit = readInit(message);
-      if (seenInit !== null) {
-        init = seenInit;
-        progress('init', {
-          claude_code_version: init.claude_code_version,
-          model: init.model,
-          permission_mode: init.permission_mode,
-          tools: init.tools,
-          mcp_servers: init.mcp_servers?.length ?? null,
-          skills: init.skills?.length ?? null,
-          slash_commands: init.slash_commands?.length ?? null,
-        });
-        continue;
-      }
-      const seenResult = readResult(message);
-      if (seenResult !== null) {
-        result = seenResult;
-        progress('result', { subtype: result.subtype, turns: result.num_turns, cost_usd_estimate: result.total_cost_usd });
-        continue;
-      }
-      if (message.type === 'assistant') {
-        finalMessage = assistantText(message) ?? finalMessage;
-        assistantMessages += 1;
-        progress('assistant', { n: assistantMessages, tool_uses: toolNames(message) });
-      }
-    }
+    const session = await converse({
+      task: current,
+      ask: (step) => query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step) }),
+      onMessage: (message) => {
+        appendFileSync(transcript, `${JSON.stringify(message)}\n`);
+        const seenInit = readInit(message);
+        if (seenInit !== null) {
+          progress('init', {
+            claude_code_version: seenInit.claude_code_version,
+            model: seenInit.model,
+            permission_mode: seenInit.permission_mode,
+            tools: seenInit.tools,
+            mcp_servers: seenInit.mcp_servers?.length ?? null,
+            skills: seenInit.skills?.length ?? null,
+            slash_commands: seenInit.slash_commands?.length ?? null,
+          });
+          return;
+        }
+        const seenResult = readResult(message);
+        if (seenResult !== null) {
+          progress('result', { subtype: seenResult.subtype, turns: seenResult.num_turns, cost_usd_estimate: seenResult.total_cost_usd });
+          return;
+        }
+        if ((message as SDKMessage).type === 'assistant') {
+          assistantMessages += 1;
+          progress('assistant', { n: assistantMessages, tool_uses: toolNames(message as SDKMessage) });
+        }
+      },
+      onAskAgain: (n) => {
+        progress('asked_again', { n });
+      },
+      outDir: OUT_DIR,
+      taskDir: TASK_DIR,
+      stopped: () => abort.signal.aborted,
+      signal: abort.signal,
+    });
+    init = session.init;
+    result = session.result;
+    finalMessage = session.finalMessage;
+    if (session.error !== null) error ??= session.error;
   } catch (err) {
-    // After an error result (out of turns, for one) the SDK also throws,
-    // with that result's message. The result message is then the outcome.
-    const echoOfResult = result !== null && result.is_error && error === null;
-    if (!echoOfResult) error ??= err instanceof Error ? `${err.name}: ${err.message}` : 'unknown failure';
+    error ??= err instanceof Error ? `${err.name}: ${err.message}` : 'unknown failure';
   }
 
   if (error !== null && stderrTail !== '') error += ` (agent process stderr, last part: ${stderrTail.trim()})`;

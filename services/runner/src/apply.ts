@@ -14,12 +14,15 @@ import {
   type Inspection,
   inspectRange,
   maskIdentityPaths,
+  messageFindings,
   pathFindings,
   readCommits,
   subjectOf,
   treeFindings,
 } from './inspect.js';
 import { measureTrees } from './fsutil.js';
+import type { Logger } from './log.js';
+import { type SettleInput, settleFindings } from './merge.js';
 import { declaredBinaryBytes, hasDeltaHunk, impliedBytes, MAX_BINARY_BYTES, mimeProblem, pathLimitProblem, patchPaths, renameOrCopy } from './patch.js';
 import type { Policy } from './validate.js';
 
@@ -77,10 +80,28 @@ export interface ApplyInput {
   /** The clean clone. */
   repo: string;
   runId: string;
-  /** The workspace head when the run started, and the parent of the runner's commit. */
+  /**
+   * The commit the run's work copy was made at, where the patches apply. It
+   * is the workspace head and the parent of the runner's commit, except in a
+   * run that settles a merge, where it is the commit with the conflict marks.
+   */
   startSha: string;
-  /** The workspace base, for the inspection of the whole branch. */
+  /**
+   * Where the inspection of the whole branch starts: the workspace base, or
+   * for a workspace made with a merge, the merge commit or the commit that
+   * settled it.
+   */
   baseSha: string;
+  /** Findings the inspection of the whole branch carries from before baseSha. */
+  carried?: readonly Finding[];
+  /** Commits before baseSha whose messages the inspection of the whole branch scans again with this run's terms: the merge commit, or the one that settled it. */
+  rescan?: readonly string[];
+  /** Where the clean clone goes back to after a refusal. startSha unless it says otherwise. */
+  restoreSha?: string;
+  /** Set for a run that settles a merge: the runner's commit then has these two parents, and the settle rules apply. */
+  settle?: SettleInput;
+  /** Where the check of a settling run logs what git wrote when a git command of it failed. */
+  log?: Logger;
   mbox: Buffer;
   author: { name: string; email: string };
   policy: Policy;
@@ -112,6 +133,27 @@ function refused(findings: Finding[], detail: string, paths: readonly string[], 
   return { kind: 'refused', findings: maskIdentityPaths(all, null, input.identity) };
 }
 
+/** The findings in the messages of the given commits, with this run's terms. */
+async function rescanMessages(repo: string, ids: readonly string[], options: Parameters<typeof messageFindings>[1]): Promise<Finding[]> {
+  if (ids.length === 0) return [];
+  const commits = await readCommits(repo, ids);
+  return messageFindings(
+    ids.map((sha) => ({ info: { sha, author_name: '', author_email: '', committer_name: '', committer_email: '', author_date: '', subject: '' }, message: commits.get(sha)?.message ?? '' })),
+    options,
+  );
+}
+
+/** Each finding once, in the order first seen. */
+function distinct(findings: readonly Finding[]): Finding[] {
+  const seen = new Set<string>();
+  return findings.filter((f) => {
+    const key = JSON.stringify([f.rule, f.path, f.field, f.line, f.term_index, f.detail]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** Back to the start commit, with the scratch branch gone. */
 async function restore(repo: string, startSha: string, scratch: string): Promise<void> {
   await abortAm(repo);
@@ -136,6 +178,7 @@ export async function applyPatches(input: ApplyInput): Promise<ApplyOutcome> {
 
 async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
   const { repo, startSha } = input;
+  const back = input.restoreSha ?? startSha;
   const text = input.mbox.toString('utf8');
 
   // Early refusals, on the text before git am reads it.
@@ -174,7 +217,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
   if (scanned.bad.length > 0) {
     return refused(
       scanned.bad.map((b) => ({ rule: b.rule, path: b.path })),
-      'a patch names a path outside the working tree',
+      'a patch names a path outside the working tree, or one that is not UTF-8',
       scanned.paths,
       input,
     );
@@ -194,7 +237,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
   try {
     await git(['am', '-q', '--no-3way', '--whitespace=nowarn', '--no-gpg-sign'], { cwd: repo, env: identityEnv, input: input.mbox });
   } catch (err) {
-    await restore(repo, startSha, scratch);
+    await restore(repo, back, scratch);
     return refused([], err instanceof GitError ? 'git am refused the patches' : 'apply failed', scanned.paths, input);
   }
 
@@ -206,9 +249,9 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
 
     // The tree is the authority on paths, and it is checked before the
     // workspace head moves, so a refused tree never becomes the head.
-    const problems = await treeFindings(repo, tree);
+    const problems = await treeFindings(repo, tree, startTree);
     if (problems.length > 0) {
-      await restore(repo, startSha, scratch);
+      await restore(repo, back, scratch);
       return refused(problems, 'the resulting tree holds a path the runner refuses', [], input);
     }
     // What the apply wrote, the objects and the checked-out files, measured
@@ -219,11 +262,22 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
       deadline: Date.now() + input.limits.walkMs,
     });
     if (size.over !== null) {
-      await restore(repo, startSha, scratch);
+      await restore(repo, back, scratch);
       return refused([{ rule: 'workspace_too_large', path: '', detail: `the clean clone is over the cap once the patches are in (${size.over})` }], 'the clean clone would pass the disk cap', [], input);
     }
+    // A run that settles a merge may change the paths in conflict and no
+    // other, and may leave no mark in them. Either refuses the whole change
+    // before any commit is made, and the workspace stays in conflict. A run
+    // that changed nothing left every mark, and is refused the same way.
+    if (input.settle !== undefined) {
+      const unsettled = await settleFindings(repo, startTree, tree, input.settle, input.maxFileBytes, input.log === undefined ? {} : { log: input.log });
+      if (unsettled.length > 0) {
+        await restore(repo, back, scratch);
+        return refused(unsettled, 'the change settles the merge only in part, or changes a path that was not in conflict', [], input);
+      }
+    }
     if (tree === startTree) {
-      await restore(repo, startSha, scratch);
+      await restore(repo, back, scratch);
       return { kind: 'no_change', findings: [], agent_commits: ids.length };
     }
 
@@ -231,8 +285,10 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
     const subjects = ids.map((id) => subjectOf(commits.get(id)?.message ?? ''));
     const message = composeMessage(subjects);
     const date = `@${String(Math.floor(input.now.getTime() / 1000))} +0000`;
+    // The commit the writer started from holds the marks, so a settling commit takes the merge's two parents instead.
+    const parents = input.settle === undefined ? [startSha] : [...input.settle.parents];
     const head = (
-      await git(['commit-tree', tree, '-p', startSha, '-F', '-'], {
+      await git(['commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-F', '-'], {
         cwd: repo,
         env: { ...identityEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
         input: message,
@@ -244,10 +300,15 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
     await git(['branch', '-q', '-f', branch, head], { cwd: repo });
 
     const options = { policy: input.policy, maxFileBytes: input.maxFileBytes, identity: input.identity };
+    // Against the commit the writer started from: for a settling run, the
+    // one with the marks, so what came from either side of the merge is not
+    // counted as the writer's.
     const own = await inspectRange(repo, startSha, head, options);
-    // The push gate looks at the whole branch since the workspace base,
-    // so that a clean run cannot carry an earlier run's findings out.
+    // The push gate looks at the whole branch since the workspace base, or
+    // since the merge, with what was found before that carried, so that a
+    // clean run cannot carry an earlier run's findings out.
     const whole = startSha === input.baseSha ? own : await inspectRange(repo, input.baseSha, head, options);
+    const again = await rescanMessages(repo, input.rescan ?? [], options);
     return {
       kind: 'applied',
       head,
@@ -256,10 +317,10 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
       own,
       whole,
       findings: own.findings,
-      whole_findings: whole.findings,
+      whole_findings: distinct([...(input.carried ?? []), ...again, ...whole.findings]),
     };
   } catch (err) {
-    await restore(repo, startSha, scratch);
+    await restore(repo, back, scratch);
     throw err;
   }
 }

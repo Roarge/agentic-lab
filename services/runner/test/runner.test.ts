@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,13 +8,14 @@ import { after, describe, it } from 'node:test';
 import { loadConfig } from '../src/config.js';
 import { watchDisk } from '../src/disk.js';
 import type { Docker } from '../src/docker.js';
-import { measureTrees, type TreeLimits } from '../src/fsutil.js';
+import { measureTrees, removeTreeUnder, type TreeLimits } from '../src/fsutil.js';
 import { exportRefusal, Runner } from '../src/runner.js';
 import { agentSpec, dataVolume, depsSpec, exportSpec, NODE_MODULES_CACHE_DIRS, verifySpec } from '../src/sandbox.js';
 import { Secret } from '../src/secret.js';
 import { type RunRecord, Store, type WorkspaceRecord } from '../src/store.js';
 import { sh } from './helpers.js';
 import { parseRunRequest } from '../src/validate.js';
+import { testTable } from './table.js';
 
 const dirs: string[] = [];
 after(() => {
@@ -28,12 +29,13 @@ function tempDir(): string {
 }
 
 const RUN_BODY = {
+  reservation_ref: 'e7-20261204T100000-run',
   role: 'writer',
   upstream: 'https://api.anthropic.com',
   auth_header: 'x-api-key',
   model: 'claude-haiku-5-5',
   prices: { input: 1, output: 5, cache_read: 0.1, cache_write_5m: 1.25, cache_write_1h: 2 },
-  caps: { cost_usd: 2.5, requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
+  caps: { requests: 400, max_in_flight: 4, wall_clock_s: 1800, max_turns: 80 },
   allowed_betas: [],
   system_prompt: 'You contribute to a small package.',
   prompt: 'Add a helper.',
@@ -61,7 +63,7 @@ async function testRunner(): Promise<{ runner: Runner; store: Store; data: strin
   const docker: Docker = { request: () => Promise.reject(new Error('no docker in this test')) };
   const store = new Store(data);
   await store.load();
-  const runner = new Runner(config, docker, store, () => undefined);
+  const runner = new Runner(config, docker, store, () => undefined, testTable());
   const base = 'b'.repeat(40);
   const head = 'c'.repeat(40);
   const ws: WorkspaceRecord = {
@@ -130,7 +132,8 @@ describe('workspace lock', () => {
     const docker: Docker = { request: () => Promise.reject(new Error('no docker in this test')) };
     const store = new Store(data);
     await store.load();
-    const runner = new Runner(config, docker, store, () => undefined);
+    // The ledger holds the reservation, so the run gets as far as the lock.
+    const runner = new Runner(config, docker, store, () => undefined, testTable(), { read: () => Promise.resolve({ kind: 'reserved', provider: 'anthropic', nano: 2_500_000_000n, forRun: true }) });
     const sha = 'a'.repeat(40);
     const ws: WorkspaceRecord = {
       id: 'wtest',
@@ -392,6 +395,115 @@ describe('disk watch', () => {
   });
 });
 
+describe('the removal of a tree a run filled', () => {
+  it('removes a tree of 20,000 files with long paths without walking it in the runner\'s memory', async () => {
+    const root = tempDir();
+    const deep = path.join(root, 'w', ...Array.from({ length: 14 }, () => 'd'.repeat(200)));
+    for (let i = 0; i < 20_000; i++) {
+      const d = path.join(deep, `g${String(Math.floor(i / 1000))}`);
+      if (i % 1000 === 0) mkdirSync(d, { recursive: true });
+      writeFileSync(path.join(d, `f${String(i)}`), '');
+    }
+    const before = process.memoryUsage().rss;
+    let peak = before;
+    const timer = setInterval(() => (peak = Math.max(peak, process.memoryUsage().rss)), 5);
+    try {
+      await removeTreeUnder(path.join(root, 'w'), root);
+    } finally {
+      clearInterval(timer);
+    }
+    peak = Math.max(peak, process.memoryUsage().rss);
+    assert.equal(existsSync(path.join(root, 'w')), false);
+    // Node's own recursive removal grew the resident size by about 180 MiB on this tree.
+    assert.ok(peak - before < 64 * 1024 * 1024, `the resident size grew by ${String(Math.round((peak - before) / 1048576))} MiB`);
+  });
+
+  it('removes only a path inside its root, follows no symlink, and opens directories a container made unwritable', async () => {
+    const root = tempDir();
+    const outside = tempDir();
+    writeFileSync(path.join(outside, 'keep.txt'), 'keep\n');
+    chmodSync(outside, 0o500);
+    try {
+      for (const bad of [root, path.dirname(root), path.join(root, '..', 'x'), outside, '/']) {
+        await assert.rejects(removeTreeUnder(bad, root), /is not inside/, bad);
+      }
+      const t = path.join(root, 'work');
+      mkdirSync(path.join(t, 'locked', 'inner'), { recursive: true });
+      writeFileSync(path.join(t, 'locked', 'inner', 'f.txt'), 'x\n');
+      symlinkSync(outside, path.join(t, 'locked', 'link'));
+      chmodSync(path.join(t, 'locked', 'inner'), 0o500);
+      chmodSync(path.join(t, 'locked'), 0o500);
+      await removeTreeUnder(t, root);
+      assert.equal(existsSync(t), false);
+      assert.equal(statSync(outside).mode & 0o777, 0o500);
+      assert.equal(readFileSync(path.join(outside, 'keep.txt'), 'utf8'), 'keep\n');
+      // A symlink given as the path itself is removed, and what it points at stays as it was.
+      symlinkSync(outside, path.join(root, 'out'));
+      await removeTreeUnder(path.join(root, 'out'), root);
+      assert.equal(existsSync(path.join(root, 'out')), false);
+      assert.equal(statSync(outside).mode & 0o777, 0o500);
+      // A path that is not there is no failure.
+      await removeTreeUnder(path.join(root, 'gone'), root);
+    } finally {
+      chmodSync(outside, 0o700);
+    }
+  });
+
+  it('stops the removal at its time limit and says so', async () => {
+    const root = tempDir();
+    mkdirSync(path.join(root, 'work'));
+    // A stand-in for rm that never ends.
+    const slow = path.join(tempDir(), 'slow-rm');
+    writeFileSync(path.join(slow), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const started = Date.now();
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: slow }), /took longer than 300 ms/);
+    assert.ok(Date.now() - started < 10_000);
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 0 }), /took longer than 0 ms/);
+    assert.equal(existsSync(path.join(root, 'work')), true);
+  });
+
+  it('waits for rm to end before it judges the removal, and a tree that is gone by then was removed', async () => {
+    const root = tempDir();
+    const tools = tempDir();
+    // rm that removes the tree and then lingers past the time limit: the tree is gone when it is killed.
+    const lingering = path.join(tools, 'lingering-rm');
+    writeFileSync(lingering, '#!/bin/sh\n/bin/rm -rf -- "$3"\nexec sleep 30\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    await removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: lingering });
+    assert.equal(existsSync(path.join(root, 'work')), false);
+    // rm that waits and then removes: killed at the limit, the tree is still there, and the error says why.
+    const late = path.join(tools, 'late-rm');
+    writeFileSync(late, '#!/bin/sh\nsleep 1\n/bin/rm -rf -- "$3"\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: late }), /took longer than 300 ms/);
+    // Nothing removes it after the error: rm was ended before the error was given.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(existsSync(path.join(root, 'work')), true);
+  });
+
+  it('ends within its time limit and a short grace after the kill, whatever rm does', async () => {
+    const root = tempDir();
+    const tools = tempDir();
+    // rm that leaves a child of its own behind: the child holds no pipe of the runner's, so rm's end is seen.
+    const forking = path.join(tools, 'forking-rm');
+    writeFileSync(forking, '#!/bin/sh\nsleep 30 &\nexec sleep 30\n', { mode: 0o755 });
+    mkdirSync(path.join(root, 'work'));
+    let started = Date.now();
+    await assert.rejects(removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: forking }), /took longer than 300 ms$/);
+    assert.ok(Date.now() - started < 3000);
+    // rm that does not end when it is killed, as a process waiting on a disk may not: given up after the grace.
+    const stuck = path.join(tools, 'stuck-rm');
+    writeFileSync(stuck, "#!/bin/sh\ntrap '' USR1\nsleep 30\n", { mode: 0o755 });
+    started = Date.now();
+    await assert.rejects(
+      removeTreeUnder(path.join(root, 'work'), root, { timeoutMs: 300, rm: stuck, killSignal: 'SIGUSR1', graceMs: 500 }),
+      /took longer than 300 ms, and stuck-rm had not ended 500 ms after it was killed$/,
+    );
+    assert.ok(Date.now() - started < 3000);
+    assert.equal(existsSync(path.join(root, 'work')), true);
+  });
+});
+
 describe('the writer runs the checks as verification does', () => {
   it('gives the agent the same writable caches over the read-only dependency cache', () => {
     const volume = dataVolume('v');
@@ -475,9 +587,17 @@ describe('restart after a crash', () => {
     writeFileSync(path.join(runDir, 'out', 'transcript.jsonl'), `${'{"type":"line"}\n'.repeat(200_000)}`);
     writeFileSync(path.join(runDir, 'out', 'result.json'), `{"outcome":"error","final_message":"x","usage":${'['.repeat(50_000)}${']'.repeat(50_000)}}`);
 
-    const runner = new Runner(config, docker, store, () => undefined);
+    // A workspace whose making was cut short before its record was saved, and an entry the runner did not make.
+    const orphan = path.join(data, 'ws', 'w0011223344556677');
+    mkdirSync(path.join(orphan, 'base', 'src'), { recursive: true });
+    writeFileSync(path.join(orphan, 'base', 'src', 'a.txt'), 'one\n');
+    mkdirSync(path.join(data, 'ws', 'notes'));
+
+    const runner = new Runner(config, docker, store, () => undefined, testTable());
     await runner.recover();
 
+    assert.equal(existsSync(orphan), false, 'a workspace directory with no record is removed');
+    assert.deepEqual(readdirSync(path.join(data, 'ws')).sort(), ['notes', 'wcrash']);
     assert.equal(existsSync(path.join(base, '.git', 'rebase-apply')), false, 'git am was aborted');
     assert.equal(sh(base, ['rev-parse', 'HEAD']).trim(), head);
     assert.deepEqual(existsSync(path.join(wsDir, 'verify')) ? readdirSync(path.join(wsDir, 'verify')) : [], []);

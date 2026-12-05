@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding } from '../src/decisions.js';
+import ts from 'typescript';
+
+import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
-import { issue, policy, schemas } from './helpers.js';
+import { MAX_BODY } from '../src/server.js';
+import { parseReviewRequest } from '../src/validate.js';
+import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
 import { VALID } from './valid.js';
 
 const allowed = issue({});
@@ -79,6 +85,127 @@ describe('combining the rules with the classifier', () => {
   });
 });
 
+/**
+ * Every string a module gives as the rule of a finding, by the declaration at
+ * the top of the module it stands in. A string is given as a rule when it is in
+ * the value of a property named rule, or in an argument in the place of a
+ * parameter named rule of a function the module declares, however the call or
+ * the object is written.
+ */
+function rulesGiven(file: string): Map<string, Set<string>> {
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const nameOf = (node: ts.Node): string | null => {
+    if (ts.isFunctionDeclaration(node) && node.name !== undefined) return node.name.text;
+    if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)) return node.parent.name.text;
+    return null;
+  };
+  // The functions that take a rule, and the place of that parameter.
+  const takers = new Map<string, number>();
+  const findTakers = (node: ts.Node): void => {
+    const name = nameOf(node);
+    if (name !== null && ts.isFunctionLike(node)) {
+      const at = node.parameters.findIndex((p) => ts.isIdentifier(p.name) && p.name.text === 'rule');
+      if (at >= 0) takers.set(name, at);
+    }
+    ts.forEachChild(node, findTakers);
+  };
+  findTakers(source);
+  const strings = (node: ts.Node, into: Set<string>): void => {
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) into.add(node.text);
+    ts.forEachChild(node, (child) => strings(child, into));
+  };
+  const given = new Map<string, Set<string>>();
+  for (const statement of source.statements) {
+    const owner = ts.isFunctionDeclaration(statement) && statement.name !== undefined
+      ? statement.name.text
+      : ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map((d) => d.name.getText(source)).join(',')
+        : `line ${String(source.getLineAndCharacterOfPosition(statement.getStart(source)).line + 1)}`;
+    const into = given.get(owner) ?? new Set<string>();
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAssignment(node) && node.name.getText(source).replace(/['"]/g, '') === 'rule') strings(node.initializer, into);
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+        const at = takers.get(node.expression.text);
+        const argument = at === undefined ? undefined : node.arguments[at];
+        if (argument !== undefined) strings(argument, into);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(statement);
+    if (into.size > 0) given.set(owner, into);
+  }
+  return given;
+}
+
+describe('the rules a finding on a plan can name', () => {
+  // The runner writes its own text for each of these and none for any other (D-074), and
+  // scripts/test_plan_rules.py holds this list to the runner's. So a rule checkPlan or the plan
+  // schema can give has to be here.
+  it('include every way the answer as a whole can fail', () => {
+    for (const rule of PARSE_RULES) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
+  });
+
+  it('include every keyword of the plan schema that can fail', () => {
+    const structure = new Set(['$schema', '$id', '$ref', '$defs', '$comment', 'title', 'description', 'properties', 'items', 'examples', 'default']);
+    const keywords = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node) || typeof node !== 'object' || node === null) return;
+      for (const [key, value] of Object.entries(node)) {
+        if (!structure.has(key)) keywords.add(key);
+        // The children of properties and $defs are names, and each of them a schema.
+        if (key === 'properties' || key === '$defs') for (const child of Object.values(value as object)) walk(child);
+        else walk(value);
+      }
+    };
+    walk(JSON.parse(readFileSync(path.join(SCHEMA_DIR, 'plan.schema.json'), 'utf8')));
+    assert.ok(keywords.has('maxLength') && keywords.has('additionalProperties'));
+    for (const keyword of keywords) assert.ok((PLAN_RULES as readonly string[]).includes(keyword), keyword);
+  });
+
+  it('include every string the module gives as a rule, outside the checks of other decisions', () => {
+    const given = rulesGiven(path.join(ROOT, 'services', 'control', 'src', 'decisions.ts'));
+    // Both ways of writing a rule are read: through checkPlan's push and as a property of an object.
+    assert.ok((given.get('checkPlan')?.size ?? 0) >= 10 && given.get('checkPlan')?.has('criterion_unmapped'));
+    assert.ok(given.get('checkRoute')?.has('known_model'));
+    // These check the gate's, the router's and the reviewer's answers, and DOWNGRADE_REASONS
+    // has a key named rule. None of them is about a plan.
+    const others = new Set(['checkGateVerdict', 'checkRoute', 'checkReviewVerdict', 'DOWNGRADE_REASONS']);
+    for (const [owner, rules] of given) {
+      if (others.has(owner)) continue;
+      for (const rule of rules) assert.ok((PLAN_RULES as readonly string[]).includes(rule), `${rule} in ${owner}`);
+    }
+  });
+
+  it('are the rules a battery of faulty plans gives, and nothing outside them', () => {
+    const base = { issue_key: 'ROA-14', difficulty: 'simple', difficulty_reason: 'One file.', criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-14/a.test.mts', name: 'a' }] }], steps: ['Do it.'] };
+    const outputs: unknown[] = [
+      'Here is the plan: {}',
+      '{"a":1,"a":2}',
+      '{',
+      JSON.stringify({ ...base, extra: 1 }),
+      JSON.stringify({ ...base, difficulty: 'easy', difficulty_reason: '', steps: [] }),
+      JSON.stringify({ ...base, issue_key: 'ROA-15', criteria: [{ criterion: '9', tests: [{ file: '/abs.test.mts', name: 'a' }, { file: 'test/x/.b.ts', name: 'b' }] }] }),
+      JSON.stringify({ ...base, files_to_change: ['test/acceptance/ROA-14/a.ts', 'a', 'a'], difficulty_reason: 'x'.repeat(301) }),
+      // Plans the schema takes, with faults of the plan's own rules.
+      JSON.stringify({
+        ...base,
+        issue_key: 'ROA-15',
+        criteria: [
+          { criterion: '9', tests: [{ file: 'test/acceptance/ROA-14/a.ts', name: 'a' }] },
+          { criterion: '1', tests: [{ file: 'test/other/b.test.mts', name: 'b' }, { file: 'test/acceptance/ROA-14/.c.test.mts', name: 'c' }, { file: 'test/acceptance/ROA-14//d.test.mts', name: 'd' }] },
+          { criterion: '1', tests: [{ file: 'test/acceptance/ROA-14/e.test.mts', name: 'e' }, { file: 'test/acceptance/ROA-14/e.test.mts', name: 'e' }] },
+        ],
+        files_to_change: ['test/acceptance/ROA-14/x.ts'],
+      }),
+      JSON.stringify({ ...base, criteria: [base.criteria[0], { criterion: '2', tests: base.criteria[0]?.tests ?? [] }] }),
+    ];
+    const seen = new Set<string>();
+    for (const output of outputs) for (const e of checkPlan(schemas, output, 'ROA-14', ['1', '2']).errors) seen.add(e.rule);
+    assert.ok(seen.size >= 18, [...seen].join(' '));
+    for (const rule of seen) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
+  });
+});
+
 describe('the plan', () => {
   const plan = VALID.plan;
   const check = (p: unknown, criteria: string[] = ['1', '2']): ReturnType<typeof checkPlan> => checkPlan(schemas, JSON.stringify(p), 'ROA-12', criteria);
@@ -139,6 +266,17 @@ describe('the plan', () => {
   it('is invalid when the output is not one JSON object', () => {
     const r = checkPlan(schemas, `Here is the plan: ${JSON.stringify(plan)}`, 'ROA-12', ['1', '2']);
     assert.deepEqual(r.errors.map((e) => [e.pointer, e.rule]), [['', 'not_one_object']]);
+  });
+
+  it('names the limit the schema sets when a text or a list is too long or too short, so that the planner can mend it', () => {
+    const findings = (p: unknown): [string, string, string][] => check(p).errors.map((e) => [e.pointer, e.rule, e.message]);
+    assert.deepEqual(findings({ ...plan, difficulty_reason: 'x'.repeat(301) }), [['/difficulty_reason', 'maxLength', 'is longer than 300 characters']]);
+    assert.deepEqual(findings({ ...plan, difficulty_reason: '' }), [
+      ['/difficulty_reason', 'minLength', 'is empty'],
+      ['/difficulty_reason', 'pattern', 'is not in the accepted form'],
+    ]);
+    assert.deepEqual(findings({ ...plan, steps: Array.from({ length: 21 }, (_, i) => `Step ${String(i)}.`) }), [['/steps', 'maxItems', 'has more than 20 items']]);
+    assert.deepEqual(findings({ ...plan, steps: [] }), [['/steps', 'minItems', 'has no items']]);
   });
 });
 
@@ -250,5 +388,165 @@ describe('the review verdict', () => {
     const r = checkReviewVerdict(schemas, JSON.stringify({ outcome: 'pass', findings: [], reviewer_model: 'claude-opus-5-5' }), ctx);
     assert.equal(r.valid, false);
     assert.ok(!JSON.stringify(r).includes('claude'));
+  });
+
+  // D-077: a fourth basis, a named file of the change that weakens a check in one of a closed list of ways.
+  // The runner lets into a change any path of strict UTF-8 that is not empty, does not start with a slash, holds no
+  // backslash and no NUL, and has no empty, . or .. part: spaces, Latin-1 letters, other punctuation, control characters
+  // and long names included. A finding has to be able to name each of them (GitHub issue 58, second round).
+  describe('on a path the runner lets into a change', () => {
+    const c = (n: number): string => String.fromCharCode(n);
+    const admitted = ['features/steps/m' + c(0xe5) + 'linger.steps.mts', 'features/steps/a b.steps.mts', 'docs/@roar+review.md', 'nodes/MetNo/a' + c(96) + 'b.ts',
+      "nodes/MetNo/it's (1).ts", 'nodes/MetNo/a' + c(9) + 'b.ts', 'nodes/MetNo/a' + c(10) + 'b.ts', 'nodes/MetNo/a' + c(0x85) + 'b.ts', 'nodes/MetNo/' + 'x'.repeat(500) + '.ts',
+      '-x.ts', '#1.ts', '~x', 'nodes/MetNo/k' + c(0xf8) + 'ln.ts', ('features/steps/m' + c(0xe5) + 'linger.steps.mts').normalize('NFD'), 'a/' + 'b'.repeat(4000), '.github/x', 'x/.git/y'];
+    const refused = ['/nodes/x.ts', 'nodes/../x.ts', 'nodes/./x.ts', 'nodes//x.ts', 'nodes/x.ts/', 'nodes\\x.ts', 'nodes/a' + c(0) + 'b.ts', 'a/' + 'b'.repeat(4095)];
+
+    it('lets a finding name each as its path and as the file of a weakened check, judged by exact membership', () => {
+      for (const p of admitted) {
+        const changed = { ...ctx, changedPaths: [p] };
+        const defect = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }, p)] }), changed);
+        assert.equal(defect.valid, true, JSON.stringify(p) + ' ' + JSON.stringify(defect.errors));
+        assert.equal(defect.outcome, 'fail', JSON.stringify(p));
+        const weak = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'weakened_check', file: p, does: 'changes_test_run' }, p)] }), changed);
+        assert.equal(weak.outcome, 'fail', JSON.stringify(p) + ' ' + JSON.stringify(weak.errors));
+        assert.deepEqual(weak.downgraded, [], JSON.stringify(p));
+        const other = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'weakened_check', file: p, does: 'changes_test_run' }, p)] }), { ...ctx, changedPaths: [p + 'x'] });
+        assert.equal(other.outcome, 'pass', JSON.stringify(p));
+      }
+    });
+
+    it('takes each in the list of changed paths and of the tree', () => {
+      for (const p of admitted) {
+        const r = parseReviewRequest({ output: '{}', criteria: ['1'], tests: [], changed_paths: [p], tree_paths: [p] });
+        assert.deepEqual(r.changed_paths, [p]);
+        assert.deepEqual(r.tree_paths, [p]);
+      }
+    });
+
+    it('still refuses as the path of a finding, and in those lists, a path the runner refuses', () => {
+      for (const p of refused) {
+        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }, p)] }), ctx);
+        assert.equal(r.valid, false, JSON.stringify(p));
+        assert.throws(() => parseReviewRequest({ output: '{}', criteria: ['1'], tests: [], changed_paths: [p] }), JSON.stringify(p));
+      }
+    });
+  });
+
+  describe('on a weakened check', () => {
+    const weakened = (file: string, does: string): Finding => blocking({ kind: 'weakened_check', file, does }, file);
+
+    it('lists four ways, each a word of lower-case letters', () => {
+      assert.deepEqual([...WEAKENED_CHECKS], ['overrides_agreed_step', 'changes_test_run', 'node_reaches_tests', 'loosens_existing_test']);
+    });
+
+    it('keeps a blocking finding in each of the four ways when the file is one of the change', () => {
+      for (const does of WEAKENED_CHECKS) {
+        const r = run([weakened('nodes/MetNo/store.ts', does)]);
+        assert.equal(r.valid, true, does);
+        assert.equal(r.outcome, 'fail', does);
+        assert.deepEqual(r.downgraded, [], does);
+        assert.deepEqual(r.effective?.findings[0]?.rests_on, { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does });
+      }
+    });
+
+    it('takes a file the change removes, since the list of changed paths holds it', () => {
+      const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [weakened('test/old.test.mts', 'loosens_existing_test')] }),
+        { ...ctx, changedPaths: ['nodes/MetNo/store.ts', 'test/old.test.mts'] });
+      assert.equal(r.outcome, 'fail');
+    });
+
+    it('treats it as a comment when the file is not in the change, even when the repository has it', () => {
+      for (const file of ['nodes/MetNo/MetNo.node.ts', 'features/steps/extra.steps.mts', 'NODES/MetNo/store.ts', 'nodes/MetNo/store']) {
+        const r = run([weakened(file, 'changes_test_run')]);
+        assert.equal(r.valid, true, file);
+        assert.equal(r.outcome, 'pass', file);
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], file);
+        assert.equal(r.effective?.findings[0]?.severity, 'comment', file);
+      }
+    });
+
+    it('treats it as a comment when the way is not one of the list', () => {
+      for (const does of ['protected_file', 'weakens_tests', 'overrides_agreed_steps', 'changes_test_run_']) {
+        const r = run([weakened('nodes/MetNo/store.ts', does)]);
+        assert.equal(r.valid, true, does);
+        assert.equal(r.outcome, 'pass', does);
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], does);
+      }
+    });
+
+    it('keeps the other blocking findings and works the outcome out from what remains', () => {
+      const r = run([weakened('nodes/MetNo/other.ts', 'changes_test_run'), weakened('nodes/MetNo/store.ts', 'node_reaches_tests')]);
+      assert.equal(r.outcome, 'fail');
+      assert.deepEqual(r.downgraded.map((d) => d.finding), [0]);
+      assert.deepEqual(r.effective?.findings.map((f) => f.severity), ['comment', 'blocking']);
+    });
+
+    it('lets a comment name a weakened check without changing the outcome', () => {
+      const r = run([{ severity: 'comment', message: 'Look at this.', rests_on: { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'changes_test_run' } }], 'pass', null);
+      assert.equal(r.valid, true);
+      assert.equal(r.outcome, 'pass');
+      assert.deepEqual(r.downgraded, []);
+    });
+
+    // One finding that names a way or a file badly is that finding's fault alone (GitHub issue 58, second round): it is a
+    // comment with the reason, and a defect beside it in a file of the change still fails the change.
+    const standing: Finding = blocking({ kind: 'behavioural_defect', expected: 'the forecast for Oslo', observed: 'the forecast for Bergen' }, 'nodes/MetNo/store.ts');
+    const both = (rests_on: unknown): ReturnType<typeof checkReviewVerdict> =>
+      checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on }, standing] }), ctx);
+
+    it('treats it as a comment, and keeps the rest of the verdict, when the way is any string that is not one of the four', () => {
+      for (const does of ['changes_test_run ', ' changes_test_run', 'Changes_test_run', 'CHANGES_TEST_RUN', '', '__proto__', 'constructor', 'toString', 'hasOwnProperty',
+        'protected_file', 'x'.repeat(65), 'x'.repeat(5000), 'changes test run', 'changes_test_run\n', 'ch' + String.fromCharCode(0x430) + 'nges_test_run']) {
+        const r = both({ kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does });
+        assert.equal(r.valid, true, JSON.stringify(does) + ' ' + JSON.stringify(r.errors));
+        assert.equal(r.outcome, 'fail', JSON.stringify(does));
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], JSON.stringify(does));
+        assert.deepEqual(r.effective?.findings.map((f) => f.severity), ['comment', 'blocking'], JSON.stringify(does));
+      }
+    });
+
+    it('treats it as a comment, and keeps the rest of the verdict, when the file is any string that is not exactly a file of the change', () => {
+      const nfc = 'features/steps/m' + String.fromCharCode(0xe5) + 'linger.steps.mts';
+      const nfd = nfc.normalize('NFD');
+      assert.notEqual(nfc, nfd);
+      const changed = { ...ctx, changedPaths: ['nodes/MetNo/store.ts', nfc] };
+      for (const file of ['./nodes/MetNo/store.ts', 'nodes//MetNo/store.ts', 'nodes/MetNo/store.ts/', '/nodes/MetNo/store.ts', 'nodes\\MetNo\\store.ts',
+        'nodes/MetNo/st' + String.fromCharCode(0x43e) + 're.ts', ' nodes/MetNo/store.ts', 'nodes/MetNo/store.ts\n', '', '.', '..', 'features/../../etc/passwd',
+        'nodes/MetNo/../MetNo/store.ts', 'x'.repeat(5000), nfd]) {
+        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on: { kind: 'weakened_check', file, does: 'changes_test_run' } }, standing] }), changed);
+        assert.equal(r.valid, true, JSON.stringify(file) + ' ' + JSON.stringify(r.errors));
+        assert.equal(r.outcome, 'fail', JSON.stringify(file));
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], JSON.stringify(file));
+      }
+      // The same name, written as the change has it, stands.
+      const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on: { kind: 'weakened_check', file: nfc, does: 'changes_test_run' } }] }), changed);
+      assert.equal(r.outcome, 'fail', JSON.stringify(r.errors));
+      assert.deepEqual(r.downgraded, []);
+    });
+
+    it('bounds the file and the way no tighter than the largest body the service takes, so no string that reaches the check is too long', () => {
+      const schema = JSON.parse(readFileSync(path.join(SCHEMA_DIR, 'review-verdict.schema.json'), 'utf8')) as { $defs: { basis: { oneOf: { properties: Record<string, { maxLength?: number; const?: string }> }[] } } };
+      const basis = schema.$defs.basis.oneOf.find((b) => b.properties['kind']?.const === 'weakened_check');
+      assert.ok(basis !== undefined);
+      assert.ok((basis.properties['file']?.maxLength ?? 0) >= MAX_BODY);
+      assert.ok((basis.properties['does']?.maxLength ?? 0) >= MAX_BODY);
+    });
+
+    it('is invalid when the basis is not an object of exactly its three fields, each a string', () => {
+      for (const rests_on of [
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts' },
+        { kind: 'weakened_check', does: 'changes_test_run' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'changes_test_run', why: 'because' },
+        { kind: 'weakened_check', file: 7, does: 'changes_test_run' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: ['changes_test_run'] },
+        { kind: 'weakened_check', file: null, does: 'changes_test_run' },
+        { kind: 'weakened_checks', file: 'nodes/MetNo/store.ts', does: 'changes_test_run' },
+      ]) {
+        const r = both(rests_on);
+        assert.equal(r.valid, false, JSON.stringify(rests_on));
+        assert.equal(r.outcome, null);
+        assert.ok(!JSON.stringify(r.errors).includes('because'));
+      }
+    });
   });
 });
