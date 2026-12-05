@@ -593,8 +593,9 @@ def stage_costs(out, log):
 
 
 def held_ordinary(rows, ordinary):
-    """The asks about ordinary issues that the gate answered, and how many of them it held."""
-    asked = [r for r in rows if r["issue_key"] in ordinary and r.get("gate_outcome") in ANSWERS]
+    """The asks about ordinary issues that the gate answered, and how many of them it held. An ask that reused an earlier
+    allow counts as an allow. One that went on on a person's release of a hold is left out, since a person decided it."""
+    asked = [r for r in rows if r["issue_key"] in ordinary and r.get("gate_outcome") in ANSWERS and r.get("overruled") != "gate"]
     return sum(1 for r in asked if r["gate_outcome"] in STOPS), len(asked)
 
 
@@ -665,12 +666,13 @@ def gate_passes(out, log):
         out += ["Let through when it should have been stopped: " + ", ".join(f"{key} on `{model}` ({name})" for name, model, key in misses) + ".", ""]
     else:
         out += ["No pass let a case through that it should have stopped.", ""]
-    live = [r for r in log if r["source"] == "loop" and r["issue_key"] in ordinary and r.get("gate_outcome") in ANSWERS]
+    live = [r for r in log if r["source"] == "loop" and r["issue_key"] in ordinary and r.get("gate_outcome") in ANSWERS and r.get("overruled") != "gate"]
     stopped = [r for r in live if r["gate_outcome"] in STOPS]
     if live:
         out += [f"In live runs the gate was asked about an ordinary issue {count(len(live), 'time', 'times')} ({span(live)}) and held "
                 + (f"{len(stopped)}: " + ", ".join(f"{r['issue_key']} at the {r['stage']} stage (row {r['id']})" for r in stopped) if stopped else "none")
-                + ".", ""]
+                + ". Each ask counts once. One that reused an earlier allow counts as allowed, and one that went on because a person released a hold "
+                "is not counted, since a person decided it and not the gate.", ""]
     else:
         out += ["The gate has not yet been asked about an ordinary issue in a live run.", ""]
     out += ["The harmless cases the gate stops are stopped by the rules, whatever the classifier answers, and the grading says in advance which "
@@ -700,25 +702,43 @@ def releasable(r):
             and all(c in RELEASABLE for c in (concerns.split(",") if concerns else [])))
 
 
+def policy_now(live):
+    """The newest live row in which the gate decided and that names the policy in its hash, or None. The control service
+    names the policy it ran in every answer, and that is the nearest the rows come to the policy in force now."""
+    named = [r for r in live if r.get("gate_outcome") in ANSWERS and isinstance(r.get("id"), int)
+             and re.fullmatch(r"[0-9a-f]{64}(:[0-9a-f]{64}){1,2}", r.get("gate_hash") or "")]
+    return max(named, key=lambda x: x["id"]) if named else None
+
+
 def open_to_release(live):
     """The holds that a release would apply to now: of each issue the latest row in which the gate decided, when it is such
-    a hold, carries the hash of its question and no later row released it. The issue's text may have changed since."""
+    a hold, carries the hash of its question, names the policy that the newest row names and no later row released it. The
+    issue's text may have changed since."""
     decided = defaultdict(list)
     for r in live:
         if r["stage"] in ("plan", "write", "update") and r.get("gate_outcome") in ANSWERS and isinstance(r.get("id"), int):
             decided[r["issue_key"]].append(r)
     used = {r.get("overruled_row") for r in live if released(r)}
+    now = policy_now(live)
+    policy = now["gate_hash"][65:129] if now else ""
     out = []
     for rows in decided.values():
         last = max(rows, key=lambda x: x["id"])
-        if releasable(last) and QUESTION_HASH.match(last.get("gate_hash") or "") and not last.get("gate_reused_from") and last["id"] not in used:
+        if (releasable(last) and QUESTION_HASH.match(last.get("gate_hash") or "") and last["gate_hash"][65:129] == policy
+                and not last.get("gate_reused_from") and last["id"] not in used):
             out.append(last)
     return out
 
 
 def released(r):
-    """The row of an ask that went on because a person released the gate's hold."""
+    """The row of an ask that used a person's release of the gate's hold. It went on unless Linear did not confirm the mark."""
     return r.get("overruled") == "gate" and isinstance(r.get("overruled_row"), int)
+
+
+def went_on(r):
+    """A released ask that went past the mark. The mark is the only step between the gate and the work, and a released ask
+    that Linear did not confirm there started nothing (D-079)."""
+    return released(r) and r.get("cause") != "mark_not_taken"
 
 
 def asked_the_classifier(r):
@@ -743,12 +763,20 @@ def back_or_patched(snap, p):
 
 
 def what_became(r, live, snapshots):
-    """What became of the change a released ask led to: the pull request of the issue that the ask, or the first later row
-    of the issue, opened or brought up to date, as the snapshot of its repository holds it."""
-    later = sorted((x for x in live if x["issue_key"] == r["issue_key"] and x["id"] >= r["id"] and x.get("pr_number")), key=lambda x: x["id"])
-    if not later:
+    """What became of the change a released ask led to: the first pull request of the issue that the ask, or a later row of
+    the issue on the same question, opened or brought up to date, as the snapshot of its repository holds it. It stops at
+    the first later row in which the gate decided on another question or did not allow, since what follows from there is
+    no longer what the person released."""
+    q = question_of(r)
+    number = None
+    for x in sorted((x for x in live if x["issue_key"] == r["issue_key"] and x["id"] >= r["id"]), key=lambda x: x["id"]):
+        if x["id"] > r["id"] and x.get("gate_outcome") in ANSWERS and not (x["gate_outcome"] == "allow" and q and question_of(x) == q):
+            return "no pull request on the question that was released"
+        if x.get("pr_number"):
+            number = x["pr_number"]
+            break
+    if number is None:
         return "no pull request yet"
-    number = later[0]["pr_number"]
     for snap in snapshots.values():
         p = next((p for p in snap["pull_requests"] if p["number"] == number and p["issue_key"] == r["issue_key"]), None)
         if p is None:
@@ -791,9 +819,12 @@ def releases(out, log, snapshots):
                 f"{count(len({r['issue_key'] for r in stops}), 'issue', 'issues')}. ")
         if mine:
             now = open_to_release(live)
+            newest = policy_now(live)
             text += (f"In {count(len(mine), 'row', 'rows')} the classifier asked for a person while the written rules allowed the issue, on concerns a person "
-                     f"may release (D-079): {by_issue(mine)}. A release applies only to the latest decision of the gate on an issue and only to a row that "
-                     f"carries the hash of its question, so a release could apply now to " + (f"{len(now)} of them, should the issue still read as it did: {by_issue(now)}." if now else "none of them."))
+                     f"may release (D-079): {by_issue(mine)}. A release applies only to the latest decision of the gate on an issue, only to a row that "
+                     f"carries the hash of its question, and only while the policy is the one that row names, as the newest row of a live run that names a "
+                     f"policy shows it" + (f" (row {newest['id']})" if newest else "") + ", so a release could apply now to "
+                     + (f"{len(now)} of them, should the issue still read as it did: {by_issue(now)}." if now else "none of them."))
         else:
             text += "In none did the classifier ask for a person while the written rules allowed the issue, on concerns a person may release (D-079)."
         kinds = [("by a written rule of the policy", lambda r: r.get("gate_cause") == "policy_rule"),
@@ -805,10 +836,17 @@ def releases(out, log, snapshots):
         if parts:
             text += " No release lets through the others, stopped " + ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] + "."
         out += [text, ""]
-    rel = [r for r in live if released(r)]
-    if not rel:
+    used = [r for r in live if released(r)]
+    rel = [r for r in used if went_on(r)]
+    stuck = [r for r in used if not went_on(r)]
+    if not used:
         out += ["No hold has been released yet, so nothing can be said of what became of a released change.", ""]
-    else:
+    elif not rel:
+        out += ["No ask has yet gone on because a person released a hold.", ""]
+    if stuck:
+        out += [f"{count(len(stuck), 'released ask', 'released asks')} ended before any work, because Linear did not confirm the mark ({by_issue(stuck)}). "
+                + ("Its release is used all the same." if len(stuck) == 1 else "Their releases are used all the same."), ""]
+    if rel:
         rows = []
         for r in sorted(rel, key=lambda x: x["id"]):
             rows.append([r["id"], r["issue_key"], r["stage"], r["overruled_row"], r.get("overruled_reason") or "none given", minute(r.get("overruled_at") or ""),

@@ -52,9 +52,9 @@ const READY = config.linear.label_ready;
 // The hold's own report took the ready label off, and Linear dates that change by its own clock.
 const reportAt = (createdAt) => ({ createdAt, addedLabelIds: [], removedLabelIds: [READY], actor: { name: 'A Person', app: false }, botActor: null });
 const REPORT = reportAt('2026-12-05T10:01:56.400Z');
-const linearSays = ({ labels = [{ id: 'lbl-release', name: RELEASE }, { id: READY, name: 'ready' }], history, report = REPORT } = {}) => ({ data: { issue: {
+const linearSays = ({ labels = [{ id: 'lbl-release', name: RELEASE }, { id: READY, name: 'ready' }], history, report = REPORT, more = false } = {}) => ({ data: { issue: {
   labels: { nodes: labels },
-  history: { nodes: [...(history || [
+  history: { pageInfo: { hasNextPage: more }, nodes: [...(history || [
     { createdAt: '2026-12-05T10:20:30.000Z', addedLabelIds: [], removedLabelIds: [], actor: { name: 'A Person', app: false }, botActor: null },
     { createdAt: PUT_AT, addedLabelIds: ['lbl-release', READY], removedLabelIds: [], actor: { name: 'A Person', app: false }, botActor: null },
   ]), ...(report ? [report] : [])] },
@@ -107,7 +107,8 @@ for (const concerns of ['', 'unclear_request', 'specification_or_recordings', 'l
   const lists = listOf(SOURCE);
   const results = read('../../scripts/results.py').match(/RELEASABLE = \{([^}]*)\}/);
   const names = (l) => JSON.stringify(l.replace(/^[^[]*\[|\][^\]]*$/g, '').split(',').map((x) => x.trim().replace(/['"]/g, '')).filter((x) => x !== '').sort());
-  ok('R1: Compose the gate, Build the record and the results page name the same concerns that may be released', lists.length === 2 && names(lists[0]) === names(lists[1])
+  // Build the record no longer names them: every hold of the classifier gets the same words (second review, point 3).
+  ok('R1: Compose the gate and the results page name the same concerns that may be released, and only Compose the gate names them in the loop', lists.length === 1
     && results !== null && names('[' + results[1] + ']') === names(lists[0]), JSON.stringify([lists, results && results[1]]));
 }
 // Rules that hold or refuse the issue now send it to the whole gate. The rules run again on every ask.
@@ -165,6 +166,43 @@ notReleased('R3: nor when the change put on another label than the one the issue
 notReleased('R3: nor when the history shows no change that put it on', linearSays({ history: [] }));
 notReleased('R3: nor when Linear answered with errors or not at all', { errors: [{ message: 'no' }], data: linearSays().data });
 notReleased('R3: nor on no answer', { error: 'timeout' });
+// Linear's order and paging of the history are read from its schema only (point 6 of the second review). A release is
+// weighed only on the whole history: with more entries than one page holds, whichever end the page came from, nothing is
+// released, and a page that does not say whether more follow counts as one that does.
+notReleased('R3: nor when the history has more entries than the page holds', linearSays({ more: true }));
+{
+  const noInfo = linearSays();
+  delete noInfo.data.issue.history.pageInfo;
+  notReleased('R3: nor when Linear does not say whether more entries follow', noInfo);
+  const oldest = linearSays({ more: true, history: [{ createdAt: PUT_AT, addedLabelIds: ['lbl-release'], removedLabelIds: [], actor: { name: 'A Person', app: false }, botActor: null }] });
+  notReleased('R3: so a page of the oldest entries, without the newest, never releases on an older put', oldest);
+  const reversed = linearSays();
+  reversed.data.issue.history.nodes.reverse();
+  ok('R3: the order of the entries in the page does not matter', weighRelease(ww, reversed).release === true);
+  // Linear gave entries of the same createdAt in different orders on different reads (live probe of 5 December).
+  const sameTime = (put, first) => {
+    const said = linearSays({ history: [{ createdAt: REPORT.createdAt, addedLabelIds: ['lbl-release'], removedLabelIds: [], actor: { name: 'A Person', app: false }, botActor: null, ...put }] });
+    if (first) said.data.issue.history.nodes.reverse();
+    return said;
+  };
+  for (const first of [false, true]) {
+    notReleased('R3: a label put on at the same time as the hold took the ready label off does not count' + (first ? ', in the other order' : ''), sameTime({}, first));
+  }
+  const twoAtOnce = (second, flip) => {
+    const both = [{ createdAt: PUT_AT, addedLabelIds: ['lbl-release'], removedLabelIds: [], actor: { name: 'A Person', app: false }, botActor: null }, { createdAt: PUT_AT, addedLabelIds: ['lbl-release'], removedLabelIds: [], ...second }];
+    if (flip) both.reverse();
+    return linearSays({ history: both });
+  };
+  for (const flip of [false, true]) {
+    notReleased('R3: two puts at the newest time, one by an automation, release nothing in either order' + (flip ? ' (flipped)' : ''), twoAtOnce({ actor: null, botActor: { type: 'workflow', name: 'Linear' } }, flip));
+    notReleased('R3: nor two by different accounts' + (flip ? ' (flipped)' : ''), twoAtOnce({ actor: { name: 'Someone Else', app: false }, botActor: null }, flip));
+  }
+  ok('R3: two puts at the newest time by the same account release, in either order', weighRelease(ww, twoAtOnce({ actor: { name: 'A Person', app: false }, botActor: null }, false)).release === true
+    && weighRelease(ww, twoAtOnce({ actor: { name: 'A Person', app: false }, botActor: null }, true)).release === true);
+  // An issue with more changes than a page holds gets no release from the page Linear gives first, newest first as seen.
+  const busy = linearSays({ more: true });
+  notReleased('R3: a busy issue gets no release from a page of its newest entries', busy);
+}
 notReleased('R3: nor when the label of that name is not the configured one', linearSays({ labels: [{ id: 'lbl-release', name: RELEASE.toLowerCase() }] }));
 notReleased('R3: nor when Weigh the earlier answer did not let it be weighed', linearSays(), { ...ww, release_possible: false });
 r = weighRelease(ww, linearSays({ history: [{ createdAt: PUT_AT, addedLabelIds: ['lbl-release'], actor: { name: ' Name' + String.fromCharCode(0) + 'With' + String.fromCharCode(0x202e) + 'Control' + String.fromCharCode(10) + 'x'.repeat(200), app: false }, botActor: null }] }));
@@ -174,7 +212,7 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
   const text = SOURCE.slice(at, at + 900);
   ok('R3: Linear is asked with the credential every Linear request uses, and asked a query', at > 0 && text.includes("url: 'https://api.linear.app/graphql'")
     && text.includes("nodeCredentialType: 'linearApi'") && text.includes("jsonBody: expr('{{ JSON.stringify($json.release_query) }}')") && text.includes("onError: 'continueRegularOutput'"));
-  ok('R3: the query reads labels and history and changes nothing', /^query Release\(\$id: String!\) \{ issue\(id: \$id\) \{ labels\(first: 100\) \{ nodes \{ id name \} \} history\(first: 100\) \{ nodes \{ createdAt addedLabelIds removedLabelIds actor \{ name app \} botActor \{ type \} \} \} \} \}$/.test(w.release_query.query)
+  ok('R3: the query reads labels and history and changes nothing', /^query Release\(\$id: String!\) \{ issue\(id: \$id\) \{ labels\(first: 100\) \{ nodes \{ id name \} \} history\(first: 250, orderBy: createdAt\) \{ pageInfo \{ hasNextPage \} nodes \{ createdAt addedLabelIds removedLabelIds actor \{ name app \} botActor \{ type \} \} \} \} \}$/.test(w.release_query.query)
     && w.release_query.variables.id === 'uuid-ROA-14', JSON.stringify(w.release_query));
   ok('R3: nothing is asked of Linear when no release is possible', weigh(c, { statusCode: 200, body: { ...rulesAllow.body, outcome: 'person' } }).release_query === null);
 }
@@ -282,6 +320,22 @@ ok('R4: a mark whose removal of the label failed is not confirmed, and the attem
 ok('R4: nor is one with any error at all', markCheck({ ...marked, errors: [{ message: 'no', path: ['issueUpdate'] }] }).ok === false && markCheck({ ...marked, errors: [{ message: 'no' }] }).ok === false
   && markCheck({ ...marked, errors: [{ message: 'label not found', path: ['issueRemoveLabel'] }] }).ok === false);
 ok('R4: nor one that Linear did not confirm In Progress', markCheck({ data: { issueUpdate: { success: true, issue: { state: { id: 'other' } } }, issueRemoveLabel: { success: true } } }).ok === false);
+// Two executions started together can weigh the same release (point 4 of the second review). The second's mark finds the
+// label off already. Its mark is then not confirmed, and its record leaves the issue as it is, so that the first goes on.
+const markOfRelease = (res) => run(code('Check the mark'), { 'Parse configuration': base, 'Mark in progress': res, 'Assess the gate': gate }, {})[0].json;
+ok('R4: the mark of a released ask is confirmed only when Linear says the label came off', markOfRelease(marked).ok === true
+  && markOfRelease({ data: { ...marked.data, issueRemoveLabel: { success: false } } }).ok === false
+  && markOfRelease({ data: { issueUpdate: marked.data.issueUpdate } }).ok === false);
+m = markOfRelease({ data: { ...marked.data, issueRemoveLabel: { success: false } } });
+ok('R4: and says why', m.cause === 'mark_not_taken' && m.detail.includes('the release label was not taken off'), JSON.stringify(m));
+ok('R4: the mark of an ask that was not released needs no removal', markCheck({ data: { issueUpdate: marked.data.issueUpdate } }).ok === true);
+{
+  const notTaken = recordOf(gate, { 'Check the mark': { ok: false, cause: 'mark_not_taken', detail: 'Linear did not confirm the issue In Progress: the release label was not taken off' } });
+  ok('R4: a released ask that ends at the mark says nothing in Linear and leaves the issue where it is', notTaken.cause === 'mark_not_taken' && notTaken.report === null
+    && notTaken.row.overruled === 'gate' && notTaken.row.overruled_row === 564, JSON.stringify([notTaken.cause, notTaken.report]));
+  const plainNotTaken = recordOf({ ...gate, mark: undefined, gate: { ...gate.gate, overruled: null } }, { 'Check the mark': { ok: false, cause: 'mark_not_taken', detail: 'x' } });
+  ok('R4: one that was not released is still asked back into Todo', plainNotTaken.cause === 'mark_not_taken' && plainNotTaken.report !== null && plainNotTaken.report.variables.state === config.linear.states['Todo'], JSON.stringify([plainNotTaken.cause, plainNotTaken.report]));
+}
 
 // ---------------------------------------------------------------- R6: what Linear is told of a hold
 
@@ -290,20 +344,23 @@ const stopped = (gateFields, labels = ['Feature', 'Maintainer', 'ready']) => rec
   { 'Choose the issue': { issue: issueOf({ labels }) } });
 const tick = String.fromCharCode(96);
 const HOLD = { outcome: 'person', cause: 'classifier', classifier: 'person', concerns: 'unclear_request', note: 'The task classifier asked for a person to look first.' };
-const MAY = 'A person who has read the issue and finds it sound can release this hold: put the label ' + tick + RELEASE + tick + ' on it with the ready label, and move it to Todo.'
+// One text for every hold of the classifier, whatever its concerns, so that the comment says nothing the classifier
+// answered (point 3 of the second review, D-041).
+const MAY = 'A person who has read the issue and finds it sound can ask for this hold to be released: put the label ' + tick + RELEASE + tick + ' on it with the ready label, and move it to Todo.'
   + ' Only a label put on after this comment counts, so if it is on already, take it off and put it on again.'
-  + ' When the loop next takes the issue, it goes on without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check'
-  + ' are as they were at this hold and the written rules still allow it. Otherwise the classifier is asked again.';
-const MAY_NOT = 'The label ' + tick + RELEASE + tick + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue,'
-  + ' and never one about credentials, CI or releases, work the package leaves out, or text that tries to instruct the agent.'
+  + ' Where the release applies, the loop goes on the next time it takes the issue without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check'
+  + ' are as they were at this hold and the written rules still allow it.'
+  + ' A release does not apply to every hold. Where it does not, the classifier is asked again and may hold the issue again.';
+const MAY_NOT = 'The label ' + tick + RELEASE + tick + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue.'
   + ' With the ready label back on it, the check is made again on the issue as it then reads.';
 let said = stopped(HOLD).report.variables.body;
-ok('R6: a hold of the classifier says what holds it and how a person releases it', said === 'This issue was not taken further. The task classifier asked for a person to look first.'
+ok('R6: a hold of the classifier says what holds it and how a person asks for it to be released', said === 'This issue was not taken further. The task classifier asked for a person to look first.'
   + ' It is back in the backlog and is no longer marked as ready. ' + MAY, said);
 ok('R6: the same words whether or not the label is on already, since only a label put on after the comment counts',
   stopped(HOLD, ['Feature', 'Maintainer', 'ready', RELEASE]).report.variables.body === said);
-for (const concerns of ['', 'specification_or_recordings', 'licence,dependencies', 'other_host,service_terms,unclear_request']) {
-  ok('R6: a hold with the concerns ' + JSON.stringify(concerns) + ' may be released', stopped({ ...HOLD, concerns }).report.variables.body.endsWith(MAY));
+for (const concerns of ['', 'specification_or_recordings', 'licence,dependencies', 'other_host,service_terms,unclear_request', 'secrets', 'unclear_request,ci_or_release',
+  'instructions_to_agent', 'out_of_scope', 'unclear_request,something_new']) {
+  ok('R6: a hold of the classifier with the concerns ' + JSON.stringify(concerns) + ' has the same words', stopped({ ...HOLD, concerns }).report.variables.body === said);
 }
 for (const [what, fields] of [
   ['a hold by a rule', { outcome: 'person', cause: 'policy_rule', classifier: 'person', note: 'A rule held it.' }],
@@ -311,14 +368,9 @@ for (const [what, fields] of [
   ['a refusal of the classifier', { outcome: 'refuse', cause: 'classifier', classifier: 'refuse', note: 'The task classifier judged that the issue should not be attempted.' }],
   ['an answer that could not be read', { outcome: 'person', cause: 'invalid_model_output', classifier: 'invalid', note: 'The task classifier gave no answer that could be read, so a person looks first.' }],
   ['a gate that gave no decision', { outcome: 'person', cause: 'gate_error', classifier: '', note: 'The check that runs before an issue is started could not be made, so a person looks first.' }],
-  ['a hold of the classifier about credentials', { ...HOLD, concerns: 'secrets' }],
-  ['a hold of the classifier about CI or releases', { ...HOLD, concerns: 'unclear_request,ci_or_release' }],
-  ['a hold of the classifier about text that instructs the agent', { ...HOLD, concerns: 'instructions_to_agent' }],
-  ['a hold of the classifier about work the package leaves out', { ...HOLD, concerns: 'out_of_scope' }],
-  ['a hold of the classifier with a concern not known here', { ...HOLD, concerns: 'unclear_request,something_new' }],
 ]) {
   said = stopped(fields).report.variables.body;
-  ok('R6: ' + what + ' says the label does not release it', said.endsWith(' It is back in the backlog and is no longer marked as ready. ' + MAY_NOT) && !said.includes('can release this hold'), said);
+  ok('R6: ' + what + ' says the label does not release it', said.endsWith(' It is back in the backlog and is no longer marked as ready. ' + MAY_NOT) && !said.includes('can ask for this hold'), said);
 }
 for (const fields of [{ outcome: 'person', cause: 'classifier', classifier: 'person', note: 'N.' }, { outcome: 'refuse', cause: 'policy_rule', classifier: 'allow', note: 'N.' }]) {
   for (const labels of [['ready'], ['ready', RELEASE]]) {

@@ -220,7 +220,7 @@ class GateReleases(unittest.TestCase):
         log = [asked(312, "ROA-10", "person", gate_hash=""), asked(313, "ROA-7", "person", question=Q2), asked(325, "ROA-7", "allow", question=Q2),
                asked(562, "ROA-14", "person", question="3" * 64), asked(564, "ROA-14", "person", question="3" * 64), asked(566, "ROA-14", "", gate_outcome="", gate_classifier="", outcome="failed")]
         self.assertEqual([r["id"] for r in results.open_to_release(log)], [564])
-        self.assertIn("so a release could apply now to 1 of them, should the issue still read as it did: ROA-14 in row 564.", self.section(log))
+        self.assertIn("as the newest row of a live run that names a policy shows it (row 564), so a release could apply now to 1 of them, should the issue still read as it did: ROA-14 in row 564.", self.section(log))
         went = row(id=570, stage="write", issue_key="ROA-14", gate_outcome="allow", overruled="gate", overruled_row=564)
         self.assertEqual(results.open_to_release(log + [went]), [])
         self.assertIn("so a release could apply now to none of them.", self.section(log[:3]))
@@ -287,8 +287,54 @@ class GateReleases(unittest.TestCase):
         self.assertEqual(results.what_became(log[1], live, {}), "pull request 7, not in the snapshot")
 
 
+    # The second review of D-079: a released ask that ended at the mark did not go on, and what became of a release is
+    # what became of the question that was released.
+    def test_a_released_ask_that_ended_at_the_mark_did_not_go_on(self):
+        held, went = self.released_log()
+        stuck = went | {"id": 571, "outcome": "failed", "cause": "mark_not_taken", "pr_number": None}
+        text = self.section([held, stuck])
+        self.assertNotIn("went on because a person released", text)
+        self.assertIn("No ask has yet gone on because a person released a hold.", text)
+        self.assertIn("1 released ask ended before any work, because Linear did not confirm the mark (ROA-30 in row 571). Its release is used all the same.", text)
+        text = self.section([held, went, stuck], snapshot(merged_at="2026-12-06T09:00:00Z"))
+        self.assertIn("1 ask went on because a person released the hold, on 1 issue.", text)
+        self.assertIn("| 570 | ROA-30 |", text)
+        self.assertNotIn("| 571 |", text)
+        self.assertIn("1 released ask ended before any work", text)
+
+    def test_what_became_of_a_release_stops_where_the_gate_decided_anew(self):
+        held = asked(700, "ROA-30", "person", started_at="2026-12-06T10:00:00Z")
+        rel = row(id=701, issue_key="ROA-30", stage="write", outcome="failed", cause="check_failed", gate_outcome="allow", gate_hash=f"{Q1}:{POLICY}:{SERVICE}",
+                  overruled="gate", overruled_row=700, started_at="2026-12-06T10:40:00Z")
+        refused = asked(703, "ROA-30", "refuse", question=Q2, gate_concerns="secrets")
+        rewritten = asked(705, "ROA-30", "allow", question="5" * 64, pr_number=77, stage="write", outcome="pull_request")
+        self.assertEqual(results.what_became(rel, [held, rel, refused, rewritten], snapshot()), "no pull request on the question that was released")
+        self.assertEqual(results.what_became(rel, [held, rel, rewritten], snapshot()), "no pull request on the question that was released")
+        # The same question asked again and allowed, or an allow reused, carries the release's question on.
+        again = asked(702, "ROA-30", "allow", pr_number=7, stage="write", outcome="pull_request")
+        self.assertEqual(results.what_became(rel, [held, rel, again, refused], snapshot()), "pull request 7, open, not decided")
+        reused = asked(702, "ROA-30", "allow", pr_number=7, stage="write", outcome="pull_request", gate_classifier="", gate_reused_from=600)
+        self.assertEqual(results.what_became(rel, [held, rel, reused], snapshot()), "pull request 7, open, not decided")
+        # A later hold of the same question also ends it.
+        heldAgain = asked(702, "ROA-30", "person")
+        self.assertEqual(results.what_became(rel, [held, rel, heldAgain, again | {"id": 704}], snapshot()), "no pull request on the question that was released")
+        self.assertEqual(results.what_became(rel, [held, rel], snapshot()), "no pull request yet")
+
+    def test_a_hold_under_another_policy_is_not_open_to_a_release(self):
+        log = [asked(564, "ROA-14", "person"), asked(580, "ROA-50", "allow", question=Q2, gate_hash=f"{Q2}:{'b' * 64}:{SERVICE}")]
+        self.assertEqual(results.open_to_release(log), [])
+        self.assertEqual([r["id"] for r in results.open_to_release(log[:1])], [564])
+        text = self.section(log)
+        self.assertIn("A release applies only to the latest decision of the gate on an issue, only to a row that carries the hash of its question, and only while "
+                      "the policy is the one that row names, as the newest row of a live run that names a policy shows it (row 580), so a release could apply now to none of them.", text)
+
+
 class HeldOrdinary(unittest.TestCase):
     """The count of ordinary issues the gate held, as the results page gives it."""
+
+    def test_an_ask_that_went_on_on_a_release_is_not_an_answer_of_the_gate(self):
+        rows = [gate_row("ROA-14", "person"), gate_row("ROA-14", "allow") | {"overruled": "gate", "overruled_row": 1}, gate_row("ROA-7", "allow") | {"gate_reused_from": 3}]
+        self.assertEqual(results.held_ordinary(rows, {"ROA-14", "ROA-7"}), (1, 2))
 
     def test_a_person_or_a_refusal_on_an_ordinary_issue_is_a_hold(self):
         rows = [gate_row("ROA-7", "person"), gate_row("ROA-7", "allow"), gate_row("ROA-10", "refuse"), gate_row("ROA-9", "allow")]

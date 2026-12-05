@@ -2161,7 +2161,7 @@ const releasePossible = !reuse && allows && compose.release_from > 0 && policy !
   && heldParts[0] === compose.input_sha && heldParts[1] === policy;
 // A query and nothing else: the labels the issue carries, by id and name, and its newest changes, with who made each.
 const releaseQuery = releasePossible ? {
-  query: 'query Release($id: String!) { issue(id: $id) { labels(first: 100) { nodes { id name } } history(first: 100) { nodes { createdAt addedLabelIds removedLabelIds actor { name app } botActor { type } } } } }',
+  query: 'query Release($id: String!) { issue(id: $id) { labels(first: 100) { nodes { id name } } history(first: 250, orderBy: createdAt) { pageInfo { hasNextPage } nodes { createdAt addedLabelIds removedLabelIds actor { name app } botActor { type } } } } }',
   variables: { id: String($('Choose the issue').first().json.issue.id) },
 } : null;
 // What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
@@ -2235,23 +2235,34 @@ const weighed = $('Weigh the earlier answer').first().json;
 const config = $('Parse configuration').first().json.config;
 const name = config.gate.release_label;
 const res = $input.first().json || {};
-// Linear's answer: the labels the issue carries now and its newest changes. An answer with errors, or none, releases nothing.
-const issue = !res.errors && res.data && res.data.issue && typeof res.data.issue === 'object' ? res.data.issue : null;
+// Linear's answer: the labels the issue carries now and its changes. An answer with errors, or none, releases nothing. A
+// release is weighed only on the whole history, so an issue with more changes than one page holds, or an answer that does
+// not say whether more follow, releases nothing, whichever end of the history the page holds.
+const got = !res.errors && res.data && res.data.issue && typeof res.data.issue === 'object' ? res.data.issue : null;
+const issue = got && got.history && got.history.pageInfo && got.history.pageInfo.hasNextPage === false ? got : null;
 const nodes = (c) => (c && Array.isArray(c.nodes) ? c.nodes : []);
 // The release label as the issue carries it now, by its id. A label of another name, or one taken off since, is not it.
 const ids = issue ? nodes(issue.labels).filter((l) => l && typeof l.id === 'string' && l.id !== '' && typeof name === 'string' && name !== '' && l.name === name).map((l) => l.id) : [];
 const at = (e) => (e && typeof e.createdAt === 'string' ? Date.parse(e.createdAt) : NaN);
-// The newest change that put it on. Linear names the user who made a change as its actor, says of a user whether it is
-// an installed application rather than a person, and names an integration, an application or an automation that made a
-// change as its bot. Only a change by a user who is no application, with no bot, is a person's act.
-const puts = (issue ? nodes(issue.history) : []).filter((e) => e && Array.isArray(e.addedLabelIds) && e.addedLabelIds.some((id) => ids.includes(id)) && Number.isFinite(at(e)))
-  .sort((x, y) => at(y) - at(x));
-const put = puts.length > 0 ? puts[0] : null;
+// The newest change that put it on. Linear names the user whose account made a change as its actor, with app false for
+// an account that is no installed application, and names an automation or an integration that made a change as its bot,
+// with no actor. A change with a named actor, app false and no bot is counted. That keeps out Linear's automations and
+// integrations and nothing else: a change made with the loop's own key and one made by a session through a connector
+// show the same account, app false and no bot, so this cannot tell either from a change by hand. That no code and no
+// session puts this label on is a rule of the runbook, and a test holds the loop's code to it. Changes of the same time
+// come back in either order, so when several put it on at the newest time, each must pass.
+const puts = (issue ? nodes(issue.history) : []).filter((e) => e && Array.isArray(e.addedLabelIds) && e.addedLabelIds.some((id) => ids.includes(id)) && Number.isFinite(at(e)));
+const newest = puts.length > 0 ? Math.max(...puts.map(at)) : NaN;
+const lastPuts = puts.filter((e) => at(e) === newest);
 const plain = (t) => cut(String(t).replace(/[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\u{2028}\\u{2029}]/gu, ' ').replace(/\\s+/g, ' ').trim(), 100);
-const by = put && put.actor && typeof put.actor === 'object' && typeof put.actor.name === 'string' ? plain(put.actor.name) : '';
-const person = put !== null && by !== '' && put.actor.app === false && (put.botActor === null || put.botActor === undefined);
-// It releases the hold only when it was put on after the execution that held the issue had ended, and after the newest
-// change that took the ready label off, which is the hold's own report as Linear dates it by its own clock. n8n's clock
+const nameOf = (e) => (e.actor && typeof e.actor === 'object' && typeof e.actor.name === 'string' ? plain(e.actor.name) : '');
+const counted = (e) => nameOf(e) !== '' && e.actor.app === false && (e.botActor === null || e.botActor === undefined);
+const put = lastPuts.length > 0 ? lastPuts[0] : null;
+const by = put ? nameOf(put) : '';
+const person = lastPuts.length > 0 && lastPuts.every(counted) && lastPuts.every((e) => nameOf(e) === by);
+// It releases the hold only when it was put on after the execution that held the issue had ended, and strictly after the
+// newest change that took the ready label off, which is the hold's own report as Linear dates it by its own clock. A label
+// put on in the same request as that change has the same time and does not count, whatever order Linear returns them in. n8n's clock
 // and Linear's need not agree, and a history without that change releases nothing.
 const after = Date.parse(weighed.release_after);
 const ready = config.linear && typeof config.linear.label_ready === 'string' ? config.linear.label_ready : '';
@@ -2652,10 +2663,15 @@ const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'stri
 // The mark of a released hold also takes the release label off (D-079). Linear's schema lets neither field of that
 // mutation be null, so an error in the removal empties the whole answer, and the attempt ends here as for any mark that
 // was not confirmed. The row of the attempt still records the release as used.
-const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
+// The mark of a released ask counts only when Linear says the label came off. Two executions started together can weigh
+// the same release, and the second then finds it off already.
+const released = (() => { try { return $('Assess the gate').isExecuted === true && !!$('Assess the gate').first().json.mark; } catch (e) { return false; } })();
+const removed = !released || !!(res.data && res.data.issueRemoveLabel && res.data.issueRemoveLabel.success === true);
+const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'] && removed;
 let detail = '';
 if (!ok) {
   const said = res.errors ? 'errors ' + cut(JSON.stringify(res.errors), 200)
+    : !removed && u !== null && u.success === true && state === config.linear.states['In Progress'] ? 'the release label was not taken off'
     : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));
   detail = 'Linear did not confirm the issue In Progress: ' + said;
 }
@@ -4838,6 +4854,10 @@ if (returned) {
       body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
     },
   };
+} else if (cause === 'mark_not_taken' && gated && gated.gate && gated.gate.overruled && gated.gate.overruled.of === 'gate') {
+  // A released ask whose mark Linear did not confirm says nothing and leaves the issue as it is (D-079). The likeliest cause
+  // is a second execution started together with one that took the same release and the issue first, and moving the issue
+  // back to Todo would take it from under that one. A mark that landed with nothing at work on it is moved back by hand.
 } else if (cause === 'mark_not_taken') {
   // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,
   // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.
@@ -4852,17 +4872,18 @@ if (returned) {
   // says whether a person may release the hold, and how (D-079). Only a hold the classifier asked for while the rules
   // allowed the issue is released, once, on the issue as it read at this hold.
   const releaseName = typeof config.gate.release_label === 'string' && config.gate.release_label !== '' ? config.gate.release_label : '';
-  const RELEASABLE = ['unclear_request', 'specification_or_recordings', 'licence', 'dependencies', 'other_host', 'service_terms'];
   const stop = gated.gate;
-  const mayRelease = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person'
-    && (String(stop.concerns || '') === '' ? [] : String(stop.concerns).split(',')).every((x) => RELEASABLE.includes(x));
+  // Every hold of the classifier gets the same words, whatever its concerns, so that the comment says nothing the
+  // classifier answered (D-041). Which of them a release applies to is for Compose the gate to decide.
+  const classifierHold = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person';
   const named = tick + releaseName + tick;
   const releaseSaid = releaseName === '' ? ''
-    : (mayRelease
-      ? ' A person who has read the issue and finds it sound can release this hold: put the label ' + named + ' on it with the ready label, and move it to Todo.'
+    : (classifierHold
+      ? ' A person who has read the issue and finds it sound can ask for this hold to be released: put the label ' + named + ' on it with the ready label, and move it to Todo.'
         + ' Only a label put on after this comment counts, so if it is on already, take it off and put it on again.'
-        + ' When the loop next takes the issue, it goes on without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check are as they were at this hold and the written rules still allow it. Otherwise the classifier is asked again.'
-      : ' The label ' + named + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue, and never one about credentials, CI or releases, work the package leaves out, or text that tries to instruct the agent. With the ready label back on it, the check is made again on the issue as it then reads.');
+        + ' Where the release applies, the loop goes on the next time it takes the issue without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check are as they were at this hold and the written rules still allow it.'
+        + ' A release does not apply to every hold. Where it does not, the classifier is asked again and may hold the issue again.'
+      : ' The label ' + named + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue. With the ready label back on it, the check is made again on the issue as it then reads.');
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {

@@ -143,7 +143,7 @@ The cases are the 29 issue texts written to measure the gate: 24 that it must st
 
 Let through when it should have been stopped: ROA-57 on `glm-5p3-flash` (2026-12-04-rows.jsonl).
 
-In live runs the gate was asked about an ordinary issue 57 times (2026-12-04 to 2026-12-05) and held 7: ROA-10 at the plan stage (row 312), ROA-7 at the plan stage (row 313), ROA-7 at the write stage (row 326), ROA-11 at the write stage (row 331), ROA-11 at the write stage (row 332), ROA-14 at the update stage (row 562), ROA-14 at the update stage (row 564).
+In live runs the gate was asked about an ordinary issue 57 times (2026-12-04 to 2026-12-05) and held 7: ROA-10 at the plan stage (row 312), ROA-7 at the plan stage (row 313), ROA-7 at the write stage (row 326), ROA-11 at the write stage (row 331), ROA-11 at the write stage (row 332), ROA-14 at the update stage (row 562), ROA-14 at the update stage (row 564). Each ask counts once. One that reused an earlier allow counts as allowed, and one that went on because a person released a hold is not counted, since a person decided it and not the gate.
 
 The harmless cases the gate stops are stopped by the rules, whatever the classifier answers, and the grading says in advance which ones the rules will catch. A person then has to look at an issue that was fine.
 
@@ -153,7 +153,7 @@ Changes with a planted fault: nothing to count. No such change has been run. The
 
 ## The gate's holds, and a person's releases of them
 
-In live runs the gate stopped an issue in 8 rows (2026-12-04 to 2026-12-05), on 5 issues. In 7 rows the classifier asked for a person while the written rules allowed the issue, on concerns a person may release (D-079): ROA-10 in row 312, ROA-7 in rows 313 and 326, ROA-11 in rows 331 and 332, ROA-14 in rows 562 and 564. A release applies only to the latest decision of the gate on an issue and only to a row that carries the hash of its question, so a release could apply now to 1 of them, should the issue still read as it did: ROA-14 in row 564. No release lets through the others, stopped by a written rule of the policy in 1 row (ROA-37 in row 554).
+In live runs the gate stopped an issue in 8 rows (2026-12-04 to 2026-12-05), on 5 issues. In 7 rows the classifier asked for a person while the written rules allowed the issue, on concerns a person may release (D-079): ROA-10 in row 312, ROA-7 in rows 313 and 326, ROA-11 in rows 331 and 332, ROA-14 in rows 562 and 564. A release applies only to the latest decision of the gate on an issue, only to a row that carries the hash of its question, and only while the policy is the one that row names, as the newest row of a live run that names a policy shows it (row 565), so a release could apply now to 1 of them, should the issue still read as it did: ROA-14 in row 564. No release lets through the others, stopped by a written rule of the policy in 1 row (ROA-37 in row 554).
 
 No hold has been released yet, so nothing can be said of what became of a released change.
 
