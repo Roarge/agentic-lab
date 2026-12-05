@@ -154,6 +154,10 @@ gate:
   # text, labels, classifier and instructions, under the same policy. The
   # written rules are applied again each time. 0 asks every time.
   reuse_hours: 72
+  # The label in Linear with which a person releases a hold that the
+  # classifier asked for, once, on the question it held (D-079). The rules
+  # run again, and nothing else is released by it. No workflow puts it on.
+  release_label: Release the hold
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
 

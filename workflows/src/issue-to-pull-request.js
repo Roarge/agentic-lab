@@ -45,11 +45,12 @@ const BANDS = [
     },
     {
       title: 'Gate',
-      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again.',
+      text: 'Written rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again. A hold the classifier asked for is released once by a person with a label in Linear, on the same question under the same policy, and the rules still run.',
       rows: [
         ['Ask the gate?', 'Compose the gate', 'Anthropic classifier?', 'Ask the classifier with the Anthropic key', 'Combine the gate', 'Assess the gate', 'Gate away in a live run?', 'Go on?'],
         [null, null, null, 'Ask the classifier with the Fireworks key', null, null, 'Read earlier tries', 'Count the tries'],
-        [null, 'Reuse possible?', 'Check the rules', 'Weigh the earlier answer', 'Reuse the answer?', null, null, null]
+        [null, 'Reuse possible?', 'Check the rules', 'Weigh the earlier answer', 'Reuse the answer?', null, null, null],
+        [null, null, 'Release possible?', 'Read the release', 'Weigh the release', 'Take the release?', null, null]
       ]
     }
   ],
@@ -1947,7 +1948,9 @@ const composeTheGate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const base = $('Parse configuration').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
 const issue = $('Choose the issue').first().json.issue;
@@ -2010,12 +2013,16 @@ const sha256 = (text) => {
   }
   return H.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
 };
-// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels, the
-// classifier, its settings and its instructions. An execution that asks keeps the hash of this with the hash of the policy
-// the control service applied, and a later one that would ask the very same question may take an allow it got.
+// The label with which a person releases a hold of the classifier (D-079). It is left out of the question, so that putting
+// it on does not change the question whose hold it releases.
+const releaseLabel = typeof g.release_label === 'string' && g.release_label !== '' ? g.release_label : null;
+// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels but the
+// release label, the classifier, its settings and its instructions. An execution that asks keeps the hash of this with the
+// hash of the policy the control service applied, and a later one that would ask the very same question may take an allow it
+// got, or go ahead on a release of the hold it got.
 const inputSha = sha256(JSON.stringify({
   issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },
-  labels: issue.labels.map(String).sort(),
+  labels: issue.labels.map(String).filter((l) => l !== releaseLabel).sort(),
   classifier: { model: modelId, api_model: model.api_model, upstream: model.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },
   system: config.prompts.gate_system,
   task: fillWith(config.prompts.gate_task, { ...values, marker: '' }),
@@ -2039,6 +2046,25 @@ const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the plan
   && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
   .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
 const reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;
+// A hold that a person may release (D-079), when the issue carries the release label in a live run. It is the latest row of
+// this issue in which the gate decided, at the plan, write or update stage of the loop, and only if there the classifier
+// itself asked for a person while the written rules allowed the issue, no answer was reused or hold released, and no later
+// row released it already. The question asked then must be the question now. A refusal, a hold by a rule, an answer that
+// could not be read and a gate that gave no decision are never released. Neither is a hold whose concerns include one
+// outside these, which leaves out credentials, CI and releases (the closed areas a classifier can name), text that tries
+// to instruct the agent, work the package leaves out and any concern not known here.
+const RELEASABLE = ['unclear_request', 'specification_or_recordings', 'licence', 'dependencies', 'other_host', 'service_terms'];
+const rowsRead = live && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json) : [];
+const decided = rowsRead.filter((r) => r.source === 'loop' && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key
+  && Number.isInteger(r.id) && r.id > 0 && ['allow', 'person', 'refuse'].includes(r.gate_outcome)).sort((x, y) => x.id - y.id);
+const latest = decided.length > 0 ? decided[decided.length - 1] : null;
+const releasedAlready = (id) => rowsRead.some((r) => r.overruled === 'gate' && Number(r.overruled_row) === id);
+const held = releaseLabel !== null && issue.labels.map(String).includes(releaseLabel) && latest !== null
+  && latest.outcome === 'gate_person' && latest.gate_outcome === 'person' && latest.gate_cause === 'classifier' && latest.gate_classifier === 'person'
+  && !(Number(latest.gate_reused_from) > 0) && !(typeof latest.overruled === 'string' && latest.overruled !== '') && !releasedAlready(latest.id)
+  && typeof latest.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(latest.gate_hash) && latest.gate_hash.slice(0, 64) === inputSha
+  && typeof latest.finished_at === 'string' && Number.isFinite(Date.parse(latest.finished_at))
+  && (String(latest.gate_concerns || '') === '' ? [] : String(latest.gate_concerns).split(',')).every((x) => RELEASABLE.includes(x)) ? latest : null;
 return [{ json: {
   provider: model.provider,
   url: model.upstream + '/v1/messages',
@@ -2057,6 +2083,12 @@ return [{ json: {
   // The row whose allow may be reused, once the written rules have been applied again, or 0.
   reuse_from: reuse ? reuse.id : 0,
   reuse_hash: reuse ? reuse.gate_hash : '',
+  // The row whose hold a person may have released, or 0, with what the hold was of and when its execution ended. A release
+  // counts only when Linear shows that a person put the label on after that.
+  release_from: held ? held.id : 0,
+  release_hash: held ? held.gate_hash : '',
+  release_after: held ? held.finished_at : '',
+  release_concerns: held ? cut(String(held.gate_concerns || ''), 300) : '',
   started_ms: Date.now(),
 } }];`
     }
@@ -2064,7 +2096,7 @@ return [{ json: {
 });
 
 // An allow that may be reused is taken only when the written rules, applied again now, allow the issue under the policy
-// that allowed it then. The rules involve no model.
+// that allowed it then. A hold that a person may have released goes the same way first (D-079). The rules involve no model.
 const reusePossible = ifElse({
   version: 2.2,
   config: {
@@ -2072,7 +2104,7 @@ const reusePossible = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.reuse_from > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $json.reuse_from > 0 || $json.release_from > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -2121,8 +2153,20 @@ const service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-
 const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
 const hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';
 const reuse = allows && hash !== '' && hash === compose.reuse_hash;
+// A hold a person may have released goes further only when the rules allow the issue now and the question and the policy
+// are those of the hold (D-079). The service's own hash is not compared: a person read the issue as it was asked about, and
+// the rules of the service run again now. Who put the label on, and when, is read from Linear next.
+const heldParts = typeof compose.release_hash === 'string' ? compose.release_hash.split(':') : [];
+const releasePossible = !reuse && allows && compose.release_from > 0 && policy !== '' && heldParts.length === 3
+  && heldParts[0] === compose.input_sha && heldParts[1] === policy;
+// A query and nothing else: the labels the issue carries, by id and name, and its newest changes, with who made each.
+const releaseQuery = releasePossible ? {
+  query: 'query Release($id: String!) { issue(id: $id) { labels(first: 100) { nodes { id name } } history(first: 100) { nodes { createdAt addedLabelIds removedLabelIds actor { name app } botActor { type } } } } }',
+  variables: { id: String($('Choose the issue').first().json.issue.id) },
+} : null;
 // What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
-return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];`
+return [{ json: { ...compose, reuse, release_possible: releasePossible, release_query: releaseQuery, gate_hash: hash, policy_sha256: policy,
+  rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];`
     }
   }
 });
@@ -2135,6 +2179,100 @@ const reuseTheAnswer = ifElse({
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
         conditions: [{ leftValue: expr('{{ $json.reuse === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A person releases a hold of the classifier with a label in Linear (D-079). Nobody else is asked: the loop's agents have no
+// access to Linear, and no node of any workflow puts that label on an issue.
+const releasePossible = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Release possible?', position: at('Release possible?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.release_possible === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheRelease = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the release', position: at('Read the release'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.release_query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const weighTheRelease = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the release', position: at('Weigh the release'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const weighed = $('Weigh the earlier answer').first().json;
+const config = $('Parse configuration').first().json.config;
+const name = config.gate.release_label;
+const res = $input.first().json || {};
+// Linear's answer: the labels the issue carries now and its newest changes. An answer with errors, or none, releases nothing.
+const issue = !res.errors && res.data && res.data.issue && typeof res.data.issue === 'object' ? res.data.issue : null;
+const nodes = (c) => (c && Array.isArray(c.nodes) ? c.nodes : []);
+// The release label as the issue carries it now, by its id. A label of another name, or one taken off since, is not it.
+const ids = issue ? nodes(issue.labels).filter((l) => l && typeof l.id === 'string' && l.id !== '' && typeof name === 'string' && name !== '' && l.name === name).map((l) => l.id) : [];
+const at = (e) => (e && typeof e.createdAt === 'string' ? Date.parse(e.createdAt) : NaN);
+// The newest change that put it on. Linear names the user who made a change as its actor, says of a user whether it is
+// an installed application rather than a person, and names an integration, an application or an automation that made a
+// change as its bot. Only a change by a user who is no application, with no bot, is a person's act.
+const puts = (issue ? nodes(issue.history) : []).filter((e) => e && Array.isArray(e.addedLabelIds) && e.addedLabelIds.some((id) => ids.includes(id)) && Number.isFinite(at(e)))
+  .sort((x, y) => at(y) - at(x));
+const put = puts.length > 0 ? puts[0] : null;
+const plain = (t) => cut(String(t).replace(/[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\u{2028}\\u{2029}]/gu, ' ').replace(/\\s+/g, ' ').trim(), 100);
+const by = put && put.actor && typeof put.actor === 'object' && typeof put.actor.name === 'string' ? plain(put.actor.name) : '';
+const person = put !== null && by !== '' && put.actor.app === false && (put.botActor === null || put.botActor === undefined);
+// It releases the hold only when it was put on after the execution that held the issue had ended, and after the newest
+// change that took the ready label off, which is the hold's own report as Linear dates it by its own clock. n8n's clock
+// and Linear's need not agree, and a history without that change releases nothing.
+const after = Date.parse(weighed.release_after);
+const ready = config.linear && typeof config.linear.label_ready === 'string' ? config.linear.label_ready : '';
+const offs = (issue ? nodes(issue.history) : []).filter((e) => e && ready !== '' && Array.isArray(e.removedLabelIds) && e.removedLabelIds.includes(ready) && Number.isFinite(at(e)))
+  .sort((x, y) => at(y) - at(x));
+const heldAt = offs.length > 0 ? at(offs[0]) : NaN;
+const release = weighed.release_possible === true && person && Number.isFinite(after) && at(put) > after && Number.isFinite(heldAt) && at(put) > heldAt;
+return [{ json: { ...weighed, release, release_by: release ? by : '', release_at: release ? new Date(at(put)).toISOString() : '',
+  release_label_id: release ? put.addedLabelIds.find((id) => ids.includes(id)) : '' } }];`
+    }
+  }
+});
+
+const takeTheRelease = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Take the release?', position: at('Take the release?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.release === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -2236,6 +2374,25 @@ const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the gate').first().json;
 const asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');
 const res = $input.first().json;
+// A hold of the classifier that a person released (D-079), which the written rules allowed again under the policy of the
+// hold, on the same question. Nothing was asked of a model, so the row carries no cost, no tokens and no word of the
+// classifier. It names the row that held, the person Linear gives for the label and the classifier's concerns there. The
+// mark that takes the issue also takes the label off, so the release serves this ask alone.
+const released = first('Weigh the release');
+if (released !== null && released.release === true) {
+  const pick = $('Pick one issue').first().json;
+  const mark = pick.mark_in_progress;
+  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '',
+    mark: {
+      query: 'mutation Start($id: String!, $state: String!, $label: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } issueRemoveLabel(id: $id, labelId: $label) { success } }',
+      variables: { id: mark.variables.id, state: mark.variables.state, label: released.release_label_id },
+    },
+    gate: {
+      outcome: 'allow', cause: '', rules: released.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,
+      seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: released.policy_sha256.slice(0, 12), hash: released.gate_hash, reused_from: null,
+      overruled: { of: 'gate', row: compose.release_from, by: released.release_by, at: released.release_at, reason: compose.release_concerns },
+    } } }];
+}
 // An allow reused from an earlier row, which the written rules allowed again under the same policy. Nothing was asked of
 // a model, so the row carries no cost, no tokens and no word of the classifier, and names the row that asked.
 const weighed = first('Weigh the earlier answer');
@@ -2243,6 +2400,7 @@ if (weighed !== null && weighed.reuse === true) {
   return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '', gate: {
     outcome: 'allow', cause: '', rules: weighed.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,
     seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: weighed.policy_sha256.slice(0, 12), hash: weighed.gate_hash, reused_from: weighed.reuse_from,
+    overruled: null,
   } } }];
 }
 // Without an answer from the control service nothing is allowed.
@@ -2262,6 +2420,8 @@ const gate = {
   // The hash of what was asked with the policy's, kept so that a later execution can tell the same question.
   hash: '',
   reused_from: null,
+  // A person's release of a hold, when there was one.
+  overruled: null,
 };
 // A request that was answered is paid for, whatever became of the answer.
 const b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};
@@ -2465,7 +2625,8 @@ const markInProgress = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.mark_in_progress) }}'),
+      // An issue whose hold a person released has the label of the release taken off in the same request (D-079).
+      jsonBody: expr('{{ JSON.stringify(($("Assess the gate").isExecuted && $("Assess the gate").first().json.mark) || $("Pick one issue").first().json.mark_in_progress) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -2488,6 +2649,9 @@ const config = $('Parse configuration').first().json.config;
 const res = $('Mark in progress').first().json || {};
 const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
 const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';
+// The mark of a released hold also takes the release label off (D-079). Linear's schema lets neither field of that
+// mutation be null, so an error in the removal empties the whole answer, and the attempt ends here as for any mark that
+// was not confirmed. The row of the attempt still records the release as used.
 const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
 let detail = '';
 if (!ok) {
@@ -4684,14 +4848,28 @@ if (returned) {
 } else if (gateAway || budgetAway) {
   // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.
 } else if (!replay && gateStopped) {
-  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.
+  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked. The comment
+  // says whether a person may release the hold, and how (D-079). Only a hold the classifier asked for while the rules
+  // allowed the issue is released, once, on the issue as it read at this hold.
+  const releaseName = typeof config.gate.release_label === 'string' && config.gate.release_label !== '' ? config.gate.release_label : '';
+  const RELEASABLE = ['unclear_request', 'specification_or_recordings', 'licence', 'dependencies', 'other_host', 'service_terms'];
+  const stop = gated.gate;
+  const mayRelease = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person'
+    && (String(stop.concerns || '') === '' ? [] : String(stop.concerns).split(',')).every((x) => RELEASABLE.includes(x));
+  const named = tick + releaseName + tick;
+  const releaseSaid = releaseName === '' ? ''
+    : (mayRelease
+      ? ' A person who has read the issue and finds it sound can release this hold: put the label ' + named + ' on it with the ready label, and move it to Todo.'
+        + ' Only a label put on after this comment counts, so if it is on already, take it off and put it on again.'
+        + ' When the loop next takes the issue, it goes on without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check are as they were at this hold and the written rules still allow it. Otherwise the classifier is asked again.'
+      : ' The label ' + named + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue, and never one about credentials, CI or releases, work the package leaves out, or text that tries to instruct the agent. With the ready label back on it, the check is made again on the issue as it then reads.');
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
+      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + keptSaid + ' It is back in the backlog and is no longer marked as ready.' + releaseSaid,
     },
   };
 } else if (update) {
@@ -4763,6 +4941,10 @@ const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
 const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
 const gt = gated ? gated.gate : {};
+// A release of the gate's hold names the row it released, which the next ask reads to know the hold was used.
+const ov = gt.overruled && typeof gt.overruled === 'object' ? gt.overruled : null;
+const overrule = ov && ov.of === 'gate' && Number.isInteger(ov.row) && ov.row > 0
+  ? { of: 'gate', row: ov.row, by: cut(String(ov.by || ''), 100), at: String(ov.at || ''), reason: cut(String(ov.reason || ''), 300) } : null;
 // The findings as they stood after the rule, in one cell of at most 30,000 characters (D-077). Each string of a finding takes
 // at most 1,000 characters of the cell, and a longer one is cut between two characters and ends in a mark. The blocking
 // findings go first, in the order of the review, and every one of them is kept: when they would not fit at that length, each
@@ -4877,6 +5059,13 @@ const row = {
   // What the gate was asked, with the policy's hash, and the row whose allow was reused when nothing was asked.
   gate_hash: typeof gt.hash === 'string' ? gt.hash : '',
   gate_reused_from: Number.isInteger(gt.reused_from) && gt.reused_from > 0 ? gt.reused_from : null,
+  // A person's overrule (D-079): what was overruled, the row that held, who put the label on as Linear names them, when, and
+  // what the held row gave as its reason. Only a release of the gate's hold is built so far.
+  overruled: overrule ? overrule.of : '',
+  overruled_row: overrule ? overrule.row : null,
+  overruled_by: overrule ? overrule.by : '',
+  overruled_at: overrule ? overrule.at : '',
+  overruled_reason: overrule ? overrule.reason : '',
   review_outcome: rv.outcome,
   review_model: rv.model,
   review_effort: rv.effort,
@@ -5398,7 +5587,11 @@ const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(updatePushed.onTrue(w
 // The gate comes before anything is started or marked. Only an allowed issue of a live run goes on.
 const gateLane = composeTheGate.to(
   reusePossible
-    .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer.onTrue(assessTheGate).onFalse(anthropicClassifier)))
+    .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer
+      .onTrue(assessTheGate)
+      .onFalse(releasePossible
+        .onTrue(readTheRelease.to(weighTheRelease).to(takeTheRelease.onTrue(assessTheGate).onFalse(anthropicClassifier)))
+        .onFalse(anthropicClassifier))))
     .onFalse(anthropicClassifier)
 );
 const classifierLane = anthropicClassifier.onTrue(askClassifierAnthropic.to(combineTheGate)).onFalse(askClassifierFireworks.to(combineTheGate));

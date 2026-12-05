@@ -169,6 +169,124 @@ class GateReuse(unittest.TestCase):
         self.assertIn("Of the 2 live rows, 2 went through the gate. ", "\n".join(out))
 
 
+
+Q1, Q2, POLICY, SERVICE = "1" * 64, "2" * 64, "a" * 64, "d" * 64
+
+
+def asked(id, issue, answer, question=Q1, **fields):
+    """A live row in which the classifier was asked about the question and answered."""
+    held = answer in ("person", "refuse")
+    base = dict(id=id, stage="update", issue_key=issue, outcome="gate_" + answer if held else "updated", gate_outcome=answer, gate_classifier=answer,
+                gate_cause="classifier" if held else "", gate_cost_usd=0.001, gate_input_tokens=5900, gate_hash=f"{question}:{POLICY}:{SERVICE}",
+                started_at=f"2026-12-05T{10 + id % 10:02d}:00:00Z")
+    base.update(fields)
+    return row(**base)
+
+
+class GateReleases(unittest.TestCase):
+    """The holds of the gate, a person's releases of them and what became of the changes, and questions answered differently (D-079)."""
+
+    def section(self, log, snaps=None):
+        out = []
+        results.releases(out, log, snaps or snapshot())
+        return "\n".join(out)
+
+    def test_with_no_release_the_section_says_so(self):
+        text = self.section([asked(524, "ROA-14", "allow"), asked(562, "ROA-14", "person"), asked(564, "ROA-14", "person")])
+        self.assertIn("No hold has been released yet, so nothing can be said of what became of a released change.", text)
+        self.assertIn("In live runs the gate stopped an issue in 2 rows (2026-12-05), on 1 issue. In 2 rows the classifier asked for a person while "
+                      "the written rules allowed the issue", text)
+        self.assertIn("ROA-14 in rows 562 and 564.", text)
+
+    def test_holds_that_no_release_lets_through_are_counted_apart(self):
+        log = [asked(554, "ROA-37", "person", gate_cause="policy_rule", gate_rules="ci-release-publishing,dependencies"),
+               asked(555, "ROA-38", "refuse", question=Q2), asked(556, "ROA-39", "person", question="3" * 64, gate_cause="invalid_model_output", gate_classifier="invalid"),
+               asked(557, "ROA-14", "person", question="4" * 64)]
+        text = self.section(log)
+        self.assertIn("In 1 row the classifier asked for a person", text)
+        self.assertIn("ROA-14 in row 557.", text)
+        self.assertIn("No release lets through the others, stopped by a written rule of the policy in 1 row (ROA-37 in row 554), by a refusal of the classifier "
+                      "in 1 row (ROA-38 in row 555) and on an answer of the classifier that could not be read in 1 row (ROA-39 in row 556).", text)
+
+    def test_a_hold_on_a_concern_never_released_is_counted_apart(self):
+        log = [asked(560, "ROA-14", "person", gate_concerns="unclear_request"), asked(561, "ROA-15", "person", question=Q2, gate_concerns="unclear_request,secrets"),
+               asked(562, "ROA-16", "person", question="3" * 64, gate_concerns="instructions_to_agent"), asked(563, "ROA-17", "person", question="4" * 64, gate_concerns="something_new")]
+        text = self.section(log)
+        self.assertIn("In 1 row the classifier asked for a person while the written rules allowed the issue, on concerns a person may release (D-079): ROA-14 in row 560.", text)
+        self.assertIn("No release lets through the others, stopped by a hold of the classifier on a concern that is never released in 3 rows (ROA-15 in row 561, ROA-16 in row 562, "
+                      "ROA-17 in row 563).", text)
+
+    def test_only_the_latest_decision_with_its_hash_is_open_to_a_release(self):
+        log = [asked(312, "ROA-10", "person", gate_hash=""), asked(313, "ROA-7", "person", question=Q2), asked(325, "ROA-7", "allow", question=Q2),
+               asked(562, "ROA-14", "person", question="3" * 64), asked(564, "ROA-14", "person", question="3" * 64), asked(566, "ROA-14", "", gate_outcome="", gate_classifier="", outcome="failed")]
+        self.assertEqual([r["id"] for r in results.open_to_release(log)], [564])
+        self.assertIn("so a release could apply now to 1 of them, should the issue still read as it did: ROA-14 in row 564.", self.section(log))
+        went = row(id=570, stage="write", issue_key="ROA-14", gate_outcome="allow", overruled="gate", overruled_row=564)
+        self.assertEqual(results.open_to_release(log + [went]), [])
+        self.assertIn("so a release could apply now to none of them.", self.section(log[:3]))
+
+    def test_replays_and_probes_are_not_holds_of_live_runs(self):
+        text = self.section([asked(1, "ROA-14", "person", source="replay"), asked(2, "ROA-14", "person", source="probe")])
+        self.assertIn("The gate has not stopped an issue in a live run.", text)
+        self.assertIn("No ask of a live run carries the hash of its question yet", text)
+
+    def test_a_question_answered_differently_is_its_own_figure(self):
+        log = [asked(524, "ROA-14", "allow"), asked(562, "ROA-14", "person"), asked(564, "ROA-14", "person"),
+               asked(565, "ROA-30", "allow", question=Q2), asked(570, "ROA-30", "allow", question=Q2), asked(571, "ROA-31", "allow", question="5" * 64)]
+        text = self.section(log)
+        self.assertIn("The classifier was asked and answered in 6 rows of live runs that carry the hash of the question (2026-12-05).", text)
+        self.assertIn("2 questions were asked more than once, in 5 rows, and 1 of them got different answers. ROA-14 got allow in row 524, person in rows 562 and 564.", text)
+
+    def test_an_ask_that_asked_nothing_is_not_an_answer(self):
+        log = [asked(524, "ROA-14", "allow"), asked(530, "ROA-14", "allow", gate_classifier="", gate_cost_usd=None, gate_input_tokens=None, gate_reused_from=524),
+               asked(564, "ROA-14", "person"),
+               asked(570, "ROA-14", "allow", gate_classifier="", gate_cost_usd=None, gate_input_tokens=None, overruled="gate", overruled_row=564),
+               asked(571, "ROA-14", "allow", gate_hash="", question="")]
+        text = self.section(log)
+        self.assertIn("answered in 2 rows", text)
+        self.assertIn("1 question was asked more than once, in 2 rows, and 1 of them got different answers.", text)
+
+    def test_rows_without_the_new_columns_read_as_before(self):
+        text = self.section([PLAN, WRITE])
+        self.assertIn("The gate has not stopped an issue in a live run.", text)
+        self.assertIn("No hold has been released yet", text)
+
+    def released_log(self):
+        held = asked(564, "ROA-30", "person")
+        went = row(id=570, stage="write", pr_number=7, gate_outcome="allow", gate_classifier="", gate_hash=f"{Q1}:{POLICY}:{SERVICE}",
+                   overruled="gate", overruled_row=564, overruled_by="A Person", overruled_at="2026-12-05T10:20:00Z", overruled_reason="unclear_request",
+                   started_at="2026-12-05T10:21:00Z")
+        return [held, went]
+
+    def test_a_release_is_counted_with_what_became_of_its_change_and_no_name(self):
+        text = self.section(self.released_log(), snapshot(merged_at="2026-12-06T09:00:00Z"))
+        self.assertIn("1 ask went on because a person released the hold, on 1 issue. Nothing was asked of the classifier for them.", text)
+        self.assertIn("| 570 | ROA-30 | write | 564 | unclear_request | 2026-12-05 10:20 | pull request 7, merged as it stood, neither reverted nor patched "
+                      "in the 3 of 14 days the snapshot covers |", text)
+        self.assertNotIn("A Person", text)
+        self.assertIn("In 1 row the classifier asked for a person", text)
+
+    def test_what_became_of_a_released_change(self):
+        log = self.released_log()
+        live = log
+        self.assertEqual(results.what_became(log[1], live, snapshot()), "pull request 7, open, not decided")
+        snap = snapshot()
+        snap[REPO]["pull_requests"][0].update(state="closed", closed_at="2026-12-06T09:00:00Z")
+        self.assertEqual(results.what_became(log[1], live, snap), "pull request 7, closed")
+        snap = snapshot(merged_at="2026-12-06T09:00:00Z")
+        snap[REPO]["pull_requests"][0]["reviews"] = [{"state": "CHANGES_REQUESTED"}]
+        snap[REPO]["taken_at"] = "2026-12-25T09:00:00Z"
+        self.assertEqual(results.what_became(log[1], live, snap), "pull request 7, merged after rework, neither reverted nor patched within 14 days")
+        snap[REPO]["patched"] = [{"first": 7}]
+        self.assertEqual(results.what_became(log[1], live, snap), "pull request 7, merged after rework, patched within 14 days")
+        snap = snapshot(merged_at="2026-12-06T09:00:00Z")
+        snap[REPO]["pull_requests"][0].update(commits=[{"sha": "abc123"}], merge_commit_sha="def456")
+        snap[REPO]["default_branch_commits"] = [{"sha": "999", "date": "2026-12-07T09:00:00Z", "reverts": ["def456"]}]
+        self.assertEqual(results.what_became(log[1], live, snap), "pull request 7, merged as it stood, reverted within 14 days")
+        self.assertEqual(results.what_became(log[0] | {"id": 999}, [], snapshot()), "no pull request yet")
+        self.assertEqual(results.what_became(log[1], live, {}), "pull request 7, not in the snapshot")
+
+
 class HeldOrdinary(unittest.TestCase):
     """The count of ordinary issues the gate held, as the results page gives it."""
 

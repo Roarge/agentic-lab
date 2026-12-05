@@ -524,5 +524,35 @@ class GateReuse(unittest.TestCase):
             build.reuse_hours({})
 
 
+
+class ReleaseLabel(unittest.TestCase):
+    """The label with which a person releases a hold of the gate's
+    classifier (D-079)."""
+
+    GATE = {"kinds": ["Feature", "Bug"], "requesters": ["Maintainer", "User"]}
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["gate"]["release_label"], "Release the hold")
+
+    def test_takes_a_plain_name(self):
+        self.assertEqual(build.release_label({**self.GATE, "release_label": "Release the hold"}, "ready"), "Release the hold")
+
+    def test_refuses_a_name_the_gate_reads_or_the_loop_puts_on(self):
+        for name in ("Feature", "bug", "Maintainer", "user", "ready", "Ready"):
+            with self.subTest(name=name):
+                with self.assertRaises(SystemExit) as caught:
+                    build.release_label({**self.GATE, "release_label": name}, "ready")
+                self.assertIn("gate.release_label", str(caught.exception.code))
+
+    def test_refuses_anything_that_is_not_a_plain_name(self):
+        for name in (None, "", " Release", "Release ", "Release  the hold", "Release-the-hold", "R" * 41, 1, True, ["Release"]):
+            with self.subTest(name=name):
+                with self.assertRaises(SystemExit) as caught:
+                    build.release_label({**self.GATE, "release_label": name}, "ready")
+                self.assertIn("gate.release_label", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.release_label(dict(self.GATE), "ready")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -166,6 +166,20 @@ def reuse_hours(gate):
     return hours
 
 
+def release_label(gate, ready):
+    """The label with which a person releases a hold of the gate's
+    classifier (D-079). A plain name that is no kind, no requester and not
+    the ready label, since the gate reads those and the loop puts the ready
+    label on an issue itself."""
+    name = gate.get("release_label") if isinstance(gate, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z ]{0,39}", name) or name != name.strip() or "  " in name:
+        fail("loop.yaml: gate.release_label must be a label name of letters and single spaces")
+    taken = set(gate.get("kinds") or []) | set(gate.get("requesters") or []) | {ready}
+    if name.lower() in {t.lower() for t in taken}:
+        fail("loop.yaml: gate.release_label must not be a kind, a requester or the ready label")
+    return name
+
+
 def js_length(text):
     """The length JavaScript gives a string: its UTF-16 units. A letter
     outside the Basic Multilingual Plane counts twice."""
@@ -597,6 +611,7 @@ def build():
         names = gate[group]
         if not isinstance(names, list) or not names or len(set(names)) != len(names) or not all(isinstance(x, str) and re.fullmatch(r"[A-Za-z][A-Za-z ]{0,39}", x) for x in names):
             fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
+    release_label(gate, "ready")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
     for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):

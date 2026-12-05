@@ -212,17 +212,13 @@ def reverted(out, sources, snapshots):
         mine = [(s, p) for s, p in merged if p["by_loop"] == (who == "the loop") and not upkeep(p, s)]
         back = patched = 0
         for s, p in mine:
-            snap = snapshots[s["repository"]]
-            at = when(p["merged_at"])
-            ids = {c["sha"] for c in p["commits"]} | {p["merge_commit_sha"]}
-            if any(any(any(i.startswith(r) or r.startswith(i) for i in ids) for r in c["reverts"])
-                   and 0 <= (when(c["date"]) - at).total_seconds() <= DAYS * 86400 for c in snap["default_branch_commits"]):
-                back += 1
-            if any(x["first"] == p["number"] for x in snap["patched"]):
-                patched += 1
+            b, t = back_or_patched(snapshots[s["repository"]], p)
+            back += b
+            patched += t
         rows.append([who, len(mine), back, patched])
     out += table(["Merged by", "Merged changes", "Reverted", "Patched"], rows)
-    out += ["", "Changes merged on an overrule of the router are not given apart, because no overrule can be recorded yet (D-052).", ""]
+    out += ["", "Changes merged on an overrule of the router are not given apart, because the router is not built (D-052). A change that went on "
+            "because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.", ""]
 
 
 def cost_per_merged(out, everything, log):
@@ -689,6 +685,164 @@ def gate_passes(out, log):
     return passes, [m for m in misses if m[1] == in_use], in_use, (tuple(in_sets), in_live), most
 
 
+# The concerns of the classifier on which a person may release its hold, as `Compose the gate` and `Build the record` name
+# them (D-079). Credentials, CI and releases, text that tries to instruct the agent, work the package leaves out and any
+# concern not known here are never released.
+RELEASABLE = {"unclear_request", "specification_or_recordings", "licence", "dependencies", "other_host", "service_terms"}
+QUESTION_HASH = re.compile(r"[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}\Z")
+
+
+def releasable(r):
+    """A hold of the kind a person may release (D-079): the classifier asked for a person while the written rules allowed
+    the issue, on concerns that may be released."""
+    concerns = r.get("gate_concerns") or ""
+    return (r["outcome"] == "gate_person" and r.get("gate_cause") == "classifier" and r.get("gate_classifier") == "person"
+            and all(c in RELEASABLE for c in (concerns.split(",") if concerns else [])))
+
+
+def open_to_release(live):
+    """The holds that a release would apply to now: of each issue the latest row in which the gate decided, when it is such
+    a hold, carries the hash of its question and no later row released it. The issue's text may have changed since."""
+    decided = defaultdict(list)
+    for r in live:
+        if r["stage"] in ("plan", "write", "update") and r.get("gate_outcome") in ANSWERS and isinstance(r.get("id"), int):
+            decided[r["issue_key"]].append(r)
+    used = {r.get("overruled_row") for r in live if released(r)}
+    out = []
+    for rows in decided.values():
+        last = max(rows, key=lambda x: x["id"])
+        if releasable(last) and QUESTION_HASH.match(last.get("gate_hash") or "") and not last.get("gate_reused_from") and last["id"] not in used:
+            out.append(last)
+    return out
+
+
+def released(r):
+    """The row of an ask that went on because a person released the gate's hold."""
+    return r.get("overruled") == "gate" and isinstance(r.get("overruled_row"), int)
+
+
+def asked_the_classifier(r):
+    """A row in which the classifier was asked and its answer could be read: not reused, not released, and paid for."""
+    return (r.get("gate_classifier") in ANSWERS and not r.get("gate_reused_from") and not r.get("overruled")
+            and (num(r.get("gate_cost_usd")) > 0 or num(r.get("gate_input_tokens")) > 0 or num(r.get("gate_output_tokens")) > 0))
+
+
+def question_of(r):
+    """The hash of what the classifier was asked, the first part of gate_hash, or nothing for a row without one."""
+    h = r.get("gate_hash") or ""
+    return h[:64] if re.fullmatch(r"[0-9a-f]{64}(:[0-9a-f]{64}){1,2}", h) else ""
+
+
+def back_or_patched(snap, p):
+    """Whether a merged pull request was reverted, and whether it was patched, within DAYS days of its merge, as D-058 counts it."""
+    at = when(p["merged_at"])
+    ids = {c["sha"] for c in p["commits"]} | {p["merge_commit_sha"]}
+    back = any(any(any(i.startswith(r) or r.startswith(i) for i in ids) for r in c["reverts"])
+               and 0 <= (when(c["date"]) - at).total_seconds() <= DAYS * 86400 for c in snap["default_branch_commits"])
+    return back, any(x["first"] == p["number"] for x in snap["patched"])
+
+
+def what_became(r, live, snapshots):
+    """What became of the change a released ask led to: the pull request of the issue that the ask, or the first later row
+    of the issue, opened or brought up to date, as the snapshot of its repository holds it."""
+    later = sorted((x for x in live if x["issue_key"] == r["issue_key"] and x["id"] >= r["id"] and x.get("pr_number")), key=lambda x: x["id"])
+    if not later:
+        return "no pull request yet"
+    number = later[0]["pr_number"]
+    for snap in snapshots.values():
+        p = next((p for p in snap["pull_requests"] if p["number"] == number and p["issue_key"] == r["issue_key"]), None)
+        if p is None:
+            continue
+        if not p["merged_at"]:
+            return f"pull request {number}, " + ("closed" if p["state"] == "closed" else "open, not decided")
+        writer = next((x for x in live if x["issue_key"] == r["issue_key"] and x.get("pr_number") == number and x["stage"] == "write"), None)
+        rework = any(v["state"] == "CHANGES_REQUESTED" for v in p["reviews"]) or bool(writer and writer["attempt"] > 1)
+        text = f"pull request {number}, merged " + ("after rework" if rework else "as it stood")
+        seen = (when(snap["taken_at"]) - when(p["merged_at"])).total_seconds() / 86400
+        back, patched = back_or_patched(snap, p)
+        if back or patched:
+            text += ", " + " and ".join(w for w, hit in (("reverted", back), ("patched", patched)) if hit) + f" within {DAYS} days"
+        elif seen >= DAYS:
+            text += f", neither reverted nor patched within {DAYS} days"
+        else:
+            text += f", neither reverted nor patched in the {max(0, int(seen))} of {DAYS} days the snapshot covers"
+        return text
+    return f"pull request {number}, not in the snapshot"
+
+
+def by_issue(rows):
+    """Rows named by issue, in the order of their first row: ROA-7 in rows 313 and 326."""
+    ids = defaultdict(list)
+    for r in sorted(rows, key=lambda x: x["id"]):
+        ids[r["issue_key"]].append(r["id"])
+    return ", ".join(f"{k} in {'row' if len(v) == 1 else 'rows'} {row_list(v)}" for k, v in ids.items())
+
+
+def releases(out, log, snapshots):
+    out += ["## The gate's holds, and a person's releases of them", ""]
+    live = [r for r in log if r["source"] == "loop"]
+    stops = [r for r in live if r["outcome"] in ("gate_person", "gate_refuse")]
+    mine = [r for r in stops if releasable(r)]
+    others = [r for r in stops if not releasable(r)]
+    if not stops:
+        out += ["The gate has not stopped an issue in a live run.", ""]
+    else:
+        text = (f"In live runs the gate stopped an issue in {count(len(stops), 'row', 'rows')} ({span(stops)}), on "
+                f"{count(len({r['issue_key'] for r in stops}), 'issue', 'issues')}. ")
+        if mine:
+            now = open_to_release(live)
+            text += (f"In {count(len(mine), 'row', 'rows')} the classifier asked for a person while the written rules allowed the issue, on concerns a person "
+                     f"may release (D-079): {by_issue(mine)}. A release applies only to the latest decision of the gate on an issue and only to a row that "
+                     f"carries the hash of its question, so a release could apply now to " + (f"{len(now)} of them, should the issue still read as it did: {by_issue(now)}." if now else "none of them."))
+        else:
+            text += "In none did the classifier ask for a person while the written rules allowed the issue, on concerns a person may release (D-079)."
+        kinds = [("by a written rule of the policy", lambda r: r.get("gate_cause") == "policy_rule"),
+                 ("by a refusal of the classifier", lambda r: r.get("gate_cause") == "classifier" and r.get("gate_classifier") == "refuse"),
+                 ("by a hold of the classifier on a concern that is never released", lambda r: r.get("gate_cause") == "classifier" and r.get("gate_classifier") != "refuse"),
+                 ("on an answer of the classifier that could not be read", lambda r: r.get("gate_cause") == "invalid_model_output"),
+                 ("by a gate that gave no decision", lambda r: r.get("gate_cause") not in ("policy_rule", "classifier", "invalid_model_output"))]
+        parts = [f"{name} in {count(len(hit), 'row', 'rows')} ({by_issue(hit)})" for name, test in kinds for hit in [[r for r in others if test(r)]] if hit]
+        if parts:
+            text += " No release lets through the others, stopped " + ", ".join(parts[:-1]) + (" and " if len(parts) > 1 else "") + parts[-1] + "."
+        out += [text, ""]
+    rel = [r for r in live if released(r)]
+    if not rel:
+        out += ["No hold has been released yet, so nothing can be said of what became of a released change.", ""]
+    else:
+        rows = []
+        for r in sorted(rel, key=lambda x: x["id"]):
+            rows.append([r["id"], r["issue_key"], r["stage"], r["overruled_row"], r.get("overruled_reason") or "none given", minute(r.get("overruled_at") or ""),
+                         what_became(r, live, snapshots)])
+        out += [f"{count(len(rel), 'ask went', 'asks went')} on because a person released the hold, on {count(len({r['issue_key'] for r in rel}), 'issue', 'issues')}. "
+                "Nothing was asked of the classifier for them. Who released each is in the Run log and is not printed here.", ""]
+        out += table(["Row", "Issue", "Stage", "Row that held", "The classifier's concerns there", "Released, UTC", "What became of the change"], rows)
+        out += [""]
+    hashed = [r for r in live if asked_the_classifier(r) and question_of(r)]
+    by_question = defaultdict(list)
+    for r in hashed:
+        by_question[question_of(r)].append(r)
+    again = [rs for rs in by_question.values() if len(rs) > 1]
+    split = [rs for rs in again if len({r["gate_classifier"] for r in rs}) > 1]
+    if not hashed:
+        out += ["No ask of a live run carries the hash of its question yet, so no question can be counted as asked twice.", ""]
+        return
+    text = (f"The classifier was asked and answered in {count(len(hashed), 'row', 'rows')} of live runs that carry the hash of the question ({span(hashed)}). "
+            f"A question here is everything the classifier reads, the issue's text and labels and the classifier's model, settings and instructions. ")
+    if not again:
+        text += "No question was asked more than once."
+    else:
+        text += (f"{count(len(again), 'question was', 'questions were')} asked more than once, in {count(sum(len(rs) for rs in again), 'row', 'rows')}, "
+                 f"and {len(split) or 'none'} of them got different answers")
+        def answers(rs):
+            got = defaultdict(list)
+            for r in sorted(rs, key=lambda x: x["id"]):
+                got[r["gate_classifier"]].append(r["id"])
+            return ", ".join(f"{a} in {'row' if len(ids) == 1 else 'rows'} {row_list(ids)}" for a, ids in got.items())
+        text += (". " + ". ".join(f"{min(rs, key=lambda x: x['id'])['issue_key']} got {answers(rs)}" for rs in sorted(split, key=lambda rs: min(x['id'] for x in rs)))) if split else ""
+        text += "."
+    out += [text + " An ask that reused an allow or went on on a release asked the classifier nothing and is not counted.", ""]
+
+
 def use(out, sources, snapshots, log):
     out += ["## Use, per repository and month", ""]
     rows = []
@@ -829,6 +983,7 @@ def build():
     agreed_tests(out, log, snapshots, load_findings(log))
     stage_costs(out, log)
     passes, misses, in_use, ordinary, most = gate_passes(out, log)
+    releases(out, log, snapshots)
     use(out, sources, snapshots, log)
     failures(out, log)
     closing(out, everything, log, misses, passes, in_use, ordinary, most)

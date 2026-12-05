@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "9140ce1d1a5c59d7c216ae92ed170e07b9fd2dbb8c9e2b1c435cc0ccf51c0107",
+  "inputs_sha256": "df70b86c13c52edba21b5cfc2c36c6da2e21d2ec0a138f060cecddc43c72f60d",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -143,6 +143,7 @@
     },
     "tries_without_answer": 12,
     "reuse_hours": 72,
+    "release_label": "Release the hold",
     "kinds": [
       "Feature",
       "Bug",

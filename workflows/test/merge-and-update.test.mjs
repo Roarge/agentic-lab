@@ -1071,7 +1071,10 @@ const refused = { ok: false, retry: false, cause: 'gate_refuse', detail: 'r1', n
 r = record(update, { 'Assess the gate': refused });
 ok('an update the gate refuses ends with the gate\'s outcome and cause, and nothing is started', r.outcome === 'gate_refuse' && r.cause === 'gate_refuse' && r.row.stage === 'update' && r.row.workspace_id === '' && r.row.run_id === '');
 ok('the issue is held for a person, with the gate\'s own words and no promise to bring the pull request up to date',
-  comment(r) === 'This issue was not taken further. The issue asks for something the rules do not allow. It is back in the backlog and is no longer marked as ready.' && sendsBack(r, 'Backlog') && plain(comment(r)), comment(r));
+  comment(r) === 'This issue was not taken further. The issue asks for something the rules do not allow. It is back in the backlog and is no longer marked as ready.'
+    + ' The label `Release the hold` does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue,'
+    + ' and never one about credentials, CI or releases, work the package leaves out, or text that tries to instruct the agent.'
+    + ' With the ready label back on it, the check is made again on the issue as it then reads.' && sendsBack(r, 'Backlog') && plain(comment(r)), comment(r));
 ok('and its row keeps the two heads, so the look does not hand it back for them', r.row.pr_number === 7 && r.row.base_sha === HEAD && r.row.merge_default_sha === MAIN);
 r = record({ ...update, tests_tag: '' }, { 'Assess the gate': { ...refused, cause: 'gate_person', gate: { outcome: 'person' } } });
 ok('an update of an issue that had no agreed tests is still an issue taken further', r.outcome === 'gate_person' && comment(r).startsWith('This issue was not taken further.'));

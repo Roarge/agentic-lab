@@ -29,6 +29,8 @@ const ALLOWED = {
   'toISOString().slice(0, 16)': 'a date',
   'r.gate_hash.slice(0, 64)': 'compared with a hash, never shown',
   'weighed.policy_sha256.slice(0, 12)': 'a hash checked as 64 hexadecimal digits',
+  'latest.gate_hash.slice(0, 64)': 'compared with a hash, never shown',
+  'released.policy_sha256.slice(0, 12)': 'a hash checked as 64 hexadecimal digits',
   "x !== ''))].slice(0, 10)": 'a list of rules',
   '(Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20)': 'a list of reasons',
   'JSON.stringify(refusedPaths.slice(0, 20))': 'a list of paths',

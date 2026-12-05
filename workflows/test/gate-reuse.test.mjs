@@ -170,9 +170,12 @@ ok('B4: the gate\'s hold is settled at nothing when the answer was reused', sett
 
 // ---------------------------------------------------------------- the wiring, the weekly checks and the runbook
 
-ok('B3: a possible reuse asks the rules, weighs the earlier answer and goes to the classifier unless it is taken',
-  lineOf(SOURCE).includes('composeTheGate.to( reusePossible .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer.onTrue(assessTheGate).onFalse(anthropicClassifier))) .onFalse(anthropicClassifier) )'));
-ok('B1: a reuse is possible only with a row to reuse, and taken only when weighed so', /leftValue: expr\('\{\{ \$json\.reuse_from > 0 \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse possible?'"), SOURCE.indexOf("name: 'Reuse possible?'") + 500))
+// A hold a person may have released (D-079) is weighed on the same path, after the reuse, and goes to the classifier unless
+// the release is taken. gate-release.test.mjs has its cases.
+ok('B3: a possible reuse asks the rules, weighs the earlier answer and goes to the classifier unless it or a release is taken',
+  lineOf(SOURCE).includes('composeTheGate.to( reusePossible .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer .onTrue(assessTheGate) .onFalse(releasePossible '
+    + '.onTrue(readTheRelease.to(weighTheRelease).to(takeTheRelease.onTrue(assessTheGate).onFalse(anthropicClassifier))) .onFalse(anthropicClassifier)))) .onFalse(anthropicClassifier) )'));
+ok('B1: a reuse is possible only with a row to reuse or a hold to release, and taken only when weighed so', /leftValue: expr\('\{\{ \$json\.reuse_from > 0 \|\| \$json\.release_from > 0 \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse possible?'"), SOURCE.indexOf("name: 'Reuse possible?'") + 500))
   && /leftValue: expr\('\{\{ \$json\.reuse === true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse the answer?'"), SOURCE.indexOf("name: 'Reuse the answer?'") + 500)));
 ok('B6: the weekly checks know nothing of reuse and ask every time', !/reuse|gate_hash/.test(WEEKLY));
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## The gate reused an earlier answer'));
