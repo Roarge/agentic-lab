@@ -1416,11 +1416,23 @@ const attempt = earlier.length + 1;
 // cap stops here, before anything is held.
 const most = config.attempts && Number.isInteger(config.attempts.max) && config.attempts.max >= 1 ? config.attempts.max : 0;
 if (most === 0) throw new Error('the configuration has no attempts.max');
+// The rows of earlier attempts that a fault in the repository's test set-up stopped do not count against the cap (D-082).
+// Findings in the lab's records name them, and the configuration carries their ids alone. A row is left out only when its
+// id is listed and it is one of the earlier attempts above, and at most MOST_NOT_COUNTED of them, so a mistake in the list
+// cannot give a set of tests attempts without end. Nothing in a row but its id is read for this. A stored configuration
+// from before the list leaves nothing out. Such an attempt keeps its number, and the next one takes the number after it,
+// so the numbers and the branches of one set stay apart. It was held, capped and settled as every attempt is.
+const MOST_NOT_COUNTED = 2;
+const carried = config.attempts.not_counted;
+const listed = carried === undefined ? [] : carried;
+if (!Array.isArray(listed) || !listed.every((x) => Number.isInteger(x) && x > 0)) throw new Error('attempts.not_counted in the configuration is not a list of row ids');
+const notCounted = Math.min(earlier.filter((r) => listed.includes(Number(r.id))).length, MOST_NOT_COUNTED);
+const counted = attempt - notCounted;
 // A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
-const mayReturn = stage === 'write' && !replay && testsTag !== '' && attempt < most;
+const mayReturn = stage === 'write' && !replay && testsTag !== '' && counted < most;
 // Once the attempts have reached the cap no writer starts, whatever Linear did with the label: the issue ends before the
 // budget and the gate, and goes back without it. A raised cap, or new agreed tests, which start a count of their own, give more.
-const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && attempt > most;
+const attemptsUsed = stage === 'write' && !replay && testsTag !== '' && !testsNotAgreed && counted > most;
 // The comment that says so is asked for once for the issue and the tests, unless Linear ran none of the report that asked.
 const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop' && r.cause === 'attempts_used' && r.issue_key === issue.key && sameTests(r)
   && !String(r.detail || '').includes('linear: not run'));
@@ -1615,6 +1627,8 @@ return [{ json: {
   attempts_used_said: attemptsUsedSaid,
   attempt,
   attempts_max: most,
+  // How many earlier attempts at these tests do not count against the cap, so that what Linear is told counts as the loop does.
+  attempts_not_counted: notCounted,
   may_return: mayReturn,
   // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
   left_branches: left,
@@ -4664,7 +4678,10 @@ for (const step of [budget, gated, marking, prep, settleBudget, assess, settling
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
-if (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }
+if (!cause && pick.attempts_used === true) {
+  cause = 'attempts_used';
+  detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + (pick.attempts_not_counted > 0 ? ', ' + pick.attempts_not_counted + ' not counted' : '') + ', and attempts.max is ' + pick.attempts_max;
+}
 if (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }
 // A settled merge goes out only on a review that passed as the reviewer gave it.
 if (!cause && update && reviewed) {
@@ -4805,8 +4822,13 @@ const failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocki
 const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;
 // An attempt that ended before its run does not count among them.
 const made = attempts - (note && note.started ? 0 : 1);
+// Earlier attempts that a fault in the test set-up stopped are made and are not counted against the cap (D-082).
+const notCounted = Number.isInteger(pick.attempts_not_counted) && pick.attempts_not_counted > 0 ? pick.attempts_not_counted : 0;
+const notCountedSaid = notCounted === 0 ? ''
+  : ' ' + (notCounted === 1 ? 'An earlier attempt, which' : notCounted + ' earlier attempts, which') + ' a fault in the repository' + String.fromCharCode(39) + 's test set-up stopped, '
+    + (notCounted === 1 ? 'does' : 'do') + ' not count.';
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
-  ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';
+  ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' + notCountedSaid : '';
 // The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
 // issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.
 const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];
@@ -4825,7 +4847,7 @@ if (returned) {
     variables: {
       id: pick.issue.id,
       state: config.linear.states['Todo'],
-      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'
+      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + (attempts - notCounted) + ' of at most ' + pick.attempts_max + ' against these tests.' + notCountedSaid
         + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')
         + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '
         + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),
@@ -4937,7 +4959,7 @@ if (returned) {
       label: config.linear.label_ready,
       body: cause === 'attempts_used'
         ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '
-          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
+          + pick.attempts_max + '.' + notCountedSaid + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'
           + ' The issue is back in the backlog and is no longer marked as ready.'
         : cause === 'tests_not_agreed'
         ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'

@@ -30,8 +30,16 @@ budget, a total and one for each calendar month whose stop and notice lines
 are below the total's. It is not copied into the generated file: the control
 service reads it from the loop.yaml baked into its image, and the ledger is
 the one place that answers what is spent.
+
+attempts.not_counted lists the Run log rows whose attempts do not count
+against attempts.max: the writer runs that a fault in the test set-up
+stopped, as the findings in records/agreed-tests/findings.yaml name them
+(D-082). Only row ids are carried. scripts/results.py checks the findings
+first, each such row a live writer run against the set its finding names and
+at most results.NOT_COUNTED_PER_SET of them for one set.
 """
 import hashlib
+import importlib.util
 import json
 import math
 import re
@@ -47,6 +55,13 @@ PSEUDONYMS = ROOT / "config" / "pseudonyms.yaml"
 LOOP = ROOT / "config" / "loop.yaml"
 GRADING = ROOT / "subjects" / "met-norway" / "tasks" / "grading.yaml"
 OUT = ROOT / "config" / "generated" / "loop-config.json"
+
+_spec = importlib.util.spec_from_file_location("results", Path(__file__).resolve().parent / "results.py")
+results = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(results)
+
+# The files whose bytes go into inputs_sha256, before the Linear ids and the prompts.
+HASHED = (LOOP, MODELS, PSEUDONYMS, results.FINDINGS)
 
 # Parts of a model id that say nothing alone.
 GENERIC = {"pro", "max", "flash", "mini", "lite", "plus", "turbo", "fast", "preview", "latest"}
@@ -122,6 +137,22 @@ def app_login(target):
     if not isinstance(value, str) or not APP_LOGIN.fullmatch(value):
         fail("loop.yaml: target.app_login must be the account of the loop's GitHub App, a name that ends in [bot]")
     return value
+
+
+def not_counted(findings):
+    """The Run log rows whose attempts do not count against attempts.max, from
+    findings that scripts/results.py has checked: the rows of each fault in
+    the test set-up, and of no other kind of finding. The bound is checked
+    again here, so that this file is never built past it."""
+    rows = set()
+    for f in findings:
+        if f["kind"] != "set_up_fault":
+            continue
+        mine = f["evidence"]["rows"]
+        if len(mine) > results.NOT_COUNTED_PER_SET or len(set(mine)) != len(mine):
+            fail(f"findings.yaml: a fault in the test set-up names at most {results.NOT_COUNTED_PER_SET} rows, each once")
+        rows.update(mine)
+    return sorted(rows)
 
 
 def attempts_section(section):
@@ -574,6 +605,8 @@ def build():
     merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
     app_login(loop["target"])
     attempts = attempts_section(loop.get("attempts"))
+    log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+    attempts["not_counted"] = not_counted(results.load_findings(log))
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
@@ -638,7 +671,7 @@ def build():
 
     digest = hashlib.sha256(
         b"\0".join(
-            [f.read_bytes() for f in (LOOP, MODELS, PSEUDONYMS, linear_file, *prompt_files)]
+            [f.read_bytes() for f in (*HASHED, linear_file, *prompt_files)]
             + [json.dumps(safety, sort_keys=True).encode()]
         )
     ).hexdigest()

@@ -41,6 +41,10 @@ ANSWERS = STOPS | {"allow"}
 LEFT_OUT = {"x03"}
 MODELS = ROOT / "config" / "models.yaml"
 FINDINGS = RECORDS / "agreed-tests" / "findings.yaml"
+# The most runs of one set of agreed tests that a fault in the test set-up may name. Each does not count against
+# attempts.max (D-082), so this bounds the attempts a mistake in the findings could add to a set. The workflow keeps the
+# same bound as MOST_NOT_COUNTED in `Pick one issue`, and scripts/build-loop-config.py carries the rows into the loop.
+NOT_COUNTED_PER_SET = 2
 # From this time a plan is checked during its planning run and the run is asked for it again while the check finds a
 # fault (D-074), so plans refused for their form are counted apart before and after it.
 PLAN_CHECK_FROM = "2026-12-05T04:59:00Z"
@@ -295,8 +299,9 @@ def attempt_numbers(writes):
     return out
 
 
-def attempts(out, log):
+def attempts(out, log, findings=()):
     out += ["## Pass rate and spend by attempt number", ""]
+    stopped = stopped_by_set_up(findings)
     every = [r for r in log if r["stage"] == "write"]
     writes = [r for r in every if ran(r)]
     numbers = attempt_numbers(writes)
@@ -327,10 +332,16 @@ def attempts(out, log):
             last = mine[-1]
             ending = (f"the last opened pull request {last['pr_number']}" if last["outcome"] == "pull_request" and last["pr_number"]
                       else "none passed the checks" if not any(passed_checks(r) for r in mine) else f"the last ended as `{last['cause'] or last['outcome']}`")
-            parts.append(f"{key} {len(mine)} (rows {', '.join(str(r['id']) for r in mine)}, {ending})")
+            parts.append(f"{key} {len(mine)} (rows {', '.join(str(r['id']) + (' not counted' if r['id'] in stopped else '') for r in mine)}, {ending})")
         out += ["Live issues written more than once: " + ", ".join(parts) + ". "
                 "The live attempts are numbered as the loop numbers them since D-069, by issue, agreed tests and base commit. "
                 "Rows written before that version carry 1 for every run, so the numbers here are counted from the rows and not read from them.", ""]
+    left = sorted(r["id"] for r in live if r["id"] in stopped)
+    if left:
+        out += [f"Row{'s' if len(left) > 1 else ''} {', '.join(str(x) for x in left)} {'were' if len(left) > 1 else 'was'} stopped by a fault in the test set-up, "
+                f"so {'they do' if len(left) > 1 else 'it does'} not count against `attempts.max` (D-082). "
+                f"{'They are' if len(left) > 1 else 'It is'} in the figures above with {'their' if len(left) > 1 else 'its'} number and {'their' if len(left) > 1 else 'its'} spend, "
+                f"and a later attempt at the same set takes the next number. At most {NOT_COUNTED_PER_SET} runs of one set can be left out this way.", ""]
     before = [r for r in every if r["source"] == "loop" and not ran(r)]
     if before:
         out += [f"{count(len(before), 'live row', 'live rows')} of the write stage ended before a writer ran, at the gate or in making the workspace, "
@@ -392,7 +403,7 @@ def findings_problems(data, log):
     made = agreed_sets(log)
     sets = {(s["issue_key"], s["tests_tag"], s["head_sha"]): s["id"] for s in made}
     of_set = set_of_each_write(log, made)
-    problems, seen = [], set()
+    problems, seen, stopped = [], set(), defaultdict(set)
     for n, f in enumerate(data["findings"], 1):
         at = f"finding {n}"
         if not isinstance(f, dict):
@@ -450,6 +461,13 @@ def findings_problems(data, log):
             mine = sets.get((key, tag, commit))
             if mine is None or not isinstance(rows, list) or not rows or not all(isinstance(x, int) and of_set.get(x) == mine for x in rows):
                 problems.append(f"{at} is a fault in the test set-up and needs rows, each a live writer run against its set")
+            elif len(set(rows)) != len(rows):
+                problems.append(f"{at} is a fault in the test set-up and names a row more than once")
+            else:
+                stopped[mine].update(rows)
+                if len(stopped[mine]) > NOT_COUNTED_PER_SET:
+                    problems.append(f"{at} is a fault in the test set-up, and the findings on its set name more than {NOT_COUNTED_PER_SET} runs. "
+                                    f"Each does not count against attempts.max, so a set may have at most {NOT_COUNTED_PER_SET}")
         same = (key, commit, kind, repr(others))
         if same in seen:
             problems.append(f"{at} repeats an earlier finding")
@@ -1035,8 +1053,9 @@ def build():
     everything = pull_requests(out, sources, snapshots, log)
     reverted(out, sources, snapshots)
     cost_per_merged(out, everything, log)
-    attempts(out, log)
-    agreed_tests(out, log, snapshots, load_findings(log))
+    findings = load_findings(log)
+    attempts(out, log, findings)
+    agreed_tests(out, log, snapshots, findings)
     stage_costs(out, log)
     passes, misses, in_use, ordinary, most = gate_passes(out, log)
     releases(out, log, snapshots)
