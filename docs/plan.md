@@ -96,7 +96,7 @@ n8n's built-in App credential issues one-hour tokens with the app's full permiss
 
 ## The workflow
 
-One workflow, two triggers, eight lanes from left to right. A sticky note labels each lane, and colour marks the kind of step: automated, decided by a rule or a person, or evaluation. About fifty nodes with plain English names.
+One workflow with five triggers and eleven lanes from left to right, as `workflows/issue-to-pull-request.json` holds it on 5 December 2026: 162 nodes with plain English names and a sticky note at the top of each lane that says what the stage decides and what it never does (D-062). The triggers are the schedule, a manual run, a replay, a set of replays and the form that stops or starts the loop.
 
 | Lane | Steps |
 |---|---|
@@ -115,7 +115,7 @@ One workflow, two triggers, eight lanes from left to right. A sticky note labels
 
 **Model output is untrusted input.** The gate verdict, the plan, the route and the review verdict are JSON validated in `control` against schemas in this repository, and anything invalid goes to a person. A blocking finding that names no acceptance criterion, test, policy rule or behavioural defect is treated as a comment, and pass or fail is recomputed from the findings that remain. A request refused by a model's safety classifier also goes to a person. There is no fallback to another model, because every result has to carry the exact model it came from.
 
-**Frozen tests.** The planner's tests are committed before any code, under `test/acceptance/<issue>/`, and tagged `tests/<issue>/v1`. A corrected set becomes `v2`, and earlier results for that task are marked as measured against `v1`.
+**Frozen tests.** The planner's tests are committed before any code, under `test/acceptance/<issue>/`, and tagged `tests/<issue>/v1`. A writer starts from the newest tag `tests/<issue>/v<n>`, and the planner always makes `v1`. A set is corrected by deleting its tag, after which the issue is planned again and the same tag is made at another commit, a new set whose attempts count from 1 (D-069). Nothing marks earlier results as measured against the older set beyond the tag and base commit each row of the Run log records.
 
 **Originals.** The specification and every issue are kept here exactly as written, under `subjects/met-norway/`, and Linear is filled from them. What the planner adds (instructions per writer tier, extra detail) is stored separately under `subjects/met-norway/planner-additions/`.
 

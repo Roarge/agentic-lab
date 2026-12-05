@@ -1,0 +1,62 @@
+# Reviewed controls, 5 December 2026
+
+The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and one new control, which was handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository, on its branch `harness-step-scope` as `git log origin/main..HEAD` showed it at 04:20 UTC on 5 December 2026. The branch may have gained commits since. Token counts are totals reported by the harness at the end of each round. The defects of the second entry and what was left open are taken from the final reports of the builder and the reviewer, and the commits from git.
+
+## The workflow's update of a pull request: what three passes missed
+
+| | |
+|---|---|
+| Guards | The hand-back of an issue whose pull request of the loop no longer merges with the default branch (D-063, D-068) |
+| Reviewed | Three passes on 4 December 2026, recorded under the workflow's update of a pull request in the record for that day |
+| Missed | `Choose a hand-back` took an issue back only from In Review, or from Todo once the hand-back had moved it there itself. When the loop opened a pull request it set In Review, and Linear's GitHub integration then moved the issue to In Progress. Pull request 12, for ROA-14, stopped merging when pull request 11 was merged at 00:44 UTC on 5 December 2026, six executions looked at it and handed nothing back, and the Run log held no row of the stage `update` (D-073, GitHub issue 55) |
+| Found by | The first live case, not a review |
+| Fix | `d050b30`, exported in `e7e5e26`. An issue In Progress without the ready label counts as waiting on its pull request. Built on 5 December 2026 by `claude-opus-5-5` and saved in n8n as a draft that is not published. No independent review of the fix is recorded |
+
+**Why the passes missed it.** The reviewer had the code, its tests and the properties to break, and not the state a live issue is in. Every case put the issue In Review, which is the state the code sets, and nothing given to the reviewer said that Linear moves it on. That fact had been in D-036 since 4 December 2026, outside what the reviewer read. A review of the code against its own tests cannot find a precondition about another system that the code and the tests share (D-073).
+
+## The node repository's guard and step scope
+
+| | |
+|---|---|
+| Guards | In the node's repository, that an issue's own step definitions win in its agreed acceptance features, and that a pull request cannot add or change a feature or step file outside the issue's own directory, reach code outside `nodes/` and `credentials/` from node code by an import, or change the files that decide what passes (D-075, GitHub issue 56) |
+| Code | `.github/scripts/pr-guard.sh`, `.github/scripts/test-paths.sh`, `.github/scripts/test-markers.sh`, `.github/scripts/pr-guard-test.sh`, `.github/workflows/ci.yml`, `test/support/step-scope.mts`, `test/support/no-skip-reporter.mts`, `vitest.config.mts`, `AGENTS.md` and `test/acceptance/README.md` in the node's repository. From `be5d6c67` to `e30aa6c1` on `harness-step-scope`, open as pull request 20 and not merged |
+| Built by | `claude-opus-5-5`, effort not recorded. 349,295 tokens in 249 tool uses, then 93,633 in 265, then 231,224 in 62 |
+| Builder's tests at review | Not recorded. The pull request's description gives 36 files and 445 tests passing on the default branch as it stood, and the job "Lint, type check, build and test" passed on the pull request. The job "Protected files and frozen acceptance tests" fails on it by design, since it changes those files |
+| Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it. 282,162 tokens in 81 tool uses after its first pass and 337,897 in 20 after its second |
+| Passes | Two. The fix of the second pass's finding (`2b8418a1`) has not been attacked again |
+
+The severities were not recorded.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Credential code could load a module through an import computed at run time, which no check on an import's text could follow | Not recorded | `a48f3684`. A dynamic `import(` in a `.ts` file under `nodes/` or `credentials/` is refused |
+| The checks of file extensions depended on letter case, so a name that differed only in case passed | Not recorded | `a48f3684`. Protected names are compared in lower case, and only `.ts`, `.json`, `.svg` and `.png` files are accepted under `nodes/` and `credentials/` |
+| `npm-shrinkwrap.json`, which npm reads before the lockfile, was not protected | Not recorded | `a48f3684` |
+
+### Second pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| Node code could still reach code outside the checked folders by a static import of a helper | Not recorded | `2b8418a1`. Every import and export in an added or changed `.ts` file under `nodes/` or `credentials/` must name a package, a file under those two folders, or `package.json` at the top |
+
+Four ways round the guard stay open:
+
+- The code under test runs in the same process as the tests, so node code can still reach the test framework by a route that no check on the text of a file closes.
+- Any tag named like a tag of agreed tests is trusted.
+- A branch without an issue key passes the guard with a notice.
+- A unit test file can neutralise its own tests.
+
+The fixes are commits in the node's repository, so the rule of D-060 that a fix and this record change in one commit cannot hold for them.
+
+## What is uncertain in this record
+
+1. The effort of the builder and the reviewer of the guard is not recorded, nor the severity of any of its defects.
+2. Which of the builder's three rounds made which commit is not matched. `4b2ee740` and `1fe3ecb3` carry the same time as `a48f3684`, and no finding is recorded for them.
+3. Which of the four open ways round the guard the reviewer raised is not recorded.
+4. `a48f3684` fixes all three defects of the first pass together with other changes, and its message does not say which change answers which defect. The fixes above are placed from that message and the pull request's description.
+
+## What the reviews show
+
+The update of a pull request went through three passes on 4 December 2026, and its first live case on 5 December found what none of them could: a precondition about Linear that the code and its tests shared. The guard's two passes each found at least one way through, four defects in all, each with the commit that fixed it, and the fix of the last has not been attacked. Four ways round the guard are known and stay open, the first of them one that no check on the text of a file can close. Every reviewer was a model, and no person has attacked either control.
