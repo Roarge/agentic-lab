@@ -534,6 +534,7 @@ The severities are the reviewer's.
 | Defect | Severity | Fix |
 |---|---|---|
 | `usage` in `result.json` held the counts of the last step only, since the SDK gives them for one step and does not carry them across a resume. Three steps of the same size gave 1,000 input and 100 output tokens where the session used 3,000 and 300, and three of growing size 6,000 and 600 against 12,000 and 1,200 | Low | The commit that adds this row. The counts in `usage` are added up over the steps and its other entries are the last step's, and a run of one step still writes the SDK's result as it is |
+| The test that every rule of `checkPlan` is in `PLAN_RULES` read only calls written as `push(..., '<rule>', ...)`, so a rule added as `extra.push({ pointer, rule: 'steps_vague', ... })` passed every test | Low | The commit that adds this row. The test reads the module's syntax tree and takes every string in the value of a property named `rule` or in the place of a parameter named `rule`, wherever it stands outside the checks of the gate's, the router's and the reviewer's answers. It failed on copies of the module with such a rule in an object, through a new helper and in a function outside `checkPlan`, where the old test caught the `push` form alone |
 
 ## Controls reviewed by an automated review only
 
@@ -590,7 +591,7 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 
 ## What the reviews show
 
-Fifteen controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 193 defects: 179 have a commit that fixed them, 13 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Fifteen controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 194 defects: 180 have a commit that fixed them, 13 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
 In each of the fifteen the first review found at least one defect. For the egress proxy, the runner, the weekly checks, the month's budget, the gate's instructions, the runner's merge, the workflow's update and the return path the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. The runner's merge had four passes, and each of the last three found a shape inside the limits then stated that broke them, until the limits were stated as bounds measured on the worst shapes found. Its fourth pass still found six defects, and their fixes have not been attacked again. The reviews of the last three controls also found three defects older than the work under review, one of them a way for any writer to pass the runner's scans. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
