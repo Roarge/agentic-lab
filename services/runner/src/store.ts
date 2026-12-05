@@ -5,6 +5,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
+import type { AnswerCheckRecord } from './answers.js';
 import { writeAtomic } from './fsutil.js';
 import type { CommitInfo, FileChange, Finding } from './inspect.js';
 import type { RunStatus } from './state.js';
@@ -120,6 +121,12 @@ export interface RunRecord {
   files: FileChange[];
   stats: { commits: number; files: number; added: number; deleted: number } | null;
   findings: Finding[];
+  /**
+   * Set for a run whose answer was checked during the run (D-074): one entry
+   * for each answer the harness wrote, with whether the control service took
+   * it and the rules that failed. No part of the answer is kept.
+   */
+  answer_checks?: AnswerCheckRecord[];
   /** identity_term and unusual_letter hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
   /**

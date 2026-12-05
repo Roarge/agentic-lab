@@ -23,6 +23,7 @@ import {
   stopContainer,
   waitContainer,
 } from './docker.js';
+import { type AnswerChecker, httpAnswerChecker, watchAnswers } from './answers.js';
 import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
@@ -381,18 +382,28 @@ export class Runner {
   readonly #reservedAddresses = new Set<string>();
   readonly #depsBuilds = new Map<string, Promise<void>>();
   readonly #reservations: Reservations;
+  readonly #answerChecker: AnswerChecker;
   /** The loop's table of models, baked into the image and checked against the host map before the runner starts. */
   readonly #models: ModelTable;
   /** Refs whose run start is being decided, so that two requests with one ref cannot both pass the check before either is recorded. */
   readonly #startingRefs = new Set<string>();
 
-  constructor(config: Config, docker: Docker, store: Store, log: Logger, models: ModelTable, reservations: Reservations = httpReservations(config.controlUrl)) {
+  constructor(
+    config: Config,
+    docker: Docker,
+    store: Store,
+    log: Logger,
+    models: ModelTable,
+    reservations: Reservations = httpReservations(config.controlUrl),
+    answerChecker: AnswerChecker = httpAnswerChecker(config.controlUrl),
+  ) {
     this.#config = config;
     this.#models = models;
     this.#docker = docker;
     this.#store = store;
     this.#log = log;
     this.#reservations = reservations;
+    this.#answerChecker = answerChecker;
     this.#volume = dataVolume(config.dataVolume);
     this.#slots = new Slots(config.maxConcurrentRuns);
     this.#verifySlots = new Slots(config.maxConcurrentVerify);
@@ -1357,6 +1368,8 @@ export class Runner {
       effort: req.effort,
       max_output_tokens: req.max_output_tokens,
       disable_experimental_betas: req.disable_experimental_betas,
+      // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
+      ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
     };
     // Read-only twice over: the mount is read-only, and so is the file.
     await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o444 });
@@ -1464,6 +1477,20 @@ export class Runner {
         full.abort();
         void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
       });
+      const answers =
+        req.answer_check === undefined
+          ? null
+          : watchAnswers({
+              outDir: this.#abs(path.posix.join(runDirRel, 'out')),
+              taskDir: this.#abs(path.posix.join(runDirRel, 'task')),
+              spec: req.answer_check,
+              checker: this.#answerChecker,
+              onCheck: (record) => {
+                run.answer_checks = [...(run.answer_checks ?? []), record];
+                // Saved with the rest of the run once the agent has stopped.
+                this.#log('answer_checked', { run_id: run.id, n: record.n, valid: record.valid, findings: record.findings });
+              },
+            });
       try {
         code = await waitContainer(this.#docker, agentId, AbortSignal.any([signal, timeout, full.signal]));
       } catch (err) {
@@ -1473,6 +1500,7 @@ export class Runner {
         await stopContainer(this.#docker, agentId, full.signal.aborted ? 2 : 5);
       } finally {
         disk.stop();
+        await answers?.stop();
       }
       const state = await inspectContainer(this.#docker, agentId);
       if (state !== null && code === null) code = state.State.ExitCode;

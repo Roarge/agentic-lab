@@ -2,6 +2,7 @@
 // an error names the field at fault without repeating its value, because
 // values hold prompts.
 
+import type { AnswerCheckRequest } from './answers.js';
 import { globProblem } from './glob.js';
 import { MAX_TERMS, termProblem } from './identity.js';
 import { pathProblem } from './patch.js';
@@ -177,6 +178,12 @@ export interface RunRequest {
   disable_experimental_betas: boolean;
   policy: Policy;
   identity_terms: string[];
+  /**
+   * Set for a planning run: the answer the harness would hand over is
+   * checked by the control service during the run, and the session is asked
+   * again with what was found (D-074).
+   */
+  answer_check?: AnswerCheckRequest;
 }
 
 const RUN_FIELDS = [
@@ -199,6 +206,7 @@ const RUN_FIELDS = [
   'disable_experimental_betas',
   'policy',
   'identity_terms',
+  'answer_check',
 ] as const;
 const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
 
@@ -235,6 +243,30 @@ function upstream(value: unknown, allowedHosts: ReadonlySet<string>): { url: str
   }
   if (!allowedHosts.has(url.host)) throw new ValidationError('body.upstream names a host that is not allowed');
   return { url: value.replace(/\/+$/, ''), host: url.host };
+}
+
+// The forms the control service takes for an issue key and a criterion id.
+const ISSUE_KEY = /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/;
+const CRITERION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+export const MAX_ANSWER_TRIES = 3;
+const MAX_AGAIN_PROMPT = 16 * 1024;
+const FINDINGS_PLACE = '{{findings}}';
+
+function parseAnswerCheck(input: unknown): AnswerCheckRequest {
+  const where = 'body.answer_check';
+  const obj = fields(input, where, ['kind', 'issue_key', 'criteria', 'tries', 'again_prompt']);
+  if (obj['kind'] !== 'plan') throw new ValidationError(`${where}.kind must be "plan"`);
+  const criteria = stringList(obj, 'criteria', where, 50, (c) => (CRITERION_ID.test(c) ? undefined : 'is not a criterion id'), 1);
+  if (new Set(criteria).size !== criteria.length) throw new ValidationError(`${where}.criteria names a criterion twice`);
+  const again = str(obj, 'again_prompt', where, PLAIN_TEXT, MAX_AGAIN_PROMPT);
+  if (again.split(FINDINGS_PLACE).length !== 2) throw new ValidationError(`${where}.again_prompt must hold ${FINDINGS_PLACE} once`);
+  return {
+    kind: 'plan',
+    issue_key: str(obj, 'issue_key', where, ISSUE_KEY, 20),
+    criteria,
+    tries: int(obj, 'tries', where, 1, MAX_ANSWER_TRIES),
+    again_prompt: again,
+  };
 }
 
 export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string>): RunRequest {
@@ -322,6 +354,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     identity_terms: identityTerms,
   };
   if (longPrompt !== undefined) run.long_prompt = longPrompt;
+  if (obj['answer_check'] !== undefined) run.answer_check = parseAnswerCheck(obj['answer_check']);
   if (dropSystemBlocks !== undefined) run.drop_system_blocks = dropSystemBlocks;
   if (maxStructuralTokens !== undefined) run.max_structural_tokens = maxStructuralTokens;
   return run;

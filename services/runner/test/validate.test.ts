@@ -253,6 +253,44 @@ describe('agent run request', () => {
   });
 });
 
+describe('the check of a planning run\'s answer', () => {
+  const check = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    kind: 'plan',
+    issue_key: 'ROA-14',
+    criteria: ['1', '2', '3'],
+    tries: 2,
+    again_prompt: 'The check found:\n\n{{findings}}\n\nSend it again.',
+    ...over,
+  });
+
+  it('is absent unless asked for, and kept as given when it is', () => {
+    assert.equal(parseRunRequest(runBody(), HOSTS).answer_check, undefined);
+    assert.deepEqual(parseRunRequest(runBody({ answer_check: check() }), HOSTS).answer_check, check());
+  });
+
+  it('refuses a check out of its bounds', () => {
+    const bad: Record<string, unknown>[] = [
+      { kind: 'route' },
+      { issue_key: 'roa-14' },
+      { issue_key: 'ROA-14 ' },
+      { criteria: [] },
+      { criteria: ['1', '1'] },
+      { criteria: ['-1'] },
+      { criteria: Array.from({ length: 51 }, (_, i) => String(i + 1)) },
+      { tries: 0 },
+      { tries: 4 },
+      { tries: 1.5 },
+      { again_prompt: 'No place for the findings.' },
+      { again_prompt: '{{findings}} and {{findings}}' },
+      { again_prompt: `${'x'.repeat(16 * 1024)}{{findings}}` },
+      { again_prompt: 'a\u0000{{findings}}' },
+      { extra: 1 },
+    ];
+    for (const over of bad) assert.throws(() => parseRunRequest(runBody({ answer_check: check(over) }), HOSTS), ValidationError, JSON.stringify(over));
+    assert.throws(() => parseRunRequest(runBody({ answer_check: 'plan' }), HOSTS), ValidationError);
+  });
+});
+
 describe('identity scan request', () => {
   it('accepts terms and named texts', () => {
     assert.deepEqual(parseIdentityScanRequest({ terms: ['opus'], texts: { branch: 'issue/x', body: 'text' } }).terms, ['opus']);
