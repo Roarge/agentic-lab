@@ -23,7 +23,7 @@ const { loadSchemas } = await load('../../services/control/dist/src/schemas.js')
 const { loadPolicy } = await load('../../services/control/dist/src/policy.js');
 const schemas = loadSchemas(new URL('../../schemas', import.meta.url).pathname);
 const { pathProblem: runnerPathProblem } = await load('../../services/runner/dist/src/patch.js');
-const { hasUnusualLetter } = await load('../../services/runner/dist/src/identity.js');
+const { hasUnusualLetter, compileTerms, scanText } = await load('../../services/runner/dist/src/identity.js');
 const policy = loadPolicy(new URL('../../services/control/test/fixtures/policy.yaml', import.meta.url).pathname, new URL('../../schemas/policy.schema.json', import.meta.url).pathname);
 
 const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
@@ -334,10 +334,147 @@ const shownOf = (name) => { const c = code(name); const i = c.indexOf('const sho
 ok('Assess the review treats a path as Compose pull request treats the paths of its findings, word for word', inertOf('Assess the review') !== null && inertOf('Assess the review') === inertOf('Compose pull request')
   && plainOf('Assess the review') === plainOf('Compose pull request') && shownOf('Assess the review') === shownOf('Compose pull request'));
 
+// ---------------------------------------------------------------- long and odd strings of a finding (GitHub issue 58, third round)
+
+// The characters clean takes out of a writer's note, as Pick one issue names them: every control character but the line
+// break and the tab, the line and paragraph separators, and every character that hides or turns text.
+const pickCode = code('Pick one issue');
+const hiddenAt = pickCode.indexOf('const clean = (t) => String(t).replace(/');
+const HIDDEN_SRC = hiddenAt < 0 ? '' : pickCode.slice(pickCode.indexOf('[', hiddenAt), pickCode.indexOf(']/gu', hiddenAt) + 1);
+const HIDDEN = new RegExp(HIDDEN_SRC, 'u');
+const nodesWithHidden = ['Read the check output', 'Assess the review', 'Compose pull request', 'Build the record', 'Compose the review'];
+ok('every node that prints or scans what a path or a finding holds takes out what clean takes out, with the same characters word for word',
+  HIDDEN_SRC.length > 200 && nodesWithHidden.every((n) => code(n).includes('/' + HIDDEN_SRC + '/gu')), nodesWithHidden.filter((n) => !code(n).includes('/' + HIDDEN_SRC + '/gu')).join(', '));
+ok('plain takes them out before anything else, in Assess the review and in Compose pull request alike', ['Assess the review', 'Compose pull request'].every((n) => (plainOf(n) || '').startsWith('const plain = (t) => cut(inert(String(t).replace(/' + HIDDEN_SRC + '/gu, \'\')')));
+
+// What the pull request, the comment on the issue and the note show of a path or a finding that holds such characters. Each of
+// these hides or turns text where it stands, and none of them is a letter.
+const FORMATS = [0x202e, 0x200f, 0xad, 0xfff9, 0x600, 0x6dd, 0x13430, 0xe0041, 0x1, 0x1f, 0x7f, 0x85, 0x9b, 0x2028, 0xfeff].map((c) => String.fromCodePoint(c));
+ok('the characters tried here are all ones clean takes out', FORMATS.every((c) => HIDDEN.test(c)));
+const ODD = 'features/steps/x' + FORMATS.join('') + '.steps.mts';
+const oddFindings = [weakened(ODD, 'changes_test_run'), { severity: 'comment', message: 'Odd' + FORMATS.join('') + ' text.', path: ODD, line: 2, rests_on: { kind: 'test', file: ODD, name: 'works' } },
+  { ...defect, path: ODD, rests_on: { kind: 'behavioural_defect', expected: 'one' + ch(0x202e) + 'two', observed: 'three' + ch(0xfff9) } }];
+const oddReview = assessReview(first, oddFindings);
+const oddBody = run(code('Compose pull request'), { 'Pick one issue': { ...first, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...first.issue, url: 'https://linear.app/x/ROA-11' } },
+  'Assess run': { ...ranOk['Assess run'], metrics: { files_changed: 1, lines_added: 1, lines_deleted: 0, turns: 10 } }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
+  'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': oddReview, 'Get the change for review': { ...change, body: { ...change.body, files: [{ status: 'A', path: ODD }] } } }, {})[0].json.pull_request.body;
+const oddRecord = rec(first, oddReview, prAnswer);
+ok('the note of the review holds none of them, and names the file by what is left of it', oddReview.cause === 'review_weakened_check' && !HIDDEN.test(oddReview.note)
+  && oddReview.note.includes(tick + 'features/steps/x.steps.mts' + tick), oddReview.note);
+ok('nor does the pull request, in any finding, its basis or the list of where to look', !HIDDEN.test(oddBody) && oddBody.includes('- **Comment** in ' + tick + 'features/steps/x.steps.mts:2' + tick + ': Odd text.')
+  && oddBody.includes('Expected: onetwo Observed: three'), oddBody.slice(oddBody.indexOf('## Review'), oddBody.indexOf('## Summary')));
+ok('nor does the comment on the issue', oddRecord.report !== null && !HIDDEN.test(oddRecord.report.variables.body) && oddRecord.report.variables.body.includes(tick + 'features/steps/x.steps.mts' + tick), oddRecord.report.variables.body);
+const oddCell = oddRecord.row.review_findings;
+ok('the Run log keeps each such character as its escape, so the cell shows it and reads back as the review gave it', !HIDDEN.test(oddCell)
+  && JSON.parse(oddCell).some((f) => f.path === ODD && f.rests_on.file === ODD) && oddCell.includes('\\u202e') && oddCell.includes('\\ud80d\\udc30'), oddCell.slice(0, 300));
+
+// A cut falls between two characters wherever a text is cut, so a character outside the first plane is never left in half.
+const emoji = String.fromCodePoint(0x1f600);
+const whole = (t) => typeof t === 'string' && t.isWellFormed();
+for (const P of ['docs/' + 'a'.repeat(194) + emoji + '.md', 'docs/' + 'a'.repeat(994) + emoji + '.md']) {
+  const rv = assessReview(first, [{ severity: 'blocking', message: 'm', path: P, rests_on: { kind: 'weakened_check', file: P, does: 'changes_test_run' } }]);
+  const pr = run(code('Compose pull request'), { 'Pick one issue': { ...first, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...first.issue, url: 'https://linear.app/x/ROA-11' } },
+    'Assess run': { ...ranOk['Assess run'], metrics: { files_changed: 1, lines_added: 1, lines_deleted: 0, turns: 10 } }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
+    'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': rv, 'Get the change for review': change }, {})[0].json.pull_request.body;
+  const rc = rec(first, rv, prAnswer);
+  ok('a path of ' + P.length + ' characters with a character outside the first plane: the note, the pull request, the comment and the row hold no half of it',
+    whole(rv.note) && whole(pr) && whole(rc.report.variables.body) && whole(rc.row.review_findings) && rv.note.includes(tick + 'docs/aaa'), JSON.stringify([whole(rv.note), whole(pr), whole(rc.report.variables.body), whole(rc.row.review_findings)]));
+  // An older row may hold a path of any length, and the next writer's note cuts it at 1,000.
+  const told = pickWith({ rows: [plannedRow(), attemptRow({ cause: 'review_blocking', detail: '1 blocking', verify_output: '', review_outcome: 'fail',
+    review_findings: JSON.stringify([{ severity: 'blocking', message: 'm', path: P, rests_on: { kind: 'acceptance_criterion', criterion: '1' } }]) })] });
+  const toldTask = told.prompts[told.earlier_notes.map((n) => n.name).sort().join(',')];
+  ok('the same path in an older row: the next writer is told the finding, with no half of the character', typeof toldTask === 'string' && whole(toldTask) && toldTask.includes('- blocking, in ' + tick + 'docs/aaa'), String(toldTask).slice(0, 200));
+}
+
+// What the row keeps of the findings: every one that stands as blocking, whatever the others hold, and no string of a finding
+// can take the cell. The cell holds at most 30,000 characters.
+const cellOf = (p, findings) => { const rv = assessReview(p, findings); const rc = rec(p, rv, prAnswer); return { rv, rc, text: rc.row.review_findings, cell: JSON.parse(rc.row.review_findings || '[]') }; };
+const widthOf = (s) => JSON.stringify(s).replace(HIDDEN, (c) => c.split('').map((u) => '\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join('')).length - 2;
+const strings = (f) => [f.severity, f.message, f.path, ...(f.rests_on ? Object.values(f.rests_on) : [])].filter((x) => typeof x === 'string');
+const criterion1 = { severity: 'blocking', message: 'Criterion 1 is not met.', path: 'src/a.ts', rests_on: { kind: 'acceptance_criterion', criterion: '1' } };
+let crowd = cellOf(first, [{ severity: 'comment', message: 'Long.', rests_on: { kind: 'weakened_check', file: 'x'.repeat(40000), does: 'changes_test_run' } }, criterion1]);
+ok('a comment with a weakened file of 40,000 characters, before a blocking finding: the blocking finding is kept, first, as it was', crowd.rv.cause === 'review_blocking' && crowd.cell.length === 2
+  && JSON.stringify(crowd.cell[0]) === JSON.stringify(criterion1) && crowd.text.length <= 30000, crowd.text.slice(0, 200));
+ok('and the comment is kept too, its file cut to 1,000 characters with the mark at its end', crowd.cell[1].severity === 'comment' && crowd.cell[1].rests_on.file.length === 1000
+  && crowd.cell[1].rests_on.file.endsWith('x (cut)') && crowd.cell[1].rests_on.does === 'changes_test_run');
+const toldAfter = pickWith({ rows: [plannedRow(), attemptRow({ cause: 'review_blocking', detail: '1 blocking', verify_output: '', review_outcome: 'fail', review_findings: crowd.text })] });
+const toldAfterTask = toldAfter.prompts[toldAfter.earlier_notes.map((n) => n.name).sort().join(',')];
+ok('the next writer is told the blocking finding', typeof toldAfterTask === 'string' && toldAfterTask.includes('- blocking, in ' + tick + 'src/a.ts' + tick + ': Criterion 1 is not met.'), String(toldAfterTask).slice(0, 300));
+crowd = cellOf(first, [{ severity: 'comment', message: 'Long.', rests_on: { kind: 'weakened_check', file: 'a.ts', does: 'd'.repeat(40000) } }, criterion1]);
+ok('the same with a way of 40,000 characters', JSON.stringify(crowd.cell[0]) === JSON.stringify(criterion1) && crowd.cell[1].rests_on.does.length === 1000 && crowd.text.length <= 30000);
+const longPath = (i) => String(i) + 'z'.repeat(4095);
+crowd = cellOf(first, [1, 2, 3].map((i) => ({ severity: 'comment', message: 'Long.', path: longPath(i) })).concat([criterion1]));
+ok('three comments with paths of 4,096 characters, then a blocking finding: all four kept, the blocking one first', crowd.cell.length === 4 && JSON.stringify(crowd.cell[0]) === JSON.stringify(criterion1)
+  && crowd.cell.slice(1).every((f, i) => f.path === longPath(i + 1).slice(0, 994) + ' (cut)'), JSON.stringify(crowd.cell.map((f) => (f.path || '').length)));
+crowd = cellOf(first, [comment, { ...criterion1, message: 'First.' }, { ...comment, message: 'Second comment.' }, { ...criterion1, message: 'Second.' }]);
+ok('the blocking findings come first and the comments after them, each in the order of the review', JSON.stringify(crowd.cell.map((f) => f.message)) === JSON.stringify(['First.', 'Second.', comment.message, 'Second comment.']));
+// Fifty blocking findings, which is the most a verdict may hold, each with every string as long and as costly in the cell as it
+// can be: all of them are kept, and the cell still holds no more than 30,000 characters.
+const heavy = (i) => ({ severity: 'blocking', message: ch(9).repeat(999) + emoji, path: 'p' + ch(1).repeat(4095), line: 1000000,
+  rests_on: { kind: 'behavioural_defect', expected: ch(0x202e).repeat(500), observed: emoji.repeat(250) + String(i) } });
+crowd = cellOf(first, Array.from({ length: 50 }, (x, i) => heavy(i)).concat([comment]));
+const heavyKept = crowd.cell.filter((f) => f.severity === 'blocking');
+ok('fifty blocking findings as heavy as they can be: all fifty are kept, first, each string within 100 characters of the cell, and the cell within 30,000', heavyKept.length === 50
+  && crowd.cell.slice(0, 50).every((f) => f.severity === 'blocking') && crowd.text.length <= 30000 && heavyKept.every((f) => strings(f).every((s) => widthOf(s) <= 100))
+  && heavyKept.every((f, i) => f.message.endsWith(' (cut)') && f.path.endsWith(' (cut)') && f.rests_on.observed.endsWith(' (cut)') && f.line === 1000000) && whole(crowd.text), String(crowd.text.length));
+// A comment that does not fit in what is left is passed over, and a later one that fits is kept.
+const full = (i) => ({ severity: 'blocking', message: 'm'.repeat(1000), path: String(i) + 'p'.repeat(1500), rests_on: { kind: 'behavioural_defect', expected: 'e'.repeat(500), observed: 'o'.repeat(500) } });
+crowd = cellOf(first, Array.from({ length: 9 }, (x, i) => full(i)).concat([{ severity: 'comment', message: 'c'.repeat(1000), path: 'q'.repeat(1000) }, { ...comment, message: 'Short.' }]));
+ok('nine full blocking findings keep their strings at 1,000, a comment that no longer fits is passed over, and a short one after it is kept', crowd.cell.length === 10
+  && crowd.cell.slice(0, 9).every((f) => f.message.length === 1000 && !f.message.endsWith(' (cut)') && f.path.length === 1000 && f.path.endsWith(' (cut)'))
+  && crowd.cell[9].message === 'Short.' && crowd.text.length <= 30000, JSON.stringify([crowd.cell.length, crowd.text.length]));
+ok('a string of a finding as the row keeps it is no longer than 1,000 characters of the cell, mark included', [heavy(1), full(1)].every((f) => strings(cellOf(first, [f, comment]).cell[0]).every((s) => widthOf(s) <= 1000)));
+
+// The scan of the request sees each name of the list as git gives it, as well as the escaped form the reviewer reads, and the
+// scans of the request and of the verdict see each line without the characters clean takes out, which the runner's scan does
+// not all take out itself.
+const matcher = compileTerms(config.identity_terms);
+const hitsIn = (texts) => Object.entries(texts).flatMap(([name, text]) => scanText(matcher, text).map((h) => name + ':' + h.line));
+const hidden = [0x200b, 0xfff9, 0x600, 0x6dd, 0x13430, 0x110bd, 0x1, 0x7f, 0x9, 0xa].map((c) => String.fromCodePoint(c));
+for (const c of hidden) {
+  const p = 'nodes/cl' + c + 'aude.ts';
+  const sent = filesShown([p, 'src/plain.ts']).asked;
+  const found = hitsIn(sent.scan_body.texts);
+  ok('a name with U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ' inside a term is a hit of the scan of the request', found.length > 0, JSON.stringify([found, Object.keys(sent.scan_body.texts)]));
+}
+const plainNames = filesShown(['src/a.ts', MAALINGER, 'features/steps/a b.steps.mts']);
+ok('a list of plain names adds nothing to the scan, since each name is in the request as it is', JSON.stringify(Object.keys(plainNames.asked.scan_body.texts)) === JSON.stringify(['instructions', 'message'])
+  && hitsIn(plainNames.asked.scan_body.texts).length === 0);
+const escapedNames = filesShown(tricky);
+const rawText = escapedNames.asked.scan_body.texts.paths || '';
+ok('every name the list shows escaped is in the scan as git gives it, and every other name is in the request as it is', tricky.every((p) => (escapedNames.lines.includes('A ' + p)) || rawText.split('\n').includes(p) || rawText.includes(p)), rawText.slice(0, 200));
+const crlf = { statusCode: 200, body: { diff: 'diff --git a/x.txt b/x.txt\n' + Array.from({ length: 500 }, (x, i) => '+line ' + i + '\r').join('\n') + '\n', files: [{ status: 'A', path: 'x.txt' }], commits: [{ message: 'Lines', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+const crlfAsked = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...first, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': crlf,
+  'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
+ok('a diff whose lines end in a carriage return adds nothing to the scan', JSON.stringify(Object.keys(crlfAsked.scan_body.texts)) === JSON.stringify(['instructions', 'message']), JSON.stringify(Object.keys(crlfAsked.scan_body.texts)));
+const refusedBy = run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': first, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
+  'Scan the review request': { statusCode: 200, body: { findings: [{ name: 'paths', line: 1, term_index: 3 }], mixed_script: [] } } }, {})[0].json;
+ok('a hit in a name as git gives it ends the attempt before the reviewer is asked, as any hit of the scan does', refusedBy.cause === 'review_request_refused' && refusedBy.review.made === false
+  && refusedBy.detail === JSON.stringify({ names: ['paths:1'], letters: [] }), JSON.stringify([refusedBy.cause, refusedBy.detail]));
+
+// The scan of the verdict, which an expression of the node Scan the verdict builds from the checked verdict.
+const verdictScanAt = SOURCE.indexOf("name: 'Scan the verdict'");
+const verdictBody = /jsonBody: expr\('\{\{ ([\s\S]*?) \}\}'\)/.exec(SOURCE.slice(verdictScanAt, verdictScanAt + 3000));
+const verdictExpr = verdictBody ? new Function("return '" + verdictBody[1] + "';")() : '';
+const verdictTexts = (effective) => JSON.parse(new Function('$json', '$', 'return (' + verdictExpr + ');')({ body: { effective } },
+  (n) => ({ first: () => ({ json: { scan_body: { terms: config.identity_terms } } }) }))).texts;
+ok('the expression names the characters to take out with the same text as clean', verdictExpr.includes('new RegExp(' + JSON.stringify(HIDDEN_SRC) + ', "gu")'));
+// A tab or a line break inside a term of the reviewer's text is printed as a space, so it shows no term, and it is not taken out.
+for (const c of hidden.filter((x) => x !== ch(9) && x !== ch(10))) {
+  const texts = verdictTexts({ outcome: 'fail', findings: [{ severity: 'blocking', message: 'It calls cl' + c + 'aude.', path: 'src/a.ts', rests_on: { kind: 'acceptance_criterion', criterion: '1' } }] });
+  ok('a verdict with U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ' inside a term in its text is a hit of the scan of the verdict', hitsIn(texts).length > 0, JSON.stringify(texts));
+}
+const cleanVerdict = verdictTexts({ outcome: 'fail', findings: [{ severity: 'blocking', message: 'It reads the wrong field.', path: 'src/a.ts', rests_on: { kind: 'acceptance_criterion', criterion: '1' } }] });
+ok('a verdict without such characters is scanned as before, with nothing added', JSON.stringify(cleanVerdict) === JSON.stringify({ verdict: cleanVerdict.verdict, bare: '' }) && cleanVerdict.verdict.includes('It reads the wrong field.')
+  && hitsIn(cleanVerdict).length === 0, JSON.stringify(cleanVerdict));
+
 // ---------------------------------------------------------------- the runbook
 
 const causes = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass its check or its review'));
 ok('the runbook says what review_weakened_check means and what a person does with it', causes.includes('`review_weakened_check`') && causes.includes('D-077'));
+ok('the runbook states what the row keeps of the findings, with each bound', causes.includes('For every review the column holds them as JSON in at most 30,000 characters, the blocking findings first')
+  && causes.includes('Each string of a finding takes at most 1,000 characters of the cell') && causes.includes('ends in ` (cut)`') && causes.includes('each of their strings is cut to 100 characters instead')
+  && causes.includes('A comment that does not fit in what is left is left out, and the comments after it are still tried.'));
 const rowSection = RUNBOOK.slice(RUNBOOK.indexOf('At `Check the row`'), RUNBOOK.indexOf('At `Check the report`'));
 const reportSection = RUNBOOK.slice(RUNBOOK.indexOf('At `Check the report`'), RUNBOOK.indexOf('At `Check the report`') + 1500);
 ok('the runbook says what a row not taken leaves after such an attempt, and that the row is entered before the label goes back', rowSection.includes('whose review found that a file of the change weakens a check')

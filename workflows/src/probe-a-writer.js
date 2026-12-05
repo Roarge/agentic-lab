@@ -43,13 +43,15 @@ const prepareProbe = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const row = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const row = $input.first().json;
 const config = JSON.parse(row.value);
 const asked = $('Receive request').first().json.body || {};
 const modelId = typeof asked.model === 'string' ? asked.model : '';
 const model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;
 if (!model) {
-  return [{ json: { known: false, model_id: modelId.slice(0, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];
+  return [{ json: { known: false, model_id: cut(modelId, 80), started_at: new Date().toISOString(), config_sha: row.inputs_sha256 } }];
 }
 const run = config.run;
 const caps = config.probe.caps;
@@ -208,14 +210,16 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const probe = $('Prepare probe').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const probe = $('Prepare probe').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const ok = res.statusCode === 201 && typeof body.workspace_id === 'string';
 return [{ json: {
   ok,
   cause: ok ? '' : 'workspace_failed',
-  detail: ok ? '' : ('status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+  detail: ok ? '' : ('status ' + res.statusCode + ' ' + cut(body.error || '', 300)),
   workspace_id: ok ? body.workspace_id : '',
   base_sha: ok ? body.base_sha : '',
   provider: probe.provider,
@@ -298,7 +302,9 @@ const noteTheRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
 return [{ json: {
@@ -307,7 +313,7 @@ return [{ json: {
   start_status: res.statusCode,
   // The runner names its reason when it starts nothing because of the reservation or the ledger.
   start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
-  start_error: started ? '' : String(body.error || '').slice(0, 300),
+  start_error: started ? '' : cut(body.error || '', 300),
 } }];`
     }
   }
@@ -370,7 +376,9 @@ const buildTheRecord = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const probe = $('Prepare probe').first().json;
@@ -395,7 +403,7 @@ else if (prep && !prep.ok) { cause = prep.cause; detail = prep.detail; }
 else if (!note || !note.started) { cause = 'run_not_started'; detail = note ? ('status ' + note.start_status + ' ' + note.start_code + ' ' + note.start_error).replace(/  +/g, ' ') : ''; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + (got ? got.statusCode : 'none'); }
 // A run the runner ended before its proxy was armed names why, in a word from its own list.
-else if (run.status !== 'done') { cause = 'run_failed'; detail = ((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || '')).slice(0, 300); }
+else if (run.status !== 'done') { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
 else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_allowed'; }
@@ -459,8 +467,8 @@ const row = {
   config_sha: probe.config_sha,
   execution_id: String($execution.id),
 };
-const diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? diffRes.body.diff.slice(0, 4000) : '';
-const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 2000) : '';
+const diff = diffRes && diffRes.statusCode === 200 && diffRes.body && typeof diffRes.body.diff === 'string' ? cut(diffRes.body.diff, 4000) : '';
+const summary = typeof result.final_message === 'string' ? cut(result.final_message, 2000) : '';
 return [{ json: { row, answer: { ...row, diff, summary } } }];`
     }
   }

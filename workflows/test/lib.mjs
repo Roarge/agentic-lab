@@ -11,6 +11,15 @@ const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')
 
 /** The code of every Code node of one workflow source, by node name. */
 export function codeNodes(file) {
+  const nodes = codeNodeMap(file);
+  return (name) => {
+    if (!nodes.has(name)) throw new Error(`${file} has no Code node named ${name}`);
+    return nodes.get(name);
+  };
+}
+
+/** The code of every Code node of one workflow source, as a map from node name to code. */
+export function codeNodeMap(file) {
   const source = readFileSync(path.join(SRC, file), 'utf8').replace(/^import .*$/m, '');
   const nodes = new Map();
   const chain = new Proxy(function () {}, { get: (target, key) => (key === 'then' ? undefined : chain), apply: () => chain });
@@ -22,10 +31,7 @@ export function codeNodes(file) {
   new Function('workflow', 'node', 'trigger', 'ifElse', 'expr', 'sticky', source.replace(/^export default /m, 'void ').replace(/^export /gm, ''))(
     () => chain, keep, keep, keep, (text) => '=' + text, () => chain,
   );
-  return (name) => {
-    if (!nodes.has(name)) throw new Error(`${file} has no Code node named ${name}`);
-    return nodes.get(name);
-  };
+  return nodes;
 }
 
 const items = (value) => (Array.isArray(value) ? value : [value]).map((json) => ({ json }));

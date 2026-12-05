@@ -238,7 +238,9 @@ const parseConfiguration = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const row = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const row = $input.first().json;
 const config = JSON.parse(row.value);
 // Which trigger started this execution decides whether it is a replay, and where its request is read from.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
@@ -252,7 +254,7 @@ if (ran('Stop or start the loop')) {
   // The form gives a field under its name, and under its label in versions that know no name.
   const action = f.action !== undefined ? f.action : f['What to do'];
   // Whatever is typed or pasted, the control service gets a reason on one line that it accepts.
-  const reason = String((f.reason !== undefined ? f.reason : f['Reason']) || '').replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 400);
+  const reason = cut(String((f.reason !== undefined ? f.reason : f['Reason']) || '').replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim(), 400);
   stop_form = { stop: action !== 'Start the loop', reason: reason === '' ? 'Stopped from the canvas, no reason given.' : 'Stopped from the canvas: ' + reason };
 }
 let replay = null;
@@ -348,14 +350,16 @@ const noteTheSwitch = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// The loop is called stopped or started only on the control service's word.
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+// The loop is called stopped or started only on the control service's word.
 const asked = $('Parse configuration').first().json.stop_form;
 const a = $input.first().json || {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const answered = a.statusCode === 200 && typeof b.stopped === 'boolean';
 // A stop the service holds in memory and could not write to disk: stopped now, and started again by a restart.
 const unwritten = asked.stop && a.statusCode === 500 && b.stopped === true;
-const kept = typeof b.reason === 'string' ? b.reason.replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim().slice(0, 500) : '';
+const kept = typeof b.reason === 'string' ? cut(b.reason.replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ').trim(), 500) : '';
 let event;
 let text;
 if (answered && b.stopped === asked.stop) {
@@ -948,10 +952,12 @@ const checkTheHandBackRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const written = $input.all().map((i) => i.json || {});
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
-  throw new Error('The Run log did not take the row of the hand-back, so nothing was changed in Linear and no issue was taken in this execution. The answer: ' + JSON.stringify(written).slice(0, 200));
+  throw new Error('The Run log did not take the row of the hand-back, so nothing was changed in Linear and no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
 }
 return [{ json: { row_id: id, hand_back: $('Choose a hand-back').first().json.hand_back } }];`
     }
@@ -1037,7 +1043,9 @@ const noteWhatLinearDid = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const base = $('Parse configuration').first().json;
 const h = $('Choose a hand-back').first().json.hand_back;
 const PARTS = ['comment', 'label', 'todo'];
@@ -1081,7 +1089,7 @@ return [{ json: {
   cause: complete ? '' : (h.attempt >= MOST_TRIES ? 'hand_back_stopped' : 'hand_back_failed'),
   detail: complete
     ? 'GitHub says the pull request no longer merges' + (done.includes('comment') ? '' : '. Linear did not confirm the comment, which is not asked for twice')
-    : ('linear: ' + (answers || 'nothing asked') + waiting).slice(0, 300),
+    : cut('linear: ' + (answers || 'nothing asked') + waiting, 300),
   hand_back_parts: JSON.stringify({ asked: h.asked, sent, done, refused }),
   branch: h.branch,
   base_sha: h.head_sha,
@@ -1184,12 +1192,14 @@ const checkTheNotice = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
   throw new Error('The Notices table did not take the notice that the hand-back stopped, and the row that records the stop was not written. The notice: '
-    + String($('Note the stopped hand-back').first().json.text).slice(0, 600));
+    + cut($('Note the stopped hand-back').first().json.text, 600));
 }
 // The second row of the third try, or the row the look made for a stop it found with no row.
 return ran('Note what Linear did') ? $('Note what Linear did').all() : [{ json: $('Choose a hand-back').first().json.stopped.row }];`
@@ -1221,10 +1231,12 @@ const checkWhatWasWritten = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const written = $input.all().map((i) => i.json || {});
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
-  throw new Error('The Run log did not take the row with what Linear did for the hand-back, or with its stop, so no issue was taken in this execution. The answer: ' + JSON.stringify(written).slice(0, 200));
+  throw new Error('The Run log did not take the row with what Linear did for the hand-back, or with its stop, so no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
 }
 return [{ json: { row_id: id } }];`
     }
@@ -1258,12 +1270,14 @@ const chooseTheIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const res = $input.first().json;
 if (res.errors || !res.data) {
-  throw new Error('Linear refused the query: ' + JSON.stringify(res.errors || Object.keys(res)).slice(0, 400));
+  throw new Error('Linear refused the query: ' + cut(JSON.stringify(res.errors || Object.keys(res)), 400));
 }
 const replay = base.replay;
 let issue;
@@ -1349,7 +1363,9 @@ const pickOneIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
@@ -1463,7 +1479,7 @@ const tick = String.fromCharCode(96);
 // hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
 // older table of Unicode does not name yet.
 const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
-const one = (t) => clean(t).replace(/\\s+/g, ' ').trim().slice(0, 1000);
+const one = (t) => cut(clean(t).replace(/\\s+/g, ' ').trim(), 1000);
 const markerFor = (texts) => {
   let m = '';
   for (let i = 0; i < 20 && (m === '' || texts.some((t) => t.includes(m))); i++) m = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
@@ -1516,8 +1532,8 @@ if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === '
   if (output.length > 4000) {
     output = output.slice(output.length - 4000);
     if (/^[\\udc00-\\udfff]/.test(output)) output = output.slice(1);
-    const cut = output.indexOf('\\n');
-    if (cut >= 0 && cut < output.length - 1) output = output.slice(cut + 1);
+    const nl = output.indexOf('\\n');
+    if (nl >= 0 && nl < output.length - 1) output = output.slice(nl + 1);
   }
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
   notes.push({ name: 'earlier_check', shown: output !== '' ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) }) : null,
@@ -2089,7 +2105,9 @@ const weighTheEarlierAnswer = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const compose = $('Compose the gate').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const compose = $('Compose the gate').first().json;
 const res = $input.first().json;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
 const policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';
@@ -2104,7 +2122,7 @@ const allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);
 const hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';
 const reuse = allows && hash !== '' && hash === compose.reuse_hash;
 // What goes on to the classifier, when the answer is not taken, is what Compose the gate made.
-return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? b.rules.map(String).join(',').slice(0, 500) : '' } }];`
+return [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];`
     }
   }
 });
@@ -2210,7 +2228,9 @@ const assessTheGate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the gate').first().json;
@@ -2267,18 +2287,18 @@ if (decided) {
   const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};
   gate.outcome = v.outcome;
   gate.cause = typeof v.cause === 'string' ? v.cause : '';
-  gate.rules = (v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(',').slice(0, 500);
+  gate.rules = cut((v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(','), 500);
   // What the classifier said when its answer could be read, and otherwise what was the matter with it.
   gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');
-  gate.concerns = (Array.isArray(c.concerns) ? c.concerns : []).map(String).join(',').slice(0, 300);
+  gate.concerns = cut((Array.isArray(c.concerns) ? c.concerns : []).map(String).join(','), 300);
   // Which checks an answer that could not be used failed, and at which field. Both are names the control service
   // takes from its own schema. The answer itself stays there.
-  gate.errors = [...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
+  gate.errors = cut([...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {
     const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';
     const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';
     return rule ? rule + at : '';
-  }).filter((x) => x !== ''))].slice(0, 10).join(',').slice(0, 300);
-  gate.policy = String(v.policy_sha256 || '').slice(0, 12);
+  }).filter((x) => x !== ''))].slice(0, 10).join(','), 300);
+  gate.policy = cut(v.policy_sha256 || '', 12);
   // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later
   // execution can reuse the answer.
   const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);
@@ -2462,14 +2482,16 @@ const checkTheMark = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const config = $('Parse configuration').first().json.config;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const config = $('Parse configuration').first().json.config;
 const res = $('Mark in progress').first().json || {};
 const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
 const state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';
 const ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];
 let detail = '';
 if (!ok) {
-  const said = res.errors ? 'errors ' + JSON.stringify(res.errors).slice(0, 200)
+  const said = res.errors ? 'errors ' + cut(JSON.stringify(res.errors), 200)
     : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));
   detail = 'Linear did not confirm the issue In Progress: ' + said;
 }
@@ -2540,7 +2562,9 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -2581,11 +2605,11 @@ delete caps.cost_usd;
 const maxFiles = pick.run_body && pick.run_body.policy ? pick.run_body.policy.max_files : null;
 let cause = '';
 let detail = '';
-if (refusedCode) { cause = refusedCode; detail = refusedPaths.length === 0 ? 'no paths named' : ('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : '')).slice(0, 600); }
-else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300); }
+if (refusedCode) { cause = refusedCode; detail = refusedPaths.length === 0 ? 'no paths named' : cut('paths: ' + JSON.stringify(refusedPaths.slice(0, 20)) + (refusedPaths.length > 20 ? ' and ' + (refusedPaths.length - 20) + ' more' : ''), 600); }
+else if (!made) { cause = 'workspace_failed'; detail = 'status ' + res.statusCode + ' ' + cut(body.error || '', 300); }
 else if (asked && otherBranch) {
   cause = 'workspace_failed';
-  detail = typeof m.default_branch === 'string' ? 'the runner merged ' + JSON.stringify(m.default_branch).slice(0, 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
+  detail = typeof m.default_branch === 'string' ? 'the runner merged ' + cut(JSON.stringify(m.default_branch), 120) + ', not the default branch ' + pick.default_branch : 'the runner did not name the branch it merged';
 }
 else if (asked && !merge) { cause = 'workspace_failed'; detail = 'the runner gave no account of the merge it was asked for'; }
 // A writer starts only from the commit of the agreed tests, which its row keeps in base_sha and by which its attempt is
@@ -2705,7 +2729,9 @@ const noteTheRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
 return [{ json: {
@@ -2714,7 +2740,7 @@ return [{ json: {
   start_status: res.statusCode,
   // The runner names its reason when it starts nothing because of the reservation, the ledger or its table of models.
   start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
-  start_error: started ? '' : String(body.error || '').slice(0, 300),
+  start_error: started ? '' : cut(body.error || '', 300),
 } }];`
     }
   }
@@ -2765,7 +2791,9 @@ const assessRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const pick = $('Pick one issue').first().json;
 const note = $('Note the run').first().json;
 const res = $input.first().json;
 const run = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
@@ -2780,7 +2808,7 @@ let detail = '';
 if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + (note.start_code ? note.start_code + ' ' : '') + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
 // A run the runner ended before its proxy was armed names why, in a word from its own list.
-else if (run.status !== 'done') { cause = 'run_failed'; detail = ((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || '')).slice(0, 300); }
+else if (run.status !== 'done') { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 // A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
@@ -2790,7 +2818,7 @@ const rules = {};
 for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
 if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
-const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';
+const summary = typeof result.final_message === 'string' ? cut(result.final_message, 12000) : '';
 // What the run record keeps of the checks of a planning run's answer (D-074): for each answer its number, whether it was taken
 // and the rules that failed. Nothing else of the checks reaches the Run log, and a run without any has null.
 const answerChecks = run && Array.isArray(run.answer_checks) && run.answer_checks.length > 0
@@ -2810,7 +2838,7 @@ return [{ json: {
   head_sha: run && run.head_sha ? run.head_sha : '',
   summary,
   // The planner's last message is its plan, which can be longer than a summary may be.
-  final_message: typeof result.final_message === 'string' ? result.final_message.slice(0, 60000) : '',
+  final_message: typeof result.final_message === 'string' ? cut(result.final_message, 60000) : '',
   metrics: {
     cost_usd: run && run.cost_usd !== null && run.cost_usd !== undefined ? Number(run.cost_usd) : null,
     requests: usage.requests ? usage.requests.forwarded : null,
@@ -2918,7 +2946,9 @@ const checkThePlan = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const pick = $('Pick one issue').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
 const got = $input.first().json;
@@ -2926,8 +2956,8 @@ const b = res.body && typeof res.body === 'object' ? res.body : {};
 const d = got.body && typeof got.body === 'object' ? got.body : {};
 let cause = '';
 let detail = '';
-if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + String(b.error || '').slice(0, 300); }
-else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = JSON.stringify(b.errors || []).slice(0, 600); }
+if (res.statusCode !== 200) { cause = 'plan_check_error'; detail = 'status ' + res.statusCode + ' ' + cut(b.error || '', 300); }
+else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = cut(JSON.stringify(b.errors || []), 600); }
 else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
 else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
 else {
@@ -2950,7 +2980,7 @@ else {
       if (!found) missing.push(t.file + ': ' + t.name);
     }
   }
-  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = JSON.stringify(missing).slice(0, 600); }
+  if (missing.length > 0) { cause = 'plan_tests_missing'; detail = cut(JSON.stringify(missing), 600); }
 }
 return [{ json: {
   ok: cause === '',
@@ -3005,7 +3035,9 @@ const checkTheTag = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const ok = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && body.sha === expected;
@@ -3017,7 +3049,7 @@ return [{ json: {
   ok,
   cause,
   detail: ok ? '' : (cause === 'tag_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the tag landed'
-    : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300)),
+    : 'status ' + res.statusCode + ' ' + cut(body.error || '', 300)),
   tag: ok ? body.tag : '',
 } }];`
     }
@@ -3252,14 +3284,16 @@ const checkTheSettling = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const made = $('Assess run').first().json.head_sha;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
 const m = b && b.merge && typeof b.merge === 'object' ? b.merge : null;
 let cause = '';
 let detail = '';
 if (!b) { cause = 'merge_unsettled'; detail = 'the workspace could not be read: status ' + res.statusCode; }
-else if (!m || m.status !== 'settled') { cause = 'merge_unsettled'; detail = 'the merge is ' + (m && typeof m.status === 'string' ? m.status.slice(0, 40) : 'not recorded'); }
+else if (!m || m.status !== 'settled') { cause = 'merge_unsettled'; detail = 'the merge is ' + (m && typeof m.status === 'string' ? cut(m.status, 40) : 'not recorded'); }
 // The head the runner moved to has to be the commit the run made, which is the one that was inspected.
 else if (b.head_sha !== made) { cause = 'head_moved'; detail = 'the settled head is not the commit the run made'; }
 return [{ json: { ok: cause === '', cause, detail, head_sha: cause === '' ? b.head_sha : '' } }];`
@@ -3307,7 +3341,9 @@ const assessTheUpdate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const pick = $('Pick one issue').first().json;
 const prep = $('Prepare run').first().json;
 const verify = $input.first().json;
@@ -3317,7 +3353,7 @@ const head = settledBy ? $('Check the settling').first().json.head_sha : prep.me
 const v = verify.body && typeof verify.body === 'object' ? verify.body : {};
 let cause = '';
 let detail = '';
-if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + (typeof v.code === 'string' ? v.code.slice(0, 60) + ' ' : '') + String(v.error || '').slice(0, 300); }
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + (typeof v.code === 'string' ? cut(v.code, 60) + ' ' : '') + cut(v.error || '', 300); }
 else if (v.timed_out) { cause = 'check_timed_out'; }
 else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
 else if (v.head_sha !== head) { cause = 'head_moved'; detail = 'checked another commit than the merge'; }
@@ -3408,7 +3444,9 @@ const checkTheUpdatePush = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const expected = $('Assess the update').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
@@ -3426,7 +3464,7 @@ return [{ json: {
   cause,
   detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
     : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
-      : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? body.code.slice(0, 60) + ' ' : '') + String(body.error || '').slice(0, 300))),
+      : 'status ' + res.statusCode + ' ' + (typeof body.code === 'string' ? cut(body.code, 60) + ' ' : '') + cut(body.error || '', 300))),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -3532,7 +3570,9 @@ const assessChecks = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const verify = $('Verify change').first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const verify = $('Verify change').first().json;
 const assessed = $('Assess run').first().json.head_sha;
 const kept = $('Read the check output').first().json;
 const scan = $input.first().json;
@@ -3542,7 +3582,7 @@ const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
 const own = (list) => (Array.isArray(list) ? list : []).filter((f) => f && f.name !== 'check_output');
 let cause = '';
 let detail = '';
-if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + String(v.error || '').slice(0, 300); }
+if (verify.statusCode !== 200) { cause = 'verify_error'; detail = 'status ' + verify.statusCode + ' ' + cut(v.error || '', 300); }
 else if (v.timed_out) { cause = 'check_timed_out'; }
 else if (v.exit_code !== 0) { cause = 'check_failed'; detail = 'exit ' + v.exit_code + (v.cause ? ' ' + v.cause : ''); }
 // The commit that was checked has to be the commit that was inspected.
@@ -3629,7 +3669,9 @@ const checkPush = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const res = $input.first().json;
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
@@ -3645,7 +3687,7 @@ return [{ json: {
   cause,
   detail: ok ? '' : (accepted ? 'the pushed commit is not the one that was checked'
     : (cause === 'push_not_known' ? (typeof res.statusCode === 'number' ? 'status ' + res.statusCode + ' with no answer the loop could read' : 'no answer') + ', so it is not known whether the push landed'
-      : 'status ' + res.statusCode + ' ' + String(body.error || '').slice(0, 300))),
+      : 'status ' + res.statusCode + ' ' + cut(body.error || '', 300))),
   sha: ok ? body.sha : '',
 } }];`
     }
@@ -3857,6 +3899,26 @@ if (sendable) {
   };
   // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.
   scanBody.texts = { instructions: request.system, message };
+  // A name the list shows escaped is in the request only in that form, which can part a name from itself, so the scan also
+  // reads it as git gives it. Every other name is in the request as it is.
+  const raw = change.files.map((f) => f.path).filter((p) => listed(p) !== p);
+  if (raw.length > 0) scanBody.texts.paths = raw.join('\\n');
+  // The runner's scan takes out of a line only the characters that Unicode calls default-ignorable, so a format or control
+  // character of another kind inside a name hides it. The scan also reads, without the characters that clean takes out of a
+  // writer's note, each line of the request that holds one, a carriage return at its end aside, and each such name whole,
+  // with its own line breaks and tabs taken out as well.
+  const hidden = /[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu;
+  const bare = [];
+  for (const line of (request.system + '\\n' + message).split('\\n')) {
+    const kept = line.replace(/\\r$/, '');
+    const taken = kept.replace(hidden, '');
+    if (taken !== kept) bare.push(taken);
+  }
+  for (const p of raw) {
+    const taken = p.replace(hidden, '').replace(/[\\n\\t]/g, '');
+    if (taken !== p) bare.push(taken);
+  }
+  if (bare.length > 0) scanBody.texts.bare = bare.join('\\n');
   // The budget holds what a request of the largest size allowed can cost, so a larger one is not sent.
   const size = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
   const asked = size(request.system) + size(message);
@@ -3978,7 +4040,7 @@ const scanTheVerdict = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: { verdict: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n")))[0] } }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n"))).map((verdict) => ({ verdict, bare: verdict.split("\\n").map((l) => [l, l.replace(new RegExp("[\\\\u0000-\\\\u0008\\\\u000b-\\\\u001f\\\\u007f-\\\\u009f\\\\u{2028}\\\\u{2029}\\\\p{Default_Ignorable_Code_Point}\\\\p{Cf}\\\\u{00ad}\\\\u{034f}\\\\u{0600}-\\\\u{0605}\\\\u{061c}\\\\u{06dd}\\\\u{070f}\\\\u{0890}\\\\u{0891}\\\\u{08e2}\\\\u{115f}\\\\u{1160}\\\\u{17b4}\\\\u{17b5}\\\\u{180b}-\\\\u{180f}\\\\u{200b}-\\\\u{200f}\\\\u{202a}-\\\\u{202e}\\\\u{2060}-\\\\u{206f}\\\\u{3164}\\\\u{fe00}-\\\\u{fe0f}\\\\u{feff}\\\\u{ffa0}\\\\u{fff0}-\\\\u{fffb}\\\\u{110bd}\\\\u{110cd}\\\\u{13430}-\\\\u{1343f}\\\\u{1bca0}-\\\\u{1bca3}\\\\u{1d173}-\\\\u{1d17a}\\\\u{e0000}-\\\\u{e0fff}]", "gu"), "")]).filter((p) => p[0] !== p[1]).map((p) => p[1]).join("\\n") }))[0] }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -3992,7 +4054,9 @@ const assessTheReview = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the review').first().json;
@@ -4061,13 +4125,13 @@ if (compose.wanted) {
     const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
     // A request that timed out or could not be made has no status, only what n8n said of it.
     const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');
-    if (asked.statusCode === undefined) { cause = 'review_error'; detail = ('no answer: ' + said).slice(0, 200); }
-    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + String((b.error && b.error.type) || '').slice(0, 100); }
+    if (asked.statusCode === undefined) { cause = 'review_error'; detail = cut('no answer: ' + said, 200); }
+    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + cut((b.error && b.error.type) || '', 100); }
     else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }
     else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }
-    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + String(b.stop_reason).slice(0, 40); }
-    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + String(v.error || '').slice(0, 300); }
-    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = JSON.stringify(v.errors || []).slice(0, 600); }
+    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + cut(b.stop_reason, 40); }
+    else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + cut(v.error || '', 300); }
+    else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = cut(JSON.stringify(v.errors || []), 600); }
     else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }
     // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.
     else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }
@@ -4121,10 +4185,12 @@ const inert = (t) => String(t)
   .replace(/!\\[/g, '! [')
   .replace(/\\](?=[(\\[:])/g, '] ')
   .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
-// A finding is the reviewer's text, and goes in as one such line.
-const plain = (t) => inert(String(t).replace(/[\\s\\p{Cc}]+/gu, ' ')).trim().slice(0, 1000);
+// A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
+// note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
+// and every character that hides or turns text.
+const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
 // A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
-const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
+const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
 // Each file the review names on a weakened check, once, with each of its ways once, in the order the review gave them.
 // Five are named, and the files past them are counted.
 const byFile = [];
@@ -4170,7 +4236,9 @@ const composePullRequest = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const checks = $('Assess checks').first().json;
@@ -4209,10 +4277,12 @@ const ways = {
   node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
   loosens_existing_test: 'removes or loosens a test that was there before the change',
 };
-// A finding is the reviewer's text, and goes in as one such line.
-const plain = (t) => inert(String(t).replace(/[\\s\\p{Cc}]+/gu, ' ')).trim().slice(0, 1000);
+// A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
+// note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
+// and every character that hides or turns text.
+const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
 // A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
-const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
+const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
@@ -4222,7 +4292,7 @@ const basis = (r) => {
   if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' Rests on a weakened check: ' + shown(r.file) + ' ' + ways[r.does] + '.';
   return '';
 };
-const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path).split(tick).join("'").slice(0, 200) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
+const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + cut(plain(f.path).split(tick).join("'"), 200) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
@@ -4373,7 +4443,9 @@ const buildTheRecord = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const base = $('Parse configuration').first().json;
@@ -4424,7 +4496,7 @@ if (!cause && prRes && !pr) {
   cause = 'pull_request_refused';
   // A request that timed out has no status. The pull request may exist all the same, so a person has to look.
   detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'
-    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + String((prRes.body && prRes.body.message) || '').slice(0, 300));
+    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + cut((prRes.body && prRes.body.message) || '', 300));
 }
 // The gate allowed it, and there is still nothing to agree tests from.
 if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
@@ -4527,7 +4599,7 @@ const refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !
 const mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;
 // The files a failed merge concerns, from git, shown as code on one line each, ten at most.
 const concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);
-const shownPath = (p) => tick + String(p).replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick;
+const shownPath = (p) => tick + cut(String(p).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'"), 200) + tick;
 const files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');
 const main = tick + config.target.default_branch + tick;
 const why = (c) => {
@@ -4691,13 +4763,50 @@ const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
 const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
 const gt = gated ? gated.gate : {};
-// The findings as they stood after the rule, as many as fit in one cell.
-const kept = [];
-for (const f of rv.findings) {
-  if (JSON.stringify(kept.concat([f])).length > 30000) break;
-  kept.push(f);
+// The findings as they stood after the rule, in one cell of at most 30,000 characters (D-077). Each string of a finding takes
+// at most 1,000 characters of the cell, and a longer one is cut between two characters and ends in a mark. The blocking
+// findings go first, in the order of the review, and every one of them is kept: when they would not fit at that length, each
+// of their strings is cut to 100, which holds the 50 a verdict may have. The comments follow, and one that does not fit in
+// what is left is passed over for those after it. A character that clean takes out of a writer's note is written as its
+// escape, so that the cell shows it and reads back as it was.
+const cellMost = 30000;
+const cutMark = ' (cut)';
+const cellText = (v) => JSON.stringify(v).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''));
+const bounded = (t, most) => {
+  const text = String(t);
+  if (cellText(text).length - 2 <= most) return text;
+  let out = '';
+  let used = 0;
+  for (const c of text) {
+    const w = cellText(c).length - 2;
+    if (used + w > most - cutMark.length) break;
+    out += c;
+    used += w;
+  }
+  return out + cutMark;
+};
+// The fields of each basis, as the schema of a verdict has them. Nothing else of a finding is kept.
+const basisFields = { acceptance_criterion: ['criterion'], test: ['file', 'name'], policy_rule: ['rule'], behavioural_defect: ['expected', 'observed'], weakened_check: ['file', 'does'] };
+const storedOf = (f, most) => {
+  const out = { severity: f.severity === 'blocking' ? 'blocking' : 'comment', message: bounded(f.message === undefined ? '' : f.message, most) };
+  if (f.path !== undefined) out.path = bounded(f.path, most);
+  if (Number.isInteger(f.line)) out.line = f.line;
+  if (f.rests_on && typeof f.rests_on === 'object') {
+    const r = f.rests_on;
+    out.rests_on = { kind: bounded(r.kind, most) };
+    for (const k of Object.prototype.hasOwnProperty.call(basisFields, r.kind) ? basisFields[r.kind] : []) if (r[k] !== undefined) out.rests_on[k] = bounded(r[k], most);
+  }
+  return out;
+};
+const foundBlocking = rv.findings.filter((f) => f && typeof f === 'object' && f.severity === 'blocking');
+const foundComments = rv.findings.filter((f) => f && typeof f === 'object' && f.severity !== 'blocking');
+let kept = foundBlocking.map((f) => storedOf(f, 1000));
+if (cellText(kept).length > cellMost) kept = foundBlocking.map((f) => storedOf(f, 100));
+for (const f of foundComments) {
+  const item = storedOf(f, 1000);
+  if (cellText(kept.concat([item])).length <= cellMost) kept.push(item);
 }
-const findingsText = rv.findings.length > 0 ? JSON.stringify(kept) : '';
+const findingsText = rv.findings.length > 0 ? cellText(kept) : '';
 const row = {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
@@ -4873,7 +4982,9 @@ const checkTheRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const pick = $('Pick one issue').first().json;
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
@@ -4903,7 +5014,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   throw new Error('The Run log did not take the row of this ' + pick.stage + ' of ' + pick.issue.key + ', with '
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
     + linear
-    + ' The answer: ' + JSON.stringify(written).slice(0, 200) + '.'
+    + ' The answer: ' + cut(JSON.stringify(written), 200) + '.'
     + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
 }
 return $input.all();`
@@ -4922,7 +5033,9 @@ const checkTheReport = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 if (ran('Report after the row')) {
   const res = $('Report after the row').first().json || {};
   const data = res.data && typeof res.data === 'object' ? res.data : null;
@@ -4931,7 +5044,7 @@ if (ran('Report after the row')) {
     const pick = $('Pick one issue').first().json;
     throw new Error('Linear did not take all of the report of the ' + (pick.stage === 'update' ? 'update of ' : 'attempt at ') + pick.issue.key
       + '. Its row is in the Run log. The issue may still be In Progress with the ready label, which keeps the loop from taking another. Linear: '
-      + (res.errors ? JSON.stringify(res.errors) : 'no answer').slice(0, 200));
+      + cut(res.errors ? JSON.stringify(res.errors) : 'no answer', 200));
   }
 }
 return $input.all();`
@@ -5042,7 +5155,9 @@ const readTheSettles = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// One item whatever was settled, so that what follows runs once. The amount is the one the ledger says it holds.
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+// One item whatever was settled, so that what follows runs once. The amount is the one the ledger says it holds.
 const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const closing = $('Close the budget').all().map((i) => i.json).filter((c) => c.none !== true);
 const answers = ran('Settle the budget') ? $input.all().map((i) => i.json) : [];
@@ -5063,7 +5178,7 @@ return [{ json: {
   any: closing.length > 0,
   settled_usd: Math.round(settled * 1e9) / 1e9,
   notice: notice.join(','),
-  open: open.join(', ').slice(0, 500),
+  open: cut(open.join(', '), 500),
 } }];`
     }
   }
@@ -5077,13 +5192,15 @@ const runLogRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
+const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const record = $('Build the record').first().json;
 const res = first('Report on the issue');
 const row = { ...record.row };
 // Errors with no data at all are a report Linear ran none of.
-if (res && res.errors) row.detail = (row.detail + ' linear: ' + (!('data' in res) ? 'not run ' : '') + JSON.stringify(res.errors).slice(0, 200)).trim();
+if (res && res.errors) row.detail = (row.detail + ' linear: ' + (!('data' in res) ? 'not run ' : '') + cut(JSON.stringify(res.errors), 200)).trim();
 // A report that got no answer leaves the issue as it was in Linear, and somebody has to put that right.
 else if (res && (res.data === undefined || res.data === null)) row.detail = (row.detail + ' linear: no answer').trim();
 // What the ledger held for this execution and what it counted at the end, the hold for settling a merge included.
