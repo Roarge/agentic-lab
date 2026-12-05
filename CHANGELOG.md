@@ -6,10 +6,12 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- The check of a plan during its own planning run, built on 5 December 2026 and not yet deployed (D-074, GitHub issue 54). The harness writes the answer it would hand over to `/out/answer-<n>.txt`, the runner has the control service validate it as the workflow does after the run and writes what was found to `/task/answer-<n>.json`, which the container cannot write, and the harness asks the same session for the plan again with `prompts/planner.again.md` while `planner.answer_tries`, 2 in `config/loop.yaml`, and the run's turns last. The run record keeps `answer_checks`, the runner logs `answer_checked` and the harness logs `asked_again`. The workflow's part, which sends `answer_check` with each planning run and keeps `answer_checks` in the Run log, is described and not built.
 - A bug report for the node, filed in Linear: the requests for several input items of one execution must start at least 200 ms apart, which ROA-11 broke by making a new request helper for each item (D-071). It is graded simple and stays outside the set of thirty with the split `none`.
 
 ### Changed
 
+- A finding of the control service on a length, a count or a number names the limit the schema sets, such as `is longer than 300 characters` where it said `is too long`. `prompts/planner.system.md` says that the plan is checked when the planner finishes and that it may be asked for again, and the results page names each planning run in which a check during the run found a fault in the plan (D-074).
 - A pull request of the loop that no longer merges is handed back when its issue is In Progress without the ready label, where Linear's GitHub integration moves it once the pull request opens, as well as from In Review. An issue In Progress with the label is an attempt or an update under way and is left alone, and the look reads each issue's labels with its state (D-073, GitHub issue 55).
 - The period on one fixed model takes issues in the order their dependencies allow, held back or not, since the node cannot be built without ROA-11 and ROA-6. A held-back issue is still never used to set the routing table, from its replays or its live rows (D-072, which changes a sentence of D-055).
 - `scripts/check-backlog.py` counts the set of thirty by its split and expects 34 tasks, and `scripts/file-issues.py` ranks a task that owns no requirement by the first one it verifies (D-071).

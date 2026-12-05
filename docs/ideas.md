@@ -15,6 +15,8 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **A kill switch on the canvas.** One node at the head of every lane that reads the stop flag, so that the screenshot shows it.
 - **Attention spent per merge.** Time between the pull request opening and the decision on it, as a metric beside cost.
 - **Evidence for non-engineers.** A first paragraph on every pull request that a product manager can read, tested by asking a small model what the change does and comparing its answer with the issue.
+- **Ask the reviewer again for a verdict that cannot be read.** A plan that cannot be taken is asked for again in its run (D-074). The review is one request, and `review_invalid` leaves the change as a draft pull request for a person. A second request with the control service's findings would need its own part in `Plan the spend` and `Close the budget`, a limit on its size and the scans of the first. Worth it if `review_invalid` turns up more than once.
+- **Check the plan's tests against its commits during the run.** `plan_tests_missing` is found only after the run, when the runner has exported the planner's commits. The runner could read the work copy's commits when the harness writes an answer and add the finding to the check of D-074. That reads a repository the agent is still writing, which is a new path for untrusted input and needs a review of its own before it is built.
 - **A list of paths a change may touch** in place of the list of paths it must not, in the node repository's guard and in the policy. Stricter against a file name nobody thought of, and it refuses honest work whenever a node needs a new path. Judge it once the first nodes show which paths a normal change needs (D-031).
 
 ## The evaluation

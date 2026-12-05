@@ -103,7 +103,8 @@ The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_
 |---|---|---|
 | `/workspace` | The workspace's work copy of the node's repository, a subpath of the shared data volume | Read and write |
 | `/workspace/node_modules` | Dependency cache for this lockfile | Read only |
-| `/task` | The issue text, the plan, the instructions | Read only |
+| `/task` | `task.json` with the prompts and the run's settings, and for a planning run whose answer is checked the runner's `answer-<n>.json` for each answer (D-074) | Read only |
+| `/out` | `transcript.jsonl`, `result.json` and, for a planning run whose answer is checked, the harness's `answer-<n>.txt`. The runner reads each of them as untrusted: a regular file, no link followed, a cap on its size | Read and write |
 | `/home/agent` and `/tmp` | Temporary file systems that vanish with the container | Read and write, no execute on `/tmp` |
 | Everything else | The image | Read only |
 
