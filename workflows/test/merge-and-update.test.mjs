@@ -148,7 +148,12 @@ ok('a row without the number of a pull request opened nothing', read[0].count ==
 
 const lookedAt = readOpen({ statusCode: 200, body: listing.filter((x) => x.number !== 26 && x.number !== 27) });
 const detail = (n, mergeable, head = HEAD) => ({ statusCode: 200, body: { number: n, state: 'open', mergeable, head: { sha: head } } });
-const inReview = (n, state = states['In Review']) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, state: { id: state, type: 'started' } });
+// An issue as Linear gives it to the look, with the ids of its labels. A pull request opened for an issue makes Linear's
+// GitHub integration move it to In Progress by itself, seconds after the loop set In Review (D-036, D-073).
+const READY = config.linear.label_ready;
+const linearIssue = (n, state, labelIds = [], labels = { nodes: labelIds.map((id) => ({ id })), pageInfo: { hasNextPage: false } }) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n,
+  state: { id: state, type: 'started' }, ...(labels === 'none' ? {} : { labels }) });
+const inReview = (n, state = states['In Review']) => linearIssue(n, state);
 const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statusCode: 200, body: { object: { sha: MAIN } } }, issues = [inReview(12), inReview(13)], rows = [{}], limit = 0, looked = lookedAt, readError = false, notices = [{}] } = {}) => {
   const cfg = { ...config, merge: { ...config.merge, open_pull_requests: limit } };
   const ran = { 'Parse configuration': { ...base, config: cfg }, 'Read the open pull requests': looked };
@@ -222,10 +227,31 @@ look = choose({ ref: { statusCode: 404 } });
 ok('without the default branch head there is no pair to note: nothing is handed back', look.hand_back === null);
 look = choose({ issues: null });
 ok('Linear did not give the issues: nothing is handed back', look.hand_back === null);
-for (const [name, state] of [['Todo', states['Todo']], ['In Progress', states['In Progress']], ['Done', states['Done']], ['Backlog', states['Backlog']]]) {
-  look = choose({ issues: [inReview(12, state), inReview(13)] });
-  ok('an issue in ' + name + ' is left where a person put it', look.hand_back === null);
+for (const [name, state] of [['Todo', states['Todo']], ['Done', states['Done']], ['Backlog', states['Backlog']], ['Canceled', states['Canceled']], ['Duplicate', 'uuid-state-duplicate']]) {
+  for (const labels of [[], [READY]]) {
+    look = choose({ issues: [linearIssue(12, state, labels), inReview(13)] });
+    ok('an issue in ' + name + (labels.length ? ' with' : ' without') + ' the ready label is left where a person put it', look.hand_back === null);
+  }
 }
+// ---- In Progress: where Linear's GitHub integration puts an issue whose pull request opened, and where an attempt runs
+ok('the look asks for the labels of the issues in the same query as their states', /nodes \{ id identifier state \{ id type \} labels\(first: 100\) \{ nodes \{ id \} pageInfo \{ hasNextPage \} \} \}/.test(lookedAt[0].issues_query.query),
+  lookedAt[0].issues_query.query);
+look = choose({ issues: [linearIssue(12, states['In Progress']), inReview(13)] });
+ok('an issue In Progress without the ready label waits on its pull request, and is handed back as one In Review is', look.hand_back !== null && look.hand_back.number === 12
+  && look.hand_back.asked.join() === 'comment,label,todo' && (look.hand_back.move || NONE).variables.id === 'uuid-12' && (look.hand_back.move || NONE).variables.state === states['Todo']);
+look = choose({ issues: [linearIssue(12, states['In Progress'], ['uuid-some-other-label']), inReview(13)] });
+ok('so is one with other labels only', look.hand_back !== null && look.hand_back.number === 12);
+look = choose({ issues: [linearIssue(12, states['In Progress'], [READY]), inReview(13)] });
+ok('an issue In Progress with the ready label is an attempt or an update under way, and is never handed back', look.hand_back === null && !look.not_known.includes(12));
+look = choose({ details: [detail(12, false), detail(13, false)], issues: [linearIssue(12, states['In Progress'], [READY]), linearIssue(13, states['In Progress'])] });
+ok('and the next pull request can still go back', look.hand_back !== null && look.hand_back.number === 13);
+for (const [label, labels] of [['no labels at all', 'none'], ['labels that are null', null], ['labels without a list', { pageInfo: { hasNextPage: false } }],
+  ['a list of labels with more behind it', { nodes: [], pageInfo: { hasNextPage: true } }], ['a list of labels without its page', { nodes: [] }], ['a label without an id', { nodes: [{ name: 'x' }], pageInfo: { hasNextPage: false } }]]) {
+  look = choose({ issues: [linearIssue(12, states['In Progress'], [], labels), inReview(13)] });
+  ok('an issue In Progress with ' + label + ' is not known, and nothing is handed back from it', look.hand_back === null && look.not_known.includes(12), JSON.stringify([look.hand_back && look.hand_back.number, look.not_known]));
+}
+look = choose({ issues: [linearIssue(12, states['In Review'], [], 'none'), inReview(13)] });
+ok('an issue In Review needs no labels to be handed back', look.hand_back !== null && look.hand_back.number === 12);
 look = choose({ issues: [inReview(13)] });
 ok('an issue that no longer exists is left alone', look.hand_back === null);
 
@@ -341,6 +367,11 @@ look = choose({ rows: [firstRow(1, ALL, 606), secondRow(1, ALL, ['label'], ['tod
 ok('an issue a person moved since is left where it is', look.hand_back === null);
 look = choose({ rows: [firstRow(1, ALL, 607), secondRow(1, ALL, ['label'], ['todo'], 607, 'failed', 'hand_back_failed', MOVE_SENT)], issues: [inReview(12, states['Todo']), inReview(13)] });
 ok('an issue in Todo that the hand-back did not move there is left where it is', look.hand_back === null);
+look = choose({ rows: [firstRow(1, ALL, 609), secondRow(1, ALL, ['label'], ['todo'], 609, 'failed', 'hand_back_failed', MOVE_SENT)], issues: [linearIssue(12, states['In Progress'], [READY]), inReview(13)] });
+ok('an issue In Progress with the label the hand-back put on, whose move to Todo Linear refused, is moved again', look.hand_back !== null && look.hand_back.asked.join() === 'comment,todo'
+  && fieldsOf(look.hand_back).join() === 'commentCreate,issueUpdate', JSON.stringify(look.hand_back && look.hand_back.asked));
+look = choose({ rows: [firstRow(1, ALL, 610), secondRow(1, ALL, ['label', 'todo'], ['comment'], 610, 'failed', 'hand_back_failed', ALL)], issues: [linearIssue(12, states['In Progress'], [READY]), inReview(13)] });
+ok('one the hand-back put in Todo with the label, and which is In Progress with it now, is an update under way, and its comment waits', look.hand_back === null);
 look = choose({ rows: [firstRow(1, ALL, 611), firstRow(2, ['label', 'todo'], 612), firstRow(3, ['label', 'todo'], 613)] });
 ok('after three tries for the same two heads nothing more is asked', look.hand_back === null);
 look = choose({ rows: [firstRow(1, ALL, 621), secondRow(1, ALL, ['comment'], [], 621, 'failed', 'hand_back_stopped')] });
@@ -539,6 +570,9 @@ ok('and for a write', ['ROA-30', 'outcome pull_request', 'pull request 40', 'wor
 // The fields the look reads to know a pull request as the loop's, from its code, each named in the runbook's steps.
 const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
 const rowStep = RUNBOOK.slice(RUNBOOK.indexOf('- At `Check the row`'), RUNBOOK.indexOf('- At `Check the report`'));
+const handBackSaid = RUNBOOK.slice(RUNBOOK.indexOf('Before it takes an issue, each execution of a live run asks GitHub'), RUNBOOK.indexOf('An issue in Todo with the ready label and an open pull request of the loop'));
+ok('the runbook says which issues wait on their pull request: In Review, or In Progress without the ready label', /In Review, or In Progress without the ready label/.test(handBackSaid)
+  && /In Progress with the ready label is an attempt or an update under way/.test(handBackSaid) && !/its issue is in In Review, the loop hands/.test(handBackSaid) && /labels/.test(handBackSaid), handBackSaid.slice(0, 400));
 const lookCode = SOURCE.slice(SOURCE.indexOf("name: 'Read the open pull requests'"), SOURCE.indexOf("name: 'Any to look at?'"));
 // error is what n8n puts on an item when the table could not be read, and not a column of the Run log.
 const lookFields = [...new Set([...lookCode.matchAll(/\br\.([a-z_]+)\b/g)].map((m) => m[1]))].filter((f) => f !== 'error');

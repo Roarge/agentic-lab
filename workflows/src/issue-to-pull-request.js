@@ -535,9 +535,10 @@ const countKnown = res.body.length < 100;
 // A draft is left for a person and is never handed back. The others are looked at, the oldest first, at most 50 in one execution.
 const looked = all.filter((p) => !p.draft).slice(0, 50);
 // One query for the issues of all of them, by their numbers in the team. An issue that no longer exists is simply not in the answer.
+// The labels come with the state, since an issue In Progress waits on its pull request only without the ready label.
 const numbers = [...new Set(looked.map((p) => Number(p.key.split('-')[1])))];
 const issuesQuery = {
-  query: 'query Theirs($team: ID!, $numbers: [Float!]) { issues(first: 100, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } } } }',
+  query: 'query Theirs($team: ID!, $numbers: [Float!]) { issues(first: 100, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } labels(first: 100) { nodes { id } pageInfo { hasNextPage } } } } }',
   variables: { team: config.linear.team_id, numbers },
 };
 const common = { known: true, all, count, count_known: countKnown, issues_query: issuesQuery };
@@ -792,10 +793,21 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
     if (asked.length === 0) continue;
     const issue = issues.find((x) => x && x.identifier === p.key);
     // Only an issue that waits on its pull request goes back, or one this hand-back moved to Todo already. One a person has
-    // moved is left where it is.
+    // moved is left where it is. The loop sets In Review when it opens a pull request, and Linear's GitHub integration then
+    // moves the issue to In Progress by itself (D-036), so an issue In Progress without the ready label waits as well. With
+    // the label it is an attempt or an update under way, unless this hand-back put the label on and its move to Todo is not
+    // done yet. Labels that cannot be read in full leave an issue In Progress not known, and it is looked at next time.
     const states = config.linear.states;
-    const waits = !!issue && issue.identifier === p.key && !!issue.state
-      && (issue.state.id === states['In Review'] || (firsts.length > 0 && done.includes('todo') && issue.state.id === states['Todo']));
+    const state = issue && issue.identifier === p.key && issue.state ? issue.state.id : '';
+    const inProgress = state !== '' && state === states['In Progress'];
+    const lb = issue && issue.labels && typeof issue.labels === 'object' ? issue.labels : null;
+    const labelsRead = lb !== null && Array.isArray(lb.nodes) && lb.nodes.every((l) => l && typeof l.id === 'string') && !!lb.pageInfo && lb.pageInfo.hasNextPage === false;
+    if (inProgress && !labelsRead) { notKnown.push(p.number); continue; }
+    const ready = labelsRead && lb.nodes.some((l) => l.id === config.linear.label_ready);
+    const waits = state !== '' && (state === states['In Review']
+      || (inProgress && !ready)
+      || (inProgress && firsts.length > 0 && done.includes('label') && !done.includes('todo'))
+      || (firsts.length > 0 && done.includes('todo') && state === states['Todo']));
     if (!waits) continue;
     const tick = String.fromCharCode(96);
     const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };
