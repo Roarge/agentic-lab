@@ -29,9 +29,16 @@ export interface Step {
 
 export interface SessionResult {
   init: InitReport | null;
-  /** The last step's result, with the turns and the estimated cost of every step. */
+  /**
+   * The SDK's result. For a session of one step it is the SDK's own, as the
+   * harness kept it before D-074. For more steps it is the last step's, with
+   * the turns, the durations and the permission denials of every step added
+   * up. The SDK keeps the cost and the use of each model across a resume, so
+   * the last step's figures for those are already the whole session's.
+   */
   result: ResultReport | null;
   finalMessage: string | null;
+  /** The turns the steps took, each counted at most up to its own cap, which is what the task has left. */
   turns: number;
   /** How often the session was asked again. */
   asked: number;
@@ -152,6 +159,30 @@ export async function checkOf(
   }
 }
 
+/** The sum of a figure over the steps, or null when a step did not give it. */
+function total(results: readonly ResultReport[], pick: (r: ResultReport) => number | null): number | null {
+  let sum = 0;
+  for (const r of results) {
+    const value = pick(r);
+    if (value === null) return null;
+    sum += value;
+  }
+  return sum;
+}
+
+/** One result for the session, as SessionResult.result describes it. */
+function merged(results: readonly ResultReport[]): ResultReport | null {
+  const last = results[results.length - 1];
+  if (last === undefined || results.length === 1) return last ?? null;
+  return {
+    ...last,
+    num_turns: total(results, (r) => r.num_turns),
+    duration_ms: total(results, (r) => r.duration_ms),
+    duration_api_ms: total(results, (r) => r.duration_api_ms),
+    permission_denials: total(results, (r) => r.permission_denials),
+  };
+}
+
 function sessionIdOf(message: unknown): string | null {
   if (!isRecord(message) || message['type'] !== 'system' || message['subtype'] !== 'init') return null;
   return typeof message['session_id'] === 'string' ? message['session_id'] : null;
@@ -162,7 +193,7 @@ export async function converse(o: SessionOptions): Promise<SessionResult> {
   const out: SessionResult = { init: null, result: null, finalMessage: null, turns: 0, asked: 0, error: null };
   let step: Step = { prompt: o.task.prompt, maxTurns: o.task.max_turns, resume: null };
   let session: string | null = null;
-  let cost: number | null = null;
+  const results: ResultReport[] = [];
   for (;;) {
     let result: ResultReport | null = null;
     try {
@@ -171,7 +202,7 @@ export async function converse(o: SessionOptions): Promise<SessionResult> {
         session = sessionIdOf(message) ?? session;
         const init = readInit(message);
         if (init !== null) {
-          out.init ??= init;
+          out.init = init;
           continue;
         }
         const seen = readResult(message);
@@ -188,10 +219,11 @@ export async function converse(o: SessionOptions): Promise<SessionResult> {
       if (!echoOfResult) out.error ??= err instanceof Error ? `${err.name}: ${err.message}` : 'unknown failure';
     }
     if (result !== null) {
-      // An SDK that stops at its cap counts the turn it did not take.
+      // An SDK that stops at its cap counts the turn it did not take, so a
+      // step is counted at most up to its cap for what the next may take.
       out.turns += Math.min(result.num_turns ?? step.maxTurns, step.maxTurns);
-      if (result.total_cost_usd !== null) cost = (cost ?? 0) + result.total_cost_usd;
-      out.result = { ...result, num_turns: out.turns, total_cost_usd: cost };
+      results.push(result);
+      out.result = merged(results);
     }
     const n = out.asked + 1;
     const left = o.task.max_turns - out.turns;

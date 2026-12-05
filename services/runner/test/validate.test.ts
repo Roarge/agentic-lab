@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { harnessTask } from '../src/runner.js';
 import { credentialFromAuthorization, modelKeyFromHeaders, Secret } from '../src/secret.js';
 import {
   parseIdentityScanRequest,
@@ -288,6 +289,16 @@ describe('the check of a planning run\'s answer', () => {
     ];
     for (const over of bad) assert.throws(() => parseRunRequest(runBody({ answer_check: check(over) }), HOSTS), ValidationError, JSON.stringify(over));
     assert.throws(() => parseRunRequest(runBody({ answer_check: 'plan' }), HOSTS), ValidationError);
+  });
+
+  it('leaves the harness task of a run without it as it was before the check existed, and adds the tries last when given', () => {
+    const plain = harnessTask(parseRunRequest(runBody(), HOSTS));
+    // The fields and their order as on e7e5e26, so that task.json is the same bytes.
+    assert.deepEqual(Object.keys(plain), ['model', 'system_prompt', 'prompt', 'max_turns', 'git_author', 'effort', 'max_output_tokens', 'disable_experimental_betas']);
+    const checked = harnessTask(parseRunRequest(runBody({ answer_check: check() }), HOSTS));
+    assert.deepEqual(Object.keys(checked), [...Object.keys(plain), 'answer_tries']);
+    assert.equal(checked.answer_tries, 2);
+    assert.equal(JSON.stringify({ ...checked, answer_tries: undefined }), JSON.stringify(plain));
   });
 });
 

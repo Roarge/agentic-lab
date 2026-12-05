@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { FINAL_MESSAGE_LIMIT } from '../src/result.js';
+import { assistantText, buildResult, FINAL_MESSAGE_LIMIT, readInit, readResult } from '../src/result.js';
 import { converse, type Step } from '../src/session.js';
 import { validateTask } from '../src/task.js';
 
@@ -37,12 +37,12 @@ function task(answerTries?: number, maxTurns = 10): ReturnType<typeof validateTa
 
 const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
-/** The messages of one step of a scripted session. */
-function step(text: string, turns: number, subtype = 'success'): unknown[] {
+/** The messages of one step of a scripted session. The SDK reports the cost of the whole session so far. */
+function step(text: string, turns: number, subtype = 'success', cost = 0.5): unknown[] {
   return [
     { type: 'system', subtype: 'init', session_id: 'session-1', model: 'claude-opus-5-5', tools: ['Read'] },
     { type: 'assistant', message: { content: [{ type: 'text', text }] } },
-    { type: 'result', subtype, is_error: subtype !== 'success', num_turns: turns, total_cost_usd: 0.5 },
+    { type: 'result', subtype, is_error: subtype !== 'success', num_turns: turns, total_cost_usd: cost, duration_ms: 1000 * turns },
   ];
 }
 
@@ -75,7 +75,7 @@ describe('a session whose answer is checked', () => {
     const { outDir, taskDir } = setup();
     check(taskDir, 1, { n: 1, sha256: sha('Here is the plan: {}'), valid: false, message: 'The check found a fault. Send the plan again.' });
     check(taskDir, 2, { n: 2, sha256: sha('{}'), valid: true });
-    const play = scripted([step('Here is the plan: {}', 7), step('{}', 1)]);
+    const play = scripted([step('Here is the plan: {}', 7), step('{}', 1, 'success', 0.8)]);
     const again: number[] = [];
     const r = await converse({ ...quick, task: task(2), ask: play.ask, outDir, taskDir, onAskAgain: (n) => again.push(n) });
     assert.deepEqual(play.asked, [
@@ -87,7 +87,9 @@ describe('a session whose answer is checked', () => {
     assert.equal(r.turns, 8);
     assert.equal(r.asked, 1);
     assert.equal(r.result?.num_turns, 8);
-    assert.equal(r.result?.total_cost_usd, 1);
+    // The SDK keeps the session's cost across a resume, so the last step's figure is the run's.
+    assert.equal(r.result?.total_cost_usd, 0.8);
+    assert.equal(r.result?.duration_ms, 8000);
     assert.equal(readFileSync(path.join(outDir, 'answer-1.txt'), 'utf8'), 'Here is the plan: {}');
     assert.equal(readFileSync(path.join(outDir, 'answer-2.txt'), 'utf8'), '{}');
   });
@@ -183,3 +185,85 @@ describe('a stop while the harness waits for a check', () => {
     }
   });
 });
+
+/** The loop of the harness on e7e5e26, before D-074, as the reference for a session that is never asked again. */
+async function before(stream: AsyncIterable<unknown>): Promise<{ init: unknown; result: unknown; error: string | null; finalMessage: string | null }> {
+  let init: ReturnType<typeof readInit> = null;
+  let result: ReturnType<typeof readResult> = null;
+  let error: string | null = null;
+  let finalMessage: string | null = null;
+  try {
+    for await (const message of stream) {
+      const seenInit = readInit(message);
+      if (seenInit !== null) {
+        init = seenInit;
+        continue;
+      }
+      const seenResult = readResult(message);
+      if (seenResult !== null) {
+        result = seenResult;
+        continue;
+      }
+      if ((message as { type?: unknown }).type === 'assistant') finalMessage = assistantText(message) ?? finalMessage;
+    }
+  } catch (err) {
+    const echoOfResult = result !== null && result.is_error && error === null;
+    if (!echoOfResult) error ??= err instanceof Error ? `${err.name}: ${err.message}` : 'unknown failure';
+  }
+  return { init, result, error, finalMessage };
+}
+
+describe('a session that is never asked again', () => {
+  const init = (model: string): unknown => ({ type: 'system', subtype: 'init', session_id: 'session-1', model, tools: ['Read', 'Bash'], claude_code_version: '9.9.9', permissionMode: 'dontAsk' });
+  const text = (t: string): unknown => ({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+  const tool = { type: 'assistant', message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] } };
+  const result = (over: Record<string, unknown>): unknown => ({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    num_turns: 3,
+    total_cost_usd: 0.25,
+    usage: { input_tokens: 10, output_tokens: 5 },
+    modelUsage: { m: { costUSD: 0.25 } },
+    duration_ms: 1200,
+    duration_api_ms: 900,
+    stop_reason: 'end_turn',
+    permission_denials: [],
+    ...over,
+  });
+  // The streams a run without a check can give: one that ends, one that runs out of turns and then throws
+  // as the SDK does, one that throws with no result, one with two inits and unknown figures.
+  const streams: [string, unknown[], Error | null][] = [
+    ['ends normally', [init('m'), tool, text('Done.'), result({})], null],
+    ['runs out of turns', [init('m'), tool, text('Half way.'), tool, result({ subtype: 'error_max_turns', is_error: true, num_turns: 7, errors: ['Reached maximum number of turns (6)'] })], new Error('Claude Code returned an error result: Reached maximum number of turns (6)')],
+    ['breaks off', [init('m'), text('Started.')], new TypeError('fetch failed')],
+    ['has two inits and figures not known', [init('m'), init('n'), text('A.'), text('  '), result({ num_turns: null, total_cost_usd: null, duration_ms: null })], null],
+  ];
+  const play = (messages: unknown[], fault: Error | null): AsyncIterable<unknown> =>
+    (async function* () {
+      for (const m of messages) {
+        await Promise.resolve();
+        yield m;
+      }
+      if (fault !== null) throw fault;
+    })();
+
+  for (const tries of [0, 2]) {
+    for (const [name, messages, fault] of streams) {
+      it(`gives result.json the bytes the harness gave before the check existed, for a run that ${name}, with answer_tries ${String(tries)}`, async () => {
+        const { outDir, taskDir } = setup();
+        // With tries, the one check there is takes the answer.
+        check(taskDir, 1, { n: 1, sha256: null, valid: null });
+        const now = await converse({ ...quick, task: task(tries, 6), ask: () => play(messages, fault), outDir, taskDir });
+        const then = await before(play(messages, fault));
+        const at = new Date('2026-12-05T10:00:00Z');
+        const fields = { started: at, finished: at, model: 'm', systemPrompt: 'You plan.', sdkVersion: '0.3.335', settingSources: [], applied: null };
+        assert.equal(
+          JSON.stringify(buildResult({ ...fields, init: now.init, result: now.result, error: now.error, finalMessage: now.finalMessage })),
+          JSON.stringify(buildResult({ ...fields, init: then.init as typeof now.init, result: then.result as typeof now.result, error: then.error, finalMessage: then.finalMessage })),
+        );
+      });
+    }
+  }
+});
+

@@ -368,6 +368,35 @@ export function mergeAnswer(ws: WorkspaceRecord, m: MergeRecord): MergeAnswer {
   };
 }
 
+/**
+ * The harness's task.json for a run. A run without answer_check gets the
+ * fields it got before D-074, in the same order, so its file is the same.
+ */
+export function harnessTask(req: RunRequest): {
+  model: string;
+  system_prompt: string;
+  prompt: string;
+  max_turns: number;
+  git_author: RunRequest['git_author'];
+  effort: RunRequest['effort'];
+  max_output_tokens: number;
+  disable_experimental_betas: boolean;
+  answer_tries?: number;
+} {
+  return {
+    model: req.model,
+    system_prompt: req.system_prompt,
+    prompt: req.prompt,
+    max_turns: req.caps.max_turns,
+    git_author: req.git_author,
+    effort: req.effort,
+    max_output_tokens: req.max_output_tokens,
+    disable_experimental_betas: req.disable_experimental_betas,
+    // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
+    ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
+  };
+}
+
 export class Runner {
   readonly #config: Config;
   readonly #docker: Docker;
@@ -1359,18 +1388,7 @@ export class Runner {
     const runDirRel = this.#rel(ws.id, 'runs', run.id);
     for (const sub of ['task', 'out', 'export']) await fs.mkdir(this.#abs(path.posix.join(runDirRel, sub)), { recursive: true, mode: 0o755 });
 
-    const task = {
-      model: req.model,
-      system_prompt: req.system_prompt,
-      prompt: req.prompt,
-      max_turns: req.caps.max_turns,
-      git_author: req.git_author,
-      effort: req.effort,
-      max_output_tokens: req.max_output_tokens,
-      disable_experimental_betas: req.disable_experimental_betas,
-      // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
-      ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
-    };
+    const task = harnessTask(req);
     // Read-only twice over: the mount is read-only, and so is the file.
     await fs.writeFile(this.#abs(path.posix.join(runDirRel, 'task', 'task.json')), `${JSON.stringify(task, null, 2)}\n`, { mode: 0o444 });
 
