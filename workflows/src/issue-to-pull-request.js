@@ -1568,6 +1568,15 @@ const runBody = {
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
+// A planning run's answer is checked during the run by the control service, through the runner, and the session is asked for
+// it again while a check finds a fault (D-074). The runner refuses a run whose check it could not make, so an issue whose key
+// or criteria it would not take runs without one, as before, and its plan is checked after the run alone. No tries, as in a
+// stored configuration from before the check, sends none.
+const answerTries = config.planner.answer_tries;
+if (stage === 'plan' && Number.isInteger(answerTries) && answerTries > 0 && criteria.length >= 1 && criteria.length <= 50
+  && new Set(criteria).size === criteria.length && /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/.test(issue.key)) {
+  runBody.answer_check = { kind: 'plan', issue_key: issue.key, criteria, tries: answerTries, again_prompt: config.prompts.planner_again };
+}
 return [{ json: {
   issue: { id: issue.id, key: issue.key, title: issue.title, url: issue.url, updated_at: issue.updated_at || '' },
   stage,
@@ -2774,6 +2783,18 @@ for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
 if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
 const summary = typeof result.final_message === 'string' ? result.final_message.slice(0, 12000) : '';
+// What the run record keeps of the checks of a planning run's answer (D-074): for each answer its number, whether it was taken
+// and the rules that failed. Nothing else of the checks reaches the Run log, and a run without any has null.
+const answerChecks = run && Array.isArray(run.answer_checks) && run.answer_checks.length > 0
+  ? run.answer_checks.slice(0, 3).map((c) => {
+    const e = c && typeof c === 'object' ? c : {};
+    return {
+      n: Number.isInteger(e.n) ? e.n : null,
+      valid: typeof e.valid === 'boolean' ? e.valid : null,
+      rules: Array.isArray(e.rules) ? e.rules.filter((r) => typeof r === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(r)).slice(0, 20) : [],
+    };
+  })
+  : null;
 return [{ json: {
   ok: cause === '',
   cause,
@@ -2812,6 +2833,7 @@ return [{ json: {
     exit: run ? run.exit : null,
     cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,
     request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,
+    answer_checks: answerChecks,
   }),
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
   scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },
@@ -4374,7 +4396,10 @@ const reasons = {
   change_not_allowed: 'the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies',
   no_change: 'nothing was committed',
   plan_check_error: 'the plan could not be checked',
-  plan_invalid: 'the plan did not hold up: it has to name a test in the acceptance directory for every criterion of the issue, and no test twice',
+  plan_invalid: 'the plan could not be taken. A plan is asked for as one JSON object and nothing else, in the form set for a plan and within its limits,'
+    + ' with no field twice. It is for this issue, names every acceptance criterion of the issue once and no other, and gives each a test file in the'
+    + ' acceptance directory of the issue, ending in ' + tick + '.test.mts' + tick + ' or ' + tick + '.feature' + tick + ', with no test named twice. Every file it names is'
+    + ' a plain relative path with no hidden file or folder, and no file to change is under the acceptance tests',
   plan_tests_missing: 'the plan names a test that is not in the committed files',
   tag_refused: 'the tag for the acceptance tests could not be pushed',
   verify_error: 'the change could not be checked',
