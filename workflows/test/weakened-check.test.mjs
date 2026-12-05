@@ -117,7 +117,7 @@ for (const id of [223, 276]) {
 // ---------------------------------------------------------------- every path the runner lets into a change can be named
 
 // The runner's own rule on a path decides which of these it lets into a change. Each it lets in has to be one a finding can
-// name, as its path and as the file of a weakened check, and is then judged by exact membership (GitHub issue 58, second round).
+// name, as its path and as the file of a weakened check, and is then judged by exact membership (GitHub issue 60, second round).
 const ch = (n) => String.fromCharCode(n);
 const MAALINGER = 'features/steps/m' + ch(0xe5) + 'linger.steps.mts';
 const CANDIDATES = [MAALINGER, 'features/steps/a b.steps.mts', MAALINGER.normalize('NFD'), 'docs/@roar+review.md', 'nodes/MetNo/a' + tick + 'b.ts', "nodes/MetNo/it's (1).ts",
@@ -334,7 +334,7 @@ const shownOf = (name) => { const c = code(name); const i = c.indexOf('const sho
 ok('Assess the review treats a path as Compose pull request treats the paths of its findings, word for word', inertOf('Assess the review') !== null && inertOf('Assess the review') === inertOf('Compose pull request')
   && plainOf('Assess the review') === plainOf('Compose pull request') && shownOf('Assess the review') === shownOf('Compose pull request'));
 
-// ---------------------------------------------------------------- long and odd strings of a finding (GitHub issue 58, third round)
+// ---------------------------------------------------------------- long and odd strings of a finding (GitHub issue 60, third round)
 
 // The characters clean takes out of a writer's note, as Pick one issue names them: every control character but the line
 // break and the tab, the line and paragraph separators, and every character that hides or turns text.

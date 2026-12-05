@@ -1,4 +1,4 @@
-// A text is cut between two characters wherever a workflow cuts one (GitHub issue 58, third round). A path may now hold a
+// A text is cut between two characters wherever a workflow cuts one (GitHub issue 60, third round). A path may now hold a
 // character outside the first plane of Unicode, which JavaScript writes as a pair of code units, and a cut between the two
 // leaves half a character, which GitHub, Linear, the Run log and a model's API take badly. Every cut from the start of a
 // text goes through cut, which steps back one unit when it would keep the first of a pair without the second. The cuts that
