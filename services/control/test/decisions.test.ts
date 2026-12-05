@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding } from '../src/decisions.js';
+import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
-import { issue, policy, schemas } from './helpers.js';
+import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
 import { VALID } from './valid.js';
 
 const allowed = issue({});
@@ -76,6 +78,69 @@ describe('combining the rules with the classifier', () => {
   it('does not pass on the classifier text', () => {
     const r = combineGate(policy, schemas, allowed, verdict({ outcome: 'person', concerns: ['unclear_request'], reason: 'zq7marker' }), false);
     assert.ok(!JSON.stringify(r).includes('zq7marker'));
+  });
+});
+
+describe('the rules a finding on a plan can name', () => {
+  // The runner writes its own text for each of these and none for any other (D-074), and
+  // scripts/test_plan_rules.py holds this list to the runner's. So a rule checkPlan or the plan
+  // schema can give has to be here.
+  it('include every way the answer as a whole can fail', () => {
+    for (const rule of PARSE_RULES) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
+  });
+
+  it('include every keyword of the plan schema that can fail', () => {
+    const structure = new Set(['$schema', '$id', '$ref', '$defs', '$comment', 'title', 'description', 'properties', 'items', 'examples', 'default']);
+    const keywords = new Set<string>();
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node) || typeof node !== 'object' || node === null) return;
+      for (const [key, value] of Object.entries(node)) {
+        if (!structure.has(key)) keywords.add(key);
+        // The children of properties and $defs are names, and each of them a schema.
+        if (key === 'properties' || key === '$defs') for (const child of Object.values(value as object)) walk(child);
+        else walk(value);
+      }
+    };
+    walk(JSON.parse(readFileSync(path.join(SCHEMA_DIR, 'plan.schema.json'), 'utf8')));
+    assert.ok(keywords.has('maxLength') && keywords.has('additionalProperties'));
+    for (const keyword of keywords) assert.ok((PLAN_RULES as readonly string[]).includes(keyword), keyword);
+  });
+
+  it('include every rule of checkPlan itself', () => {
+    const source = readFileSync(path.join(ROOT, 'services', 'control', 'src', 'decisions.ts'), 'utf8');
+    const body = source.slice(source.indexOf('export function checkPlan('), source.indexOf('export function checkRoute('));
+    const own = [...body.matchAll(/push\([^;]*?, '([A-Za-z_]+)', /g)].map((m) => m[1] ?? '');
+    assert.ok(own.length >= 10 && own.includes('criterion_unmapped'));
+    for (const rule of own) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
+  });
+
+  it('are the rules a battery of faulty plans gives, and nothing outside them', () => {
+    const base = { issue_key: 'ROA-14', difficulty: 'simple', difficulty_reason: 'One file.', criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-14/a.test.mts', name: 'a' }] }], steps: ['Do it.'] };
+    const outputs: unknown[] = [
+      'Here is the plan: {}',
+      '{"a":1,"a":2}',
+      '{',
+      JSON.stringify({ ...base, extra: 1 }),
+      JSON.stringify({ ...base, difficulty: 'easy', difficulty_reason: '', steps: [] }),
+      JSON.stringify({ ...base, issue_key: 'ROA-15', criteria: [{ criterion: '9', tests: [{ file: '/abs.test.mts', name: 'a' }, { file: 'test/x/.b.ts', name: 'b' }] }] }),
+      JSON.stringify({ ...base, files_to_change: ['test/acceptance/ROA-14/a.ts', 'a', 'a'], difficulty_reason: 'x'.repeat(301) }),
+      // Plans the schema takes, with faults of the plan's own rules.
+      JSON.stringify({
+        ...base,
+        issue_key: 'ROA-15',
+        criteria: [
+          { criterion: '9', tests: [{ file: 'test/acceptance/ROA-14/a.ts', name: 'a' }] },
+          { criterion: '1', tests: [{ file: 'test/other/b.test.mts', name: 'b' }, { file: 'test/acceptance/ROA-14/.c.test.mts', name: 'c' }, { file: 'test/acceptance/ROA-14//d.test.mts', name: 'd' }] },
+          { criterion: '1', tests: [{ file: 'test/acceptance/ROA-14/e.test.mts', name: 'e' }, { file: 'test/acceptance/ROA-14/e.test.mts', name: 'e' }] },
+        ],
+        files_to_change: ['test/acceptance/ROA-14/x.ts'],
+      }),
+      JSON.stringify({ ...base, criteria: [base.criteria[0], { criterion: '2', tests: base.criteria[0]?.tests ?? [] }] }),
+    ];
+    const seen = new Set<string>();
+    for (const output of outputs) for (const e of checkPlan(schemas, output, 'ROA-14', ['1', '2']).errors) seen.add(e.rule);
+    assert.ok(seen.size >= 18, [...seen].join(' '));
+    for (const rule of seen) assert.ok((PLAN_RULES as readonly string[]).includes(rule), rule);
   });
 });
 

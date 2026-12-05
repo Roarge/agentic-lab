@@ -59,6 +59,48 @@ export interface AnswerCheckRecord {
 export const ANSWER_MAX_BYTES = 64 * 1024;
 /** The most findings put in the message that asks again. */
 export const MAX_FINDINGS_SHOWN = 20;
+
+/**
+ * Every rule a finding of the control service's plan check can name. The
+ * control service lists the same rules in PLAN_RULES, and
+ * scripts/test_plan_rules.py fails when the two lists differ, so a rule the
+ * control service gains is a failing test until the runner has a text for it.
+ */
+export const KNOWN_PLAN_RULES = [
+  // The answer as a whole.
+  'too_long',
+  'not_one_object',
+  'not_json',
+  'too_deep',
+  'too_many_tokens',
+  'duplicate_key',
+  // The plan schema.
+  'additionalProperties',
+  'required',
+  'type',
+  'enum',
+  'pattern',
+  'uniqueItems',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  // The plan's own rules.
+  'issue_key',
+  'unknown_criterion',
+  'criterion_repeated',
+  'path',
+  'dot_segment',
+  'acceptance_folder',
+  'test_file',
+  'test_repeated',
+  'test_shared',
+  'criterion_unmapped',
+] as const;
+type KnownPlanRule = (typeof KNOWN_PLAN_RULES)[number];
+
+/** The fields of schemas/plan.schema.json, the only names a pointer may hold. scripts/test_plan_rules.py compares them with the schema. */
+export const PLAN_FIELDS = ['issue_key', 'difficulty', 'difficulty_reason', 'criteria', 'criterion', 'tests', 'file', 'name', 'files_to_change', 'steps'] as const;
 const MAX_ANSWER_TEXT = 1024 * 1024;
 const MAX_FINDINGS = 50;
 const MAX_POINTER = 256;
@@ -141,14 +183,105 @@ async function capped(res: Response, limit: number): Promise<string | undefined>
   return Buffer.concat(chunks).toString('utf8');
 }
 
+// The reasons the control service gives for a path that is not plain, in services/control/src/paths.ts.
+const PATH_PROBLEMS = [
+  'must be 1 to 400 characters',
+  'must be relative',
+  'holds a control character',
+  'holds a backslash',
+  'has an empty segment',
+  'has a . or .. segment',
+];
+const INDEX = /^(0|[1-9][0-9]{0,2})$/;
+const UNKNOWN_FIELD = '(field)';
+
+/** A number of one to six digits that makes up the whole of what the expression captures, or null. */
+function limitIn(message: string, form: RegExp): string | null {
+  const m = form.exec(message);
+  return m?.[1] ?? null;
+}
+
+/** The text that follows the pointer, for each rule. It takes from the control service's message only a number in an exact form. */
+const TEXTS: Record<KnownPlanRule, (message: string, pointer: string, criteria: readonly string[]) => string> = {
+  too_long: () => 'is longer than accepted',
+  not_one_object: () => 'is not exactly one JSON object, bare or in one code fence',
+  not_json: () => 'is not valid JSON',
+  too_deep: () => 'is nested more deeply than accepted',
+  too_many_tokens: () => 'has more structure than accepted',
+  duplicate_key: () => 'repeats a key in one object',
+  additionalProperties: () => 'has a field that is not accepted',
+  required: () => 'is missing a required field',
+  type: () => 'has the wrong type',
+  enum: () => 'is not one of the accepted values',
+  pattern: () => 'is not in the accepted form',
+  uniqueItems: () => 'repeats an item',
+  minLength: (m) => {
+    if (m === 'is empty') return 'is empty';
+    const k = limitIn(m, /^is shorter than ([1-9][0-9]{0,5}) characters$/);
+    return k === null ? 'is too short' : `is shorter than ${k} characters`;
+  },
+  maxLength: (m) => {
+    const k = limitIn(m, /^is longer than ([1-9][0-9]{0,5}) characters$/);
+    return k === null ? 'is too long' : `is longer than ${k} characters`;
+  },
+  minItems: (m) => {
+    if (m === 'has no items') return 'has no items';
+    const k = limitIn(m, /^has fewer than ([1-9][0-9]{0,5}) items$/);
+    return k === null ? 'has too few items' : `has fewer than ${k} items`;
+  },
+  maxItems: (m) => {
+    const k = limitIn(m, /^has more than ([1-9][0-9]{0,5}) items$/);
+    return k === null ? 'has too many items' : `has more than ${k} items`;
+  },
+  issue_key: () => 'is not the key of the issue being planned',
+  unknown_criterion: () => 'is not an acceptance criterion of the issue',
+  criterion_repeated: () => 'is listed more than once',
+  path: (m) => {
+    const problem = PATH_PROBLEMS.find((p) => m === `is not a plain relative path: it ${p}`);
+    return problem === undefined ? 'is not a plain relative path' : `is not a plain relative path: it ${problem}`;
+  },
+  dot_segment: () => 'has a path segment that starts with a dot',
+  acceptance_folder: (_m, pointer) =>
+    pointer.startsWith('/files_to_change/') ? 'is under the agreed acceptance tests, which a change does not touch' : "is not under the issue's acceptance test folder",
+  test_file: () => 'is not a test file: it must end in .test.mts or .feature',
+  test_repeated: () => 'names the same test twice for one criterion',
+  test_shared: () => 'names a test that is already named for another criterion',
+  // The control service counts the criteria of the request from 1. The id comes from the request, which the runner checked.
+  criterion_unmapped: (m, _pointer, criteria) => {
+    const k = limitIn(m, /^leaves acceptance criterion number ([1-9][0-9]{0,1}) of the request without a test$/);
+    const id = k === null ? undefined : criteria[Number(k) - 1];
+    return id === undefined ? 'leaves an acceptance criterion without a test' : `leaves acceptance criterion ${id} without a test`;
+  },
+};
+
+function isKnownRule(rule: string): rule is KnownPlanRule {
+  return (KNOWN_PLAN_RULES as readonly string[]).includes(rule);
+}
+
+/** True for a pointer made of the plan's field names, positions and "(field)", at most eight deep. */
+function plainPointer(pointer: string): boolean {
+  if (pointer.length > MAX_POINTER || !pointer.startsWith('/')) return false;
+  const segments = pointer.slice(1).split('/');
+  return segments.length <= 8 && segments.every((s) => (PLAN_FIELDS as readonly string[]).includes(s) || INDEX.test(s) || s === UNKNOWN_FIELD);
+}
+
 /**
  * The message that asks for the answer again: the prompt with each finding
- * on a line of its own where it says {{findings}}. A pointer is a field name
- * of the schema or a position, never a part of the answer.
+ * on a line of its own where it says {{findings}}. The runner writes every
+ * line itself, from a text it holds for the rule, a pointer it has checked
+ * against the plan's fields and a number or criterion id it has checked. A
+ * rule it does not know gives one line that names nothing, however many
+ * such findings there are. No text of the control service's answer reaches
+ * the container.
  */
-export function againMessage(template: string, findings: readonly CheckFinding[]): string {
-  const lines = findings.slice(0, MAX_FINDINGS_SHOWN).map((f) => `- ${f.pointer === '' ? 'The answer as a whole' : `\`${f.pointer}\``} ${f.message}.`);
-  if (findings.length > MAX_FINDINGS_SHOWN) lines.push(`- And ${String(findings.length - MAX_FINDINGS_SHOWN)} more.`);
+export function againMessage(template: string, findings: readonly CheckFinding[], criteria: readonly string[]): string {
+  const known = findings.filter((f) => isKnownRule(f.rule));
+  const lines = known.slice(0, MAX_FINDINGS_SHOWN).map((f) => {
+    const subject = f.pointer === '' ? 'The answer as a whole' : plainPointer(f.pointer) ? `\`${f.pointer}\`` : 'A part of the answer';
+    return `- ${subject} ${TEXTS[f.rule as KnownPlanRule](f.message, f.pointer, criteria)}.`;
+  });
+  if (known.length > MAX_FINDINGS_SHOWN) lines.push(`- And ${String(known.length - MAX_FINDINGS_SHOWN)} more.`);
+  if (known.length < findings.length) lines.push('- And a fault of another kind, which cannot be described here.');
   return template.replace('{{findings}}', () => lines.join('\n'));
 }
 
@@ -219,7 +352,7 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
         record.findings = answer.findings.length;
         record.rules = [...new Set(answer.findings.map((f) => f.rule))];
         body['valid'] = answer.valid;
-        if (!answer.valid) body['message'] = againMessage(o.spec.again_prompt, answer.findings);
+        if (!answer.valid) body['message'] = againMessage(o.spec.again_prompt, answer.findings, o.spec.criteria);
       } else {
         detail = answer.detail;
       }

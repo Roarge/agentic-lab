@@ -17,6 +17,9 @@ const PARSE_MESSAGES: Record<ModelOutputProblem, string> = {
   duplicate_key: 'repeats a key in one object',
 };
 
+/** The rules of a finding on the answer as a whole, one for each way readModelOutput can refuse it. */
+export const PARSE_RULES = Object.keys(PARSE_MESSAGES) as ModelOutputProblem[];
+
 export interface Checked<T> {
   valid: boolean;
   errors: ValidationIssue[];
@@ -145,6 +148,44 @@ const TEST_SUFFIXES = ['.test.mts', '.feature'];
 function hasDotSegment(p: string): boolean {
   return p.split('/').some((segment) => segment.startsWith('.'));
 }
+
+/**
+ * Every rule a finding of checkPlan can name: the ways the answer as a
+ * whole can fail, the keywords of the plan schema and the plan's own rules.
+ * The runner, which checks a planner's answer during its run, writes a text
+ * of its own for each and none for any other (D-074), and
+ * scripts/test_plan_rules.py fails when its list and this one differ. The
+ * tests of this service fail when checkPlan or the schema can give a rule
+ * that is not here.
+ */
+export const PLAN_RULES = [
+  'too_long',
+  'not_one_object',
+  'not_json',
+  'too_deep',
+  'too_many_tokens',
+  'duplicate_key',
+  'additionalProperties',
+  'required',
+  'type',
+  'enum',
+  'pattern',
+  'uniqueItems',
+  'minLength',
+  'maxLength',
+  'minItems',
+  'maxItems',
+  'issue_key',
+  'unknown_criterion',
+  'criterion_repeated',
+  'path',
+  'dot_segment',
+  'acceptance_folder',
+  'test_file',
+  'test_repeated',
+  'test_shared',
+  'criterion_unmapped',
+] as const;
 
 export function checkPlan(schemas: Schemas, output: unknown, issueKey: string, criterionIds: readonly string[]): Checked<Plan> {
   const checked = read<Plan>(schemas, 'plan', output);
