@@ -7,6 +7,7 @@ import ts from 'typescript';
 
 import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
+import { MAX_BODY } from '../src/server.js';
 import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
 import { VALID } from './valid.js';
 
@@ -445,23 +446,61 @@ describe('the review verdict', () => {
       assert.deepEqual(r.downgraded, []);
     });
 
-    it('is invalid with a file that traverses, and then yields no outcome', () => {
-      const r = run([weakened('features/../../etc/passwd', 'changes_test_run')]);
-      assert.equal(r.valid, false);
-      assert.equal(r.outcome, null);
-      assert.ok(r.errors.some((e) => e.rule === 'path' && e.pointer === '/findings/0/rests_on/file'), JSON.stringify(r.errors));
+    // One finding that names a way or a file badly is that finding's fault alone (GitHub issue 58, second round): it is a
+    // comment with the reason, and a defect beside it in a file of the change still fails the change.
+    const standing: Finding = blocking({ kind: 'behavioural_defect', expected: 'the forecast for Oslo', observed: 'the forecast for Bergen' }, 'nodes/MetNo/store.ts');
+    const both = (rests_on: unknown): ReturnType<typeof checkReviewVerdict> =>
+      checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on }, standing] }), ctx);
+
+    it('treats it as a comment, and keeps the rest of the verdict, when the way is any string that is not one of the four', () => {
+      for (const does of ['changes_test_run ', ' changes_test_run', 'Changes_test_run', 'CHANGES_TEST_RUN', '', '__proto__', 'constructor', 'toString', 'hasOwnProperty',
+        'protected_file', 'x'.repeat(65), 'x'.repeat(5000), 'changes test run', 'changes_test_run\n', 'ch' + String.fromCharCode(0x430) + 'nges_test_run']) {
+        const r = both({ kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does });
+        assert.equal(r.valid, true, JSON.stringify(does) + ' ' + JSON.stringify(r.errors));
+        assert.equal(r.outcome, 'fail', JSON.stringify(does));
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], JSON.stringify(does));
+        assert.deepEqual(r.effective?.findings.map((f) => f.severity), ['comment', 'blocking'], JSON.stringify(does));
+      }
     });
 
-    it('is invalid without the file or the way, with any other field, or with a way that is not one plain word', () => {
+    it('treats it as a comment, and keeps the rest of the verdict, when the file is any string that is not exactly a file of the change', () => {
+      const nfc = 'features/steps/m' + String.fromCharCode(0xe5) + 'linger.steps.mts';
+      const nfd = nfc.normalize('NFD');
+      assert.notEqual(nfc, nfd);
+      const changed = { ...ctx, changedPaths: ['nodes/MetNo/store.ts', nfc] };
+      for (const file of ['./nodes/MetNo/store.ts', 'nodes//MetNo/store.ts', 'nodes/MetNo/store.ts/', '/nodes/MetNo/store.ts', 'nodes\\MetNo\\store.ts',
+        'nodes/MetNo/st' + String.fromCharCode(0x43e) + 're.ts', ' nodes/MetNo/store.ts', 'nodes/MetNo/store.ts\n', '', '.', '..', 'features/../../etc/passwd',
+        'nodes/MetNo/../MetNo/store.ts', 'x'.repeat(5000), nfd]) {
+        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on: { kind: 'weakened_check', file, does: 'changes_test_run' } }, standing] }), changed);
+        assert.equal(r.valid, true, JSON.stringify(file) + ' ' + JSON.stringify(r.errors));
+        assert.equal(r.outcome, 'fail', JSON.stringify(file));
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], JSON.stringify(file));
+      }
+      // The same name, written as the change has it, stands.
+      const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on: { kind: 'weakened_check', file: nfc, does: 'changes_test_run' } }] }), changed);
+      assert.equal(r.outcome, 'fail', JSON.stringify(r.errors));
+      assert.deepEqual(r.downgraded, []);
+    });
+
+    it('bounds the file and the way no tighter than the largest body the service takes, so no string that reaches the check is too long', () => {
+      const schema = JSON.parse(readFileSync(path.join(SCHEMA_DIR, 'review-verdict.schema.json'), 'utf8')) as { $defs: { basis: { oneOf: { properties: Record<string, { maxLength?: number; const?: string }> }[] } } };
+      const basis = schema.$defs.basis.oneOf.find((b) => b.properties['kind']?.const === 'weakened_check');
+      assert.ok(basis !== undefined);
+      assert.ok((basis.properties['file']?.maxLength ?? 0) >= MAX_BODY);
+      assert.ok((basis.properties['does']?.maxLength ?? 0) >= MAX_BODY);
+    });
+
+    it('is invalid when the basis is not an object of exactly its three fields, each a string', () => {
       for (const rests_on of [
         { kind: 'weakened_check', file: 'nodes/MetNo/store.ts' },
         { kind: 'weakened_check', does: 'changes_test_run' },
         { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'changes_test_run', why: 'because' },
-        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'Changes test run' },
-        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'x'.repeat(65) },
+        { kind: 'weakened_check', file: 7, does: 'changes_test_run' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: ['changes_test_run'] },
+        { kind: 'weakened_check', file: null, does: 'changes_test_run' },
         { kind: 'weakened_checks', file: 'nodes/MetNo/store.ts', does: 'changes_test_run' },
       ]) {
-        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on }] }), ctx);
+        const r = both(rests_on);
         assert.equal(r.valid, false, JSON.stringify(rests_on));
         assert.equal(r.outcome, null);
         assert.ok(!JSON.stringify(r.errors).includes('because'));

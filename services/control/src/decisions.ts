@@ -370,6 +370,8 @@ function downgradeReason(f: Finding, ctx: ReviewContext): string | undefined {
     case 'weakened_check':
       // Only a file the change adds, alters or removes can be what weakens a
       // check, and only in one of the listed ways. The tree is no help here.
+      // Both are compared exactly, so a file written in another form, case or
+      // Unicode normalisation, or a way with a space or a capital, is a comment.
       return ctx.changedPaths.includes(b.file) && (WEAKENED_CHECKS as readonly string[]).includes(b.does) ? undefined : DOWNGRADE_REASONS.weakened;
   }
 }
@@ -385,7 +387,9 @@ export function checkReviewVerdict(schemas: Schemas, output: unknown, ctx: Revie
       const problem = pathProblem(f.path);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/path`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
-    if (f.rests_on?.kind === 'test' || f.rests_on?.kind === 'weakened_check') {
+    // The file of a weakened check is not held to the form of a path: any file that is not exactly one of the change's
+    // makes that finding a comment below, and the rest of the verdict stands (D-077).
+    if (f.rests_on?.kind === 'test') {
       const problem = pathProblem(f.rests_on.file);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/rests_on/file`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }

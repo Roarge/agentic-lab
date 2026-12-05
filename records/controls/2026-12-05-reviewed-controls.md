@@ -1,6 +1,6 @@
 # Reviewed controls, 5 December 2026
 
-The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and one new control, which was handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository, on its branch `harness-step-scope` as `git log origin/main..HEAD` showed it at 04:20 UTC on 5 December 2026. The branch may have gained commits since. Token counts are totals reported by the harness at the end of each round. The defects of the second entry and what was left open are taken from the final reports of the builder and the reviewer, and the commits from git.
+The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and two new controls, each handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository, on its branch `harness-step-scope` as `git log origin/main..HEAD` showed it at 04:20 UTC on 5 December 2026. The branch may have gained commits since. Token counts are totals reported by the harness at the end of each round. The defects of the second entry and what was left open are taken from the final reports of the builder and the reviewer, and the commits from git.
 
 ## The workflow's update of a pull request: what three passes missed
 
@@ -49,6 +49,25 @@ Four ways round the guard stay open:
 - A unit test file can neutralise its own tests.
 
 The fixes are commits in the node's repository, so the rule of D-060 that a fix and this record change in one commit cannot hold for them.
+
+## The review's fourth basis, a weakened check
+
+| | |
+|---|---|
+| Guards | A review may block on a weakened check only for a file that is exactly one of the change's files and a way that is exactly one of four, any other is a comment, such a change goes to a person with a draft and is not sent round, and nothing new reaches the reviewer (D-077, GitHub issue 58) |
+| Code | The weakened basis in `schemas/review-verdict.schema.json`, `checkReviewVerdict` and `WEAKENED_CHECKS` in `services/control/src/decisions.ts`, `prompts/reviewer.system.md`, and `Pick one issue`, `Assess the review`, `Compose pull request` and `Build the record` in `workflows/src/issue-to-pull-request.js`. From `5d2fc0c` to `68ed63c` on `58-review-blocks-weakened-checks` |
+| Built by | `claude-opus-5-5`, effort and tokens not recorded |
+| Builder's tests at review | At `68ed63c`, as CI ran them: 473 tests of the control service, 390 of the runner, 118 of the egress proxy and 68 of the harness, 1,084 cases in 9 workflow test files, 44 of them in `workflows/test/weakened-check.test.mjs`, and 126 tests of the scripts, all passing |
+| Attacked by | `claude-opus-5-5`, effort and tokens not recorded. What it was given is not recorded here |
+| Passes | One. Its findings were fixed and have not been attacked again |
+
+The severities are the reviewer's.
+
+### First pass
+
+| Defect | Severity | Fix |
+|---|---|---|
+| One badly written way or file voided the whole review. A way of `"changes_test_run "`, `"Changes_test_run"`, `""` or `"__proto__"`, or over 64 characters, and a file with `./`, `..`, a doubled, trailing or leading slash, a backslash, a look-alike letter or another Unicode normal form, each made the verdict invalid, while D-077, the runbook and the change log said that an unknown way made a comment | Low | The commit that adds this row. The schema takes any string as `file` and `does`, up to the size of a body the service takes, and exact membership alone decides, so such a finding is a comment and the rest of the verdict stands |
 
 ## What is uncertain in this record
 

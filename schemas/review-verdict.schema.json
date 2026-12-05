@@ -100,17 +100,21 @@
           }
         },
         {
-          "description": "A file of the change that weakens a check in one of the ways the control service lists. The file has to be one of the change's files and the way one of the list, or the finding is treated as a comment.",
+          "description": "A file of the change that weakens a check in one of the ways the control service lists. The file has to be exactly one of the change's files and the way exactly one of the list, or the finding is treated as a comment, however either is written.",
           "type": "object",
           "additionalProperties": false,
           "required": ["kind", "file", "does"],
           "properties": {
             "kind": { "const": "weakened_check" },
-            "file": { "$ref": "#/$defs/path" },
-            "does": {
+            "file": {
+              "description": "Any string. The control service keeps the finding blocking only when it is exactly one of the change's files. The bound is the size of a body the service takes, so no string that reaches the check is longer.",
               "type": "string",
-              "maxLength": 64,
-              "pattern": "^[a-z][a-z_]*$"
+              "maxLength": 1048576
+            },
+            "does": {
+              "description": "Any string. The control service keeps the finding blocking only when it is exactly one of the ways it lists. The bound is the size of a body the service takes, so no string that reaches the check is longer.",
+              "type": "string",
+              "maxLength": 1048576
             }
           }
         }
