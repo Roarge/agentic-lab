@@ -10,7 +10,7 @@
 // service stays the authority: the answer the run hands over is validated
 // again after the run, where it was before.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -301,12 +301,22 @@ export interface AnswerWatchOptions {
   onCheck: (record: AnswerCheckRecord) => void;
 }
 
-/** Writes a file whole under its name, read-only, through a temporary name in a directory only the runner writes. */
+/**
+ * Writes a file whole under its name, read-only, through a temporary name in
+ * a directory only the runner writes. The temporary name is new for every
+ * write, so what a failed write left is never taken over, and it is removed
+ * when the write fails.
+ */
 async function writeCheck(dir: string, n: number, body: Record<string, unknown>): Promise<void> {
   const file = path.join(dir, `answer-${String(n)}.json`);
-  const tmp = path.join(dir, `.answer-${String(n)}.json.tmp`);
-  await fs.writeFile(tmp, `${JSON.stringify(body)}\n`, { mode: 0o444, flag: 'wx' });
-  await fs.rename(tmp, file);
+  const tmp = path.join(dir, `.answer-${String(n)}.${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(tmp, `${JSON.stringify(body)}\n`, { mode: 0o444, flag: 'wx' });
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => undefined);
+    throw err;
+  }
 }
 
 /**
@@ -314,7 +324,11 @@ async function writeCheck(dir: string, n: number, body: Record<string, unknown>)
  * other, at most spec.tries of them. An answer that cannot be read as a
  * regular file of at most ANSWER_MAX_BYTES of UTF-8, and one the control
  * service gives no answer for, is written back with valid null, which the
- * harness takes as no reason to ask again.
+ * harness takes as no reason to ask again. An answer is taken once its file
+ * is there, and it is never read or validated again, whatever becomes of
+ * the check or of the write of its verdict. A verdict that could not be
+ * written is recorded once, with valid null, and the harness waits out its
+ * own time and hands the answer over as it is.
  */
 export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
   const interval = o.intervalMs ?? 500;
@@ -324,7 +338,8 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
   let running: Promise<void> = Promise.resolve();
 
   const one = async (): Promise<boolean> => {
-    const name = `answer-${String(n)}.txt`;
+    const k = n;
+    const name = `answer-${String(k)}.txt`;
     let bytes: Buffer | null;
     let detail: string | undefined;
     try {
@@ -334,6 +349,8 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
       bytes = null;
       detail = err instanceof UnsafeFileError ? err.message : `${name} could not be read`;
     }
+    // The answer is taken. Nothing below can bring it round again.
+    n += 1;
     let text: string | null = null;
     if (bytes !== null) {
       try {
@@ -342,11 +359,16 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
         detail = `${name} is not UTF-8`;
       }
     }
-    const record: AnswerCheckRecord = { n, at: new Date().toISOString(), valid: null, findings: 0, rules: [] };
-    const body: Record<string, unknown> = { n, sha256: null, valid: null };
+    const record: AnswerCheckRecord = { n: k, at: new Date().toISOString(), valid: null, findings: 0, rules: [] };
+    const body: Record<string, unknown> = { n: k, sha256: null, valid: null };
     if (text !== null && bytes !== null) {
       body['sha256'] = createHash('sha256').update(bytes).digest('hex');
-      const answer = await o.checker.check(o.spec, text);
+      let answer: AnswerCheck;
+      try {
+        answer = await o.checker.check(o.spec, text);
+      } catch {
+        answer = { kind: 'unavailable', detail: 'the check could not be made' };
+      }
       if (answer.kind === 'checked') {
         record.valid = answer.valid;
         record.findings = answer.findings.length;
@@ -358,9 +380,16 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
       }
     }
     if (detail !== undefined) record.detail = detail;
-    await writeCheck(o.taskDir, n, body);
+    try {
+      await writeCheck(o.taskDir, k, body);
+    } catch {
+      // The harness gets no verdict, so the record says none was given.
+      record.valid = null;
+      record.findings = 0;
+      record.rules = [];
+      record.detail = 'the verdict could not be written';
+    }
     o.onCheck(record);
-    n += 1;
     return true;
   };
 

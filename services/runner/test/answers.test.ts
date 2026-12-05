@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -280,6 +280,83 @@ describe('the watch on a planning run\'s answers', () => {
         [3, null, `answer-3.txt is larger than ${String(ANSWER_MAX_BYTES)} bytes`],
       ],
     );
+  });
+
+  it('validates each answer once, whatever becomes of the write of its verdict, and says so once', async () => {
+    const fault = { kind: 'checked' as const, valid: false, findings: [{ pointer: '', rule: 'required', message: 'is missing a required field' }] };
+    // The task directory cannot be written: here it is a file, which stops root as well.
+    {
+      const { outDir, taskDir } = setup();
+      rmSync(taskDir, { recursive: true });
+      writeFileSync(taskDir, '');
+      const checker = recordingChecker([fault, fault, fault]);
+      const records: AnswerCheckRecord[] = [];
+      const watch = watchAnswers({ outDir, taskDir, spec: { ...SPEC, tries: 1 }, checker: { check: (_s, text) => checker.check(SPEC, text) }, intervalMs: 10, onCheck: (r) => records.push(r) });
+      answer(outDir, 1, '{}');
+      await until(() => (records.length > 0 ? true : undefined));
+      await new Promise((r) => setTimeout(r, 300));
+      await watch.stop();
+      assert.deepEqual(checker.texts, ['{}']);
+      assert.deepEqual(records.map((r) => [r.n, r.valid, r.findings, r.rules, r.detail]), [[1, null, 0, [], 'the verdict could not be written']]);
+    }
+    // A write that fails part-way leaves nothing behind, and the next answer is checked under a name of its own.
+    {
+      const { outDir, taskDir } = setup();
+      mkdirSync(path.join(taskDir, 'answer-1.json', 'inside'), { recursive: true });
+      const checker = recordingChecker([fault, fault, fault]);
+      const records: AnswerCheckRecord[] = [];
+      const watch = watchAnswers({ outDir, taskDir, spec: SPEC, checker, intervalMs: 10, onCheck: (r) => records.push(r) });
+      answer(outDir, 1, '{}');
+      await until(() => (records.length > 0 ? true : undefined));
+      await new Promise((r) => setTimeout(r, 300));
+      assert.deepEqual(checker.texts, ['{}']);
+      answer(outDir, 2, '{"x":1}');
+      const second = await until(() => checkFile(taskDir, 2));
+      await watch.stop();
+      assert.equal(second['valid'], false);
+      assert.deepEqual(checker.texts, ['{}', '{"x":1}']);
+      assert.deepEqual(records.map((r) => [r.n, r.valid, r.detail]), [[1, null, 'the verdict could not be written'], [2, false, undefined]]);
+      assert.deepEqual(readdirSync(taskDir).sort(), ['answer-1.json', 'answer-2.json']);
+    }
+    // A temporary file an earlier write left is never taken over.
+    {
+      const { outDir, taskDir } = setup();
+      writeFileSync(path.join(taskDir, '.answer-1.json.tmp'), 'left');
+      const checker = recordingChecker([fault]);
+      const watch = watchAnswers({ outDir, taskDir, spec: SPEC, checker, intervalMs: 10, onCheck: () => undefined });
+      answer(outDir, 1, '{}');
+      const first = await until(() => checkFile(taskDir, 1));
+      await new Promise((r) => setTimeout(r, 100));
+      await watch.stop();
+      assert.equal(first['valid'], false);
+      assert.deepEqual(checker.texts, ['{}']);
+      assert.equal(readFileSync(path.join(taskDir, '.answer-1.json.tmp'), 'utf8'), 'left');
+    }
+    // A checker that fails counts as a check that gave no verdict, made once.
+    {
+      const { outDir, taskDir } = setup();
+      let calls = 0;
+      const records: AnswerCheckRecord[] = [];
+      const watch = watchAnswers({
+        outDir,
+        taskDir,
+        spec: SPEC,
+        checker: {
+          check: () => {
+            calls += 1;
+            return Promise.reject(new Error('down'));
+          },
+        },
+        intervalMs: 10,
+        onCheck: (r) => records.push(r),
+      });
+      answer(outDir, 1, '{}');
+      assert.deepEqual(await until(() => checkFile(taskDir, 1)), { n: 1, sha256: sha('{}'), valid: null });
+      await new Promise((r) => setTimeout(r, 200));
+      await watch.stop();
+      assert.equal(calls, 1);
+      assert.deepEqual(records.map((r) => [r.valid, r.detail]), [[null, 'the check could not be made']]);
+    }
   });
 
   it('says it could not check when the control service gives no answer it can trust, or the answer is not UTF-8', async () => {
