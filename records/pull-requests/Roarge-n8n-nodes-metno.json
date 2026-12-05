@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-05T04:16:09Z",
+ "taken_at": "2026-12-05T05:21:14Z",
  "pull_requests": [
   {
    "number": 1,
@@ -1182,6 +1182,16 @@
      "sha": "e30aa6c1e6884a3cfb38dc0eb526aba0fd98e1e4",
      "date": "2026-12-05T04:11:22Z",
      "tests_tag": ""
+    },
+    {
+     "sha": "c2028f1b2026c63b04033f75c3314fb5dcf5192f",
+     "date": "2026-12-05T04:21:51Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "a15030baa1c288228313f6d46050584030da2291",
+     "date": "2026-12-05T04:35:39Z",
+     "tests_tag": ""
     }
    ],
    "first_commit": "be5d6c677fa897f4b449b2f8d8d92815c494c1e1",
@@ -1200,9 +1210,239 @@
     "test/support/step-scope.mts",
     "vitest.config.mts"
    ]
+  },
+  {
+   "number": 21,
+   "title": "Add the Subseasonal Forecast Get operation (ROA-31)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-31",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-05T04:23:45Z",
+   "closed_at": "2026-12-05T04:25:40Z",
+   "merged_at": "2026-12-05T04:25:40Z",
+   "merge_commit_sha": "95ee01ea5966da47f9fc966729e007139b37a699",
+   "commits": [
+    {
+     "sha": "afd7bf7b85b4fc0050a7a0839bf4d2f835201bf7",
+     "date": "2026-12-05T04:15:19Z",
+     "tests_tag": "tests/ROA-31/v1"
+    },
+    {
+     "sha": "fcd93e1a776fe9dbca69b1f8d9144871a501b65e",
+     "date": "2026-12-05T04:20:42Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "fcd93e1a776fe9dbca69b1f8d9144871a501b65e",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:22:59Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:23:56Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:25:14Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-05T04:25:37Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-31.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/subseasonal.ts",
+    "test/acceptance/ROA-31/README.md",
+    "test/acceptance/ROA-31/subseasonal.feature",
+    "test/acceptance/ROA-31/subseasonal.steps.mts",
+    "test/subseasonal.test.mts"
+   ]
+  },
+  {
+   "number": 22,
+   "title": "Keep the requests for several input items at least 200 ms apart (ROA-67)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-67",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-05T04:47:22Z",
+   "closed_at": "2026-12-05T04:48:58Z",
+   "merged_at": "2026-12-05T04:48:58Z",
+   "merge_commit_sha": "677842c59813e3e7e0c39d54f20353e82243519e",
+   "commits": [
+    {
+     "sha": "9eaff92bd39fcb5287fd056133d20fec8fab2a21",
+     "date": "2026-12-05T04:39:32Z",
+     "tests_tag": "tests/ROA-67/v1"
+    },
+    {
+     "sha": "f565a2eaa73fa893754a6fac051042a73e271199",
+     "date": "2026-12-05T04:44:20Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "f565a2eaa73fa893754a6fac051042a73e271199",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:46:42Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:47:33Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T04:48:46Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-05T04:48:56Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-67.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/transport.ts",
+    "test/acceptance/ROA-67/README.md",
+    "test/acceptance/ROA-67/spacing.feature",
+    "test/acceptance/ROA-67/spacing.steps.mts",
+    "test/transport.test.mts"
+   ]
+  },
+  {
+   "number": 23,
+   "title": "Handle documentation redirects, HTML, unreadable bodies and 203 (ROA-22)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-22",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-05T05:14:15Z",
+   "closed_at": "2026-12-05T05:15:50Z",
+   "merged_at": "2026-12-05T05:15:50Z",
+   "merge_commit_sha": "e639fdd09563dc258478d4387d902d5721224896",
+   "commits": [
+    {
+     "sha": "b2b37468974bfadad13944faaf9372552ef2b0ce",
+     "date": "2026-12-05T05:05:32Z",
+     "tests_tag": "tests/ROA-22/v1"
+    },
+    {
+     "sha": "d060a035fef1c833e64faf92bbf5ff818064435e",
+     "date": "2026-12-05T05:11:19Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "d060a035fef1c833e64faf92bbf5ff818064435e",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T05:13:49Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T05:14:27Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-05T05:15:42Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-05T05:15:48Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-22.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/errors.ts",
+    "nodes/MetNorwayWeather/source.ts",
+    "nodes/MetNorwayWeather/transport.ts",
+    "test/acceptance/ROA-22/README.md",
+    "test/acceptance/ROA-22/redirects.feature",
+    "test/acceptance/ROA-22/redirects.steps.mts",
+    "test/redirects.test.mts"
+   ]
   }
  ],
  "default_branch_commits": [
+  {
+   "sha": "e639fdd09563dc258478d4387d902d5721224896",
+   "date": "2026-12-05T05:15:50Z",
+   "reverts": []
+  },
+  {
+   "sha": "d060a035fef1c833e64faf92bbf5ff818064435e",
+   "date": "2026-12-05T05:11:19Z",
+   "reverts": []
+  },
+  {
+   "sha": "b2b37468974bfadad13944faaf9372552ef2b0ce",
+   "date": "2026-12-05T05:05:32Z",
+   "reverts": []
+  },
+  {
+   "sha": "677842c59813e3e7e0c39d54f20353e82243519e",
+   "date": "2026-12-05T04:48:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "f565a2eaa73fa893754a6fac051042a73e271199",
+   "date": "2026-12-05T04:44:20Z",
+   "reverts": []
+  },
+  {
+   "sha": "9eaff92bd39fcb5287fd056133d20fec8fab2a21",
+   "date": "2026-12-05T04:39:32Z",
+   "reverts": []
+  },
+  {
+   "sha": "95ee01ea5966da47f9fc966729e007139b37a699",
+   "date": "2026-12-05T04:25:39Z",
+   "reverts": []
+  },
+  {
+   "sha": "fcd93e1a776fe9dbca69b1f8d9144871a501b65e",
+   "date": "2026-12-05T04:20:42Z",
+   "reverts": []
+  },
+  {
+   "sha": "afd7bf7b85b4fc0050a7a0839bf4d2f835201bf7",
+   "date": "2026-12-05T04:15:19Z",
+   "reverts": []
+  },
   {
    "sha": "2380178595b301b9a636917c82019905f96ec33d",
    "date": "2026-12-05T03:56:53Z",
@@ -1550,6 +1790,18 @@
    "lines": 1
   },
   {
+   "first": 6,
+   "by": 22,
+   "days": 0.52,
+   "lines": 6
+  },
+  {
+   "first": 6,
+   "by": 23,
+   "days": 0.54,
+   "lines": 5
+  },
+  {
    "first": 8,
    "by": 9,
    "days": 0.21,
@@ -1592,6 +1844,12 @@
    "lines": 5
   },
   {
+   "first": 9,
+   "by": 22,
+   "days": 0.23,
+   "lines": 8
+  },
+  {
    "first": 10,
    "by": 11,
    "days": 0.04,
@@ -1628,10 +1886,22 @@
    "lines": 1
   },
   {
+   "first": 11,
+   "by": 22,
+   "days": 0.17,
+   "lines": 1
+  },
+  {
    "first": 14,
    "by": 16,
    "days": 0.02,
    "lines": 4
+  },
+  {
+   "first": 14,
+   "by": 23,
+   "days": 0.15,
+   "lines": 3
   },
   {
    "first": 15,
@@ -1652,6 +1922,12 @@
    "lines": 1
   },
   {
+   "first": 15,
+   "by": 23,
+   "days": 0.14,
+   "lines": 2
+  },
+  {
    "first": 16,
    "by": 17,
    "days": 0.01,
@@ -1670,6 +1946,12 @@
    "lines": 3
   },
   {
+   "first": 16,
+   "by": 21,
+   "days": 0.09,
+   "lines": 1
+  },
+  {
    "first": 17,
    "by": 18,
    "days": 0.02,
@@ -1680,6 +1962,30 @@
    "by": 19,
    "days": 0.05,
    "lines": 6
+  },
+  {
+   "first": 18,
+   "by": 21,
+   "days": 0.07,
+   "lines": 3
+  },
+  {
+   "first": 18,
+   "by": 23,
+   "days": 0.1,
+   "lines": 3
+  },
+  {
+   "first": 19,
+   "by": 21,
+   "days": 0.02,
+   "lines": 3
+  },
+  {
+   "first": 22,
+   "by": 23,
+   "days": 0.02,
+   "lines": 1
   }
  ]
 }

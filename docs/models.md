@@ -63,6 +63,8 @@ The planner is Claude Opus 5.5 at high effort. It writes the acceptance tests fo
 
 Both issues are graded simple. On issues of that size the planner is where the money goes. The writer cost under two cents on each, and the review of ROA-17 cost four. A cheaper planner or a lower effort has not been tried, and of the choices in the flow this is the one with the most money behind it and the least evidence. `docs/ideas.md` holds one alternative, a plan from a single structured request with the tests run afterwards.
 
+Before a second planner is compared with this one, the agreed tests of each are judged on five figures the records hold, and cost is compared only among planners level on them (D-076). The section "Agreed tests, by planner" of [the results page](results.md) gives them for each planner model and effort. On the Run log up to row 558, 4 and 5 December 2026, `claude-opus-5-5` at high effort made 21 sets of agreed tests. 20 of 22 planning runs before the plan was checked during the run were taken in form and 1 of 1 since. Some attempt passed 20 of the 21 sets, and the first attempt 18. None was replaced. One fault got past, in 1 of the 18 sets whose change was merged, and 3 sets clashed with another set. The set no attempt passed, ROA-30's, could not be passed by any implementation that works from its parameters, since one of its steps never set the parameter its examples vary (GitHub issue 57).
+
 ## Writing
 
 ### The candidates
@@ -129,9 +131,9 @@ One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model
 
 ## Review
 
-The reviewer is Claude Opus 5.5 at high effort, in one request with no tools (D-040). The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. Four reviews have been made, each of a small and sound change, at USD 0.04 to USD 0.07 and 6 to 18 seconds (`records/unit-costs/2026-12-04-review.md`). None found anything blocking.
+The reviewer is Claude Opus 5.5 at high effort, in one request with no tools (D-040). The build script refuses a reviewer that is not an Anthropic model, because the request has the shape of that API and uses that credential. By Run log row 558, at 05:06 UTC on 5 December 2026, 28 reviews had been made, all on `claude-opus-5-5` at high effort: 19 in live runs and 9 in replays, at USD 0.0389 to USD 0.1753 and 6 to 56 seconds each, USD 0.0848 on average. Two failed a change, both replays of ROA-5 (rows 223 and 276). The 19 in live runs passed every change, and one of them passed a change whose agreed scenarios ran through step files the writer had added, raising it as a comment and not as a blocking finding (row 532, D-075). The first four, of small and sound changes, are in `records/unit-costs/2026-12-04-review.md`.
 
-Those four say what a review costs. They do not say whether a cheaper reviewer would find as much, and no change with a planted fault has been put to any reviewer yet. When the writer is Opus the reviewer is the same model in a session that knows nothing of the first, and whether a reviewer no stronger than the writer finds less is a question the evaluation has to answer.
+Those reviews say what a review costs. They do not say whether a cheaper reviewer would find as much, and no change with a planted fault has been put to any reviewer yet. When the writer is Opus the reviewer is the same model in a session that knows nothing of the first, and whether a reviewer no stronger than the writer finds less is a question the evaluation has to answer.
 
 ## The models that built the loop
 
@@ -184,7 +186,7 @@ The loop was built in Claude Code (D-011). Claude Fable 5.2 at high effort plann
 | The node repository's test harness and guard, which keep step files in the issue's own directory (GitHub issue 56, pull request 20 there), three rounds | Opus 5.5, effort not recorded | 349,295 in 249 tool uses, then 93,633 in 265, then 231,224 in 62 | D-075 |
 | Review of that harness and guard, two passes | Opus 5.5, effort not recorded | 282,162 in 81 tool uses, then 337,897 in 20 | D-075 |
 
-The rows from the hand-back of issue 55 on are work of 5 December 2026, all on `claude-opus-5-5`, and give the totals the harness reported at the end of each round. The check of a plan during its run is built and not deployed, and its fix round after the review is not finished.
+The rows from the hand-back of issue 55 on are work of 5 December 2026, all on `claude-opus-5-5`, and give the totals the harness reported at the end of each round. The check of a plan during its run has been live since 04:59 UTC on 5 December 2026 (D-074).
 
 `records/controls/2026-12-04-reviewed-controls.md` and `records/controls/2026-12-05-reviewed-controls.md` list, for each control that was reviewed, which model built it, which attacked it and every defect with the commit that fixed it.
 

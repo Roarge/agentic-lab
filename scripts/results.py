@@ -13,6 +13,8 @@ The page is never edited by hand. It reads:
   records/safety/*-gate-rows.jsonl      the same, for the passes of the safety checks
   subjects/met-norway/tasks/            which issue texts are gate cases, and what each should get
   config/models.yaml                    which provider each model belongs to
+  records/agreed-tests/findings.yaml    what is known about a set of agreed tests that the rows do not hold,
+                                        checked against its schema here, and the page is not written while it fails
 
 Every figure is counted from those files and carries the number of rows or
 pull requests behind it. A measure with nothing to count says so and gives
@@ -38,6 +40,12 @@ ANSWERS = STOPS | {"allow"}
 # The one task of the backlog the rules send to a person. The others are ordinary work the gate should let through.
 LEFT_OUT = {"x03"}
 MODELS = ROOT / "config" / "models.yaml"
+FINDINGS = RECORDS / "agreed-tests" / "findings.yaml"
+# From this time a plan is checked during its planning run and the run is asked for it again while the check finds a
+# fault (D-074), so plans refused for their form are counted apart before and after it.
+PLAN_CHECK_FROM = "2026-12-05T04:59:00Z"
+KINDS = {"not_passable": "not passable", "fault_got_past": "a fault that got past", "clash": "a clash"}
+ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+\Z")
 
 
 def lines_of(path):
@@ -332,6 +340,231 @@ def attempts(out, log):
             "before a review existed, which is why most rows passed the checks and were never reviewed.", ""]
 
 
+def row_list(ids):
+    """Run log rows as a reader gives them, with a run of consecutive ids as a range."""
+    ids = sorted(set(ids))
+    parts, i = [], 0
+    while i < len(ids):
+        j = i
+        while j + 1 < len(ids) and ids[j + 1] == ids[j] + 1:
+            j += 1
+        parts += [f"{ids[i]} to {ids[j]}"] if j >= i + 2 else [str(x) for x in ids[i:j + 1]]
+        i = j + 1
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1] if parts else ""
+
+
+def agreed_sets(log):
+    """The sets of agreed tests: one tag at one commit, made by one live planning row that ended as planned (D-076)."""
+    return sorted((r for r in log if r["source"] == "loop" and r["stage"] == "plan" and r["outcome"] == "planned"
+                   and r.get("tests_tag") and r.get("head_sha")), key=lambda r: r["id"])
+
+
+def set_of_each_write(log, sets):
+    """The set each live writer run worked against: the last set of its issue and tag made before the run."""
+    out = {}
+    for w in log:
+        if w["source"] != "loop" or w["stage"] != "write" or not ran(w):
+            continue
+        earlier = [s for s in sets if s["issue_key"] == w["issue_key"] and s["tests_tag"] == w.get("tests_tag") and s["id"] < w["id"]]
+        if earlier:
+            out[w["id"]] = earlier[-1]["id"]
+    return out
+
+
+def planner(r):
+    return (r["model"] or "not recorded", r.get("effort") or "not recorded")
+
+
+FINDING_FIELDS = {"issue_key", "tests_tag", "tests_commit", "kind", "statement", "evidence", "date", "with", "agreed_test_could_catch"}
+FINDING_NEEDS = {"issue_key", "tests_tag", "tests_commit", "kind", "statement", "evidence", "date"}
+EVIDENCE = {
+    "github_issues": ("issue numbers", lambda x, ids: isinstance(x, int) and not isinstance(x, bool) and x > 0),
+    "linear_issues": ("issue keys", lambda x, ids: isinstance(x, str) and bool(ISSUE_KEY.match(x))),
+    "decisions": ("decision numbers such as D-071", lambda x, ids: isinstance(x, str) and bool(re.fullmatch(r"D-[0-9]{3}", x))),
+    "rows": ("rows the Run log holds", lambda x, ids: isinstance(x, int) and not isinstance(x, bool) and x in ids),
+}
+
+
+def findings_problems(data, log):
+    """What is wrong with records/agreed-tests/findings.yaml, one sentence for each fault. An empty list means it can be read."""
+    if not isinstance(data, dict) or set(data) != {"findings"} or not isinstance(data["findings"], list):
+        return ["the file must hold one key, findings, with a list"]
+    ids = {r["id"] for r in log}
+    sets = {(s["issue_key"], s["tests_tag"], s["head_sha"]) for s in agreed_sets(log)}
+    problems, seen = [], set()
+    for n, f in enumerate(data["findings"], 1):
+        at = f"finding {n}"
+        if not isinstance(f, dict):
+            problems.append(f"{at} is not a mapping")
+            continue
+        unknown = sorted(str(k) for k in set(f) - FINDING_FIELDS)
+        if unknown:
+            problems.append(f"{at} has fields it may not have: {', '.join(unknown)}")
+        missing = sorted(FINDING_NEEDS - set(f))
+        if missing:
+            problems.append(f"{at} lacks {', '.join(missing)}")
+            continue
+        key, tag, commit, kind = f["issue_key"], f["tests_tag"], f["tests_commit"], f["kind"]
+        if not isinstance(key, str) or not ISSUE_KEY.match(key):
+            problems.append(f"{at} has an issue key that is not one: {key!r}")
+        if not isinstance(tag, str) or not re.fullmatch(r"tests/" + re.escape(str(key)) + r"/v[1-9][0-9]*", tag):
+            problems.append(f"{at} has a tag that is not tests/{key}/v<n>: {tag!r}")
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            problems.append(f"{at} has a commit that is not a full id of 40 hexadecimal characters: {commit!r}")
+        elif (key, tag, commit) not in sets:
+            problems.append(f"{at} names a set no live planning row made: {key}, {tag} at {commit[:12]}")
+        if kind not in KINDS:
+            problems.append(f"{at} has a kind that is not one of {', '.join(sorted(KINDS))}: {kind!r}")
+        statement = f["statement"]
+        if not isinstance(statement, str) or not statement.strip() or "\n" in statement.strip():
+            problems.append(f"{at} needs a statement of one line")
+        elif "—" in statement or ";" in statement:
+            problems.append(f"{at} has an em dash or a semicolon in its statement")
+        evidence = f["evidence"]
+        if not isinstance(evidence, dict) or not evidence or set(evidence) - set(EVIDENCE):
+            problems.append(f"{at} needs evidence with one or more of {', '.join(sorted(EVIDENCE))}, and nothing else")
+        else:
+            for field, (what, ok) in EVIDENCE.items():
+                if field in evidence and (not isinstance(evidence[field], list) or not evidence[field] or not all(ok(x, ids) for x in evidence[field])):
+                    problems.append(f"{at} has {field} that are not a list of {what}")
+        date = f["date"]
+        text = date.isoformat() if isinstance(date, datetime.date) else date
+        try:
+            datetime.date.fromisoformat(text if isinstance(text, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text) else "")
+        except ValueError:
+            problems.append(f"{at} has a date that is not a day written YYYY-MM-DD: {text!r}")
+        others = f.get("with")
+        if kind == "clash":
+            if not isinstance(others, list) or not others or not all(isinstance(x, str) and ISSUE_KEY.match(x) for x in others) or key in others:
+                problems.append(f"{at} is a clash and needs with, the issue keys of the other sets and not its own")
+        elif "with" in f:
+            problems.append(f"{at} has with, which only a clash has")
+        if kind == "fault_got_past":
+            if not isinstance(f.get("agreed_test_could_catch"), bool):
+                problems.append(f"{at} is a fault that got past and needs agreed_test_could_catch, true or false")
+        elif "agreed_test_could_catch" in f:
+            problems.append(f"{at} has agreed_test_could_catch, which only a fault that got past has")
+        same = (key, commit, kind, repr(others))
+        if same in seen:
+            problems.append(f"{at} repeats an earlier finding")
+        seen.add(same)
+    return problems
+
+
+def load_findings(log, path=FINDINGS):
+    """The findings about single sets of agreed tests, once they pass the schema. The page is not written while they do not."""
+    if not path.exists():
+        return []
+    data = yaml.safe_load(path.read_text())
+    problems = findings_problems(data, log)
+    if problems:
+        sys.exit(f"{path}: " + ". ".join(problems) + ".")
+    return [dict(f, date=f["date"].isoformat() if isinstance(f["date"], datetime.date) else f["date"], statement=f["statement"].strip())
+            for f in data["findings"]]
+
+
+def agreed_figures(log, merged, findings):
+    """The five figures of D-076 for each planner, by model and effort, with what each is counted from. merged holds the
+    numbers of the loop's pull requests that were merged."""
+    sets = agreed_sets(log)
+    of_set = set_of_each_write(log, sets)
+    tries = defaultdict(list)
+    for w in sorted((r for r in log if r["id"] in of_set), key=lambda r: r["id"]):
+        tries[of_set[w["id"]]].append(w)
+    form = [r for r in log if r["source"] == "loop" and r["stage"] == "plan" and (r["outcome"] == "planned" or r["cause"] == "plan_invalid")]
+    start = when(PLAN_CHECK_FROM)
+    figures = {}
+    for who in sorted({planner(r) for r in form} | {planner(s) for s in sets}):
+        mine = [s for s in sets if planner(s) == who]
+        rows = [r for r in form if planner(r) == who]
+        tried = [s for s in mine if tries[s["id"]]]
+        names = {(s["issue_key"], s["tests_tag"], s["head_sha"]) for s in mine}
+        known = [f for f in findings if (f["issue_key"], f["tests_tag"], f["tests_commit"]) in names]
+        figures[who] = {
+            "sets": mine,
+            "before": [r for r in rows if when(r["started_at"]) < start],
+            "since": [r for r in rows if when(r["started_at"]) >= start],
+            "tried": tried,
+            "passed": [s for s in tried if any(passed_checks(w) for w in tries[s["id"]])],
+            "first": [s for s in tried if passed_checks(tries[s["id"]][0])],
+            "replaced": [s for s in mine if any(t["issue_key"] == s["issue_key"] and t["id"] > s["id"] and t["head_sha"] != s["head_sha"] for t in sets)],
+            "merged": [s for s in mine if any(w["pr_number"] in merged for w in tries[s["id"]])],
+            "faults": [f for f in known if f["kind"] == "fault_got_past"],
+            "clashes": sorted({(f["issue_key"], f["tests_commit"]) for f in known if f["kind"] == "clash"}),
+            "tries": tries,
+        }
+    return figures
+
+
+def evidence_text(evidence):
+    parts = []
+    if evidence.get("github_issues"):
+        parts.append(f"GitHub issue{'s' if len(evidence['github_issues']) > 1 else ''} {', '.join(str(n) for n in evidence['github_issues'])} in this repository")
+    if evidence.get("linear_issues"):
+        parts.append(f"Linear issue{'s' if len(evidence['linear_issues']) > 1 else ''} {', '.join(evidence['linear_issues'])}")
+    if evidence.get("decisions"):
+        parts.append(", ".join(evidence["decisions"]))
+    if evidence.get("rows"):
+        parts.append(f"Run log row{'s' if len(evidence['rows']) > 1 else ''} {row_list(evidence['rows'])}")
+    return "Evidence: " + ", ".join(parts) + "."
+
+
+def agreed_tests(out, log, snapshots, findings):
+    out += ["## Agreed tests, by planner", ""]
+    merged = {p["number"] for snap in snapshots.values() for p in snap["pull_requests"] if p["by_loop"] and p["merged_at"]}
+    figures = agreed_figures(log, merged, findings)
+    if not figures:
+        out += ["No planner has made a set of agreed tests yet, so there is nothing to judge.", ""]
+        return
+    of = lambda part, whole, noun: f"{part} of {count(whole, noun, noun + 's')}" if whole else f"no {noun}s"  # noqa: E731
+    taken = lambda rows: sum(1 for r in rows if r["outcome"] == "planned")  # noqa: E731
+    rows = []
+    for (model, effort), f in figures.items():
+        faulty = {(x["issue_key"], x["tests_commit"]) for x in f["faults"]}
+        rows.append([f"`{model}`", effort, of(taken(f["before"]), len(f["before"]), "run"), of(taken(f["since"]), len(f["since"]), "run"),
+                     of(len(f["passed"]), len(f["tried"]), "set"), of(len(f["first"]), len(f["tried"]), "set"), of(len(f["replaced"]), len(f["sets"]), "set"),
+                     f"{count(len(f['faults']), 'fault', 'faults')}, in {of(len(faulty), len(f['merged']), 'merged set')}",
+                     of(len(f["clashes"]), len(f["sets"]), "set")])
+    out += table(["Planner", "Effort", "Taken in form, before the check during the run", "Taken in form, since", "Passed by some attempt",
+                  "Passed at the first attempt", "Replaced", "Faults that got past", "Clashes"], rows)
+    out += ["", "A set of agreed tests is one tag at one commit, made by one live planning row. A planner is judged on these five figures, "
+            "in the order of the columns, and its cost is compared only with that of planners level with it on them (D-076). "
+            f"A plan has been checked during its run since {minute(PLAN_CHECK_FROM)} UTC (D-074), so the planning runs whose plan was taken, "
+            "against those refused for its form with `plan_invalid`, are counted apart before and after that time. A set's attempts are the "
+            "live writer runs from its tag after it was made, and a set is merged when one of them opened a pull request that was merged. "
+            "A set is replaced when its issue was planned again at another commit. Faults that got past and clashes are counted from the "
+            "findings below.", ""]
+    stuck, untried = [], []
+    for f in figures.values():
+        stuck += [(s, f["tries"][s["id"]]) for s in f["tried"] if s not in f["passed"]]
+        untried += [s for s in f["sets"] if not f["tries"][s["id"]]]
+    if stuck:
+        parts = []
+        for s, ws in stuck:
+            found = any(x["kind"] == "not_passable" and (x["issue_key"], x["tests_tag"], x["tests_commit"]) == (s["issue_key"], s["tests_tag"], s["head_sha"])
+                        for x in findings)
+            parts.append(f"{s['issue_key']} (`{s['tests_tag']}`, {count(len(ws), 'attempt', 'attempts')} in row{'s' if len(ws) > 1 else ''} "
+                         f"{row_list(w['id'] for w in ws)}, " + ("its cause among the findings below" if found else "no cause recorded") + ")")
+        out += ["Sets no attempt has passed: " + ", ".join(parts) + ".", ""]
+    if untried:
+        out += ["Sets no writer has run against yet, which count in no figure on attempts: "
+                + ", ".join(f"{s['issue_key']} (`{s['tests_tag']}`, row {s['id']})" for s in untried) + ".", ""]
+    if len(figures) == 1:
+        (model, effort), = figures
+        out += [f"Only `{model}` at {effort} effort has planned so far, so no planner's cost has been compared with another's.", ""]
+    out += ["Not judged yet: whether a set catches a fault planted in a merged change. That needs runs, and waits with the proposal in "
+            "`docs/planted-faults.md`.", ""]
+    if findings:
+        out += ["What is known about single sets beyond the rows, kept by hand in `records/agreed-tests/findings.yaml`:", ""]
+        for x in findings:
+            catch = ("" if x["kind"] != "fault_got_past" else " An agreed test could have caught it." if x["agreed_test_could_catch"]
+                     else " No agreed test could have caught it.")
+            out.append(f"- {x['issue_key']}, `{x['tests_tag']}` at `{x['tests_commit'][:12]}`, {KINDS[x['kind']]}"
+                       + (f" with {' and '.join(x['with'])}" if x["kind"] == "clash" else "")
+                       + f", found {x['date']}. {x['statement']}{catch} {evidence_text(x['evidence'])}")
+        out += [""]
+
+
 def stage_costs(out, log):
     out += ["## What one run of a stage has cost", ""]
     rows = []
@@ -593,6 +826,7 @@ def build():
     reverted(out, sources, snapshots)
     cost_per_merged(out, everything, log)
     attempts(out, log)
+    agreed_tests(out, log, snapshots, load_findings(log))
     stage_costs(out, log)
     passes, misses, in_use, ordinary, most = gate_passes(out, log)
     use(out, sources, snapshots, log)

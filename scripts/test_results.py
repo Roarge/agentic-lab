@@ -5,8 +5,9 @@ keep working with them, count what an update cost towards its issue, and say
 nothing different for the records that hold none. The others are about the count
 of ordinary issues the gate held, the requests for each gate case and the planned
 issues, the pull requests that are upkeep of the checks, the numbering of
-attempts, the cost of what failed and the spend by provider, as the results page
-gives them.
+attempts, the cost of what failed, the spend by provider, and the figures on agreed
+tests by planner with the schema of the findings behind them (D-076), as the
+results page gives them.
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -241,9 +242,6 @@ class WhatTheRowsRanOn(unittest.TestCase):
         self.assertEqual(results.ran_on(rows, self.LOG, "config_sha"), "not recorded")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class Upkeep(unittest.TestCase):
     """A pull request by a person that changes only the paths the repository's guard refuses is upkeep of the checks."""
@@ -322,3 +320,185 @@ class FailedAndProviders(unittest.TestCase):
         results.cost_per_merged(out, [], [PLAN, WRITE, row(id=9, model="not-a-model", cost_usd=0.5)])
         text = "\n".join(out)
         self.assertIn("By provider, as `config/models.yaml` places each model: USD 1.7020 on `anthropic`, USD 0.5000 with no provider in `config/models.yaml`.", text)
+
+
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+
+
+def plan(id, key, outcome, commit="", at="2026-12-05T04:00:00Z", model="claude-opus-5-5", effort="high", cause=""):
+    return row(id=id, stage="plan", issue_key=key, outcome=outcome, cause=cause, model=model, effort=effort, started_at=at,
+               tests_tag=f"tests/{key}/v1" if commit else "", head_sha=commit, cost_usd=1.0)
+
+
+def attempt(id, key, passed, pr=None, ran=True):
+    return row(id=id, stage="write", issue_key=key, tests_tag=f"tests/{key}/v1", verify_exit=(0 if passed else 1) if ran else None,
+               cost_usd=0.1 if ran else None, run_id=f"run-{id}" if ran else "", pr_number=pr,
+               outcome="pull_request" if pr else "failed" if ran else "gate_person")
+
+
+# ROA-1 is planned, fails once, passes and is merged, and is then planned again at another commit. ROA-2's first plan is
+# refused for its form and its second, made after the check during the run began, passes at once without a merge.
+# ROA-3 is planned and never written, and ROA-4 is held by the gate before planning.
+FIGURES_LOG = [
+    plan(10, "ROA-1", "planned", A), plan(11, "ROA-2", "failed", cause="plan_invalid", at="2026-12-05T04:10:00Z"),
+    plan(12, "ROA-2", "planned", B, at="2026-12-05T05:01:00Z"), plan(13, "ROA-3", "planned", C), plan(14, "ROA-4", "gate_person"),
+    attempt(20, "ROA-1", False), attempt(21, "ROA-1", True, pr=5), attempt(22, "ROA-2", True, pr=6), attempt(23, "ROA-3", False, ran=False),
+    plan(30, "ROA-1", "planned", D, at="2026-12-05T06:00:00Z"),
+]
+
+
+def finding(**fields):
+    base = {"issue_key": "ROA-1", "tests_tag": "tests/ROA-1/v1", "tests_commit": A, "kind": "not_passable",
+            "statement": "The step never sets the value.", "evidence": {"github_issues": [57], "rows": [20]}, "date": "2026-12-05"}
+    base.update(fields)
+    return base
+
+
+class FindingsSchema(unittest.TestCase):
+    """records/agreed-tests/findings.yaml holds what the rows do not, so the script checks every field before it counts one."""
+
+    def problems(self, *findings):
+        return results.findings_problems({"findings": list(findings)}, FIGURES_LOG)
+
+    def test_the_findings_on_disk_pass(self):
+        import yaml
+        log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+        self.assertEqual(results.findings_problems(yaml.safe_load(results.FINDINGS.read_text()), log), [])
+
+    def test_each_kind_passes_with_its_own_fields(self):
+        import datetime
+        self.assertEqual(self.problems(
+            finding(), finding(kind="fault_got_past", agreed_test_could_catch=False, date=datetime.date(2026, 12, 5)),
+            finding(kind="clash", issue_key="ROA-2", tests_tag="tests/ROA-2/v1", tests_commit=B, **{"with": ["ROA-1"]}),
+            finding(issue_key="ROA-3", tests_tag="tests/ROA-3/v1", tests_commit=C, evidence={"linear_issues": ["ROA-67"], "decisions": ["D-071"]})), [])
+
+    def test_a_file_without_a_list_of_findings_is_refused(self):
+        for data in (None, [], {"findings": {}}, {"findings": [], "more": 1}):
+            with self.subTest(data=data):
+                self.assertEqual(results.findings_problems(data, FIGURES_LOG), ["the file must hold one key, findings, with a list"])
+
+    def test_every_fault_is_named(self):
+        cases = {
+            "is not a mapping": "not a finding",
+            "has fields it may not have: note": finding(note="x"),
+            "lacks date, kind": {k: v for k, v in finding().items() if k not in ("date", "kind")},
+            "has an issue key that is not one": finding(issue_key="roa-1", tests_tag="tests/roa-1/v1"),
+            "has a tag that is not tests/ROA-1/v<n>": finding(tests_tag="tests/ROA-2/v1"),
+            "is not a full id of 40 hexadecimal characters": finding(tests_commit="ba8a82a3c6d6"),
+            "names a set no live planning row made: ROA-1, tests/ROA-1/v1 at bbbbbbbbbbbb": finding(tests_commit=B),
+            "has a kind that is not one of": finding(kind="flaky"),
+            "needs a statement of one line": finding(statement="one\ntwo"),
+            "has an em dash or a semicolon in its statement": finding(statement="It fails; always."),
+            "needs evidence with one or more of": finding(evidence={}),
+            "has rows that are not a list of rows the Run log holds": finding(evidence={"rows": [999]}),
+            "has github_issues that are not a list of issue numbers": finding(evidence={"github_issues": ["57"]}),
+            "has decisions that are not a list of decision numbers": finding(evidence={"decisions": ["71"]}),
+            "has a date that is not a day written YYYY-MM-DD": finding(date="5 December 2026"),
+            "is a clash and needs with": finding(kind="clash", **{"with": ["ROA-1"]}),
+            "has with, which only a clash has": finding(**{"with": ["ROA-2"]}),
+            "needs agreed_test_could_catch, true or false": finding(kind="fault_got_past", agreed_test_could_catch="yes"),
+            "has agreed_test_could_catch, which only a fault that got past has": finding(agreed_test_could_catch=True),
+        }
+        for words, bad in cases.items():
+            with self.subTest(words=words):
+                problems = self.problems(bad)
+                self.assertTrue(any(words in p for p in problems), problems)
+
+    def test_a_finding_given_twice_is_refused(self):
+        self.assertEqual(self.problems(finding(), finding()), ["finding 2 repeats an earlier finding"])
+
+    def test_the_page_is_not_written_from_findings_that_fail(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "findings.yaml"
+            path.write_text("findings:\n  - issue_key: ROA-1\n")
+            with self.assertRaises(SystemExit) as stop:
+                results.load_findings(FIGURES_LOG, path)
+            self.assertIn("finding 1 lacks", str(stop.exception))
+            self.assertEqual(results.load_findings(FIGURES_LOG, Path(d) / "none.yaml"), [])
+
+    def test_a_date_that_is_no_day_is_refused(self):
+        self.assertIn("finding 1 has a date that is not a day written YYYY-MM-DD: '2026-02-30'", self.problems(finding(date="2026-02-30")))
+
+
+class AgreedTestsByPlanner(unittest.TestCase):
+    def snap(self, *merged):
+        pulls = [{"number": n, "by_loop": True, "merged_at": "2026-12-05T07:00:00Z" if n in merged else None} for n in (5, 6)]
+        return {REPO: {"repository": REPO, "pull_requests": pulls}}
+
+    def figures(self, log=FIGURES_LOG, findings=()):
+        return results.agreed_figures(log, {5}, list(findings))[("claude-opus-5-5", "high")]
+
+    def ids(self, rows):
+        return [r["id"] for r in rows]
+
+    def test_plans_are_counted_for_their_form_before_and_after_the_check_during_the_run(self):
+        f = self.figures()
+        self.assertEqual(self.ids(f["before"]), [10, 11, 13])
+        self.assertEqual(self.ids(f["since"]), [12, 30])
+
+    def test_a_set_is_passable_when_some_attempt_passed_and_at_once_when_the_first_did(self):
+        f = self.figures()
+        self.assertEqual(self.ids(f["sets"]), [10, 12, 13, 30])
+        self.assertEqual(self.ids(f["tried"]), [10, 12])
+        self.assertEqual(self.ids(f["passed"]), [10, 12])
+        self.assertEqual(self.ids(f["first"]), [12])
+
+    def test_a_write_after_the_issue_was_planned_again_belongs_to_the_new_set(self):
+        log = FIGURES_LOG + [attempt(31, "ROA-1", False)]
+        self.assertEqual(results.set_of_each_write(log, results.agreed_sets(log)), {20: 10, 21: 10, 22: 12, 31: 30})
+        f = self.figures(log)
+        self.assertEqual(self.ids(f["tried"]), [10, 12, 30])
+        self.assertEqual(self.ids(f["passed"]), [10, 12])
+
+    def test_a_set_planned_again_at_another_commit_is_replaced(self):
+        self.assertEqual(self.ids(self.figures()["replaced"]), [10])
+
+    def test_faults_and_clashes_come_from_the_findings_of_this_planner_s_sets(self):
+        found = [finding(kind="fault_got_past", agreed_test_could_catch=True),
+                 finding(kind="clash", **{"with": ["ROA-2"]}), finding(kind="clash", statement="Again.", **{"with": ["ROA-3"]}),
+                 finding(kind="clash", issue_key="ROA-2", tests_tag="tests/ROA-2/v1", tests_commit=B, **{"with": ["ROA-1"]})]
+        f = self.figures(findings=found)
+        self.assertEqual(self.ids(f["merged"]), [10])
+        self.assertEqual(len(f["faults"]), 1)
+        self.assertEqual(f["clashes"], [("ROA-1", A), ("ROA-2", B)])
+        other = results.agreed_figures(FIGURES_LOG + [plan(40, "ROA-9", "planned", "e" * 40, model="claude-haiku-5-5", effort="low")], {5}, found)
+        self.assertEqual(other[("claude-haiku-5-5", "low")]["clashes"], [])
+
+    def test_the_section_gives_each_figure_with_the_sets_behind_it(self):
+        out = []
+        results.agreed_tests(out, FIGURES_LOG, self.snap(5), [finding()])
+        text = "\n".join(out)
+        self.assertIn("| `claude-opus-5-5` | high | 2 of 3 runs | 2 of 2 runs | 2 of 2 sets | 1 of 2 sets | 1 of 4 sets | 0 faults, in 0 of 1 merged set | 0 of 4 sets |", text)
+        self.assertIn("Sets no writer has run against yet, which count in no figure on attempts: ROA-3 (`tests/ROA-3/v1`, row 13), ROA-1 (`tests/ROA-1/v1`, row 30).", text)
+        self.assertIn("Only `claude-opus-5-5` at high effort has planned so far", text)
+        self.assertIn("- ROA-1, `tests/ROA-1/v1` at `aaaaaaaaaaaa`, not passable, found 2026-12-05. The step never sets the value. "
+                      "Evidence: GitHub issue 57 in this repository, Run log row 20.", text)
+
+    def test_a_set_no_attempt_passed_is_listed_with_or_without_a_cause(self):
+        log = FIGURES_LOG[:5] + [attempt(20, "ROA-1", False), attempt(21, "ROA-1", False), attempt(22, "ROA-2", True, pr=6)]
+        for found, words in (([], "no cause recorded"), ([finding()], "its cause among the findings below")):
+            with self.subTest(words=words):
+                out = []
+                results.agreed_tests(out, log, self.snap(), found)
+                self.assertIn(f"Sets no attempt has passed: ROA-1 (`tests/ROA-1/v1`, 2 attempts in rows 20 and 21, {words}).", out)
+
+    def test_two_planners_get_a_line_each_and_no_planner_says_so(self):
+        out = []
+        results.agreed_tests(out, FIGURES_LOG + [plan(40, "ROA-9", "planned", "e" * 40, model="claude-haiku-5-5", effort="low")], self.snap(), [])
+        self.assertTrue(any(l.startswith("| `claude-haiku-5-5` | low | 1 of 1 run | no runs |") for l in out), out)
+        self.assertFalse(any(l.startswith("Only ") for l in out))
+        out = []
+        results.agreed_tests(out, [attempt(1, "ROA-1", True)], self.snap(), [])
+        self.assertIn("No planner has made a set of agreed tests yet, so there is nothing to judge.", out)
+
+    def test_rows_are_given_as_a_reader_gives_them(self):
+        self.assertEqual(results.row_list([547, 548, 549, 550, 551]), "547 to 551")
+        self.assertEqual(results.row_list([531, 525, 527, 530]), "525, 527, 530 and 531")
+        self.assertEqual(results.row_list([1, 2, 3, 5]), "1 to 3 and 5")
+        self.assertEqual(results.row_list([531]), "531")
+        self.assertEqual(results.row_list([]), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
