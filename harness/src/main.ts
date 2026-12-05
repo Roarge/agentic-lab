@@ -207,6 +207,7 @@ export async function run(): Promise<number> {
       outDir: OUT_DIR,
       taskDir: TASK_DIR,
       stopped: () => abort.signal.aborted,
+      signal: abort.signal,
     });
     init = session.init;
     result = session.result;

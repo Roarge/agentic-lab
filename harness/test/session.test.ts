@@ -162,3 +162,24 @@ describe('a session whose answer is checked', () => {
     assert.ok(long.startsWith(written.toString('utf8')));
   });
 });
+
+describe('a stop while the harness waits for a check', () => {
+  it('ends the wait at once and hands over what the session gave', async () => {
+    for (const viaSignal of [true, false]) {
+      const { outDir, taskDir } = setup();
+      const abort = new AbortController();
+      let stopped = false;
+      setTimeout(() => {
+        stopped = true;
+        if (viaSignal) abort.abort();
+      }, 100);
+      const play = scripted([step('{}', 2), step('{}', 1)]);
+      const started = Date.now();
+      const r = await converse({ ...quick, waitMs: 60_000, pollMs: viaSignal ? 60_000 : 20, signal: abort.signal, stopped: () => stopped, task: task(2), ask: play.ask, outDir, taskDir });
+      assert.ok(Date.now() - started < 1000, `${String(Date.now() - started)} ms`);
+      assert.equal(play.asked.length, 1);
+      assert.equal(r.result?.subtype, 'success');
+      assert.equal(r.finalMessage, '{}');
+    }
+  });
+});

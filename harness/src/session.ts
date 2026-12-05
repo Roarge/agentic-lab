@@ -49,6 +49,8 @@ export interface SessionOptions {
   taskDir: string;
   /** True once the harness has been told to stop. */
   stopped: () => boolean;
+  /** Aborted when the harness is told to stop, which ends a wait for a check at once. */
+  signal?: AbortSignal;
   waitMs?: number;
   pollMs?: number;
 }
@@ -87,15 +89,42 @@ export function writeAnswer(outDir: string, n: number, text: string): void {
   renameSync(temporary, target);
 }
 
+/** Waits ms, or less once the signal is aborted. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted === true) {
+      resolve();
+      return;
+    }
+    const done = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, Math.max(0, ms));
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
 /**
  * The message to ask again with, from the runner's check of answer n, or
  * null when there is no reason to ask: the answer was taken, the check could
- * not be made, the check is about another text, or none came in time.
+ * not be made, the check is about another text, none came in time, or the
+ * harness was told to stop, which ends the wait at once.
  */
-export async function checkOf(taskDir: string, n: number, text: string, waitMs: number, pollMs: number): Promise<string | null> {
+export async function checkOf(
+  taskDir: string,
+  n: number,
+  text: string,
+  waitMs: number,
+  pollMs: number,
+  stopped: () => boolean = () => false,
+  signal?: AbortSignal,
+): Promise<string | null> {
   const file = path.join(taskDir, `answer-${String(n)}.json`);
   const end = Date.now() + waitMs;
   for (;;) {
+    if (stopped() || signal?.aborted === true) return null;
     let raw: string | null;
     try {
       const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -119,7 +148,7 @@ export async function checkOf(taskDir: string, n: number, text: string, waitMs: 
       return typeof message === 'string' && message.trim() !== '' ? message : null;
     }
     if (Date.now() >= end) return null;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    await pause(Math.min(pollMs, end - Date.now()), signal);
   }
 }
 
@@ -173,7 +202,7 @@ export async function converse(o: SessionOptions): Promise<SessionResult> {
     } catch {
       return out;
     }
-    const again = await checkOf(o.taskDir, n, answer, o.waitMs ?? ANSWER_WAIT_MS, o.pollMs ?? ANSWER_POLL_MS);
+    const again = await checkOf(o.taskDir, n, answer, o.waitMs ?? ANSWER_WAIT_MS, o.pollMs ?? ANSWER_POLL_MS, o.stopped, o.signal);
     if (again === null || o.stopped()) return out;
     o.onAskAgain?.(n);
     out.asked = n;
