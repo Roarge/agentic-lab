@@ -1682,6 +1682,12 @@ A provider can hold a cap when the cap is within the room left under both of its
 
 **On the records.** On rows up to 566 the rule makes no choice anywhere, so `claude-haiku-5-5` at medium effort is the first writer at every difficulty. A stronger attempt after it goes to `hy4-flash` at simple, on 3 counted passes in 3 and no seed, to the reference at medium and to `claude-sonnet-5-5` at hard. The step to `hy4-flash` rests on three runs, which is why the pull request on the rules proposes `rule.ladder_minimum_runs`. The router never chooses `qwen4-max`, held out (D-078) and, with GitHub issue 61 done in this change, a `candidate` again in `config/models.yaml`.
 
+**Decided after the build, on 5 December 2026.**
+
+- The router is switched on once shadow mode has answered every ask on at least 10 planned issues, by a pull request with the shadow figures attached, merged by a person.
+- Ahead of the full grid of D-042, the reference variant, `claude-opus-5-5` at medium effort, writes five merged simple issues again in replays, about USD 3.7 at Anthropic on the cost of row 23 and a review, and then one merged medium issue, to price the rest. Nothing runs on Fireworks for this. The counted runs give E(reference) a value at simple, so the rule can make a choice there. The rest of D-042 stays open. These runs are started apart from this change.
+- `POST /route` answers a ledger problem with an error and no answer, as built. No money line was reached, so `budget` would be untrue.
+
 **Left open.** What the workflow does with `person` when a person has put the ready label back after such an attempt is for piece 5, when the answer is applied. A provider that fails during a run is not replaced inside the attempt, as the plan says.
 
 **Not verified.** Nothing calls `POST /route`. The control image with the table has not been built in this session, and CI builds no image. Headroom has been read only from ledgers made in tests, not from a month of real spend.
