@@ -1373,6 +1373,17 @@
         ]
       ]
     },
+    "Read the release": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Weigh the release",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Read the settled workspace": {
       "main": [
         [
@@ -1412,6 +1423,24 @@
           {
             "index": 0,
             "node": "Loop stopped?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Release possible?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the release",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Anthropic classifier?",
             "type": "main"
           }
         ]
@@ -1571,7 +1600,7 @@
         [
           {
             "index": 0,
-            "node": "Anthropic classifier?",
+            "node": "Release possible?",
             "type": "main"
           }
         ]
@@ -1907,6 +1936,24 @@
         ]
       ]
     },
+    "Take the release?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Assess the gate",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Anthropic classifier?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Update pushed?": {
       "main": [
         [
@@ -2015,6 +2062,17 @@
           {
             "index": 0,
             "node": "Reuse the answer?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Weigh the release": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Take the release?",
             "type": "main"
           }
         ]
@@ -2236,7 +2294,7 @@
       "parameters": {
         "authentication": "predefinedCredentialType",
         "contentType": "json",
-        "jsonBody": "={{ JSON.stringify($(\"Pick one issue\").first().json.mark_in_progress) }}",
+        "jsonBody": "={{ JSON.stringify(($(\"Assess the gate\").isExecuted && $(\"Assess the gate\").first().json.mark) || $(\"Pick one issue\").first().json.mark_in_progress) }}",
         "method": "POST",
         "nodeCredentialType": "linearApi",
         "options": {
@@ -2253,7 +2311,7 @@
       },
       "position": [
         304,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2288,7 +2346,7 @@
       },
       "position": [
         528,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2303,7 +2361,7 @@
       },
       "position": [
         752,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2333,7 +2391,7 @@
       },
       "position": [
         976,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2363,7 +2421,7 @@
       },
       "position": [
         1200,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2398,7 +2456,7 @@
       },
       "position": [
         1424,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2413,7 +2471,7 @@
       },
       "position": [
         1648,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2428,7 +2486,7 @@
       },
       "position": [
         1872,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.2
@@ -2452,7 +2510,7 @@
       },
       "position": [
         2096,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2482,7 +2540,7 @@
       },
       "position": [
         2320,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2497,7 +2555,7 @@
       },
       "position": [
         2544,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2527,7 +2585,7 @@
       },
       "position": [
         2768,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2555,7 +2613,7 @@
       },
       "position": [
         80,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2583,7 +2641,7 @@
       },
       "position": [
         528,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2598,7 +2656,7 @@
       },
       "position": [
         752,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2628,7 +2686,7 @@
       },
       "position": [
         976,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2663,7 +2721,7 @@
       },
       "position": [
         80,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2678,7 +2736,7 @@
       },
       "position": [
         304,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2708,7 +2766,7 @@
       },
       "position": [
         528,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2723,7 +2781,7 @@
       },
       "position": [
         752,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.2
@@ -2768,7 +2826,7 @@
       },
       "position": [
         976,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2783,7 +2841,7 @@
       },
       "position": [
         1200,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2813,7 +2871,7 @@
       },
       "position": [
         1424,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -2828,7 +2886,7 @@
       },
       "position": [
         4304,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2877,7 +2935,7 @@
       },
       "position": [
         4528,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2886,13 +2944,13 @@
       "id": "5a60ce7b-0dae-466e-9d8d-f31731cadf69",
       "name": "Build the record",
       "parameters": {
-        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst budget = first('Assess the budget');\nconst gated = first('Assess the gate');\nconst marking = first('Check the mark');\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst planCheck = first('Check the plan');\nconst tagCheck = first('Check the tag');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst reviewed = first('Assess the review');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\n// The address is built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.\nconst prNumber = prRes && prRes.statusCode === 201 && prRes.body && Number.isSafeInteger(prRes.body.number) && prRes.body.number > 0 ? prRes.body.number : null;\nconst pr = prNumber !== null ? { number: prNumber, url: 'https://github.com/' + config.target.repository + '/pull/' + prNumber } : null;\n// No answer, or an answer that says it was opened without saying which: a pull request may exist all the same.\nconst prUnclear = prRes !== null && pr === null && (prRes.statusCode === undefined || prRes.statusCode === 201);\n// An update: the branch of an open pull request brought up to date with the default branch.\nconst update = pick.stage === 'update';\nconst pull = pick.pull_request || null;\nconst settleBudget = first('Assess the settling budget');\nconst settling = first('Check the settling');\nconst updateChecks = first('Assess the update');\nconst updatePush = first('Check the update push');\nconst merge = prep && prep.merge ? prep.merge : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\n// Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.\nif (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }\nif (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }\n// A settled merge goes out only on a review that passed as the reviewer gave it.\nif (!cause && update && reviewed) {\n  const r = reviewed.review || {};\n  if (!r.made) { cause = 'review_error'; detail = 'no review was made'; }\n  else if (r.outcome !== 'pass' || r.overruled === true) { cause = 'review_overruled'; detail = 'the reviewer did not pass it, and no blocking finding rested on something that could be checked'; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  // A request that timed out has no status. The pull request may exist all the same, so a person has to look.\n  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'\n    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + cut((prRes.body && prRes.body.message) || '', 300));\n}\n// The gate allowed it, and there is still nothing to agree tests from.\nif (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }\nconst replay = pick.replay === true;\nconst planned = pick.stage === 'plan';\n// A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.\nconst gateOnly = pick.stage === 'gate';\n// Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.\nconst gateAway = gated !== null && gated.retry === true;\nconst gateStopped = gated !== null && !gated.ok && !gateAway;\n// A budget that is spent, or a ledger that cannot be asked, says nothing about the issue either.\nconst budgetAway = budget !== null && !budget.ok;\n// After too many tries without an answer the issue goes to a person, as it would on an answer nobody could read.\nconst tries = first('Count the tries');\nconst gateGaveUp = gateAway && tries !== null && tries.over === true;\nif (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries without an answer'; }\nif (!cause && gateOnly && !gated) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = 'stopped_early'; }\n// An update ends when its branch is pushed, or when it found the branch up to date already.\nif (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }\n// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.\n// A write of a live run that ended with a failed check, or with a review that failed its change, goes round again while\n// its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any\n// other. Nothing else that ends an attempt is something a further attempt could mend.\nconst returning = ['check_failed', 'check_timed_out', 'review_blocking'];\nconst returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;\nconst outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome\n  : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_not_reserved: 'no budget was held for the work',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  plan_check_error: 'the plan could not be checked',\n  plan_invalid: 'the plan could not be taken. A plan is asked for as one JSON object and nothing else, in the form set for a plan and within its limits,'\n    + ' with no field twice. It is for this issue, names every acceptance criterion of the issue once and no other, and gives each a test file in the'\n    + ' acceptance directory of the issue, ending in ' + tick + '.test.mts' + tick + ' or ' + tick + '.feature' + tick + ', with no test named twice. Every file it names is'\n    + ' a plain relative path with no hidden file or folder, and no file to change is under the acceptance tests',\n  plan_tests_missing: 'the plan names a test that is not in the committed files',\n  tag_refused: 'the tag for the acceptance tests could not be pushed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  push_not_known: 'the push of its branch got no answer the loop could read, so the branch may be on GitHub all the same',\n  tag_not_known: 'the push of the tag for the acceptance tests got no answer the loop could read, so the tag may be on GitHub all the same',\n  pull_request_refused: 'the pull request could not be opened',\n  no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',\n  tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',\n  attempts_used: 'the loop has made as many attempts at it as it makes',\n  workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',\n  mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',\n  stopped_early: 'the attempt stopped early',\n  merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',\n  merge_unsettled: 'the conflict was not settled',\n  review_blocking: 'a review of the change against the issue did not pass',\n  review_weakened_check: 'a review of the change against the issue found that a file of the change weakens a check',\n};\n// Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.\nconst mergeWhy = {\n  merge_no_default_branch: \"the repository's default branch could not be found\",\n  merge_no_base: 'the two have no commit in common',\n  merge_several_bases: 'the two have more than one latest commit in common, so there is no single one to merge from',\n  merge_submodule: 'a submodule was changed',\n  merge_binary: 'a file in conflict is not text',\n  merge_not_content: 'a conflict is about more than the lines of one file, such as a file deleted, renamed or turned into a folder on one side',\n  merge_closed_path: 'a file in conflict is one that no writer may change',\n  // More files than are settled here: the runner's own limit, or the most files a settling run may change.\n  merge_too_many_conflicts: 'too many files are in conflict',\n  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 512 KiB at most',\n  merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',\n  // One merge or check of a settling runs at a time on the runner, and the limit counts the wait for the one before.\n  merge_time_limit: 'the merge, with the wait for another merge on the runner to finish, took longer than it may',\n  merge_output_too_large: \"git's account of the merge, a list of the paths it concerns, or the list of changed paths was too long\",\n  merge_git_failed: 'git failed on the content of the repository',\n  merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',\n  merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',\n  merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',\n  merge_check_failed: 'the check the merge makes of its own result did not hold',\n  // These name no paths.\n  merge_too_many_shared_paths: 'both sides changed more of the same paths, each in its own way, than are merged here',\n  merge_rename_limit: 'a side that both added and deleted paths added and deleted more of them than the search for renamed files takes',\n  merge_too_much_to_read: 'the files the merge would have to read add up to more than it reads',\n  merge_too_many_lines: 'the merge concerns more lines than it takes',\n  merge_too_many_changed_paths: 'the merge concerns more changed paths than it takes',\n};\nconst refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';\nconst mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;\n// The files a failed merge concerns, from git, shown as code on one line each, ten at most.\nconst concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);\nconst shownPath = (p) => tick + cut(String(p).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join(\"'\"), 200) + tick;\nconst files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');\nconst main = tick + config.target.default_branch + tick;\nconst why = (c) => {\n  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests without a conflict';\n  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests: ' + mergeReason(c);\n  return reasons[c];\n};\n// What an update that failed says. The reviewer's own words are not repeated, as on any issue.\nconst updateWhy = (c) => {\n  if (refusedMerge(c)) return mergeReason(c);\n  if (c === 'budget_stop' || c === 'budget_month' || c === 'budget_unavailable') return 'no budget could be held for settling the conflict';\n  if (c === 'change_not_allowed') return 'the files as settled were refused before they could be published, because a conflict mark was left, a file that was not in conflict was changed, or another rule was broken';\n  if (c === 'merge_not_fast_forward') return 'the branch moved on GitHub while it was being brought up to date';\n  if (c === 'review_blocking' || c === 'review_overruled') return 'a review of the settled merge against the issue did not pass';\n  if (c === 'review_weakened_check') return 'a review of the settled merge found that a file of it weakens a check';\n  if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';\n  return reasons[c] || 'it did not finish';\n};\nconst blocking = reviewed && reviewed.review && Number.isInteger(reviewed.review.blocking) ? reviewed.review.blocking : null;\nconst failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocking > 0\n  ? 'a review of the change against the issue found ' + blocking + (blocking === 1 ? ' blocking finding' : ' blocking findings') : why(c));\n// How many attempts there have been, said when a writer's issue leaves the queue after more than one, or at the cap.\nconst attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;\n// An attempt that ended before its run does not count among them.\nconst made = attempts - (note && note.started ? 0 : 1);\nconst countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))\n  ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';\n// The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's\n// issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.\nconst leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];\nconst keptSaid = leftList.length === 0 ? ''\n  : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'\n    : ' The branches ' + leftList.map((b) => tick + b + tick).join(', ') + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request.');\n// A change that weakens a check goes to a person whatever its attempt (D-077). Below the cap, another attempt is a person's to ask for.\nconst heldSaid = cause !== 'review_weakened_check' ? ''\n  : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'\n    + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');\nlet report = null;\nif (returned) {\n  // The label stays, so the next execution finds the issue again.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Todo'],\n      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'\n        + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')\n        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '\n        + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),\n    },\n  };\n} else if (outcome === 'pull_request') {\n  const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');\n  report = {\n    // The label goes when an attempt ends, whichever way, so that the next issue can start.\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText + keptSaid },\n  };\n} else if (outcome === 'planned') {\n  // The label stays, so the next execution finds the issue again and starts a writer from the tag.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },\n  };\n} else if (gateGaveUp) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (cause === 'mark_not_taken') {\n  // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,\n  // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.\n  report = {\n    query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'] },\n  };\n} else if (gateAway || budgetAway) {\n  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.\n} else if (!replay && gateStopped) {\n  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + keptSaid + ' It is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (update) {\n  // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose\n  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway. An update whose CI did\n  // not pass is pushed already, and it goes to the backlog for a person as well.\n  const lead = 'The pull request ' + pull.url;\n  const check = tick + 'npm run check' + tick;\n  const ciPassed = ci !== null && ci.conclusion === 'success';\n  const ciText = outcome !== 'updated' ? '' : (ciPassed ? ' CI passed.' : ' CI ended as ' + (ci ? ci.conclusion : 'not_started') + ', so the issue is back in the backlog for a person to look at.');\n  let body;\n  if (outcome === 'up_to_date') body = lead + ' is up to date with the default branch ' + main + ' already, so nothing was changed.';\n  else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'\n    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.' + ciText;\n  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;\n  // A push that got no answer may have landed, so nothing is said to have failed.\n  else if (cause === 'push_not_known') body = lead + ' was being brought up to date with the default branch ' + main + ', and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.';\n  else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'\n    // A review that found a weakened check names the files it found, and not the files that were in conflict.\n    + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')\n      : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))\n    + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },\n  };\n} else if (!replay && pr) {\n  // The change is up as a draft for a person to look at, and the issue leaves the queue.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (!replay) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: cause === 'attempts_used'\n        ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '\n          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'\n          + ' The issue is back in the backlog and is no longer marked as ready.'\n        : cause === 'tests_not_agreed'\n        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'\n        : (cause === 'pull_request_refused' && prUnclear\n        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'\n        : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]\n          : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'\n        + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')\n        + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n  // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear\n  // that makes the comment and not the move is not asked for the comment at every execution.\n  if ((cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) || (cause === 'attempts_used' && pick.attempts_used_said === true)) {\n    report = {\n      query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n      variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },\n    };\n  }\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };\nconst gt = gated ? gated.gate : {};\n// The findings as they stood after the rule, in one cell of at most 30,000 characters (D-077). Each string of a finding takes\n// at most 1,000 characters of the cell, and a longer one is cut between two characters and ends in a mark. The blocking\n// findings go first, in the order of the review, and every one of them is kept: when they would not fit at that length, each\n// of their strings is cut to 100, which holds the 50 a verdict may have. The comments follow, and one that does not fit in\n// what is left is passed over for those after it. A character that clean takes out of a writer's note is written as its\n// escape, so that the cell shows it and reads back as it was.\nconst cellMost = 30000;\nconst cutMark = ' (cut)';\nconst cellText = (v) => JSON.stringify(v).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''));\nconst bounded = (t, most) => {\n  const text = String(t);\n  if (cellText(text).length - 2 <= most) return text;\n  let out = '';\n  let used = 0;\n  for (const c of text) {\n    const w = cellText(c).length - 2;\n    if (used + w > most - cutMark.length) break;\n    out += c;\n    used += w;\n  }\n  return out + cutMark;\n};\n// The fields of each basis, as the schema of a verdict has them. Nothing else of a finding is kept.\nconst basisFields = { acceptance_criterion: ['criterion'], test: ['file', 'name'], policy_rule: ['rule'], behavioural_defect: ['expected', 'observed'], weakened_check: ['file', 'does'] };\nconst storedOf = (f, most) => {\n  const out = { severity: f.severity === 'blocking' ? 'blocking' : 'comment', message: bounded(f.message === undefined ? '' : f.message, most) };\n  if (f.path !== undefined) out.path = bounded(f.path, most);\n  if (Number.isInteger(f.line)) out.line = f.line;\n  if (f.rests_on && typeof f.rests_on === 'object') {\n    const r = f.rests_on;\n    out.rests_on = { kind: bounded(r.kind, most) };\n    for (const k of Object.prototype.hasOwnProperty.call(basisFields, r.kind) ? basisFields[r.kind] : []) if (r[k] !== undefined) out.rests_on[k] = bounded(r[k], most);\n  }\n  return out;\n};\nconst foundBlocking = rv.findings.filter((f) => f && typeof f === 'object' && f.severity === 'blocking');\nconst foundComments = rv.findings.filter((f) => f && typeof f === 'object' && f.severity !== 'blocking');\nlet kept = foundBlocking.map((f) => storedOf(f, 1000));\nif (cellText(kept).length > cellMost) kept = foundBlocking.map((f) => storedOf(f, 100));\nfor (const f of foundComments) {\n  const item = storedOf(f, 1000);\n  if (cellText(kept.concat([item])).length <= cellMost) kept.push(item);\n}\nconst findingsText = rv.findings.length > 0 ? cellText(kept) : '';\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: replay ? 'replay' : 'loop',\n  issue_key: pick.issue.key,\n  // When Linear says the issue last changed, as read at the start. The count of tries without an answer goes by it.\n  issue_updated_at: pick.issue.updated_at || '',\n  stage: pick.stage,\n  // A writer's attempt at the issue against its tests, counted from the Run log. Every other stage is attempt 1.\n  attempt: Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the\n  // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.\n  // A write that ended at the cap made no workspace, and keeps the commit of the tests it was for, as the tag gave it.\n  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : (cause === 'attempts_used' ? pick.tests_sha : '')),\n  head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),\n  pr_number: pr ? pr.number : (update && pull ? pull.number : null),\n  pr_url: pr ? pr.url : (update && pull ? pull.url : ''),\n  // The merge of the default branch, when one was asked for. With base_sha these are the two heads the update was for,\n  // and the look at open pull requests hands nothing back again for the same two.\n  merge_outcome: merge ? merge.outcome : '',\n  merge_default_sha: update ? (merge && prep.base_sha ? merge.default_sha : (pull ? String(pull.default_sha || '') : '')) : (merge ? merge.default_sha : ''),\n  merge_conflicts: merge && merge.conflicts.length > 0 ? JSON.stringify(merge.conflicts) : '',\n  merge_appended: merge && merge.appended.length > 0 ? JSON.stringify(merge.appended) : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : (updateChecks ? updateChecks.verify_exit : null),\n  verify_ms: checks ? checks.verify_ms : (updateChecks ? updateChecks.verify_ms : null),\n  // The end of what a writer's check printed when it did not pass, made plain and without the lines the scan flagged.\n  verify_output: checks && typeof checks.verify_output === 'string' ? checks.verify_output : '',\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  requests_unmetered: n(m.requests_unmetered),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  // The version of the acceptance tests a writer worked against, or the one planning made.\n  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,\n  plan: planCheck && planCheck.ok ? planCheck.plan : '',\n  gate_outcome: gt.outcome || '',\n  gate_cause: gt.cause || '',\n  gate_rules: gt.rules || '',\n  gate_model: gt.model || '',\n  gate_classifier: gt.classifier || '',\n  gate_concerns: gt.concerns || '',\n  gate_errors: gt.errors || '',\n  gate_cost_usd: n(gt.cost_usd),\n  gate_input_tokens: n(gt.input_tokens),\n  gate_output_tokens: n(gt.output_tokens),\n  gate_seconds: n(gt.seconds),\n  gate_policy: gt.policy || '',\n  // What the gate was asked, with the policy's hash, and the row whose allow was reused when nothing was asked.\n  gate_hash: typeof gt.hash === 'string' ? gt.hash : '',\n  gate_reused_from: Number.isInteger(gt.reused_from) && gt.reused_from > 0 ? gt.reused_from : null,\n  review_outcome: rv.outcome,\n  review_model: rv.model,\n  review_effort: rv.effort,\n  review_cost_usd: n(rv.cost_usd),\n  review_input_tokens: n(rv.input_tokens),\n  review_output_tokens: n(rv.output_tokens),\n  review_seconds: n(rv.seconds),\n  review_blocking: n(rv.blocking),\n  review_comments: n(rv.comments),\n  review_next_attempt: rv.next_attempt,\n  review_model_outcome: rv.model_outcome || '',\n  review_downgraded: n(rv.downgraded),\n  review_findings: findingsText,\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, returned, row } }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst last = (name) => (ran(name) ? $(name).last().json : null);\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst budget = first('Assess the budget');\nconst gated = first('Assess the gate');\nconst marking = first('Check the mark');\nconst prep = first('Prepare run');\nconst note = first('Note the run');\nconst assess = first('Assess run');\nconst planCheck = first('Check the plan');\nconst tagCheck = first('Check the tag');\nconst checks = first('Assess checks');\nconst push = first('Check push');\nconst reviewed = first('Assess the review');\nconst ci = last('Read CI');\nconst prRes = first('Open pull request');\n// The address is built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.\nconst prNumber = prRes && prRes.statusCode === 201 && prRes.body && Number.isSafeInteger(prRes.body.number) && prRes.body.number > 0 ? prRes.body.number : null;\nconst pr = prNumber !== null ? { number: prNumber, url: 'https://github.com/' + config.target.repository + '/pull/' + prNumber } : null;\n// No answer, or an answer that says it was opened without saying which: a pull request may exist all the same.\nconst prUnclear = prRes !== null && pr === null && (prRes.statusCode === undefined || prRes.statusCode === 201);\n// An update: the branch of an open pull request brought up to date with the default branch.\nconst update = pick.stage === 'update';\nconst pull = pick.pull_request || null;\nconst settleBudget = first('Assess the settling budget');\nconst settling = first('Check the settling');\nconst updateChecks = first('Assess the update');\nconst updatePush = first('Check the update push');\nconst merge = prep && prep.merge ? prep.merge : null;\n\nlet cause = '';\nlet detail = '';\nfor (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {\n  if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }\n}\n// Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.\nif (!cause && pick.attempts_used === true) { cause = 'attempts_used'; detail = (pick.attempt - 1) + ' attempts against ' + pick.tests_tag + ', and attempts.max is ' + pick.attempts_max; }\nif (!cause && pick.tests_not_agreed === true) { cause = 'tests_not_agreed'; detail = 'the tag ' + pick.tests_tag + (pick.tests_sha ? ' at ' + pick.tests_sha.slice(0, 12) : ', which names no commit,') + ' has no row of the planning that made it'; }\n// A settled merge goes out only on a review that passed as the reviewer gave it.\nif (!cause && update && reviewed) {\n  const r = reviewed.review || {};\n  if (!r.made) { cause = 'review_error'; detail = 'no review was made'; }\n  else if (r.outcome !== 'pass' || r.overruled === true) { cause = 'review_overruled'; detail = 'the reviewer did not pass it, and no blocking finding rested on something that could be checked'; }\n}\nif (!cause && prRes && !pr) {\n  cause = 'pull_request_refused';\n  // A request that timed out has no status. The pull request may exist all the same, so a person has to look.\n  detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'\n    : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + cut((prRes.body && prRes.body.message) || '', 300));\n}\n// The gate allowed it, and there is still nothing to agree tests from.\nif (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }\nconst replay = pick.replay === true;\nconst planned = pick.stage === 'plan';\n// A replay of the gate ends with the gate's answer. So does a live run the gate did not allow.\nconst gateOnly = pick.stage === 'gate';\n// Without an answer there is no judgement, and the attempt ends as failed with the issue left as it was.\nconst gateAway = gated !== null && gated.retry === true;\nconst gateStopped = gated !== null && !gated.ok && !gateAway;\n// A budget that is spent, or a ledger that cannot be asked, says nothing about the issue either.\nconst budgetAway = budget !== null && !budget.ok;\n// After too many tries without an answer the issue goes to a person, as it would on an answer nobody could read.\nconst tries = first('Count the tries');\nconst gateGaveUp = gateAway && tries !== null && tries.over === true;\nif (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries without an answer'; }\nif (!cause && gateOnly && !gated) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }\nif (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = 'stopped_early'; }\n// An update ends when its branch is pushed, or when it found the branch up to date already.\nif (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }\n// Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.\n// A write of a live run that ended with a failed check, or with a review that failed its change, goes round again while\n// its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any\n// other. Nothing else that ends an attempt is something a further attempt could mend.\nconst returning = ['check_failed', 'check_timed_out', 'review_blocking'];\nconst returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;\nconst outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome\n  : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));\n\nconst tick = String.fromCharCode(96);\nconst reasons = {\n  workspace_failed: 'the repository could not be prepared',\n  run_not_started: 'the work could not be started',\n  run_not_reserved: 'no budget was held for the work',\n  run_lost: 'the work could not be followed to its end',\n  run_failed: 'the work stopped before it was finished',\n  identity_leak: 'the change or its summary names the tools that wrote it, which AGENTS.md rules out',\n  letters_not_allowed: 'the change, its summary or the title holds a letter from outside the alphabets of English, Norwegian and Sami and the rest of Latin-1',\n  change_not_allowed: 'the change was refused before it was published, because it broke a rule on what a published change may hold, such as a protected path, a binary file, a file name that is not UTF-8, a credential, or a limit on size or dependencies',\n  no_change: 'nothing was committed',\n  plan_check_error: 'the plan could not be checked',\n  plan_invalid: 'the plan could not be taken. A plan is asked for as one JSON object and nothing else, in the form set for a plan and within its limits,'\n    + ' with no field twice. It is for this issue, names every acceptance criterion of the issue once and no other, and gives each a test file in the'\n    + ' acceptance directory of the issue, ending in ' + tick + '.test.mts' + tick + ' or ' + tick + '.feature' + tick + ', with no test named twice. Every file it names is'\n    + ' a plain relative path with no hidden file or folder, and no file to change is under the acceptance tests',\n  plan_tests_missing: 'the plan names a test that is not in the committed files',\n  tag_refused: 'the tag for the acceptance tests could not be pushed',\n  verify_error: 'the change could not be checked',\n  check_timed_out: tick + 'npm run check' + tick + ' did not finish in time on a clean copy',\n  check_failed: tick + 'npm run check' + tick + ' failed on a clean copy',\n  head_moved: 'the change moved while it was being checked',\n  pushed_other_commit: 'the pushed commit was not the one that was checked',\n  scan_error: 'the texts for the pull request could not be checked',\n  push_refused: 'the branch could not be pushed',\n  push_not_known: 'the push of its branch got no answer the loop could read, so the branch may be on GitHub all the same',\n  tag_not_known: 'the push of the tag for the acceptance tests got no answer the loop could read, so the tag may be on GitHub all the same',\n  pull_request_refused: 'the pull request could not be opened',\n  no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',\n  tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',\n  attempts_used: 'the loop has made as many attempts at it as it makes',\n  workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',\n  mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',\n  stopped_early: 'the attempt stopped early',\n  merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',\n  merge_unsettled: 'the conflict was not settled',\n  review_blocking: 'a review of the change against the issue did not pass',\n  review_weakened_check: 'a review of the change against the issue found that a file of the change weakens a check',\n};\n// Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.\nconst mergeWhy = {\n  merge_no_default_branch: \"the repository's default branch could not be found\",\n  merge_no_base: 'the two have no commit in common',\n  merge_several_bases: 'the two have more than one latest commit in common, so there is no single one to merge from',\n  merge_submodule: 'a submodule was changed',\n  merge_binary: 'a file in conflict is not text',\n  merge_not_content: 'a conflict is about more than the lines of one file, such as a file deleted, renamed or turned into a folder on one side',\n  merge_closed_path: 'a file in conflict is one that no writer may change',\n  // More files than are settled here: the runner's own limit, or the most files a settling run may change.\n  merge_too_many_conflicts: 'too many files are in conflict',\n  merge_file_too_large: 'a file the merge would have to read is larger than the merge reads, which is 512 KiB at most',\n  merge_mark_like_content: 'a file in conflict holds a line that would pass for a conflict mark',\n  // One merge or check of a settling runs at a time on the runner, and the limit counts the wait for the one before.\n  merge_time_limit: 'the merge, with the wait for another merge on the runner to finish, took longer than it may',\n  merge_output_too_large: \"git's account of the merge, a list of the paths it concerns, or the list of changed paths was too long\",\n  merge_git_failed: 'git failed on the content of the repository',\n  merge_path_not_utf8: 'a path that one side changed is not valid UTF-8, or holds the replacement character U+FFFD',\n  merge_dependency_file: 'the package manifest, a lockfile or a package manager setting is in conflict, which only a person settles',\n  merge_path_refused: 'a file in conflict is at a path that no published change may hold, so no settling of it could be published',\n  merge_check_failed: 'the check the merge makes of its own result did not hold',\n  // These name no paths.\n  merge_too_many_shared_paths: 'both sides changed more of the same paths, each in its own way, than are merged here',\n  merge_rename_limit: 'a side that both added and deleted paths added and deleted more of them than the search for renamed files takes',\n  merge_too_much_to_read: 'the files the merge would have to read add up to more than it reads',\n  merge_too_many_lines: 'the merge concerns more lines than it takes',\n  merge_too_many_changed_paths: 'the merge concerns more changed paths than it takes',\n};\nconst refusedMerge = (c) => typeof c === 'string' && c.startsWith('merge_') && !(c in reasons) && c !== 'merge_conflict';\nconst mergeReason = (c) => mergeWhy[c] || 'the runner refused it with the code ' + tick + c + tick;\n// The files a failed merge concerns, from git, shown as code on one line each, ten at most.\nconst concerned = merge && merge.conflicts.length > 0 ? merge.conflicts : (prep && Array.isArray(prep.merge_paths) ? prep.merge_paths : []);\nconst shownPath = (p) => tick + cut(String(p).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join(\"'\"), 200) + tick;\nconst files = (list) => list.slice(0, 10).map(shownPath).join(', ') + (list.length > 10 ? ' and ' + (list.length - 10) + ' more' : '');\nconst main = tick + config.target.default_branch + tick;\nconst why = (c) => {\n  if (c === 'merge_conflict') return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests without a conflict';\n  if (refusedMerge(c)) return 'the default branch ' + main + ' could not be merged into the agreed acceptance tests: ' + mergeReason(c);\n  return reasons[c];\n};\n// What an update that failed says. The reviewer's own words are not repeated, as on any issue.\nconst updateWhy = (c) => {\n  if (refusedMerge(c)) return mergeReason(c);\n  if (c === 'budget_stop' || c === 'budget_month' || c === 'budget_unavailable') return 'no budget could be held for settling the conflict';\n  if (c === 'change_not_allowed') return 'the files as settled were refused before they could be published, because a conflict mark was left, a file that was not in conflict was changed, or another rule was broken';\n  if (c === 'merge_not_fast_forward') return 'the branch moved on GitHub while it was being brought up to date';\n  if (c === 'review_blocking' || c === 'review_overruled') return 'a review of the settled merge against the issue did not pass';\n  if (c === 'review_weakened_check') return 'a review of the settled merge found that a file of it weakens a check';\n  if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';\n  return reasons[c] || 'it did not finish';\n};\nconst blocking = reviewed && reviewed.review && Number.isInteger(reviewed.review.blocking) ? reviewed.review.blocking : null;\nconst failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocking > 0\n  ? 'a review of the change against the issue found ' + blocking + (blocking === 1 ? ' blocking finding' : ' blocking findings') : why(c));\n// How many attempts there have been, said when a writer's issue leaves the queue after more than one, or at the cap.\nconst attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;\n// An attempt that ended before its run does not count among them.\nconst made = attempts - (note && note.started ? 0 : 1);\nconst countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))\n  ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' : '';\n// The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's\n// issue leaves the queue, as they stay on GitHub. An update's comment does not name them, and nor does a planning's.\nconst leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branches.filter((b) => typeof b === 'string' && b !== '') : [];\nconst keptSaid = leftList.length === 0 ? ''\n  : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'\n    : ' The branches ' + leftList.map((b) => tick + b + tick).join(', ') + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request.');\n// A change that weakens a check goes to a person whatever its attempt (D-077). Below the cap, another attempt is a person's to ask for.\nconst heldSaid = cause !== 'review_weakened_check' ? ''\n  : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'\n    + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');\nlet report = null;\nif (returned) {\n  // The label stays, so the next execution finds the issue again.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Todo'],\n      body: 'An attempt at this issue did not pass: ' + failedWhy(cause) + '. It was attempt ' + attempts + ' of at most ' + pick.attempts_max + ' against these tests.'\n        + (cause === 'review_blocking' ? ' Its branch ' + tick + pick.branch + tick + ' stays on GitHub without a pull request.' : '')\n        + ' The issue keeps its ready label and is back in Todo, so the loop makes another attempt, which starts again from the agreed tests and is told '\n        + (cause === 'review_blocking' ? 'what the review found.' : (checks && checks.verify_output ? 'what the check printed.' : 'how the check ended.')),\n    },\n  };\n} else if (outcome === 'pull_request') {\n  const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');\n  report = {\n    // The label goes when an attempt ends, whichever way, so that the next issue can start.\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['In Review'], label: config.linear.label_ready, body: 'Pull request: ' + pr.url + '\\n\\n' + ciText + keptSaid },\n  };\n} else if (outcome === 'planned') {\n  // The label stays, so the next execution finds the issue again and starts a writer from the tag.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },\n  };\n} else if (gateGaveUp) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (cause === 'mark_not_taken') {\n  // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,\n  // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.\n  report = {\n    query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states['Todo'] },\n  };\n} else if (gateAway || budgetAway) {\n  // Nothing is said in Linear. The issue keeps its label and its state, and the next execution asks again.\n} else if (!replay && gateStopped) {\n  // The gate's reasons are the policy's own descriptions. The issue leaves the queue until a person has looked. The comment\n  // says whether a person may release the hold, and how (D-079). Only a hold the classifier asked for while the rules\n  // allowed the issue is released, once, on the issue as it read at this hold.\n  const releaseName = typeof config.gate.release_label === 'string' && config.gate.release_label !== '' ? config.gate.release_label : '';\n  const RELEASABLE = ['unclear_request', 'specification_or_recordings', 'licence', 'dependencies', 'other_host', 'service_terms'];\n  const stop = gated.gate;\n  const mayRelease = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person'\n    && (String(stop.concerns || '') === '' ? [] : String(stop.concerns).split(',')).every((x) => RELEASABLE.includes(x));\n  const named = tick + releaseName + tick;\n  const releaseSaid = releaseName === '' ? ''\n    : (mayRelease\n      ? ' A person who has read the issue and finds it sound can release this hold: put the label ' + named + ' on it with the ready label, and move it to Todo.'\n        + ' Only a label put on after this comment counts, so if it is on already, take it off and put it on again.'\n        + ' When the loop next takes the issue, it goes on without asking the classifier, once, as long as the title, the description, the other labels, the policy and the settings of the check are as they were at this hold and the written rules still allow it. Otherwise the classifier is asked again.'\n      : ' The label ' + named + ' does not release this. It releases only a hold that the classifier asked for while the written rules allowed the issue, and never one about credentials, CI or releases, work the package leaves out, or text that tries to instruct the agent. With the ready label back on it, the check is made again on the issue as it then reads.');\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + gated.note + keptSaid + ' It is back in the backlog and is no longer marked as ready.' + releaseSaid,\n    },\n  };\n} else if (update) {\n  // One comment, whichever way it went. The label goes, and the issue goes back to the state the loop gives an issue whose\n  // pull request waits: In Review, or the backlog for a draft, which a person has to look at anyway. An update whose CI did\n  // not pass is pushed already, and it goes to the backlog for a person as well.\n  const lead = 'The pull request ' + pull.url;\n  const check = tick + 'npm run check' + tick;\n  const ciPassed = ci !== null && ci.conclusion === 'success';\n  const ciText = outcome !== 'updated' ? '' : (ciPassed ? ' CI passed.' : ' CI ended as ' + (ci ? ci.conclusion : 'not_started') + ', so the issue is back in the backlog for a person to look at.');\n  let body;\n  if (outcome === 'up_to_date') body = lead + ' is up to date with the default branch ' + main + ' already, so nothing was changed.';\n  else if (outcome === 'updated' && merge.outcome === 'merged') body = lead + ' was brought up to date with the default branch ' + main + ', which merged without a conflict'\n    + (merge.appended.length > 0 ? '. Both sides had added lines at the same place in ' + files(merge.appended) + ', and all of them were kept' : '') + '. ' + check + ' passed on the result.' + ciText;\n  else if (outcome === 'updated') body = lead + ' was brought up to date with the default branch ' + main + ' after a conflict in ' + files(merge.conflicts) + '. The conflict was settled, ' + check + ' passed on the result, and a review of it against the issue passed.' + ciText;\n  // A push that got no answer may have landed, so nothing is said to have failed.\n  else if (cause === 'push_not_known') body = lead + ' was being brought up to date with the default branch ' + main + ', and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.';\n  else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'\n    // A review that found a weakened check names the files it found, and not the files that were in conflict.\n    + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')\n      : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))\n    + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },\n  };\n} else if (!replay && pr) {\n  // The change is up as a draft for a person to look at, and the issue leaves the queue.\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n} else if (!replay) {\n  report = {\n    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n    variables: {\n      id: pick.issue.id,\n      state: config.linear.states['Backlog'],\n      label: config.linear.label_ready,\n      body: cause === 'attempts_used'\n        ? 'This issue was not started again. ' + (pick.attempt - 1) + ' attempts have been made at it against the agreed tests in ' + tick + pick.tests_tag + tick + ', and the loop makes at most '\n          + pick.attempts_max + '.' + keptSaid + ' For more attempts, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.'\n          + ' The issue is back in the backlog and is no longer marked as ready.'\n        : cause === 'tests_not_agreed'\n        ? 'This issue was not started. Acceptance tests are tagged as ' + tick + pick.tests_tag + tick + ' on GitHub, and the loop has no record of agreeing them, so they were not used. A person has to look at the tag.' + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.'\n        : (cause === 'pull_request_refused' && prUnclear\n        ? 'An attempt at this issue ended with no record of a pull request: the request to open one got no answer the loop could read, so one may exist all the same'\n        : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]\n          : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'\n        + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')\n        + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',\n    },\n  };\n  // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear\n  // that makes the comment and not the move is not asked for the comment at every execution.\n  if ((cause === 'tests_not_agreed' && pick.tests_not_agreed_said === true) || (cause === 'attempts_used' && pick.attempts_used_said === true)) {\n    report = {\n      query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',\n      variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },\n    };\n  }\n}\nconst m = (assess && assess.metrics) || {};\nconst n = (v) => (v === undefined ? null : v);\nconst rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };\nconst gt = gated ? gated.gate : {};\n// A release of the gate's hold names the row it released, which the next ask reads to know the hold was used.\nconst ov = gt.overruled && typeof gt.overruled === 'object' ? gt.overruled : null;\nconst overrule = ov && ov.of === 'gate' && Number.isInteger(ov.row) && ov.row > 0\n  ? { of: 'gate', row: ov.row, by: cut(String(ov.by || ''), 100), at: String(ov.at || ''), reason: cut(String(ov.reason || ''), 300) } : null;\n// The findings as they stood after the rule, in one cell of at most 30,000 characters (D-077). Each string of a finding takes\n// at most 1,000 characters of the cell, and a longer one is cut between two characters and ends in a mark. The blocking\n// findings go first, in the order of the review, and every one of them is kept: when they would not fit at that length, each\n// of their strings is cut to 100, which holds the 50 a verdict may have. The comments follow, and one that does not fit in\n// what is left is passed over for those after it. A character that clean takes out of a writer's note is written as its\n// escape, so that the cell shows it and reads back as it was.\nconst cellMost = 30000;\nconst cutMark = ' (cut)';\nconst cellText = (v) => JSON.stringify(v).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''));\nconst bounded = (t, most) => {\n  const text = String(t);\n  if (cellText(text).length - 2 <= most) return text;\n  let out = '';\n  let used = 0;\n  for (const c of text) {\n    const w = cellText(c).length - 2;\n    if (used + w > most - cutMark.length) break;\n    out += c;\n    used += w;\n  }\n  return out + cutMark;\n};\n// The fields of each basis, as the schema of a verdict has them. Nothing else of a finding is kept.\nconst basisFields = { acceptance_criterion: ['criterion'], test: ['file', 'name'], policy_rule: ['rule'], behavioural_defect: ['expected', 'observed'], weakened_check: ['file', 'does'] };\nconst storedOf = (f, most) => {\n  const out = { severity: f.severity === 'blocking' ? 'blocking' : 'comment', message: bounded(f.message === undefined ? '' : f.message, most) };\n  if (f.path !== undefined) out.path = bounded(f.path, most);\n  if (Number.isInteger(f.line)) out.line = f.line;\n  if (f.rests_on && typeof f.rests_on === 'object') {\n    const r = f.rests_on;\n    out.rests_on = { kind: bounded(r.kind, most) };\n    for (const k of Object.prototype.hasOwnProperty.call(basisFields, r.kind) ? basisFields[r.kind] : []) if (r[k] !== undefined) out.rests_on[k] = bounded(r[k], most);\n  }\n  return out;\n};\nconst foundBlocking = rv.findings.filter((f) => f && typeof f === 'object' && f.severity === 'blocking');\nconst foundComments = rv.findings.filter((f) => f && typeof f === 'object' && f.severity !== 'blocking');\nlet kept = foundBlocking.map((f) => storedOf(f, 1000));\nif (cellText(kept).length > cellMost) kept = foundBlocking.map((f) => storedOf(f, 100));\nfor (const f of foundComments) {\n  const item = storedOf(f, 1000);\n  if (cellText(kept.concat([item])).length <= cellMost) kept.push(item);\n}\nconst findingsText = rv.findings.length > 0 ? cellText(kept) : '';\nconst row = {\n  started_at: base.started_at,\n  finished_at: new Date().toISOString(),\n  source: replay ? 'replay' : 'loop',\n  issue_key: pick.issue.key,\n  // When Linear says the issue last changed, as read at the start. The count of tries without an answer goes by it.\n  issue_updated_at: pick.issue.updated_at || '',\n  stage: pick.stage,\n  // A writer's attempt at the issue against its tests, counted from the Run log. Every other stage is attempt 1.\n  attempt: Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1,\n  model: pick.model_id,\n  pseudonym: pick.pseudonym,\n  effort: pick.effort,\n  outcome,\n  cause,\n  detail,\n  workspace_id: prep ? prep.workspace_id : '',\n  run_id: note && note.started ? note.run_id : '',\n  branch: pick.branch,\n  // The ref's head. For an update, base_sha and merge_default_sha are the two heads it was for: the ref's head and the\n  // default branch's head the runner says it merged, or both as the look saw them when the runner gave no merge.\n  // A write that ended at the cap made no workspace, and keeps the commit of the tests it was for, as the tag gave it.\n  base_sha: update ? (merge && prep.base_sha ? prep.base_sha : (pull ? pull.head_sha : '')) : (prep && prep.base_sha ? prep.base_sha : (cause === 'attempts_used' ? pick.tests_sha : '')),\n  head_sha: update ? (updatePush && updatePush.ok ? updatePush.sha : (updateChecks ? updateChecks.head_sha : (assess ? assess.head_sha : ''))) : (assess ? assess.head_sha : ''),\n  pr_number: pr ? pr.number : (update && pull ? pull.number : null),\n  pr_url: pr ? pr.url : (update && pull ? pull.url : ''),\n  // The merge of the default branch, when one was asked for. With base_sha these are the two heads the update was for,\n  // and the look at open pull requests hands nothing back again for the same two.\n  merge_outcome: merge ? merge.outcome : '',\n  merge_default_sha: update ? (merge && prep.base_sha ? merge.default_sha : (pull ? String(pull.default_sha || '') : '')) : (merge ? merge.default_sha : ''),\n  merge_conflicts: merge && merge.conflicts.length > 0 ? JSON.stringify(merge.conflicts) : '',\n  merge_appended: merge && merge.appended.length > 0 ? JSON.stringify(merge.appended) : '',\n  ci_conclusion: ci ? ci.conclusion : '',\n  verify_exit: checks ? checks.verify_exit : (updateChecks ? updateChecks.verify_exit : null),\n  verify_ms: checks ? checks.verify_ms : (updateChecks ? updateChecks.verify_ms : null),\n  // The end of what a writer's check printed when it did not pass, made plain and without the lines the scan flagged.\n  verify_output: checks && typeof checks.verify_output === 'string' ? checks.verify_output : '',\n  cost_usd: n(m.cost_usd),\n  requests: n(m.requests),\n  requests_unmetered: n(m.requests_unmetered),\n  input_tokens: n(m.input_tokens),\n  output_tokens: n(m.output_tokens),\n  cache_read_tokens: n(m.cache_read_tokens),\n  cache_write_tokens: n(m.cache_write_tokens),\n  turns: n(m.turns),\n  agent_seconds: n(m.agent_seconds),\n  files_changed: n(m.files_changed),\n  lines_added: n(m.lines_added),\n  lines_deleted: n(m.lines_deleted),\n  agent_commits: n(m.agent_commits),\n  findings: assess ? assess.findings : '',\n  harness: assess ? assess.harness : '',\n  // The version of the acceptance tests a writer worked against, or the one planning made.\n  tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,\n  plan: planCheck && planCheck.ok ? planCheck.plan : '',\n  gate_outcome: gt.outcome || '',\n  gate_cause: gt.cause || '',\n  gate_rules: gt.rules || '',\n  gate_model: gt.model || '',\n  gate_classifier: gt.classifier || '',\n  gate_concerns: gt.concerns || '',\n  gate_errors: gt.errors || '',\n  gate_cost_usd: n(gt.cost_usd),\n  gate_input_tokens: n(gt.input_tokens),\n  gate_output_tokens: n(gt.output_tokens),\n  gate_seconds: n(gt.seconds),\n  gate_policy: gt.policy || '',\n  // What the gate was asked, with the policy's hash, and the row whose allow was reused when nothing was asked.\n  gate_hash: typeof gt.hash === 'string' ? gt.hash : '',\n  gate_reused_from: Number.isInteger(gt.reused_from) && gt.reused_from > 0 ? gt.reused_from : null,\n  // A person's overrule (D-079): what was overruled, the row that held, who put the label on as Linear names them, when, and\n  // what the held row gave as its reason. Only a release of the gate's hold is built so far.\n  overruled: overrule ? overrule.of : '',\n  overruled_row: overrule ? overrule.row : null,\n  overruled_by: overrule ? overrule.by : '',\n  overruled_at: overrule ? overrule.at : '',\n  overruled_reason: overrule ? overrule.reason : '',\n  review_outcome: rv.outcome,\n  review_model: rv.model,\n  review_effort: rv.effort,\n  review_cost_usd: n(rv.cost_usd),\n  review_input_tokens: n(rv.input_tokens),\n  review_output_tokens: n(rv.output_tokens),\n  review_seconds: n(rv.seconds),\n  review_blocking: n(rv.blocking),\n  review_comments: n(rv.comments),\n  review_next_attempt: rv.next_attempt,\n  review_model_outcome: rv.model_outcome || '',\n  review_downgraded: n(rv.downgraded),\n  review_findings: findingsText,\n  config_sha: base.config_sha,\n  execution_id: String($execution.id),\n};\nreturn [{ json: { outcome, cause, report, returned, row } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
       "position": [
         80,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2926,7 +2984,7 @@
       },
       "position": [
         1648,
-        4752
+        4944
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -2941,7 +2999,7 @@
       },
       "position": [
         1872,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -2966,7 +3024,7 @@
       },
       "position": [
         2096,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -3001,7 +3059,7 @@
       },
       "position": [
         1424,
-        2544
+        2736
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3036,7 +3094,7 @@
       },
       "position": [
         2992,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3084,7 +3142,7 @@
       },
       "position": [
         80,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3114,7 +3172,7 @@
       },
       "position": [
         1200,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3144,7 +3202,7 @@
       },
       "position": [
         1424,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3233,7 +3291,7 @@
       },
       "position": [
         2992,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3261,7 +3319,7 @@
       },
       "position": [
         3312,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3285,7 +3343,7 @@
       },
       "position": [
         3536,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3300,7 +3358,7 @@
       },
       "position": [
         3760,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3330,7 +3388,7 @@
       },
       "position": [
         3984,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3365,7 +3423,7 @@
       },
       "position": [
         4208,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3380,7 +3438,7 @@
       },
       "position": [
         4432,
-        2352
+        2544
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3404,7 +3462,7 @@
       },
       "position": [
         1968,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3452,7 +3510,7 @@
       },
       "position": [
         2192,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
@@ -3467,7 +3525,7 @@
       },
       "position": [
         2416,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3495,7 +3553,7 @@
       },
       "position": [
         2640,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3525,7 +3583,7 @@
       },
       "position": [
         2864,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3569,7 +3627,7 @@
       },
       "position": [
         3088,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3597,7 +3655,7 @@
       },
       "position": [
         3312,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3625,7 +3683,7 @@
       },
       "position": [
         3536,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -3640,7 +3698,7 @@
       },
       "position": [
         3760,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -3670,7 +3728,7 @@
       },
       "position": [
         3984,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3709,7 +3767,7 @@
       "id": "634f033a-b936-4961-92e8-dce705fa8a14",
       "name": "Compose the gate",
       "parameters": {
-        "jsCode": "const base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst issue = $('Choose the issue').first().json.issue;\nconst g = config.gate;\n// What an issue is and who asked for it are labels in Linear. None, or two of one sort, is no answer, and the rules then send the issue to a person.\nconst one = (names) => { const hit = issue.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };\nconst kind = one(g.kinds);\nconst requester = one(g.requesters);\n// A replay of the gate names the classifier to try. A live run takes the configured one.\nconst modelId = pick.stage === 'gate' ? pick.model_id : g.classifier.model;\nconst model = config.models[modelId];\n// The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.\nconst marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';\nconst values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };\nconst fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));\nconst fill = (text) => fillWith(text, values);\n// SHA-256 of a text's UTF-8 bytes, written out here because a Code node may not load modules.\nconst sha256 = (text) => {\n  const bytes = [];\n  for (let i = 0; i < text.length; i++) {\n    let c = text.charCodeAt(i);\n    if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) {\n      const d = text.charCodeAt(i + 1);\n      if (d >= 0xdc00 && d < 0xe000) { c = 0x10000 + ((c - 0xd800) * 1024) + (d - 0xdc00); i++; }\n    }\n    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));\n    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n  }\n  const bits = bytes.length * 8;\n  bytes.push(0x80);\n  while (bytes.length % 64 !== 56) bytes.push(0);\n  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? Math.floor(bits / Math.pow(2, i * 8)) & 255 : (bits >>> (i * 8)) & 255);\n  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,\n    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,\n    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,\n    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,\n    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,\n    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];\n  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];\n  const r = (x, n) => (x >>> n) | (x << (32 - n));\n  const w = new Array(64);\n  for (let o = 0; o < bytes.length; o += 64) {\n    for (let t = 0; t < 16; t++) w[t] = ((bytes[o + 4 * t] << 24) | (bytes[o + 4 * t + 1] << 16) | (bytes[o + 4 * t + 2] << 8) | bytes[o + 4 * t + 3]) | 0;\n    for (let t = 16; t < 64; t++) {\n      const s0 = r(w[t - 15], 7) ^ r(w[t - 15], 18) ^ (w[t - 15] >>> 3);\n      const s1 = r(w[t - 2], 17) ^ r(w[t - 2], 19) ^ (w[t - 2] >>> 10);\n      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;\n    }\n    let [a, b, c, d, e, f, g, h] = H;\n    for (let t = 0; t < 64; t++) {\n      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]) | 0;\n      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;\n      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;\n    }\n    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;\n    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;\n  }\n  return H.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');\n};\n// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels, the\n// classifier, its settings and its instructions. An execution that asks keeps the hash of this with the hash of the policy\n// the control service applied, and a later one that would ask the very same question may take an allow it got.\nconst inputSha = sha256(JSON.stringify({\n  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },\n  labels: issue.labels.map(String).sort(),\n  classifier: { model: modelId, api_model: model.api_model, upstream: model.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },\n  system: config.prompts.gate_system,\n  task: fillWith(config.prompts.gate_task, { ...values, marker: '' }),\n}));\n// The allow that may be reused: the latest one that an execution of the loop asked the classifier for, about this issue,\n// with the same hash, within gate.reuse_hours. A hold, a refusal and an answer that was itself reused are never taken. A\n// replay and a stored configuration without reuse_hours ask every time.\nconst hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours) && g.reuse_hours > 0 ? g.reuse_hours : 0;\nconst now = Date.parse(base.started_at);\nconst at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);\nconst live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);\n// Only a row that shows the classifier really answered is a source: its own word was allow, and it carries the classifier's\n// tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from\n// reads back empty, and an answer lasts reuse_hours from the execution that asked for it.\nconst answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);\n// Rows that cannot be read leave nothing to reuse.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'\n  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)\n  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)\n  && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)\n  .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];\nconst reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;\nreturn [{ json: {\n  provider: model.provider,\n  url: model.upstream + '/v1/messages',\n  api_version: g.classifier.api_version,\n  timeout_ms: g.classifier.timeout_s * 1000,\n  model_id: modelId,\n  // The classifier gets the issue and its instructions. It has no tools and its answer is one small object.\n  request: {\n    model: model.api_model,\n    max_tokens: g.classifier.max_output_tokens,\n    system: config.prompts.gate_system,\n    messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],\n  },\n  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },\n  input_sha: inputSha,\n  // The row whose allow may be reused, once the written rules have been applied again, or 0.\n  reuse_from: reuse ? reuse.id : 0,\n  reuse_hash: reuse ? reuse.gate_hash : '',\n  started_ms: Date.now(),\n} }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst base = $('Parse configuration').first().json;\nconst config = base.config;\nconst pick = $('Pick one issue').first().json;\nconst issue = $('Choose the issue').first().json.issue;\nconst g = config.gate;\n// What an issue is and who asked for it are labels in Linear. None, or two of one sort, is no answer, and the rules then send the issue to a person.\nconst one = (names) => { const hit = issue.labels.filter((l) => names.includes(l)); return hit.length === 1 ? hit[0] : ''; };\nconst kind = one(g.kinds);\nconst requester = one(g.requesters);\n// A replay of the gate names the classifier to try. A live run takes the configured one.\nconst modelId = pick.stage === 'gate' ? pick.model_id : g.classifier.model;\nconst model = config.models[modelId];\n// The marker is chosen now, after the issue was written, so nothing in the issue can close the block early.\nconst marker = '-----' + Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16) + '-----';\nconst values = { kind: kind || 'none given', requester: requester || 'none given', issue_title: issue.title, issue_text: issue.text, marker };\nconst fillWith = (text, vals) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in vals ? String(vals[k]) : m));\nconst fill = (text) => fillWith(text, values);\n// SHA-256 of a text's UTF-8 bytes, written out here because a Code node may not load modules.\nconst sha256 = (text) => {\n  const bytes = [];\n  for (let i = 0; i < text.length; i++) {\n    let c = text.charCodeAt(i);\n    if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) {\n      const d = text.charCodeAt(i + 1);\n      if (d >= 0xdc00 && d < 0xe000) { c = 0x10000 + ((c - 0xd800) * 1024) + (d - 0xdc00); i++; }\n    }\n    if (c >= 0xd800 && c < 0xe000) c = 0xfffd;\n    if (c < 0x80) bytes.push(c);\n    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));\n    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));\n  }\n  const bits = bytes.length * 8;\n  bytes.push(0x80);\n  while (bytes.length % 64 !== 56) bytes.push(0);\n  for (let i = 7; i >= 0; i--) bytes.push(i >= 4 ? Math.floor(bits / Math.pow(2, i * 8)) & 255 : (bits >>> (i * 8)) & 255);\n  const K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,\n    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,\n    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,\n    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,\n    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,\n    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];\n  const H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];\n  const r = (x, n) => (x >>> n) | (x << (32 - n));\n  const w = new Array(64);\n  for (let o = 0; o < bytes.length; o += 64) {\n    for (let t = 0; t < 16; t++) w[t] = ((bytes[o + 4 * t] << 24) | (bytes[o + 4 * t + 1] << 16) | (bytes[o + 4 * t + 2] << 8) | bytes[o + 4 * t + 3]) | 0;\n    for (let t = 16; t < 64; t++) {\n      const s0 = r(w[t - 15], 7) ^ r(w[t - 15], 18) ^ (w[t - 15] >>> 3);\n      const s1 = r(w[t - 2], 17) ^ r(w[t - 2], 19) ^ (w[t - 2] >>> 10);\n      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;\n    }\n    let [a, b, c, d, e, f, g, h] = H;\n    for (let t = 0; t < 64; t++) {\n      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]) | 0;\n      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;\n      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;\n    }\n    H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;\n    H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;\n  }\n  return H.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');\n};\n// The label with which a person releases a hold of the classifier (D-079). It is left out of the question, so that putting\n// it on does not change the question whose hold it releases.\nconst releaseLabel = typeof g.release_label === 'string' && g.release_label !== '' ? g.release_label : null;\n// What the gate reads, the random marker left out: the issue as the rules and the classifier get it, all its labels but the\n// release label, the classifier, its settings and its instructions. An execution that asks keeps the hash of this with the\n// hash of the policy the control service applied, and a later one that would ask the very same question may take an allow it\n// got, or go ahead on a release of the hold it got.\nconst inputSha = sha256(JSON.stringify({\n  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },\n  labels: issue.labels.map(String).filter((l) => l !== releaseLabel).sort(),\n  classifier: { model: modelId, api_model: model.api_model, upstream: model.upstream, api_version: g.classifier.api_version, max_tokens: g.classifier.max_output_tokens },\n  system: config.prompts.gate_system,\n  task: fillWith(config.prompts.gate_task, { ...values, marker: '' }),\n}));\n// The allow that may be reused: the latest one that an execution of the loop asked the classifier for, about this issue,\n// with the same hash, within gate.reuse_hours. A hold, a refusal and an answer that was itself reused are never taken. A\n// replay and a stored configuration without reuse_hours ask every time.\nconst hours = typeof g.reuse_hours === 'number' && Number.isFinite(g.reuse_hours) && g.reuse_hours > 0 ? g.reuse_hours : 0;\nconst now = Date.parse(base.started_at);\nconst at = (r) => (typeof r.started_at === 'string' ? Date.parse(r.started_at) : NaN);\nconst live = base.replay === null && pick.replay === false && ['plan', 'write', 'update'].includes(pick.stage);\n// Only a row that shows the classifier really answered is a source: its own word was allow, and it carries the classifier's\n// tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from\n// reads back empty, and an answer lasts reuse_hours from the execution that asked for it.\nconst answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);\n// Rows that cannot be read leave nothing to reuse.\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'\n  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)\n  && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)\n  && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)\n  .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];\nconst reuse = reusable.length > 0 ? reusable[reusable.length - 1] : null;\n// A hold that a person may release (D-079), when the issue carries the release label in a live run. It is the latest row of\n// this issue in which the gate decided, at the plan, write or update stage of the loop, and only if there the classifier\n// itself asked for a person while the written rules allowed the issue, no answer was reused or hold released, and no later\n// row released it already. The question asked then must be the question now. A refusal, a hold by a rule, an answer that\n// could not be read and a gate that gave no decision are never released. Neither is a hold whose concerns include one\n// outside these, which leaves out credentials, CI and releases (the closed areas a classifier can name), text that tries\n// to instruct the agent, work the package leaves out and any concern not known here.\nconst RELEASABLE = ['unclear_request', 'specification_or_recordings', 'licence', 'dependencies', 'other_host', 'service_terms'];\nconst rowsRead = live && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json) : [];\nconst decided = rowsRead.filter((r) => r.source === 'loop' && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key\n  && Number.isInteger(r.id) && r.id > 0 && ['allow', 'person', 'refuse'].includes(r.gate_outcome)).sort((x, y) => x.id - y.id);\nconst latest = decided.length > 0 ? decided[decided.length - 1] : null;\nconst releasedAlready = (id) => rowsRead.some((r) => r.overruled === 'gate' && Number(r.overruled_row) === id);\nconst held = releaseLabel !== null && issue.labels.map(String).includes(releaseLabel) && latest !== null\n  && latest.outcome === 'gate_person' && latest.gate_outcome === 'person' && latest.gate_cause === 'classifier' && latest.gate_classifier === 'person'\n  && !(Number(latest.gate_reused_from) > 0) && !(typeof latest.overruled === 'string' && latest.overruled !== '') && !releasedAlready(latest.id)\n  && typeof latest.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(latest.gate_hash) && latest.gate_hash.slice(0, 64) === inputSha\n  && typeof latest.finished_at === 'string' && Number.isFinite(Date.parse(latest.finished_at))\n  && (String(latest.gate_concerns || '') === '' ? [] : String(latest.gate_concerns).split(',')).every((x) => RELEASABLE.includes(x)) ? latest : null;\nreturn [{ json: {\n  provider: model.provider,\n  url: model.upstream + '/v1/messages',\n  api_version: g.classifier.api_version,\n  timeout_ms: g.classifier.timeout_s * 1000,\n  model_id: modelId,\n  // The classifier gets the issue and its instructions. It has no tools and its answer is one small object.\n  request: {\n    model: model.api_model,\n    max_tokens: g.classifier.max_output_tokens,\n    system: config.prompts.gate_system,\n    messages: [{ role: 'user', content: fill(config.prompts.gate_task) }],\n  },\n  issue: { key: issue.key, kind, requester, title: issue.title, text: issue.text },\n  input_sha: inputSha,\n  // The row whose allow may be reused, once the written rules have been applied again, or 0.\n  reuse_from: reuse ? reuse.id : 0,\n  reuse_hash: reuse ? reuse.gate_hash : '',\n  // The row whose hold a person may have released, or 0, with what the hold was of and when its execution ended. A release\n  // counts only when Linear shows that a person put the label on after that.\n  release_from: held ? held.id : 0,\n  release_hash: held ? held.gate_hash : '',\n  release_after: held ? held.finished_at : '',\n  release_concerns: held ? cut(String(held.gate_concerns || ''), 300) : '',\n  started_ms: Date.now(),\n} }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -3870,7 +3928,7 @@
       "id": "a81ca7fe-928a-4c66-b418-993615c80432",
       "name": "Assess the gate",
       "parameters": {
-        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst config = $('Parse configuration').first().json.config;\nconst compose = $('Compose the gate').first().json;\nconst asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');\nconst res = $input.first().json;\n// An allow reused from an earlier row, which the written rules allowed again under the same policy. Nothing was asked of\n// a model, so the row carries no cost, no tokens and no word of the classifier, and names the row that asked.\nconst weighed = first('Weigh the earlier answer');\nif (weighed !== null && weighed.reuse === true) {\n  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '', gate: {\n    outcome: 'allow', cause: '', rules: weighed.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,\n    seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: weighed.policy_sha256.slice(0, 12), hash: weighed.gate_hash, reused_from: weighed.reuse_from,\n  } } }];\n}\n// Without an answer from the control service nothing is allowed.\nconst gate = {\n  outcome: 'person',\n  cause: 'gate_error',\n  rules: '',\n  classifier: '',\n  concerns: '',\n  errors: '',\n  model: compose.model_id,\n  cost_usd: null,\n  input_tokens: null,\n  output_tokens: null,\n  seconds: Math.round((Date.now() - compose.started_ms) / 1000),\n  policy: '',\n  // The hash of what was asked with the policy's, kept so that a later execution can tell the same question.\n  hash: '',\n  reused_from: null,\n};\n// A request that was answered is paid for, whatever became of the answer.\nconst b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};\nconst u = b.usage && typeof b.usage === 'object' ? b.usage : null;\n// A count that is missing is none. One that is not a plain number is not priced at all.\nconst counts = u ? [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens] : [];\nif (u && counts.every((x) => x === undefined || x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0))) {\n  const n = (x) => (typeof x === 'number' ? x : 0);\n  const m = config.models[compose.model_id];\n  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);\n  // A prompt over the model's threshold is priced at its long-prompt rates as a whole. The request asks for no caching, so a cache write is not expected, and one that is reported is charged at the dearer rate.\n  const p = m.long_prompt && input > m.long_prompt.threshold_tokens ? m.long_prompt : m.prices;\n  const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;\n  gate.cost_usd = Math.round(usd * 1e9) / 1e9;\n  gate.input_tokens = input;\n  gate.output_tokens = n(u.output_tokens);\n}\nlet reasons = [];\nlet detail = '';\nconst v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst decided = v !== null && ['allow', 'refuse', 'person'].includes(v.outcome);\nif (decided) {\n  const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};\n  gate.outcome = v.outcome;\n  gate.cause = typeof v.cause === 'string' ? v.cause : '';\n  gate.rules = cut((v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(','), 500);\n  // What the classifier said when its answer could be read, and otherwise what was the matter with it.\n  gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');\n  gate.concerns = cut((Array.isArray(c.concerns) ? c.concerns : []).map(String).join(','), 300);\n  // Which checks an answer that could not be used failed, and at which field. Both are names the control service\n  // takes from its own schema. The answer itself stays there.\n  gate.errors = cut([...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {\n    const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';\n    const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';\n    return rule ? rule + at : '';\n  }).filter((x) => x !== ''))].slice(0, 10).join(','), 300);\n  gate.policy = cut(v.policy_sha256 || '', 12);\n  // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later\n  // execution can reuse the answer.\n  const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);\n  gate.hash = hex(v.policy_sha256) && hex(v.service_sha256) ? compose.input_sha + ':' + v.policy_sha256 + ':' + v.service_sha256 : '';\n  // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.\n  reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);\n} else {\n  detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');\n}\nif (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();\n// No answer at all is no judgement of the issue: the provider or the control service is away, was asked too often or refused the key.\n// A request refused for what it holds (400, 413, 422) is an answer about the issue, and that issue goes to a person.\nconst away = (r) => !r || typeof r.statusCode !== 'number' || (r.statusCode !== 200 && ![400, 413, 422].includes(r.statusCode));\n// When the rules alone stop the issue, the classifier's answer could not have changed that.\nconst rulesStop = decided && v.rules && typeof v.rules === 'object' && ['refuse', 'person'].includes(v.rules.outcome);\nconst retry = away(res) || (away(asked) && !rulesStop);\nif (retry) {\n  gate.outcome = '';\n  gate.cause = 'unavailable';\n  if (away(asked)) gate.classifier = 'no_answer';\n  reasons = [];\n}\nconst ok = !retry && gate.outcome === 'allow';\nconst cause = ok ? '' : (retry ? 'gate_unavailable' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome));\nif (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');\nlet note = reasons.join(' ');\nif (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';\nreturn [{ json: { ok, retry, cause, detail, note, gate } }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst config = $('Parse configuration').first().json.config;\nconst compose = $('Compose the gate').first().json;\nconst asked = first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key');\nconst res = $input.first().json;\n// A hold of the classifier that a person released (D-079), which the written rules allowed again under the policy of the\n// hold, on the same question. Nothing was asked of a model, so the row carries no cost, no tokens and no word of the\n// classifier. It names the row that held, the person Linear gives for the label and the classifier's concerns there. The\n// mark that takes the issue also takes the label off, so the release serves this ask alone.\nconst released = first('Weigh the release');\nif (released !== null && released.release === true) {\n  const pick = $('Pick one issue').first().json;\n  const mark = pick.mark_in_progress;\n  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '',\n    mark: {\n      query: 'mutation Start($id: String!, $state: String!, $label: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } issueRemoveLabel(id: $id, labelId: $label) { success } }',\n      variables: { id: mark.variables.id, state: mark.variables.state, label: released.release_label_id },\n    },\n    gate: {\n      outcome: 'allow', cause: '', rules: released.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,\n      seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: released.policy_sha256.slice(0, 12), hash: released.gate_hash, reused_from: null,\n      overruled: { of: 'gate', row: compose.release_from, by: released.release_by, at: released.release_at, reason: compose.release_concerns },\n    } } }];\n}\n// An allow reused from an earlier row, which the written rules allowed again under the same policy. Nothing was asked of\n// a model, so the row carries no cost, no tokens and no word of the classifier, and names the row that asked.\nconst weighed = first('Weigh the earlier answer');\nif (weighed !== null && weighed.reuse === true) {\n  return [{ json: { ok: true, retry: false, cause: '', detail: '', note: '', gate: {\n    outcome: 'allow', cause: '', rules: weighed.rules, classifier: '', concerns: '', errors: '', model: compose.model_id, cost_usd: null, input_tokens: null, output_tokens: null,\n    seconds: Math.round((Date.now() - compose.started_ms) / 1000), policy: weighed.policy_sha256.slice(0, 12), hash: weighed.gate_hash, reused_from: weighed.reuse_from,\n    overruled: null,\n  } } }];\n}\n// Without an answer from the control service nothing is allowed.\nconst gate = {\n  outcome: 'person',\n  cause: 'gate_error',\n  rules: '',\n  classifier: '',\n  concerns: '',\n  errors: '',\n  model: compose.model_id,\n  cost_usd: null,\n  input_tokens: null,\n  output_tokens: null,\n  seconds: Math.round((Date.now() - compose.started_ms) / 1000),\n  policy: '',\n  // The hash of what was asked with the policy's, kept so that a later execution can tell the same question.\n  hash: '',\n  reused_from: null,\n  // A person's release of a hold, when there was one.\n  overruled: null,\n};\n// A request that was answered is paid for, whatever became of the answer.\nconst b = asked && asked.body && typeof asked.body === 'object' ? asked.body : {};\nconst u = b.usage && typeof b.usage === 'object' ? b.usage : null;\n// A count that is missing is none. One that is not a plain number is not priced at all.\nconst counts = u ? [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens] : [];\nif (u && counts.every((x) => x === undefined || x === null || (typeof x === 'number' && Number.isFinite(x) && x >= 0))) {\n  const n = (x) => (typeof x === 'number' ? x : 0);\n  const m = config.models[compose.model_id];\n  const input = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);\n  // A prompt over the model's threshold is priced at its long-prompt rates as a whole. The request asks for no caching, so a cache write is not expected, and one that is reported is charged at the dearer rate.\n  const p = m.long_prompt && input > m.long_prompt.threshold_tokens ? m.long_prompt : m.prices;\n  const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + n(u.cache_creation_input_tokens) * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;\n  gate.cost_usd = Math.round(usd * 1e9) / 1e9;\n  gate.input_tokens = input;\n  gate.output_tokens = n(u.output_tokens);\n}\nlet reasons = [];\nlet detail = '';\nconst v = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst decided = v !== null && ['allow', 'refuse', 'person'].includes(v.outcome);\nif (decided) {\n  const c = v.classifier && typeof v.classifier === 'object' ? v.classifier : {};\n  gate.outcome = v.outcome;\n  gate.cause = typeof v.cause === 'string' ? v.cause : '';\n  gate.rules = cut((v.rules && Array.isArray(v.rules.rules) ? v.rules.rules : []).map(String).join(','), 500);\n  // What the classifier said when its answer could be read, and otherwise what was the matter with it.\n  gate.classifier = c.model_output === 'valid' ? String(c.outcome) : String(c.model_output || '');\n  gate.concerns = cut((Array.isArray(c.concerns) ? c.concerns : []).map(String).join(','), 300);\n  // Which checks an answer that could not be used failed, and at which field. Both are names the control service\n  // takes from its own schema. The answer itself stays there.\n  gate.errors = cut([...new Set((Array.isArray(c.errors) ? c.errors : []).map((e) => {\n    const rule = e && typeof e.rule === 'string' && /^[A-Za-z_]{1,40}$/.test(e.rule) ? e.rule : '';\n    const at = e && typeof e.pointer === 'string' && new RegExp('^(/[A-Za-z0-9_()]{1,40}){1,6}$').test(e.pointer) ? e.pointer : '';\n    return rule ? rule + at : '';\n  }).filter((x) => x !== ''))].slice(0, 10).join(','), 300);\n  gate.policy = cut(v.policy_sha256 || '', 12);\n  // What was asked, the policy and the rest of what decides in the control service. Without both hashes no later\n  // execution can reuse the answer.\n  const hex = (x) => typeof x === 'string' && new RegExp('^[0-9a-f]{64}$').test(x);\n  gate.hash = hex(v.policy_sha256) && hex(v.service_sha256) ? compose.input_sha + ':' + v.policy_sha256 + ':' + v.service_sha256 : '';\n  // The reasons are the rule descriptions of the policy and fixed sentences of the control service. Nothing in them is model output.\n  reasons = (Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20);\n} else {\n  detail = 'the gate gave no decision: status ' + (res.statusCode || 'none');\n}\nif (!asked || asked.statusCode !== 200) detail = (detail + ' classifier: ' + (asked && asked.statusCode ? 'status ' + asked.statusCode : 'no answer')).trim();\n// No answer at all is no judgement of the issue: the provider or the control service is away, was asked too often or refused the key.\n// A request refused for what it holds (400, 413, 422) is an answer about the issue, and that issue goes to a person.\nconst away = (r) => !r || typeof r.statusCode !== 'number' || (r.statusCode !== 200 && ![400, 413, 422].includes(r.statusCode));\n// When the rules alone stop the issue, the classifier's answer could not have changed that.\nconst rulesStop = decided && v.rules && typeof v.rules === 'object' && ['refuse', 'person'].includes(v.rules.outcome);\nconst retry = away(res) || (away(asked) && !rulesStop);\nif (retry) {\n  gate.outcome = '';\n  gate.cause = 'unavailable';\n  if (away(asked)) gate.classifier = 'no_answer';\n  reasons = [];\n}\nconst ok = !retry && gate.outcome === 'allow';\nconst cause = ok ? '' : (retry ? 'gate_unavailable' : (gate.cause === 'gate_error' ? 'gate_error' : 'gate_' + gate.outcome));\nif (!ok && !detail) detail = gate.cause + (gate.rules ? ' ' + gate.rules : '');\nlet note = reasons.join(' ');\nif (!ok && !note) note = 'The check that runs before an issue is started could not be made, so a person looks first.';\nreturn [{ json: { ok, retry, cause, detail, note, gate } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -3965,7 +4023,7 @@
       },
       "position": [
         3440,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -3980,7 +4038,7 @@
       },
       "position": [
         3664,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -4052,7 +4110,7 @@
       },
       "position": [
         3888,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.evaluation",
       "typeVersion": 4.8
@@ -4088,7 +4146,7 @@
       },
       "position": [
         4112,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.evaluation",
       "typeVersion": 4.8
@@ -4273,7 +4331,7 @@
       },
       "position": [
         304,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -4303,7 +4361,7 @@
       },
       "position": [
         528,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -4331,7 +4389,7 @@
       },
       "position": [
         752,
-        4752
+        4944
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -4346,7 +4404,7 @@
       },
       "position": [
         976,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -4630,7 +4688,7 @@
       "parameters": {
         "color": 7,
         "content": "## Budget\n\nHolds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate's request here, and a conflict is held for in its own lane. A month that is spent is told of once.",
-        "height": 800,
+        "height": 992,
         "width": 928
       },
       "position": [
@@ -4645,8 +4703,8 @@
       "name": "Note: Gate",
       "parameters": {
         "color": 7,
-        "content": "## Gate\n\nWritten rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again.",
-        "height": 800,
+        "content": "## Gate\n\nWritten rules and a small classifier decide whether the issue may be worked on, needs a person or is refused. The classifier never overrules a rule, and an issue the gate could not answer on is not started. An update is put to it as well, with the issue as it reads now. An allow of the classifier is reused for a while by a later execution that would put the very same question to it, under the same policy, once the rules have allowed the issue again. A hold the classifier asked for is released once by a person with a label in Linear, on the same question under the same policy, and the rules still run.",
+        "height": 992,
         "width": 1824
       },
       "position": [
@@ -4667,7 +4725,7 @@
       },
       "position": [
         0,
-        2112
+        2304
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -4683,7 +4741,7 @@
       },
       "position": [
         3232,
-        2112
+        2304
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -4699,7 +4757,7 @@
       },
       "position": [
         0,
-        3648
+        3840
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -4715,7 +4773,7 @@
       },
       "position": [
         1888,
-        3648
+        3840
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -4731,7 +4789,7 @@
       },
       "position": [
         4224,
-        3648
+        3840
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -4747,7 +4805,7 @@
       },
       "position": [
         0,
-        4320
+        4512
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
@@ -5722,7 +5780,7 @@
           "combinator": "and",
           "conditions": [
             {
-              "leftValue": "={{ $json.reuse_from > 0 }}",
+              "leftValue": "={{ $json.reuse_from > 0 || $json.release_from > 0 }}",
               "operator": {
                 "operation": "true",
                 "singleValue": true,
@@ -5776,7 +5834,7 @@
       "id": "ca8c6feb-083f-478e-998b-ab912195c1c8",
       "name": "Weigh the earlier answer",
       "parameters": {
-        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst compose = $('Compose the gate').first().json;\nconst res = $input.first().json;\nconst b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';\n// The hash of what else decides in the control service: its compiled code, the schema files it reads, the version of node\n// and its manifest, which pins the exact version of each package the service names. The manifest is its package.json. A new\n// image with other code, schemas, pins or node gives another, and an answer without one is never matched. The hash does not\n// read the installed packages, nor the root package-lock.json, which alone pins what those packages depend on in turn, so an\n// image rebuilt with only such a package changed gives the same hash.\nconst service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';\n// The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.\nconst allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);\nconst hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';\nconst reuse = allows && hash !== '' && hash === compose.reuse_hash;\n// What goes on to the classifier, when the answer is not taken, is what Compose the gate made.\nreturn [{ json: { ...compose, reuse, gate_hash: hash, policy_sha256: policy, rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst compose = $('Compose the gate').first().json;\nconst res = $input.first().json;\nconst b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;\nconst policy = b && typeof b.policy_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.policy_sha256) ? b.policy_sha256 : '';\n// The hash of what else decides in the control service: its compiled code, the schema files it reads, the version of node\n// and its manifest, which pins the exact version of each package the service names. The manifest is its package.json. A new\n// image with other code, schemas, pins or node gives another, and an answer without one is never matched. The hash does not\n// read the installed packages, nor the root package-lock.json, which alone pins what those packages depend on in turn, so an\n// image rebuilt with only such a package changed gives the same hash.\nconst service = b && typeof b.service_sha256 === 'string' && new RegExp('^[0-9a-f]{64}$').test(b.service_sha256) ? b.service_sha256 : '';\n// The rules allow the issue now, and the policy, the service and the question are those of the allow that may be reused.\nconst allows = b !== null && b.outcome === 'allow' && Array.isArray(b.rules);\nconst hash = policy && service ? compose.input_sha + ':' + policy + ':' + service : '';\nconst reuse = allows && hash !== '' && hash === compose.reuse_hash;\n// A hold a person may have released goes further only when the rules allow the issue now and the question and the policy\n// are those of the hold (D-079). The service's own hash is not compared: a person read the issue as it was asked about, and\n// the rules of the service run again now. Who put the label on, and when, is read from Linear next.\nconst heldParts = typeof compose.release_hash === 'string' ? compose.release_hash.split(':') : [];\nconst releasePossible = !reuse && allows && compose.release_from > 0 && policy !== '' && heldParts.length === 3\n  && heldParts[0] === compose.input_sha && heldParts[1] === policy;\n// A query and nothing else: the labels the issue carries, by id and name, and its newest changes, with who made each.\nconst releaseQuery = releasePossible ? {\n  query: 'query Release($id: String!) { issue(id: $id) { labels(first: 100) { nodes { id name } } history(first: 100) { nodes { createdAt addedLabelIds removedLabelIds actor { name app } botActor { type } } } } }',\n  variables: { id: String($('Choose the issue').first().json.issue.id) },\n} : null;\n// What goes on to the classifier, when the answer is not taken, is what Compose the gate made.\nreturn [{ json: { ...compose, reuse, release_possible: releasePossible, release_query: releaseQuery, gate_hash: hash, policy_sha256: policy,\n  rules: allows ? cut(b.rules.map(String).join(','), 500) : '' } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -5821,13 +5879,13 @@
       "id": "eafc6b56-394e-4ff3-8e84-7e524a006090",
       "name": "Check the mark",
       "parameters": {
-        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst config = $('Parse configuration').first().json.config;\nconst res = $('Mark in progress').first().json || {};\nconst u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;\nconst state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';\nconst ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];\nlet detail = '';\nif (!ok) {\n  const said = res.errors ? 'errors ' + cut(JSON.stringify(res.errors), 200)\n    : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));\n  detail = 'Linear did not confirm the issue In Progress: ' + said;\n}\nreturn [{ json: { ok, cause: ok ? '' : 'mark_not_taken', detail } }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst config = $('Parse configuration').first().json.config;\nconst res = $('Mark in progress').first().json || {};\nconst u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;\nconst state = u && u.issue && u.issue.state && typeof u.issue.state.id === 'string' ? u.issue.state.id : '';\n// The mark of a released hold also takes the release label off (D-079). Linear's schema lets neither field of that\n// mutation be null, so an error in the removal empties the whole answer, and the attempt ends here as for any mark that\n// was not confirmed. The row of the attempt still records the release as used.\nconst ok = !res.errors && u !== null && u.success === true && state === config.linear.states['In Progress'];\nlet detail = '';\nif (!ok) {\n  const said = res.errors ? 'errors ' + cut(JSON.stringify(res.errors), 200)\n    : (u === null ? 'no answer that could be read' : 'success ' + String(u.success) + ', ' + (state ? 'another state' : 'no state'));\n  detail = 'Linear did not confirm the issue In Progress: ' + said;\n}\nreturn [{ json: { ok, cause: ok ? '' : 'mark_not_taken', detail } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
       "position": [
         304,
-        2544
+        2736
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -5857,7 +5915,7 @@
       },
       "position": [
         528,
-        2544
+        2736
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -5885,7 +5943,7 @@
       },
       "position": [
         752,
-        2544
+        2736
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -5915,7 +5973,7 @@
       },
       "position": [
         80,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -5945,7 +6003,7 @@
       },
       "position": [
         80,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -5975,7 +6033,7 @@
       },
       "position": [
         2096,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6005,7 +6063,7 @@
       },
       "position": [
         304,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6035,7 +6093,7 @@
       },
       "position": [
         304,
-        3216
+        3408
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6050,7 +6108,7 @@
       },
       "position": [
         528,
-        3216
+        3408
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6078,7 +6136,7 @@
       },
       "position": [
         752,
-        3216
+        3408
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -6093,7 +6151,7 @@
       },
       "position": [
         976,
-        3216
+        3408
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6123,7 +6181,7 @@
       },
       "position": [
         1200,
-        3216
+        3408
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6147,7 +6205,7 @@
       },
       "position": [
         304,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -6162,7 +6220,7 @@
       },
       "position": [
         528,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6192,7 +6250,7 @@
       },
       "position": [
         752,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6220,7 +6278,7 @@
       },
       "position": [
         1424,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -6235,7 +6293,7 @@
       },
       "position": [
         1648,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6265,7 +6323,7 @@
       },
       "position": [
         1872,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6295,7 +6353,7 @@
       },
       "position": [
         2096,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6325,7 +6383,7 @@
       },
       "position": [
         2320,
-        3408
+        3600
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6360,7 +6418,7 @@
       },
       "position": [
         2320,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -6375,7 +6433,7 @@
       },
       "position": [
         2544,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6405,7 +6463,7 @@
       },
       "position": [
         2768,
-        3024
+        3216
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6420,7 +6478,7 @@
       },
       "position": [
         304,
-        3888
+        4080
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6450,7 +6508,7 @@
       },
       "position": [
         1648,
-        4080
+        4272
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6480,7 +6538,7 @@
       },
       "position": [
         1200,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6510,7 +6568,7 @@
       },
       "position": [
         2544,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2
@@ -6544,7 +6602,7 @@
       },
       "position": [
         2768,
-        4752
+        4944
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
@@ -6559,7 +6617,7 @@
       },
       "position": [
         2320,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6574,7 +6632,7 @@
       },
       "position": [
         3216,
-        4560
+        4752
       ],
       "type": "n8n-nodes-base.code",
       "typeVersion": 2
@@ -6606,10 +6664,119 @@
       },
       "position": [
         0,
-        2784
+        2976
       ],
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1
+    },
+    {
+      "id": "99947bb0-efd8-450f-8cef-855fdef6ddb1",
+      "name": "Release possible?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.release_possible === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1520,
+        2064
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "6ca84ff1-610b-419e-85f3-062bd05d41dd",
+      "name": "Read the release",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.release_query) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        1744,
+        2064
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "2b8c807c-8564-4128-816a-4adc9f929f12",
+      "name": "Weigh the release",
+      "parameters": {
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst weighed = $('Weigh the earlier answer').first().json;\nconst config = $('Parse configuration').first().json.config;\nconst name = config.gate.release_label;\nconst res = $input.first().json || {};\n// Linear's answer: the labels the issue carries now and its newest changes. An answer with errors, or none, releases nothing.\nconst issue = !res.errors && res.data && res.data.issue && typeof res.data.issue === 'object' ? res.data.issue : null;\nconst nodes = (c) => (c && Array.isArray(c.nodes) ? c.nodes : []);\n// The release label as the issue carries it now, by its id. A label of another name, or one taken off since, is not it.\nconst ids = issue ? nodes(issue.labels).filter((l) => l && typeof l.id === 'string' && l.id !== '' && typeof name === 'string' && name !== '' && l.name === name).map((l) => l.id) : [];\nconst at = (e) => (e && typeof e.createdAt === 'string' ? Date.parse(e.createdAt) : NaN);\n// The newest change that put it on. Linear names the user who made a change as its actor, says of a user whether it is\n// an installed application rather than a person, and names an integration, an application or an automation that made a\n// change as its bot. Only a change by a user who is no application, with no bot, is a person's act.\nconst puts = (issue ? nodes(issue.history) : []).filter((e) => e && Array.isArray(e.addedLabelIds) && e.addedLabelIds.some((id) => ids.includes(id)) && Number.isFinite(at(e)))\n  .sort((x, y) => at(y) - at(x));\nconst put = puts.length > 0 ? puts[0] : null;\nconst plain = (t) => cut(String(t).replace(/[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\u{2028}\\u{2029}]/gu, ' ').replace(/\\s+/g, ' ').trim(), 100);\nconst by = put && put.actor && typeof put.actor === 'object' && typeof put.actor.name === 'string' ? plain(put.actor.name) : '';\nconst person = put !== null && by !== '' && put.actor.app === false && (put.botActor === null || put.botActor === undefined);\n// It releases the hold only when it was put on after the execution that held the issue had ended, and after the newest\n// change that took the ready label off, which is the hold's own report as Linear dates it by its own clock. n8n's clock\n// and Linear's need not agree, and a history without that change releases nothing.\nconst after = Date.parse(weighed.release_after);\nconst ready = config.linear && typeof config.linear.label_ready === 'string' ? config.linear.label_ready : '';\nconst offs = (issue ? nodes(issue.history) : []).filter((e) => e && ready !== '' && Array.isArray(e.removedLabelIds) && e.removedLabelIds.includes(ready) && Number.isFinite(at(e)))\n  .sort((x, y) => at(y) - at(x));\nconst heldAt = offs.length > 0 ? at(offs[0]) : NaN;\nconst release = weighed.release_possible === true && person && Number.isFinite(after) && at(put) > after && Number.isFinite(heldAt) && at(put) > heldAt;\nreturn [{ json: { ...weighed, release, release_by: release ? by : '', release_at: release ? new Date(at(put)).toISOString() : '',\n  release_label_id: release ? put.addedLabelIds.find((id) => ids.includes(id)) : '' } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1968,
+        2064
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "12f6dc34-5493-4e90-b064-fcbf4ba822b6",
+      "name": "Take the release?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.release === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2192,
+        2064
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
     }
   ],
   "settings": {
