@@ -15,6 +15,9 @@
 #     that tag pointed at when the run started,
 #   - on an issue whose split in subjects/met-norway/tasks/grading.yaml is
 #     calibration.
+# Runs against a set of agreed tests that records/agreed-tests/findings.yaml
+# marks not_passable are left out and listed in the record, since no change
+# could pass them and D-076 counts that against the planner, not the writer.
 # Rows on held-back issues never set the table, from any source, because
 # those issues are kept for comparing the router with fixed rules (D-023,
 # D-072). Rows on the tasks outside the set of thirty, split none, do not set
@@ -135,7 +138,9 @@ training:
   # the upper confidence bound is not yet above (1 + margin) * E(default).
   # Training runs are replays of calibration issues, go to open cells only,
   # lowest cost(v) first, and a cell closes at this many runs whatever the
-  # rule says.
+  # rule says. Whether a cell is open depends on E(default), which needs
+  # E(reference), so at each difficulty training goes first to the reference
+  # variant until it has rule.minimum_runs counted runs there.
   #
   # No training run starts before the proposal in D-042 has an answer, which
   # may set a lower ceiling. This one, on the eight Fireworks models at the
@@ -192,10 +197,16 @@ fixed_period:
 # The planner's model and effort come under the same rule, with the same
 # confidence, margin and minimum_runs (D-054). Its table has one cell per
 # variant and none per difficulty, since the difficulty is the planner's own
-# estimate. One run of a planner is one set of agreed tests, and its cost is
-# the planning run with every ask within it (D-074). Two planners are compared
-# on cost only when neither is worse than the other on the five figures of
-# D-076, over at least rule.minimum_runs sets each. rule.minimum_runs is the
+# estimate. One run of a planner is one planning row, and its cost is the
+# planning run with every ask within it (D-074). A run passes on D-076's five
+# figures: its plan was taken in form, and the set of agreed tests it made was
+# passed by some writer's attempt, was not replaced, let no fault get past
+# and clashed with no other set. The last two are read from
+# records/agreed-tests/findings.yaml. D-054's other checks, tests that fail
+# on the parent commit, pass on the merged change and catch planted faults,
+# are not made yet and do not enter a pass. Two planners are
+# compared on cost only when neither is worse than the other on those five
+# figures, over at least rule.minimum_runs sets each. rule.minimum_runs is the
 # number D-076 reads. Designed and not built: no second planner has planned an
 # issue, and planning stays on the reference below, which is planner in
 # config/loop.yaml.

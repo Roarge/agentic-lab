@@ -127,7 +127,7 @@ The rules for choosing a writer are in `config/routing.yaml` (D-030, D-078), and
 
 The last two rows were measured in another harness with reasoning off, and the row of `qwen4-max` in the same harness at its highest effort, so the rules give those three models no seed at all. They are seeded as unknown and not as weak, and can become a default only on their own runs. That matters for `hy4-flash`, which has the lowest published figure but one and the lowest measured cost.
 
-`records/routing/table.md` gives the runs that count in each cell, which are writer runs with agreed tests on calibration issues (D-078). On the Run log to row 558, on 5 December 2026, four of the 36 cells hold any: `claude-haiku-5-5` at medium effort with 3 at simple, all passed, 12 at medium, 7 passed, and 1 at hard, passed, and `hy4-flash` at medium effort with 3 replays at simple, all passed. The reference, `claude-opus-5-5` at medium effort, has none, so no cell can yet move a default.
+`records/routing/table.md` gives the runs that count in each cell, which are writer runs with agreed tests that a change can pass, on calibration issues (D-078). On the Run log to row 558, on 5 December 2026, four of the 36 cells hold any: `claude-haiku-5-5` at medium effort with 3 at simple, all passed, 7 at medium, all passed, and 1 at hard, passed, and `hy4-flash` at medium effort with 3 replays at simple, all passed. The reference, `claude-opus-5-5` at medium effort, has none, so no cell can yet move a default.
 
 One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established. The routing rules hold it out of the router's choice and of training until it is (D-078).
 

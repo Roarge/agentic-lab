@@ -6,17 +6,19 @@ The Run log holds 558 rows, 2026-12-04 to 2026-12-05. The last is row 558, start
 
 ## Which writer runs count
 
-A writer run is a row of the stage `write` with a cost or a run id. It counts in the table when it comes from a live run or a replay, has agreed tests, is on a calibration issue, and ended with a verdict on its change. A run that misses more than one of these is put under the first column that fits it, from the left.
+A writer run is a row of the stage `write` with a cost or a run id. It counts in the table when it comes from a live run or a replay, has agreed tests that a change can pass, is on a calibration issue, and ended with a verdict on its change. A run that misses more than one of these is put under the first column that fits it, from the left.
 
-| Source | Writer runs | On held-back issues | Outside the set of thirty | Without agreed tests | Without a verdict | Counted |
-|---|---|---|---|---|---|---|
-| Live | 30 | 9 | 4 | 1 | 1 | 15 |
-| Replay | 21 | 0 | 0 | 16 | 1 | 4 |
-| Probe | 0 | 0 | 0 | 0 | 0 | 0 |
+| Source | Writer runs | On held-back issues | Outside the set of thirty | Without agreed tests | Against tests no change can pass | Without a verdict | Counted |
+|---|---|---|---|---|---|---|---|
+| Live | 30 | 9 | 4 | 1 | 5 | 1 | 10 |
+| Replay | 21 | 0 | 0 | 16 | 0 | 1 | 4 |
+| Probe | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 Of the 30 live writer runs, 9 are on held-back issues (rows 311, 519 to 521, 526, 534, 536, 538 and 553, on ROA-6, ROA-11, ROA-13, ROA-18, ROA-21, ROA-24 and ROA-31) and 4 on tasks outside the set of thirty (rows 530 to 532 and 556, on ROA-20 and ROA-67). None of them sets the table.
 
 Without agreed tests, on calibration issues: rows 13 to 24, 223 and 275 to 278.
+
+Against agreed tests that `records/agreed-tests/findings.yaml` marks as not passable, whose failures D-076 counts against the planner: rows 547 to 551 on `tests/ROA-30/v1` (GitHub issue 57).
 
 Without a verdict on the change: row 26 (no review was made), row 31 (`review_error`).
 
@@ -47,7 +49,7 @@ The seeds come from Terminal-Bench 4.1, read on 2026-12-03 and kept in `config/s
 |---|---|---|---|---|---|---|---|
 | simple | `claude-haiku-5-5` medium | 3 | 3 | 0.940 | 0.368 | 0.0691 | 29, 307 and 328 |
 | simple | `hy4-flash` medium | 3 | 3 | 1.000 | 0.368 | 0.0599 | 27, 30 and 32 |
-| medium | `claude-haiku-5-5` medium | 12 | 7 | 0.600 | 0.315 | 0.1997 | 329, 523, 529, 540, 543, 545, 547 to 551 and 558 |
+| medium | `claude-haiku-5-5` medium | 7 | 7 | 0.933 | 0.652 | 0.1702 | 329, 523, 529, 540, 543, 545 and 558 |
 | hard | `claude-haiku-5-5` medium | 1 | 1 | 0.600 | 0.050 | 0.1266 | 315 |
 
 The pass estimate counts the seed as 2 runs beside the counted ones, and a model without a seed has its counted runs alone. The lower bound is on the counted runs alone. 4 of the 36 cells hold counted runs, and every other cell is empty. A cell with fewer than 5 counted runs moves no default. The bound with no failures in n runs is 0.05 to the power 1/n: 0.5493 at 5 runs and 0.8609 at 20, against 1 minus 3/n, 0.4 and 0.85.
@@ -66,7 +68,7 @@ The cell holds 3 runs, rows 29, 307 and 328, and 3 passed. Its pass estimate is 
 
 The reference has no counted run here, so its cost has no value under the rules. To show the arithmetic only, a stand-in: its writer run in the Run log, row 23 at USD 0.6561, which enters no cell, and the mean of the 28 reviews in the Run log, USD 0.0848, all by `claude-opus-5-5` at high effort. That makes cost(reference) 0.7408 and E(reference) = 0.7408 / 0.9145 = 0.810.
 
-With it, E(claude-haiku-5-5) = 0.0691 + (1 - 0.940) x 0.810 = 0.118, and claude-haiku-5-5 is the cheaper of the two while its pass rate is above 0.0691 / 0.810 = 0.085. With 3 runs the cell is below rule.minimum_runs, 5. At 5 passes in 5 the lower bound is 0.5493, which gives 0.0691 + (1 - 0.5493) x 0.810 = 0.434 against (1 - 0.1) x 0.810 = 0.729. So 5 clean counted runs would take simple from the reference, and the reference could take it back only on 5 counted runs of its own.
+With it, E(claude-haiku-5-5) = 0.0691 + (1 - 0.940) x 0.810 = 0.118, and claude-haiku-5-5 is the cheaper of the two while its pass rate is above 0.0691 / 0.810 = 0.085. With 3 runs the cell is below rule.minimum_runs, 5. At 5 passes in 5 the lower bound is 0.5493, which gives 0.0691 + (1 - 0.5493) x 0.810 = 0.434 against (1 - 0.1) x 0.810 = 0.729. So 5 clean counted runs would beat the reference at simple.
 
 The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run log, 31 at a mean of USD 0.1005, and every review gives an attempt cost of 0.1852, E = 0.1852 + (1 - 0.8500) x 0.810 = 0.307 on the seed alone, a pass rate to beat of 0.229, and 0.550 at 5 in 5. Those runs take in held-back issues, tasks outside the set and other difficulties, so the rules do not use them.
 

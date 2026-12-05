@@ -12,6 +12,7 @@ The record is never edited by hand. It reads:
   config/loop.yaml                      the writer of the fixed period and the planner in use
   records/run-log/rows.jsonl            the Run log, as scripts/replay-set.py log printed it
   records/pull-requests/                the snapshots of pull requests, for the merged changes of the fixed period
+  records/agreed-tests/findings.yaml    the sets of agreed tests no change can pass, read and checked by scripts/results.py
   subjects/met-norway/tasks/            the split of each task, by its Linear key
 
 Which runs count in a cell, and what a pass is, are in the header of
@@ -56,6 +57,7 @@ REASONS = (
     ("outside", "Outside the set of thirty"),
     ("untested", "Without agreed tests"),
     ("unplanned", "Without a set or a difficulty"),
+    ("not_passable", "Against tests no change can pass"),
     ("unlisted", "Variant not in the rules"),
     ("no_verdict", "Without a verdict"),
 )
@@ -65,6 +67,7 @@ BECAUSE = {
     "outside": "its task is outside the set of thirty",
     "untested": "it had no agreed tests",
     "unplanned": "no set of agreed tests or difficulty is found for it",
+    "not_passable": "it ran against agreed tests that no change can pass",
     "unlisted": "its variant is not in the rules",
     "no_verdict": "it ended without a verdict on its change",
 }
@@ -301,9 +304,11 @@ def difficulty(plan_row):
     return d.get("difficulty") if isinstance(d, dict) and d.get("difficulty") in DIFFICULTIES else None
 
 
-def sort_runs(log, split, variants):
-    """Each writer run that ran, with the reason it is left out of the table or, when it counts, its cell, verdict and cost."""
+def sort_runs(log, split, variants, findings=()):
+    """Each writer run that ran, with the reason it is left out of the table or, when it counts, its cell, verdict and cost.
+    A run against a set of agreed tests that a finding marks not passable is left out: its failures are the planner's (D-076)."""
     sets = results.agreed_sets(log)
+    blocked = {(f["issue_key"], f["tests_tag"], f["tests_commit"]) for f in findings if f["kind"] == "not_passable"}
     out = []
     for r in sorted(log, key=lambda r: r["id"]):
         if r["stage"] != "write" or not results.ran(r):
@@ -323,6 +328,8 @@ def sort_runs(log, split, variants):
             run["reason"] = "untested"
         elif level is None:
             run["reason"] = "unplanned"
+        elif (mine[-1]["issue_key"], mine[-1]["tests_tag"], mine[-1]["head_sha"]) in blocked:
+            run["reason"] = "not_passable"
         elif (r["model"], r.get("effort")) not in variants:
             run["reason"] = "unlisted"
         elif verdict(r) is None:
@@ -360,7 +367,7 @@ def rate(x):
     return "none" if x is None else f"{x:.3f}"
 
 
-def build(routing, seeds, loop, log, split, snapshots):
+def build(routing, seeds, loop, log, split, snapshots, findings=()):
     variants = [key(v) for v in routing["variants"]]
     held = {h["model"] for h in routing["admission"]["held_out"]}
     s = routing["seeds"]
@@ -368,7 +375,7 @@ def build(routing, seeds, loop, log, split, snapshots):
     conf, margin, minimum = rule["confidence"], rule["margin"], rule["minimum_runs"]
     ref = key(routing["reference"])
     writer = key(routing["fixed_period"]["writer"])
-    runs = sort_runs(log, split, set(variants))
+    runs = sort_runs(log, split, set(variants), findings)
     by_cell = cells(runs)
     last = max(log, key=lambda r: r["id"])
 
@@ -384,7 +391,7 @@ def build(routing, seeds, loop, log, split, snapshots):
 
     out += ["## Which writer runs count", ""]
     out += ["A writer run is a row of the stage `write` with a cost or a run id. It counts in the table when it comes from a live run or a "
-            "replay, has agreed tests, is on a calibration issue, and ended with a verdict on its change. A run that misses more than one "
+            "replay, has agreed tests that a change can pass, is on a calibration issue, and ended with a verdict on its change. A run that misses more than one "
             "of these is put under the first column that fits it, from the left.", ""]
     used = [(r, label) for r, label in REASONS if any(run["reason"] == r for run in runs) or r in ("held_back", "outside", "untested", "no_verdict")]
     rows = []
@@ -406,6 +413,16 @@ def build(routing, seeds, loop, log, split, snapshots):
     untested = [run["row"]["id"] for run in runs if run["reason"] == "untested"]
     if untested:
         out += [f"Without agreed tests, on calibration issues: rows {results.row_list(untested)}.", ""]
+    unpassable = [run["row"] for run in runs if run["reason"] == "not_passable"]
+    if unpassable:
+        by_set = defaultdict(list)
+        for r in unpassable:
+            by_set[(r["issue_key"], r["tests_tag"])].append(r["id"])
+        issues = {(f["issue_key"], f["tests_tag"]): (f.get("evidence") or {}).get("github_issues") or [] for f in findings if f["kind"] == "not_passable"}
+        out += ["Against agreed tests that `records/agreed-tests/findings.yaml` marks as not passable, whose failures D-076 counts against the "
+                "planner: " + and_list(f"rows {results.row_list(ids)} on `{tag}`" + (" (GitHub issue " + and_list(str(n) for n in issues.get((key_, tag), [])) + ")"
+                                                                                     if issues.get((key_, tag)) else "")
+                                      for (key_, tag), ids in sorted(by_set.items())) + ".", ""]
     silent = [run["row"] for run in runs if run["reason"] == "no_verdict"]
     if silent:
         out += ["Without a verdict on the change: " + ", ".join(
@@ -535,9 +552,8 @@ def worked(routing, seeds, log, by_cell, ref, writer, conf, margin, minimum):
             + ("below" if len(mine) < minimum else "at or above")
             + f" rule.minimum_runs, {minimum}. At {minimum} passes in {minimum} the lower bound is {lb:.4f}, which gives "
             f"{cost_v:.4f} + (1 - {lb:.4f}) x {e_r:.3f} = {e_lb:.3f} against (1 - {margin:g}) x {e_r:.3f} = {(1 - margin) * e_r:.3f}. "
-            + (f"So {minimum} clean counted runs would take {level} from the reference, and the reference could take it back only "
-               f"on {minimum} counted runs of its own." if e_lb < (1 - margin) * e_r else
-               f"So even {minimum} clean counted runs would not take {level} from the reference."), ""]
+            + (f"So {minimum} clean counted runs would beat the reference at {level}." if e_lb < (1 - margin) * e_r else
+               f"So even {minimum} clean counted runs would not beat the reference at {level}."), ""]
     every = [r for r in log if r["stage"] == "write" and results.ran(r) and (r["model"], r.get("effort")) == writer]
     if every:
         cost_all = statistics.mean(results.num(r["cost_usd"]) for r in every) + review
@@ -583,7 +599,7 @@ def main():
     log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
     sources = yaml.safe_load((results.RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
     snapshots = [json.loads((results.RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources]
-    page = build(routing, seeds, loop, log, split_of_each_issue(), snapshots)
+    page = build(routing, seeds, loop, log, split_of_each_issue(), snapshots, results.load_findings(log))
     if sys.argv[1:] == ["--check"]:
         if not RECORD.exists() or RECORD.read_text() != page:
             sys.exit("records/routing/table.md is not what scripts/routing-table.py would write. Run npm run results.")

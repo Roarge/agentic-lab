@@ -154,6 +154,17 @@ class WhichRunsCount(unittest.TestCase):
         self.assertIs(runs[0]["passed"], False)
         self.assertAlmostEqual(runs[0]["cost"], 0.05)
 
+    def test_a_run_against_tests_no_change_can_pass_is_left_out(self):
+        log = [plan(1), plan(2, issue="ROA-4"), row(10, verify_exit=1, cause="check_failed", review_outcome=""),
+               row(11, issue_key="ROA-4", tests_tag="tests/ROA-4/v1")]
+        split = dict(self.SPLIT, **{"ROA-4": "calibration"})
+        finding = {"issue_key": "ROA-1", "tests_tag": "tests/ROA-1/v1", "tests_commit": "aaa", "kind": "not_passable"}
+        reasons = {run["row"]["id"]: run["reason"] for run in rt.sort_runs(log, split, self.VARIANTS, [finding])}
+        self.assertEqual(reasons, {10: "not_passable", 11: None})
+        # Another kind of finding, or the same tag at another commit, leaves the run in the table.
+        for other in (dict(finding, kind="clash"), dict(finding, tests_commit="bbb")):
+            self.assertIsNone(rt.sort_runs(log, split, self.VARIANTS, [other])[0]["reason"])
+
     def test_a_run_takes_the_last_set_before_it(self):
         log = [plan(1, level="simple"), plan(5, level="hard"), row(10)]
         self.assertEqual(rt.sort_runs(log, self.SPLIT, self.VARIANTS)[0]["cell"][0], "hard")
