@@ -165,6 +165,16 @@ class WhichRunsCount(unittest.TestCase):
         for other in (dict(finding, kind="clash"), dict(finding, tests_commit="bbb")):
             self.assertIsNone(rt.sort_runs(log, split, self.VARIANTS, [other])[0]["reason"])
 
+    def test_a_run_a_fault_in_the_test_set_up_stopped_is_left_out_and_no_other(self):
+        log = [plan(1), row(10, verify_exit=1, cause="check_failed", review_outcome=""), row(11)]
+        finding = {"issue_key": "ROA-1", "tests_tag": "tests/ROA-1/v1", "tests_commit": "aaa", "kind": "set_up_fault", "evidence": {"rows": [10]}}
+        reasons = {run["row"]["id"]: run["reason"] for run in rt.sort_runs(log, self.SPLIT, self.VARIANTS, [finding])}
+        self.assertEqual(reasons, {10: "set_up", 11: None})
+        # Unlike a set no change can pass, the finding names rows, so the set's other runs still count.
+        both = [finding, dict(finding, kind="not_passable")]
+        reasons = {run["row"]["id"]: run["reason"] for run in rt.sort_runs(log, self.SPLIT, self.VARIANTS, both)}
+        self.assertEqual(reasons, {10: "set_up", 11: "not_passable"})
+
     def test_a_run_takes_the_last_set_before_it(self):
         log = [plan(1, level="simple"), plan(5, level="hard"), row(10)]
         self.assertEqual(rt.sort_runs(log, self.SPLIT, self.VARIANTS)[0]["cell"][0], "hard")

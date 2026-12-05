@@ -213,7 +213,7 @@ The two feed recordings were made without `lang`. MET's default language is Norw
 - A 200 whose body does not parse, a redirect to a documentation page and a 203 belong to {{h08}}.
 - Raw and Selected Fields output of Get Examples follow {{m03}} and {{h09}}. Include Geometry on Weather Alert items belongs to {{m06}}.
 - The awareness fields come from {{s07}} and the rest of the item shape from {{m06}}.
-- The specification does not say whether a 304 counts as the stored ids being present again for the 7-day rule of R-TR-03. A long run of 304 answers could otherwise let ids be forgotten while their alerts are still in force. No scenario relies on either reading. Record the choice in `docs/decisions.md`.
+- The specification does not say whether a 304 counts as the stored ids being present again for the 7-day rule of R-TR-03. A long run of 304 answers could otherwise let ids be forgotten while their alerts are still in force. No scenario relies on either reading. Record the choice in this issue's file under `docs/decisions/`.
 - The specification does not say what manual mode returns when `example.json` has no features.
 - Section 16 of the specification leaves open whether n8n saves static data after a manual run. Scenario 6 assumes the static data of one manual run is there for the next.
 

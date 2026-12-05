@@ -12,7 +12,7 @@ fixtures: [locationforecast/lf-compact-bergen.json, locationforecast/lf-compact-
 
 MET's terms require clients to cache, to wait for `Expires` before asking again and to use conditional requests. A community node has no HTTP cache between executions and may not write files, so each workflow node must keep its own record of what MET last sent, in its workflow static data. This issue builds that record: one entry per normalised request URL, holding the body and the timing MET gave, and the next time the node is allowed to ask for that URL again. Serving from the record and sending conditional requests come in later issues. What this one delivers is an accurate record, so that those issues can trust it.
 
-The specification fixes what an entry holds but not the names or layout inside workflow static data. The scenarios therefore state values. Times are compared as instants. Record the layout you choose in `docs/decisions.md`.
+The specification fixes what an entry holds but not the names or layout inside workflow static data. The scenarios therefore state values. Times are compared as instants. Record the layout you choose in this issue's file under `docs/decisions/`.
 
 ## Acceptance criteria
 

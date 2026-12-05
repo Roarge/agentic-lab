@@ -534,7 +534,15 @@ class FindingsSchema(unittest.TestCase):
         self.assertEqual(self.problems(
             finding(), finding(kind="fault_got_past", agreed_test_could_catch=False, date=datetime.date(2026, 12, 5)),
             finding(kind="clash", issue_key="ROA-2", tests_tag="tests/ROA-2/v1", tests_commit=B, **{"with": ["ROA-1"]}),
-            finding(issue_key="ROA-3", tests_tag="tests/ROA-3/v1", tests_commit=C, evidence={"linear_issues": ["ROA-67"], "decisions": ["D-071"]})), [])
+            finding(issue_key="ROA-3", tests_tag="tests/ROA-3/v1", tests_commit=C, evidence={"linear_issues": ["ROA-67"], "decisions": ["D-071"]}),
+            finding(kind="set_up_fault", evidence={"rows": [20]})), [])
+
+    def test_a_fault_in_the_test_set_up_names_only_runs_against_its_own_set(self):
+        for rows in ([], [10], [22], [20, 23], None):
+            with self.subTest(rows=rows):
+                evidence = {"github_issues": [56]} if rows is None else {"rows": rows}
+                self.assertTrue(any("needs rows" in p for p in self.problems(finding(kind="set_up_fault", evidence=evidence))))
+        self.assertEqual(self.problems(finding(kind="set_up_fault", evidence={"rows": [20, 21]})), [])
 
     def test_a_file_without_a_list_of_findings_is_refused(self):
         for data in (None, [], {"findings": {}}, {"findings": [], "more": 1}):
@@ -562,6 +570,7 @@ class FindingsSchema(unittest.TestCase):
             "has with, which only a clash has": finding(**{"with": ["ROA-2"]}),
             "needs agreed_test_could_catch, true or false": finding(kind="fault_got_past", agreed_test_could_catch="yes"),
             "has agreed_test_could_catch, which only a fault that got past has": finding(agreed_test_could_catch=True),
+            "is a fault in the test set-up and needs rows, each a live writer run against its set": finding(kind="set_up_fault", evidence={"rows": [22]}),
         }
         for words, bad in cases.items():
             with self.subTest(words=words):
@@ -638,6 +647,16 @@ class AgreedTestsByPlanner(unittest.TestCase):
         self.assertIn("Only `claude-opus-5-5` at high effort has planned so far", text)
         self.assertIn("- ROA-1, `tests/ROA-1/v1` at `aaaaaaaaaaaa`, not passable, found 2026-12-05. The step never sets the value. "
                       "Evidence: GitHub issue 57 in this repository, Run log row 20.", text)
+
+    def test_a_run_a_fault_in_the_test_set_up_stopped_is_no_attempt_at_its_set(self):
+        # Row 20 failed. Named in a finding on the set-up, it is left out, and the set passed at its first attempt that counts.
+        f = self.figures(findings=[finding(kind="set_up_fault", evidence={"rows": [20]})])
+        self.assertEqual(self.ids(f["tried"]), [10, 12])
+        self.assertEqual(self.ids(f["first"]), [10, 12])
+        out = []
+        results.agreed_tests(out, FIGURES_LOG, self.snap(5), [finding(kind="set_up_fault", evidence={"rows": [20]})])
+        self.assertIn("- ROA-1, `tests/ROA-1/v1` at `aaaaaaaaaaaa`, a fault in the test set-up, found 2026-12-05. The step never sets the value. "
+                      "The attempts in its rows count against neither the planner nor the writer. Evidence: Run log row 20.", out)
 
     def test_a_set_no_attempt_passed_is_listed_with_or_without_a_cause(self):
         log = FIGURES_LOG[:5] + [attempt(20, "ROA-1", False), attempt(21, "ROA-1", False), attempt(22, "ROA-2", True, pr=6)]

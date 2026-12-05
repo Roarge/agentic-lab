@@ -6,17 +6,21 @@
 # it to a planner. It also refuses a field it does not know, a kind it does not know and a
 # Run log row that does not exist.
 #
-#   kind                    not_passable, fault_got_past or clash
+#   kind                    not_passable, fault_got_past, clash or set_up_fault
 #   statement               one line, printed on the results page as it stands
 #   evidence                github_issues (numbers in this repository), linear_issues,
-#                           decisions and rows of the Run log, at least one of them
+#                           decisions and rows of the Run log, at least one of them.
+#                           A fault in the test set-up needs rows, each a live writer
+#                           run against the set, and those are the runs it stopped
 #   date                    the day the finding was made, YYYY-MM-DD
 #   with                    for a clash, the issue keys of the other sets
 #   agreed_test_could_catch for a fault that got past, whether a test the set could have
 #                           held would have failed on the fault
 #
 # A fault that got past belongs to the set of the issue whose change brought the fault in,
-# whichever issue was filed for it.
+# whichever issue was filed for it. A fault in the test set-up is in the repository's own
+# test configuration, outside the set and the change: the runs in its rows count against
+# neither the planner nor the writer, and say nothing of whether the set can be passed (D-080).
 findings:
   - issue_key: ROA-30
     tests_tag: tests/ROA-30/v1
@@ -80,4 +84,20 @@ findings:
       No check has run it beside either, since pull request 12 has been neither updated nor merged.
     evidence:
       github_issues: [56]
+    date: 2026-12-05
+
+  - issue_key: ROA-20
+    tests_tag: tests/ROA-20/v1
+    tests_commit: c7ad461584e116370e9e5a12000b769b389a5776
+    kind: set_up_fault
+    statement: >-
+      On the default branch at `b54b58a2` every feature project loaded every directory's step files, so a step text that this set and
+      ROA-18's both define, and that the features of ROA-23 and ROA-29 use without defining it, matched twice at equal priority, and 5 of
+      560 tests stopped as ambiguous in those two directories, which no change for ROA-20 may touch. With pull request 24 of the node's
+      repository, which is not merged, the set fails only in its own project, where the implementation is missing.
+    evidence:
+      github_issues: [56]
+      linear_issues: [ROA-23, ROA-29]
+      decisions: [D-080]
+      rows: [563]
     date: 2026-12-05

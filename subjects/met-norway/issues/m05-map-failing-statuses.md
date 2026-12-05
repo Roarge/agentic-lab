@@ -202,7 +202,7 @@ The 403, 404, 422, 429, 5xx and other statuses are described in their scenarios.
 - Quiet periods that carry into later executions after a 429 or a server fault, and the rule that a 403 sets none, are {{h03}}.
 - Never repeating a request on its own after any response is {{m02}}.
 - Scenarios 8 to 10 use the item shape `{"error": <message>}` that Continue On Fail gives. The general Continue On Fail behaviour across operations, with the pairing of each error item to its input, belongs to {{h09}}. Passing the item index to n8n and keeping the words of R-UI-03 out of messages are {{h10}}.
-- Section 16 leaves open which n8n error class carries each kind and which classes accept a failure cause. Choose them from the installed `n8n-workflow` types, as section 16 says, and record the choice in `docs/decisions.md`.
+- Section 16 leaves open which n8n error class carries each kind and which classes accept a failure cause. Choose them from the installed `n8n-workflow` types, as section 16 says, and record the choice in this issue's file under `docs/decisions/`.
 
 ## References
 

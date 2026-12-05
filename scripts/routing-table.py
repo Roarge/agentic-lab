@@ -57,6 +57,7 @@ REASONS = (
     ("outside", "Outside the set of thirty"),
     ("untested", "Without agreed tests"),
     ("unplanned", "Without a set or a difficulty"),
+    ("set_up", "Stopped by a fault in the test set-up"),
     ("not_passable", "Against tests no change can pass"),
     ("unlisted", "Variant not in the rules"),
     ("no_verdict", "Without a verdict"),
@@ -67,6 +68,7 @@ BECAUSE = {
     "outside": "its task is outside the set of thirty",
     "untested": "it had no agreed tests",
     "unplanned": "no set of agreed tests or difficulty is found for it",
+    "set_up": "a fault in the test set-up stopped it",
     "not_passable": "it ran against agreed tests that no change can pass",
     "unlisted": "its variant is not in the rules",
     "no_verdict": "it ended without a verdict on its change",
@@ -306,9 +308,11 @@ def difficulty(plan_row):
 
 def sort_runs(log, split, variants, findings=()):
     """Each writer run that ran, with the reason it is left out of the table or, when it counts, its cell, verdict and cost.
-    A run against a set of agreed tests that a finding marks not passable is left out: its failures are the planner's (D-076)."""
+    A run against a set of agreed tests that a finding marks not passable is left out: its failures are the planner's (D-076).
+    So is a run that a fault in the test set-up stopped, which is neither the writer's failure nor the planner's (D-080)."""
     sets = results.agreed_sets(log)
     blocked = {(f["issue_key"], f["tests_tag"], f["tests_commit"]) for f in findings if f["kind"] == "not_passable"}
+    stopped = results.stopped_by_set_up(findings)
     out = []
     for r in sorted(log, key=lambda r: r["id"]):
         if r["stage"] != "write" or not results.ran(r):
@@ -328,6 +332,8 @@ def sort_runs(log, split, variants, findings=()):
             run["reason"] = "untested"
         elif level is None:
             run["reason"] = "unplanned"
+        elif r["id"] in stopped:
+            run["reason"] = "set_up"
         elif (mine[-1]["issue_key"], mine[-1]["tests_tag"], mine[-1]["head_sha"]) in blocked:
             run["reason"] = "not_passable"
         elif (r["model"], r.get("effort")) not in variants:
@@ -423,6 +429,13 @@ def build(routing, seeds, loop, log, split, snapshots, findings=()):
                 "planner: " + and_list(f"rows {results.row_list(ids)} on `{tag}`" + (" (GitHub issue " + and_list(str(n) for n in issues.get((key_, tag), [])) + ")"
                                                                                      if issues.get((key_, tag)) else "")
                                       for (key_, tag), ids in sorted(by_set.items())) + ".", ""]
+    stopped = [run["row"] for run in runs if run["reason"] == "set_up"]
+    if stopped:
+        by_set = defaultdict(list)
+        for r in stopped:
+            by_set[r["tests_tag"]].append(r["id"])
+        out += ["Stopped by a fault in the test set-up that `records/agreed-tests/findings.yaml` records, which counts against neither the "
+                "writer nor the planner (D-080): " + and_list(f"row{'s' if len(ids) > 1 else ''} {results.row_list(ids)} on `{tag}`" for tag, ids in sorted(by_set.items())) + ".", ""]
     silent = [run["row"] for run in runs if run["reason"] == "no_verdict"]
     if silent:
         out += ["Without a verdict on the change: " + ", ".join(

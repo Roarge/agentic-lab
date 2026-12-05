@@ -207,7 +207,7 @@ Namespace prefixes, missing elements, several areas, entities and CDATA are not 
 - A 200 body with no `alert` element counts as unreadable under R-ER-09, which belongs to {{h08}}. Error statuses belong to {{m05}}.
 - Removing CAP files from the store last when room is needed belongs to {{h03}}. Repeats, conditional requests and 304 for other operations belong to {{h02}}.
 - The `source` block belongs to {{m10}}.
-- The specification does not name the parameter that takes the id or URL. Choose a name and description and record the choice in `docs/decisions.md`. Its description and example belong with the other descriptions in {{h10}}.
+- The specification does not name the parameter that takes the id or URL. Choose a name and description and record the choice in this issue's file under `docs/decisions/`. Its description and example belong with the other descriptions in {{h10}}.
 - The specification fixes no message text for a refused id. Scenario 3 checks only that the item fails as an input error without a request. It also does not say what to do with a URL that has no `cap` value, or with an empty id.
 - The example feed links its CAP files as `example?cap=<id>`. The specification has Get read only the `cap` value and always request `current?cap=<id>`, and what MET answers for an example id there was not recorded.
 - R-OUT-11 asks for Include Geometry on Weather Alert operations, but a CAP file has no GeoJSON geometry, and the specification does not say whether Get offers the option.

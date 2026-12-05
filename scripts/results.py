@@ -44,7 +44,10 @@ FINDINGS = RECORDS / "agreed-tests" / "findings.yaml"
 # From this time a plan is checked during its planning run and the run is asked for it again while the check finds a
 # fault (D-074), so plans refused for their form are counted apart before and after it.
 PLAN_CHECK_FROM = "2026-12-05T04:59:00Z"
-KINDS = {"not_passable": "not passable", "fault_got_past": "a fault that got past", "clash": "a clash"}
+# A fault in the test set-up is outside the set and the change: the attempts in its rows count against neither the planner
+# nor the writer, and the set is judged on its other attempts (D-080).
+KINDS = {"not_passable": "not passable", "fault_got_past": "a fault that got past", "clash": "a clash",
+         "set_up_fault": "a fault in the test set-up"}
 ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+\Z")
 
 
@@ -386,7 +389,9 @@ def findings_problems(data, log):
     if not isinstance(data, dict) or set(data) != {"findings"} or not isinstance(data["findings"], list):
         return ["the file must hold one key, findings, with a list"]
     ids = {r["id"] for r in log}
-    sets = {(s["issue_key"], s["tests_tag"], s["head_sha"]) for s in agreed_sets(log)}
+    made = agreed_sets(log)
+    sets = {(s["issue_key"], s["tests_tag"], s["head_sha"]): s["id"] for s in made}
+    of_set = set_of_each_write(log, made)
     problems, seen = [], set()
     for n, f in enumerate(data["findings"], 1):
         at = f"finding {n}"
@@ -440,6 +445,11 @@ def findings_problems(data, log):
                 problems.append(f"{at} is a fault that got past and needs agreed_test_could_catch, true or false")
         elif "agreed_test_could_catch" in f:
             problems.append(f"{at} has agreed_test_could_catch, which only a fault that got past has")
+        if kind == "set_up_fault":
+            rows = evidence.get("rows") if isinstance(evidence, dict) else None
+            mine = sets.get((key, tag, commit))
+            if mine is None or not isinstance(rows, list) or not rows or not all(isinstance(x, int) and of_set.get(x) == mine for x in rows):
+                problems.append(f"{at} is a fault in the test set-up and needs rows, each a live writer run against its set")
         same = (key, commit, kind, repr(others))
         if same in seen:
             problems.append(f"{at} repeats an earlier finding")
@@ -459,13 +469,19 @@ def load_findings(log, path=FINDINGS):
             for f in data["findings"]]
 
 
+def stopped_by_set_up(findings):
+    """The writer runs that a fault in the test set-up stopped, which count against neither the planner nor the writer (D-080)."""
+    return {x for f in findings if f["kind"] == "set_up_fault" for x in f["evidence"]["rows"]}
+
+
 def agreed_figures(log, merged, findings):
     """The five figures of D-076 for each planner, by model and effort, with what each is counted from. merged holds the
-    numbers of the loop's pull requests that were merged."""
+    numbers of the loop's pull requests that were merged. A run that a fault in the test set-up stopped is no attempt at its set."""
     sets = agreed_sets(log)
     of_set = set_of_each_write(log, sets)
+    stopped = stopped_by_set_up(findings)
     tries = defaultdict(list)
-    for w in sorted((r for r in log if r["id"] in of_set), key=lambda r: r["id"]):
+    for w in sorted((r for r in log if r["id"] in of_set and r["id"] not in stopped), key=lambda r: r["id"]):
         tries[of_set[w["id"]]].append(w)
     form = [r for r in log if r["source"] == "loop" and r["stage"] == "plan" and (r["outcome"] == "planned" or r["cause"] == "plan_invalid")]
     start = when(PLAN_CHECK_FROM)
@@ -527,7 +543,8 @@ def agreed_tests(out, log, snapshots, findings):
             "in the order of the columns, and its cost is compared only with that of planners level with it on them (D-076). "
             f"A plan has been checked during its run since {minute(PLAN_CHECK_FROM)} UTC (D-074), so the planning runs whose plan was taken, "
             "against those refused for its form with `plan_invalid`, are counted apart before and after that time. A set's attempts are the "
-            "live writer runs from its tag after it was made, and a set is merged when one of them opened a pull request that was merged. "
+            "live writer runs from its tag after it was made, leaving out any that a fault in the test set-up stopped (D-080), and a set "
+            "is merged when one of them opened a pull request that was merged. "
             "A set is replaced when its issue was planned again at another commit. Faults that got past and clashes are counted from the "
             "findings below.", ""]
     stuck, untried = [], []
@@ -553,8 +570,9 @@ def agreed_tests(out, log, snapshots, findings):
     if findings:
         out += ["What is known about single sets beyond the rows, kept by hand in `records/agreed-tests/findings.yaml`:", ""]
         for x in findings:
-            catch = ("" if x["kind"] != "fault_got_past" else " An agreed test could have caught it." if x["agreed_test_could_catch"]
-                     else " No agreed test could have caught it.")
+            catch = (" An agreed test could have caught it." if x["agreed_test_could_catch"] else " No agreed test could have caught it.") \
+                if x["kind"] == "fault_got_past" else " The attempts in its rows count against neither the planner nor the writer." \
+                if x["kind"] == "set_up_fault" else ""
             out.append(f"- {x['issue_key']}, `{x['tests_tag']}` at `{x['tests_commit'][:12]}`, {KINDS[x['kind']]}"
                        + (f" with {' and '.join(x['with'])}" if x["kind"] == "clash" else "")
                        + f", found {x['date']}. {x['statement']}{catch} {evidence_text(x['evidence'])}")

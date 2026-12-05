@@ -1,6 +1,6 @@
 # Reviewed controls, 5 December 2026
 
-The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and three new controls, each handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository, on its branch `harness-step-scope` as `git log origin/main..HEAD` showed it at 04:20 UTC on 5 December 2026. The branch may have gained commits since. Token counts are totals reported by the harness at the end of each round. The defects of the second entry and what was left open are taken from the final reports of the builder and the reviewer, and the commits from git.
+The form is that of [the record for 4 December 2026](2026-12-04-reviewed-controls.md). It holds one miss in a control reviewed there, found in the first live case, and three new controls, each handed to a reviewer whose task was to break it. Figures are taken from `docs/decisions.md`, `docs/models.md`, the Run log rows under `records/run-log/` and git. A hash in the second entry is a commit in the node's repository: those of pull request 20 as the second parent of its merge `b54b58a2` holds them, and those of pull request 24 on its branch `harness-step-choice` up to `bff60667`. Token counts are totals reported by the harness at the end of each round. The defects of the second entry's first two passes and what was left open are taken from the final reports of the builder and the reviewer, the rest from the commit messages and the descriptions of the two pull requests, and the commits from git.
 
 ## The workflow's update of a pull request: what three passes missed
 
@@ -14,20 +14,20 @@ The form is that of [the record for 4 December 2026](2026-12-04-reviewed-control
 
 **Why the passes missed it.** The reviewer had the code, its tests and the properties to break, and not the state a live issue is in. Every case put the issue In Review, which is the state the code sets, and nothing given to the reviewer said that Linear moves it on. That fact had been in D-036 since 4 December 2026, outside what the reviewer read. A review of the code against its own tests cannot find a precondition about another system that the code and the tests share (D-073).
 
-## The node repository's guard and step scope
+## The node repository's test set-up and pull request check
 
 | | |
 |---|---|
-| Guards | In the node's repository, that an issue's own step definitions win in its agreed acceptance features, and that a pull request cannot add or change a feature or step file outside the issue's own directory, reach code outside `nodes/` and `credentials/` from node code by an import, or change the files that decide what passes (D-075, GitHub issue 56) |
-| Code | `.github/scripts/pr-guard.sh`, `.github/scripts/test-paths.sh`, `.github/scripts/test-markers.sh`, `.github/scripts/pr-guard-test.sh`, `.github/workflows/ci.yml`, `test/support/step-scope.mts`, `test/support/no-skip-reporter.mts`, `vitest.config.mts`, `AGENTS.md` and `test/acceptance/README.md` in the node's repository. From `be5d6c67` to `e30aa6c1` on `harness-step-scope`, open as pull request 20 and not merged |
-| Built by | `claude-opus-5-5`, effort not recorded. 349,295 tokens in 249 tool uses, then 93,633 in 265, then 231,224 in 62 |
-| Builder's tests at review | Not recorded. The pull request's description gives 36 files and 445 tests passing on the default branch as it stood, and the job "Lint, type check, build and test" passed on the pull request. The job "Protected files and frozen acceptance tests" fails on it by design, since it changes those files |
-| Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it. 282,162 tokens in 81 tool uses after its first pass and 337,897 in 20 after its second |
-| Passes | Two. The fix of the second pass's finding (`2b8418a1`) has not been attacked again |
+| Guards | In the node's repository, what decides whether a change passes. The test set-up runs the features of each issue's directory against the step definitions meant for them, with the issue's own definitions winning, and fails the run on a step file or a feature file that would not run as written. The pull request check refuses a pull request that adds or changes a feature or step file outside the issue's own directory, reaches code outside `nodes/` and `credentials/` from node code by an import, or changes the files that decide what passes (D-075, D-080, GitHub issue 56) |
+| Code | `.github/scripts/pr-guard.sh`, `test-paths.sh`, `test-markers.sh`, `node-imports.sh` and `pr-guard-test.sh`, `.github/workflows/ci.yml` and `guard.yml`, the step scope, the step wrapper, the feature projects, the import check and the reporter under `test/support/`, `vitest.config.mts`, `AGENTS.md` and `test/acceptance/README.md` in the node's repository. Pull request 20, `be5d6c67` to `4e0fb295` on `harness-step-scope`, merged into the default branch as `b54b58a2` at 09:40 UTC on 5 December 2026. Pull request 24, `6277dca0` to `bff60667` on `harness-step-choice`, open and not merged |
+| Built by | `claude-opus-5-5`, effort not recorded, for both pull requests. The harness's count for each round is in `docs/models.md`, and which round made which commit is not matched |
+| Builder's tests at the end | Pull request 20: 43 files and 527 tests on its merge with the default branch, and `pr-guard-test.sh` 152 of 152. Pull request 24: 44 files and 536 tests. The job "Protected files and frozen acceptance tests" fails on both by design, since they change those files |
+| Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it |
+| Passes | Pull request 20: three passes that attacked the import and guard rules, then a fresh read of the whole change, one round of fixes and a re-check. Pull request 24: one review, which replaced its rule, and one re-check |
 
-The severities were not recorded.
+The severities were not recorded. Times are those of the commits, in UTC.
 
-### First pass
+### Pull request 20, first pass
 
 | Defect | Severity | Fix |
 |---|---|---|
@@ -35,18 +35,63 @@ The severities were not recorded.
 | The checks of file extensions depended on letter case, so a name that differed only in case passed | Not recorded | `a48f3684`. Protected names are compared in lower case, and only `.ts`, `.json`, `.svg` and `.png` files are accepted under `nodes/` and `credentials/` |
 | `npm-shrinkwrap.json`, which npm reads before the lockfile, was not protected | Not recorded | `a48f3684` |
 
-### Second pass
+### Pull request 20, second pass
 
 | Defect | Severity | Fix |
 |---|---|---|
 | Node code could still reach code outside the checked folders by a static import of a helper | Not recorded | `2b8418a1`. Every import and export in an added or changed `.ts` file under `nodes/` or `credentials/` must name a package, a file under those two folders, or `package.json` at the top |
 
-Four ways round the guard stay open:
+### Pull request 20, third pass
 
-- The code under test runs in the same process as the tests, so node code can still reach the test framework by a route that no check on the text of a file closes.
-- Any tag named like a tag of agreed tests is trusted.
-- A branch without an issue key passes the guard with a notice.
+What the third pass found is not recorded as a list. Four commits after the second pass's fix change the import rules, and their messages do not say which finding each answers.
+
+| Commit | What it changes |
+|---|---|
+| `c2028f1b`, 04:21 | A module name ends at the quote it opened with, a name holding a backslash, a quote, a backtick or a line break is refused, and so is a call of `require` |
+| `a15030ba`, 04:35 | The name `require` is refused wherever it appears, as is a `\u` escape that could spell it, a module name may hold only letters, digits and `@ . _ / -`, and the line ends that TypeScript counts end a line comment |
+| `cd9ea1f7`, 06:14 | The checks on the text give way to a unit test that reads all node code with the TypeScript compiler and fails on an import of anything outside the allowed places, on any dynamic import, and on `require` or `module` used as a value |
+| `9bdf23ee`, 06:40 | The pull request check runs the base branch's copy of that test on the pull request's files, installing and running nothing of the pull request |
+
+### Pull request 20, the fresh read and its round of fixes
+
+`35e3825a` at 07:17, "Close five gaps found in the review of the guard and the import check", is the one round of fixes. Its message lists five changes and not the defects, so the defects below are read back from the changes.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The check went on when `jq` did not run or could not read `package.json` at the merge base, and took a head `package.json` that was missing or not valid JSON | Not recorded | `35e3825a`. The check stops with exit code 2 in the first case and refuses the second |
+| `name`, `exports`, `imports`, `main`, `module`, `type` and `browser` in `package.json` were not protected | Not recorded | `35e3825a` |
+| The command-line entry of the import check printed control characters as they came, and `node-imports.sh` quoted a path in the messages of its file writes | Not recorded | `35e3825a`. Control characters are escaped in every line printed, and the messages of the file writes are replaced by a fixed one |
+| The rules on `require` and `module` also refused names that the file declares itself | Not recorded | `35e3825a` |
+| The comments did not say which places the check reads or where the check's rules come from | Not recorded | `35e3825a` |
+
+What the re-check found is not recorded. The last commit before the merge, `4e0fb295` at 09:23, makes every scenario fail when a project loads step files and none of their definitions came through the step wrapper, refuses a step priority outside -1000 to 1000 so that a definition in the own directory always wins, and stops the run on a feature file named `*.feature.md`, or `*.feature` in another letter case. Its message does not say what found these.
+
+### The defect that reached the default branch
+
+Pull request 20 made an issue's own step definitions win in its own features, and left a tie between two other directories' definitions in a third directory's features, since every project still loaded every directory's step files. ROA-20's and ROA-18's sets both define `it sends one GET request to "..."`, and the features of ROA-23 and ROA-29 use that step without defining it. Nothing in the commits or the description of pull request 20 names the case. A live run found it 11 minutes after the merge: Run log row 563 at 09:51, ROA-20's fourth attempt, failed its check with 5 of 560 tests ambiguous, all in the features of ROA-23 and ROA-29 (D-080). It took three sets in one tree to show, two that define the same step text and a third that uses it without defining it.
+
+### Pull request 24
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The tie above | Not recorded | `6277dca0` at 10:21 broke it by a fixed order: `features/steps/` first, then the directories in the order they reached the default branch, then the others by issue number. The review replaced that rule with `7ac7479e` at 10:48: each project loads the step files of `features/steps/`, of a fixed set of 18 directories that were on the default branch when the rule came in, and of its own directory, and no others. The message gives the reason, that a directory that arrives later cannot then change what another directory's features run, whatever the order of merges |
+
+What the re-check found is not recorded. `bff60667` at 11:02 adds a comment that a later version of the tests of a directory in the fixed set still reaches every project, and makes the message on a missing step say that the test author defines it, with the test of that message. The pull request is not merged, so the defect stands on the default branch as this is written.
+
+### What stays open
+
+- Code built from strings, which no check on the text of a file can follow.
+- Any tag named `tests/<KEY>/v<n>` is trusted as agreed tests.
+- A branch without an issue key or such a tag passes the check with a notice.
 - A unit test file can neutralise its own tests.
+- Existing unit tests can be edited.
+- A pull request's own unit tests share the file system with the other test workers.
+- The TypeScript parser's view of a file can differ from the test runner's transform of it.
+- The check job runs the base branch's package code.
+- A new version of the tests of a directory in the fixed set still reaches every project.
+- Five branches merged early would be refused by today's path rule.
+
+What node code does inside the test process is left to the review, whose fourth basis, a weakened check, lets it block a change that makes node code reach the tests or the test framework (D-077).
 
 The fixes are commits in the node's repository, so the rule of D-060 that a fix and this record change in one commit cannot hold for them.
 
@@ -133,13 +178,13 @@ Only the first point carried a severity, Medium. The others are recorded without
 
 ## What is uncertain in this record
 
-1. The effort of the builder and the reviewer of the guard is not recorded, nor the severity of any of its defects.
+1. The effort of the builder and the reviewers of the node's test set-up and pull request check is not recorded, nor the severity of any of its defects.
 2. The severities of the second pass on the review's fourth basis are not recorded, nor what its reviewer was given.
-3. Which of the builder's three rounds made which commit is not matched. `4b2ee740` and `1fe3ecb3` carry the same time as `a48f3684`, and no finding is recorded for them.
-4. Which of the four open ways round the guard the reviewer raised is not recorded.
+3. Which of the builder's rounds made which commit, and which rounds belong to pull request 24, is not matched. `4b2ee740` and `1fe3ecb3` carry the same time as `a48f3684`, and no finding is recorded for them.
+4. What the third pass on pull request 20 and the re-checks of both pull requests found is not recorded, nor which of the ten open items a reviewer raised. The five defects of the fresh read are read back from the changes in `35e3825a`.
 5. `a48f3684` fixes all three defects of the first pass together with other changes, and its message does not say which change answers which defect. The fixes above are placed from that message and the pull request's description.
 6. The effort of the builder of the release of a hold is not recorded, and the reviewer's effort is the default of its agent, which the record does not name. The second reviewer's model, effort and tokens are not recorded, nor the severities of six of its seven points.
 
 ## What the reviews show
 
-The update of a pull request went through three passes on 4 December 2026, and its first live case on 5 December found what none of them could: a precondition about Linear that the code and its tests shared. The guard's two passes each found at least one way through, four defects in all, each with the commit that fixed it, and the fix of the last has not been attacked. Four ways round the guard are known and stay open, the first of them one that no check on the text of a file can close. The review's fourth basis had two passes. The first found five defects, one of them Medium, and a gap in the tests. The second found those fixes in place, caught all four faults it planted, and found five more defects, and their fixes have not been attacked. The release of a gate's hold had two passes. The first found one blocking defect, a release of the classifier's hold on a closed area, and four others. The second found those fixes in place and nothing that stops the deployment, caught all four faults it planted, and raised seven points, one of them Medium, and their fixes have not been attacked. A read-only look at Linear's API showed that the actor check keeps out only Linear's automations and integrations, so the release rests on a written rule that no session or script puts the label on. Every reviewer was a model, and no person has attacked any of the four controls.
+The update of a pull request went through three passes on 4 December 2026, and its first live case on 5 December found what none of them could: a precondition about Linear that the code and its tests shared. The node's test set-up and pull request check had seven reviews over two pull requests. The first two passes found four defects and the fresh read five, each with the commit that fixed it, and what the third pass and the two re-checks found is not recorded. One defect got past the five reviews of pull request 20 to the default branch, a tie between two directories' step definitions in a third directory's features, and a live run found it 11 minutes after the merge, when no change for ROA-20 could pass (row 563, D-080). The loop has stood stopped since 10:11:46 UTC on 5 December 2026 until the fix, which waits in pull request 24 there. Ten items stay open, the first of them code built from strings, which no check on the text of a file can follow. The review's fourth basis had two passes. The first found five defects, one of them Medium, and a gap in the tests. The second found those fixes in place, caught all four faults it planted, and found five more defects, and their fixes have not been attacked. The release of a gate's hold had two passes. The first found one blocking defect, a release of the classifier's hold on a closed area, and four others. The second found those fixes in place and nothing that stops the deployment, caught all four faults it planted, and raised seven points, one of them Medium, and their fixes have not been attacked. A read-only look at Linear's API showed that the actor check keeps out only Linear's automations and integrations, so the release rests on a written rule that no session or script puts the label on. Every reviewer was a model, and no person has attacked any of the four controls.

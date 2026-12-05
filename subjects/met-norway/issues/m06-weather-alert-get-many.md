@@ -183,7 +183,7 @@ Each has a `.meta.json` beside it with the request path and the response headers
 - The `source` block on each item belongs to {{m10}}. The 10-minute minimum between identical alert requests and the response store belong to {{h01}} and {{h02}}. Error statuses belong to {{m05}}.
 - The note that the Norwegian Language option returns Norwegian text, and descriptions and examples of the other filters, belong to {{h10}}.
 - Text Forecast also offers Include Geometry under R-OUT-11. That part is verified in {{x01}}.
-- The specification does not list the Risk Matrix Colour options or say what Event and Geographic Domain accept beyond MET's own values. Take the values from MET's MetAlerts documentation and OpenAPI file and record the choice in `docs/decisions.md`.
+- The specification does not list the Risk Matrix Colour options or say what Event and Geographic Domain accept beyond MET's own values. Take the values from MET's MetAlerts documentation and OpenAPI file and record the choice in this issue's file under `docs/decisions/`.
 - The specification does not say what `capUrl` holds for a feature without an `application/xml` resource. Every recorded feature has one.
 
 ## References
