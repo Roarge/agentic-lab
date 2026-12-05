@@ -140,6 +140,17 @@ describe('the plan', () => {
     const r = checkPlan(schemas, `Here is the plan: ${JSON.stringify(plan)}`, 'ROA-12', ['1', '2']);
     assert.deepEqual(r.errors.map((e) => [e.pointer, e.rule]), [['', 'not_one_object']]);
   });
+
+  it('names the limit the schema sets when a text or a list is too long or too short, so that the planner can mend it', () => {
+    const findings = (p: unknown): [string, string, string][] => check(p).errors.map((e) => [e.pointer, e.rule, e.message]);
+    assert.deepEqual(findings({ ...plan, difficulty_reason: 'x'.repeat(301) }), [['/difficulty_reason', 'maxLength', 'is longer than 300 characters']]);
+    assert.deepEqual(findings({ ...plan, difficulty_reason: '' }), [
+      ['/difficulty_reason', 'minLength', 'is empty'],
+      ['/difficulty_reason', 'pattern', 'is not in the accepted form'],
+    ]);
+    assert.deepEqual(findings({ ...plan, steps: Array.from({ length: 21 }, (_, i) => `Step ${String(i)}.`) }), [['/steps', 'maxItems', 'has more than 20 items']]);
+    assert.deepEqual(findings({ ...plan, steps: [] }), [['/steps', 'minItems', 'has no items']]);
+  });
 });
 
 describe('the route', () => {

@@ -66,6 +66,33 @@ function pointerFor(err: ErrorObject): string {
   return err.instancePath;
 }
 
+/**
+ * The text for a rule that sets a limit, with the limit, which comes from
+ * the schema and never from the value. A model told only that a text is too
+ * long cannot tell how far to shorten it.
+ */
+function limitMessage(err: ErrorObject): string | undefined {
+  const limit = (err.params as Record<string, unknown>)['limit'];
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return undefined;
+  const n = String(limit);
+  switch (err.keyword) {
+    case 'maxLength':
+      return `is longer than ${n} characters`;
+    case 'minLength':
+      return limit === 1 ? 'is empty' : `is shorter than ${n} characters`;
+    case 'maxItems':
+      return `has more than ${n} items`;
+    case 'minItems':
+      return limit === 1 ? 'has no items' : `has fewer than ${n} items`;
+    case 'maximum':
+      return `is larger than ${n}`;
+    case 'minimum':
+      return `is smaller than ${n}`;
+    default:
+      return undefined;
+  }
+}
+
 /** Turns ajv errors into issues with fixed texts, without duplicates. */
 export function toIssues(errors: readonly ErrorObject[] | null | undefined): ValidationIssue[] {
   const out: ValidationIssue[] = [];
@@ -77,7 +104,7 @@ export function toIssues(errors: readonly ErrorObject[] | null | undefined): Val
     const key = `${pointer}\u0000${err.keyword}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ pointer, rule: err.keyword, message: MESSAGES[err.keyword] ?? 'is not valid' });
+    out.push({ pointer, rule: err.keyword, message: limitMessage(err) ?? MESSAGES[err.keyword] ?? 'is not valid' });
     if (out.length >= MAX_ISSUES) break;
   }
   return out;
