@@ -121,10 +121,11 @@
       ]
     },
     "path": {
+      "description": "A file as the change has it. The runner lets into a change any path that is not empty, does not start with a slash, holds no backslash and no NUL, and has no empty, . or .. part, so this takes all of those, and the control service refuses a path with an empty, . or .. part as the runner does. Whether it is a file of the change is decided by exact membership.",
       "type": "string",
       "minLength": 1,
-      "maxLength": 300,
-      "pattern": "^[A-Za-z0-9._][A-Za-z0-9._/@+-]*$"
+      "maxLength": 4096,
+      "pattern": "^[^/\\u0000\\\\][^\\u0000\\\\]*$"
     },
     "text": {
       "type": "string",

@@ -67,6 +67,7 @@ The severities are the reviewer's.
 
 | Defect | Severity | Fix |
 |---|---|---|
+| A writer could keep its file from being named. The runner lets into a change a path with Latin-1 letters, spaces or control characters, and the schema took a path of `[A-Za-z0-9._/@+-]` only, so a step file such as `features/steps/målinger.steps.mts` could not be named in `path` or `rests_on.file`. Naming it made the whole verdict invalid, and not naming it left a pass or a `review_blocking` that goes round | Medium | The commit that adds this row. A path in a verdict, in `changed_paths` and in `tree_paths` takes every path the runner admits, up to 4,096 characters, judged by exact membership, and the reviewer's list of files gives a name that would not show plainly on its line as an escaped JSON string |
 | One badly written way or file voided the whole review. A way of `"changes_test_run "`, `"Changes_test_run"`, `""` or `"__proto__"`, or over 64 characters, and a file with `./`, `..`, a doubled, trailing or leading slash, a backslash, a look-alike letter or another Unicode normal form, each made the verdict invalid, while D-077, the runbook and the change log said that an unknown way made a comment | Low | The commit that adds this row. The schema takes any string as `file` and `does`, up to the size of a body the service takes, and exact membership alone decides, so such a finding is a comment and the rest of the verdict stands |
 
 ## What is uncertain in this record

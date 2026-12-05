@@ -4,7 +4,7 @@
 
 import { isRecord, JsonNumber, MAX_MODEL_OUTPUT } from './json.js';
 import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_AMOUNT_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
-import { isIssueKey, pathProblem } from './paths.js';
+import { changePathProblem, isIssueKey, pathProblem } from './paths.js';
 import type { ChangedFile, FileStatus, Issue } from './policy.js';
 
 export class ValidationError extends Error {
@@ -192,7 +192,8 @@ export const MAX_TREE_PATHS = 20_000;
 
 function pathList(obj: Record<string, unknown>, key: string, max: number): string[] {
   return list(obj, key, 'body', 0, max).map((item, i) => {
-    if (typeof item !== 'string' || pathProblem(item) !== undefined) throw new ValidationError(`body.${key}[${String(i)}] is not a plain relative path`);
+    // Paths of the change and of the tree, as git gives them: anything the runner lets into a change.
+    if (typeof item !== 'string' || changePathProblem(item) !== undefined) throw new ValidationError(`body.${key}[${String(i)}] is not a path the runner lets into a change`);
     return item;
   });
 }

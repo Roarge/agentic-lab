@@ -4,7 +4,7 @@
 // invalid decision never yields a value.
 
 import { readModelOutput, type ModelOutputProblem } from './json.js';
-import { pathProblem } from './paths.js';
+import { changePathProblem, pathProblem } from './paths.js';
 import { evaluateGate, stricter, type Issue, type Outcome, type Policy } from './policy.js';
 import type { Schemas, ValidationIssue } from './schemas.js';
 
@@ -383,14 +383,16 @@ export function checkReviewVerdict(schemas: Schemas, output: unknown, ctx: Revie
   const verdict = checked.value;
   const extra: ValidationIssue[] = [];
   verdict.findings.forEach((f, i) => {
+    // A finding names a file as the change has it, and the runner lets far more into a change than a narrow form of a path
+    // would take, so the path of a finding is held only to what the runner refuses (D-077).
     if (f.path !== undefined) {
-      const problem = pathProblem(f.path);
+      const problem = changePathProblem(f.path);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/path`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
     // The file of a weakened check is not held to the form of a path: any file that is not exactly one of the change's
     // makes that finding a comment below, and the rest of the verdict stands (D-077).
     if (f.rests_on?.kind === 'test') {
-      const problem = pathProblem(f.rests_on.file);
+      const problem = changePathProblem(f.rests_on.file);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/rests_on/file`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
   });

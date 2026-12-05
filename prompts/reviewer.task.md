@@ -18,6 +18,8 @@ Review the change below for issue {{issue_key}}, "{{issue_title}}". The acceptan
 
 # The files it touches
 
+Each line gives how the change touches a file, and its path. A path that would not show plainly on one line, because it holds a control character, a format character or a line separator, has a space at either end or starts with a double quote, is given as a JSON string in double quotes, and a finding names it by that string.
+
 -----BEGIN FILES {{marker}}-----
 {{files}}
 -----END FILES {{marker}}-----

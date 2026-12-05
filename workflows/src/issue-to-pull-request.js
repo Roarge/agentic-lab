@@ -3823,6 +3823,14 @@ const tick = String.fromCharCode(96);
 const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
 let request = null;
 const scanBody = { terms: config.identity_terms, texts: {} };
+// A path as the reviewer reads it in the list of files, one to a line. The runner lets into a change names that would not
+// show plainly there, so a name with a control character, a format character or a line separator, a space at either end, or
+// a double quote in front, is given as a JSON string with each such character escaped. The reviewer names it by that string,
+// which a verdict reads back as the path itself. Every other name is shown as it is.
+const odd = /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/u;
+const listed = (p) => (odd.test(p) || /^\\s|\\s$|^"/u.test(p)
+  ? JSON.stringify(p).replace(/[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
+  : p);
 if (sendable) {
   // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.
   const values = {
@@ -3832,7 +3840,7 @@ if (sendable) {
     marker,
     issue_text: issue.text,
     commits: change.commits.map((c) => 'Author: ' + c.author_name + '\\nDate: ' + c.date + '\\n\\n' + String(c.message).trim()).join('\\n\\n---\\n\\n'),
-    files: change.files.map((f) => f.status + ' ' + f.path).join('\\n'),
+    files: change.files.map((f) => f.status + ' ' + listed(f.path)).join('\\n'),
     diff: change.diff,
     tests_list: tests.map((t) => '- criterion ' + t.criterion + ': "' + t.name + '" in ' + tick + t.file + tick).join('\\n'),
   };

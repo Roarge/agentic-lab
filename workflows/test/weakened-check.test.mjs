@@ -22,6 +22,8 @@ const { checkReviewVerdict, DOWNGRADE_REASONS, WEAKENED_CHECKS } = await load('.
 const { loadSchemas } = await load('../../services/control/dist/src/schemas.js');
 const { loadPolicy } = await load('../../services/control/dist/src/policy.js');
 const schemas = loadSchemas(new URL('../../schemas', import.meta.url).pathname);
+const { pathProblem: runnerPathProblem } = await load('../../services/runner/dist/src/patch.js');
+const { hasUnusualLetter } = await load('../../services/runner/dist/src/identity.js');
 const policy = loadPolicy(new URL('../../services/control/test/fixtures/policy.yaml', import.meta.url).pathname, new URL('../../schemas/policy.schema.json', import.meta.url).pathname);
 
 const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
@@ -112,6 +114,29 @@ for (const id of [223, 276]) {
     && checked.effective.findings.filter((f) => f.severity === 'blocking').length === r.review_blocking, JSON.stringify(checked.errors));
 }
 
+// ---------------------------------------------------------------- every path the runner lets into a change can be named
+
+// The runner's own rule on a path decides which of these it lets into a change. Each it lets in has to be one a finding can
+// name, as its path and as the file of a weakened check, and is then judged by exact membership (GitHub issue 58, second round).
+const ch = (n) => String.fromCharCode(n);
+const MAALINGER = 'features/steps/m' + ch(0xe5) + 'linger.steps.mts';
+const CANDIDATES = [MAALINGER, 'features/steps/a b.steps.mts', MAALINGER.normalize('NFD'), 'docs/@roar+review.md', 'nodes/MetNo/a' + tick + 'b.ts', "nodes/MetNo/it's (1).ts",
+  'nodes/MetNo/a' + ch(9) + 'b.ts', 'nodes/MetNo/a' + ch(10) + 'b.ts', 'nodes/MetNo/a' + ch(0x85) + 'b.ts', 'nodes/MetNo/a' + ch(0x2028) + 'b.ts', 'nodes/MetNo/' + 'x'.repeat(250) + '.ts',
+  '-x.ts', '#1.ts', '[x](y).md', 'nodes/MetNo/k' + ch(0xf8) + 'ln.ts', 'nodes/MetNo/' + ch(0x43e) + '.ts', 'ROA-12/x.ts', '/x.ts', 'a/../b.ts', 'a//b.ts', 'a\\b.ts', 'a' + ch(0) + 'b'];
+const admitted = CANDIDATES.filter((p) => runnerPathProblem(p) === undefined);
+ok('the runner lets most of these into a change, and refuses what leaves the tree', admitted.length === CANDIDATES.length - 5 && !admitted.includes('/x.ts') && !admitted.includes('a/../b.ts'), JSON.stringify(admitted.length));
+const unnamed = admitted.filter((p) => {
+  const own = checkReviewVerdict(schemas, verdict('fail', [{ severity: 'blocking', message: 'x', path: p, rests_on: { kind: 'weakened_check', file: p, does: 'overrides_agreed_step' } }]), { criteria: ['1'], tests: [], policy, changedPaths: [p], treePaths: undefined });
+  const defect = checkReviewVerdict(schemas, verdict('fail', [{ severity: 'blocking', message: 'x', path: p, rests_on: { kind: 'behavioural_defect', expected: 'a', observed: 'b' } }]), { criteria: ['1'], tests: [], policy, changedPaths: [p], treePaths: undefined });
+  const elsewhere = checkReviewVerdict(schemas, verdict('fail', [{ severity: 'blocking', message: 'x', path: p, rests_on: { kind: 'weakened_check', file: p, does: 'overrides_agreed_step' } }]), { criteria: ['1'], tests: [], policy, changedPaths: [p.normalize('NFC') === p ? p.normalize('NFD') + 'x' : p.normalize('NFC')], treePaths: undefined });
+  return !(own.outcome === 'fail' && own.downgraded.length === 0 && defect.outcome === 'fail' && elsewhere.outcome === 'pass');
+});
+ok('every path the runner lets into a change can be named by a finding on any basis, and stands only when it is exactly a file of the change', unnamed.length === 0, JSON.stringify(unnamed));
+ok('a path of Latin-1 letters and spaces passes the scan for letters, and one with a Cyrillic letter does not, so the request that lists it is refused before it is sent',
+  !hasUnusualLetter(MAALINGER) && !hasUnusualLetter('features/steps/a b.steps.mts') && hasUnusualLetter('nodes/MetNo/' + ch(0x43e) + '.ts'));
+ok('the prompt has the reviewer write a path as the list of files gives it, since the diff quotes a name with letters outside ASCII',
+  prompt.includes('`path` is a file of the change, written exactly as in the list of files it touches.') && prompt.includes('where `file` is a file of the change, written exactly as in that list,'));
+
 // ---------------------------------------------------------------- the workflow: what a blocking weakened check does
 
 const commitOf = (tag) => createHash('sha1').update(tag).digest('hex');
@@ -131,6 +156,29 @@ const first = pickWith({ rows: [plannedRow()] });
 const last = pickWith({ rows: [plannedRow(), ...Array.from({ length: MAX - 1 }, () => attemptRow())] });
 const replayed = pickWith({ rows: [plannedRow()], b: replayBase });
 ok('the first attempt may go round, the last may not', first.may_return === true && last.may_return === false && last.attempt === MAX);
+
+// The reviewer reads the list of files, so each of these has to be told apart there and written back exactly. A name with a
+// control character, a format character or a line separator, a space at either end, or a double quote in front, is given as
+// a JSON string with each such character escaped, and every other name as it is.
+const planOf = { tests_tag: TAG, head_sha: commitOf(TAG), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-11/a.test.ts', name: 'works' }] }] }) };
+const filesShown = (paths) => {
+  const change = { statusCode: 200, body: { diff: 'diff --git a/x b/x\n', files: paths.map((p) => ({ status: 'A', path: p })), commits: [{ message: 'Read the forecast', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+  const asked = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...first, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': change,
+    'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
+  const text = asked.request.messages[0].content;
+  const from = text.indexOf('\n', text.indexOf('-----BEGIN FILES ')) + 1;
+  return { asked, lines: text.slice(from, text.indexOf('\n-----END FILES ', from)).split('\n') };
+};
+const tricky = [...admitted, ' lead.ts', 'trail.ts ', '"quoted".ts', 'a' + ch(0x7f) + 'b', 'a' + ch(0x200b) + 'b', 'a' + ch(0x202e) + 'b.ts', 'a' + ch(0x2029) + 'b', 'a' + String.fromCodePoint(0xe0041) + 'b'];
+const shownList = filesShown(tricky);
+const readBack = shownList.lines.map((l) => { if (!l.startsWith('A "')) return l.slice(2); try { return JSON.parse(l.slice(2)); } catch (e) { return null; } });
+ok('every name in the list of files the reviewer reads is on a line of its own and reads back as exactly the path', shownList.lines.length === tricky.length
+  && JSON.stringify(readBack) === JSON.stringify(tricky), JSON.stringify(shownList.lines));
+ok('a line holds no control or format character and no line separator, and a plain name is shown as it is', shownList.lines.every((l) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(l))
+  && shownList.lines.includes('A ' + MAALINGER) && shownList.lines.includes('A features/steps/a b.steps.mts') && shownList.lines.includes('A nodes/MetNo/a' + tick + 'b.ts'));
+ok('the control service is sent the paths themselves', JSON.stringify(shownList.asked.check.changed_paths) === JSON.stringify(tricky), JSON.stringify(shownList.asked.check && Object.keys(shownList.asked.check)));
+ok('the reviewer is told how a name in double quotes is written', config.prompts.reviewer_task.includes('A path that would not show plainly on one line'));
+
 
 const weakened = (file = 'features/steps/extra.steps.mts', does = 'overrides_agreed_step') => ({ severity: 'blocking', message: 'The step files outrank the agreed ones.', path: file, rests_on: { kind: 'weakened_check', file, does } });
 const defect = { severity: 'blocking', message: 'Times are off by an hour.', path: 'src/time.ts', rests_on: { kind: 'behavioural_defect', expected: '12:00 UTC', observed: '13:00' } };

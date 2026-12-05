@@ -8,6 +8,7 @@ import ts from 'typescript';
 import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
 import { MAX_BODY } from '../src/server.js';
+import { parseReviewRequest } from '../src/validate.js';
 import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
 import { VALID } from './valid.js';
 
@@ -390,6 +391,47 @@ describe('the review verdict', () => {
   });
 
   // D-077: a fourth basis, a named file of the change that weakens a check in one of a closed list of ways.
+  // The runner lets into a change any path of strict UTF-8 that is not empty, does not start with a slash, holds no
+  // backslash and no NUL, and has no empty, . or .. part: spaces, Latin-1 letters, other punctuation, control characters
+  // and long names included. A finding has to be able to name each of them (GitHub issue 58, second round).
+  describe('on a path the runner lets into a change', () => {
+    const c = (n: number): string => String.fromCharCode(n);
+    const admitted = ['features/steps/m' + c(0xe5) + 'linger.steps.mts', 'features/steps/a b.steps.mts', 'docs/@roar+review.md', 'nodes/MetNo/a' + c(96) + 'b.ts',
+      "nodes/MetNo/it's (1).ts", 'nodes/MetNo/a' + c(9) + 'b.ts', 'nodes/MetNo/a' + c(10) + 'b.ts', 'nodes/MetNo/a' + c(0x85) + 'b.ts', 'nodes/MetNo/' + 'x'.repeat(500) + '.ts',
+      '-x.ts', '#1.ts', '~x', 'nodes/MetNo/k' + c(0xf8) + 'ln.ts', ('features/steps/m' + c(0xe5) + 'linger.steps.mts').normalize('NFD'), 'a/' + 'b'.repeat(4000), '.github/x', 'x/.git/y'];
+    const refused = ['/nodes/x.ts', 'nodes/../x.ts', 'nodes/./x.ts', 'nodes//x.ts', 'nodes/x.ts/', 'nodes\\x.ts', 'nodes/a' + c(0) + 'b.ts', 'a/' + 'b'.repeat(4095)];
+
+    it('lets a finding name each as its path and as the file of a weakened check, judged by exact membership', () => {
+      for (const p of admitted) {
+        const changed = { ...ctx, changedPaths: [p] };
+        const defect = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }, p)] }), changed);
+        assert.equal(defect.valid, true, JSON.stringify(p) + ' ' + JSON.stringify(defect.errors));
+        assert.equal(defect.outcome, 'fail', JSON.stringify(p));
+        const weak = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'weakened_check', file: p, does: 'changes_test_run' }, p)] }), changed);
+        assert.equal(weak.outcome, 'fail', JSON.stringify(p) + ' ' + JSON.stringify(weak.errors));
+        assert.deepEqual(weak.downgraded, [], JSON.stringify(p));
+        const other = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'weakened_check', file: p, does: 'changes_test_run' }, p)] }), { ...ctx, changedPaths: [p + 'x'] });
+        assert.equal(other.outcome, 'pass', JSON.stringify(p));
+      }
+    });
+
+    it('takes each in the list of changed paths and of the tree', () => {
+      for (const p of admitted) {
+        const r = parseReviewRequest({ output: '{}', criteria: ['1'], tests: [], changed_paths: [p], tree_paths: [p] });
+        assert.deepEqual(r.changed_paths, [p]);
+        assert.deepEqual(r.tree_paths, [p]);
+      }
+    });
+
+    it('still refuses as the path of a finding, and in those lists, a path the runner refuses', () => {
+      for (const p of refused) {
+        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [blocking({ kind: 'behavioural_defect', expected: 'a', observed: 'b' }, p)] }), ctx);
+        assert.equal(r.valid, false, JSON.stringify(p));
+        assert.throws(() => parseReviewRequest({ output: '{}', criteria: ['1'], tests: [], changed_paths: [p] }), JSON.stringify(p));
+      }
+    });
+  });
+
   describe('on a weakened check', () => {
     const weakened = (file: string, does: string): Finding => blocking({ kind: 'weakened_check', file, does }, file);
 
