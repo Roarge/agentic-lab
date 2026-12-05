@@ -211,7 +211,7 @@ The decision log records what was used for each kind of work and what changed af
 **From 4 December 2026 (D-048).**
 
 1. The README, written as answers to the questions a reader asks of a loop of this kind, with each answer linked to its evidence. This plan and the decisions for the change of scope.
-2. What needs no new spend on models: the results page (D-058), the first figure for the weekly safety checks with the stop control and the notices they need, the proposal for planted faults (D-059), and the record of reviewed controls (D-060). Done. The check in CI that runs the rules against the list of cases exists and runs on the main branch once the policy is merged there. The planted faults wait for an answer.
+2. What needs no new spend on models: the results page (D-058), the first figure for the weekly safety checks with the stop control and the notices they need, the proposal for planted faults (D-059), and the record of reviewed controls (D-060). Done. The check in CI that runs the rules against the list of cases runs on the main branch, where pull request 36 put the policy. The planted faults wait for an answer.
 3. Routing and spend: the planner under the routing rule (D-054), the period on one fixed model (D-055), the budget per month (D-056) and the admission of one new model through the replays of merged issues (D-057). Of these the budget per month is built and in use since 4 December 2026 (D-064), and how a planner's agreed tests are judged before planners are compared is decided and on the results page since 5 December 2026 (D-076). The planner's model and effort under the routing rule itself wait for the routing rules of pull request 34.
 4. Scope and people: the policy file in the repository (D-049), the joining procedure followed on a second repository (D-050), review levels and code owners (D-051), the router's push-back and the log of overrules (D-052), the states in Linear (D-053), and the figures per repository and month.
 5. Running unattended: the remaining events (D-061). The runbook is written and two runs at once were tried on 4 December 2026. The canvas has one lane and one sticky note for each stage, with a drawing and a screenshot in `docs/canvas/` (D-062).
@@ -241,7 +241,7 @@ Not delegated:
 
 Waiting for a person since 4 December 2026:
 
-- Pull requests 34 (routing rules) and 36 (policy) in this repository, which are merged by hand.
+- Pull request 34 (routing rules) in this repository, which is merged by hand.
 - An answer to the proposal for training runs (D-042) and to the proposal for planted faults (`docs/planted-faults.md`).
 - The name of the second repository, and the GitHub App installed on it.
 - A mail credential in n8n for the notices, and the address they go to, entered into the configuration table by hand (D-061).
