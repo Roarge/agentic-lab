@@ -82,6 +82,14 @@ describe('task validation', () => {
     rejects({ ...valid(), model: '-flag' }, /model is not a valid model id/);
   });
 
+  it('takes answer_tries from 0 to 3, and 0 when it is left out', () => {
+    assert.equal(validateTask(valid()).answer_tries, 0);
+    assert.equal(validateTask({ ...valid(), answer_tries: 2 }).answer_tries, 2);
+    rejects({ ...valid(), answer_tries: 4 }, /answer_tries must be between 0 and 3/);
+    rejects({ ...valid(), answer_tries: -1 }, /answer_tries must be between 0 and 3/);
+    rejects({ ...valid(), answer_tries: 1.5 }, /answer_tries must be an integer/);
+  });
+
   it('refuses max_turns that is not a whole number in range', () => {
     rejects({ ...valid(), max_turns: 0 }, /between 1 and/);
     rejects({ ...valid(), max_turns: 1001 }, /between 1 and/);

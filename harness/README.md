@@ -16,8 +16,9 @@ The entry point of the writer container. It runs one coding agent through the Cl
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` | Passed as the SDK's `effort` option for every model |
 | `max_output_tokens` | integer, 1 to 128000 | Set as `CLAUDE_CODE_MAX_OUTPUT_TOKENS` for every model. Claude Code lowers a value above a known model's cap to that cap |
 | `disable_experimental_betas` | boolean | `true` sets `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` |
+| `answer_tries` | integer, 0 to 3 | Optional, 0 when left out. How many of the agent's answers are checked during the run, and so how often the session may be asked again (see below) |
 
-Every field is required. Effort and the output limit are given for every model, because the SDK's defaults differ by model id: with neither set, a Claude id was sent effort `medium` and `max_tokens` 128000 and another id effort `high` and 32000.
+Every field but `answer_tries` is required. Effort and the output limit are given for every model, because the SDK's defaults differ by model id: with neither set, a Claude id was sent effort `medium` and `max_tokens` 128000 and another id effort `high` and 32000.
 Any other field, and any value of the wrong type, stops the run before the agent starts. The message names the field and never repeats its value.
 
 ## What the agent gets
@@ -27,7 +28,7 @@ Any other field, and any value of the wrong type, stops the run before the agent
 - `settingSources: []`, `strictMcpConfig: true`, no MCP servers, no plugins, no skills and no hooks. Nothing is read from `.claude/`, `CLAUDE.md` or `.mcp.json` in the workspace or in a home directory.
 - A few settings passed inline by the harness, not read from any file: `attribution: false`, because otherwise the SDK tells the agent before the task to end each commit message with a `Co-Authored-By` line naming a Claude model, and `disableBundledSkills`, `disableAllHooks` and four built-in plugins switched off, because the init message reports them as loaded otherwise. The built-in `doctor` skill is still listed. The model never sees it, because the Skill tool is not offered.
 - The prompt is passed as written (`verbatimPrompts`), so text that looks like a slash command or an `@path` mention is not expanded.
-- No session is stored on disk.
+- No session is stored on disk, unless `answer_tries` is above 0. Then the session is kept in the agent's temporary home, `~/.claude/projects/`, so that it can be resumed.
 
 The agent process gets an environment built from scratch and not the harness's own: the proxy URL, the placeholder key, `HOME`, `PATH`, author and committer from `git_author`, switches that stop non-essential traffic (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `DISABLE_ERROR_REPORTING`, `DISABLE_AUTOUPDATER`), `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, which leaves out the block that would open the system prompt with the client version and a fingerprint, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the task, `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` when the task asks for it, and every model variable set to the run's model (`ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL`), because the proxy refuses any model it was not armed with.
 
@@ -43,9 +44,13 @@ The cost figure is the SDK's estimate. The proxy's meter is the one that counts.
 
 The agent runs in the same container and can write to `/out`, so `result.json` is the agent's word, and the runner marks what it keeps of it `result_trusted: false`. The harness writes it through `.result.json.tmp`. Whatever stands at that name is removed first, a directory included, and the file is then created only if the name is free, without following a link. A directory at `result.json` is removed so that the rename can land.
 
-Stdout carries one line of JSON per event (`start`, `init`, `assistant`, `result`, `signal`, `done`) with tool names and counts, never the task text or file content.
+Stdout carries one line of JSON per event (`start`, `init`, `assistant`, `result`, `asked_again`, `signal`, `done`) with tool names and counts, never the task text or file content.
 
 The SDK itself writes `~/.claude.json`, `~/.claude/` and `/tmp/claude-10001`, and creates `/tmp/cc-socks`, all on the temporary file systems. It needs nothing executable in `/tmp`.
+
+## Asking again
+
+With `answer_tries` above 0 (D-074), the harness does not end the run when the session ends in success. It writes the answer it would hand over, the final message exactly as `result.json` will carry it, to `/out/answer-<n>.txt`, and waits up to 60 seconds for `/task/answer-<n>.json`, which the runner writes after it has asked the control service about the answer (`services/runner/README.md`). The answer file is written whole through `.answer-<n>.tmp`, and whatever stands at either name is removed first and the file created only while the name is free, as for `result.json`. When the check file names this answer, by `n` and by the SHA-256 of its bytes, and says `valid: false` with a `message`, the harness resumes the same session with that message as the next prompt and the turns the task has left as its `maxTurns`, and logs `asked_again` with `n`. In any other case, the answer taken, no check, a check of another text or none in time, the run ends with the answer as it is. The session is asked again at most `answer_tries` times, never after a step that did not end in success, and never once the turns are used. The SDK counts `maxTurns` for each prompt of a session and not for the session, which a run against a scripted upstream showed on 5 December 2026 with SDK 0.3.335, so the harness holds every step to what the earlier steps left. `turns` and the cost estimate in `result.json` are then summed over the steps, and the outcome is that of the last step.
 
 ## What the SDK adds to the prompt
 
