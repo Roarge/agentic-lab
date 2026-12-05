@@ -32,9 +32,10 @@ export interface SessionResult {
   /**
    * The SDK's result. For a session of one step it is the SDK's own, as the
    * harness kept it before D-074. For more steps it is the last step's, with
-   * the turns, the durations and the permission denials of every step added
-   * up. The SDK keeps the cost and the use of each model across a resume, so
-   * the last step's figures for those are already the whole session's.
+   * the turns, the durations, the permission denials and the use of tokens of
+   * every step added up (see addedUp for the last). The SDK keeps the cost and
+   * the use of each model across a resume, so the last step's figures for
+   * those are already the whole session's.
    */
   result: ResultReport | null;
   finalMessage: string | null;
@@ -170,6 +171,21 @@ function total(results: readonly ResultReport[], pick: (r: ResultReport) => numb
   return sum;
 }
 
+/**
+ * The SDK's usage added up over the steps, in the last step's shape. A count is
+ * summed, a part that holds counts is added up the same way, and any other entry
+ * (the service tier, for one) is the last step's. A count or a part that a step
+ * did not give makes that entry null, and so does a step without usage.
+ */
+function addedUp(values: readonly unknown[]): unknown {
+  const last = values[values.length - 1];
+  if (values.every((v): v is number => typeof v === 'number')) return values.reduce((sum, v) => sum + v, 0);
+  if (values.every(isRecord) && isRecord(last)) {
+    return Object.fromEntries(Object.keys(last).map((key) => [key, addedUp(values.map((v) => v[key]))]));
+  }
+  return typeof last === 'number' || isRecord(last) ? null : last;
+}
+
 /** One result for the session, as SessionResult.result describes it. */
 function merged(results: readonly ResultReport[]): ResultReport | null {
   const last = results[results.length - 1];
@@ -177,6 +193,7 @@ function merged(results: readonly ResultReport[]): ResultReport | null {
   return {
     ...last,
     num_turns: total(results, (r) => r.num_turns),
+    usage: addedUp(results.map((r) => r.usage)),
     duration_ms: total(results, (r) => r.duration_ms),
     duration_api_ms: total(results, (r) => r.duration_api_ms),
     permission_denials: total(results, (r) => r.permission_denials),

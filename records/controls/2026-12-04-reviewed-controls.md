@@ -512,7 +512,9 @@ The fixes of all three controls above were made before this record was changed, 
 | Built by | A Claude Opus 5.5 subagent, effort and tokens not recorded |
 | Builder's tests at review | 460 tests of the control service, 384 of the runner, 57 of the harness and 118 of the egress proxy, 7 workflow test files and 99 tests of the scripts, all passing at `99bc679` |
 | Attacked by | A reviewer given the code and eight properties to break. Model, effort and tokens not recorded here |
-| Passes | One. Its four defects were fixed and have not been attacked again |
+| Passes | Two. The second, at `bfa550f`, found the four fixes of the first in place and two defects of its own, which were fixed and have not been attacked again |
+
+### First pass
 
 Four properties held: a hostile answer file, a forged file in `/task`, the control service as the authority and the total of turns. Severities were not recorded.
 
@@ -524,6 +526,14 @@ Four properties held: a hostile answer file, a forged file in `/task`, the contr
 | A run without the check wrote 6 turns for a run that ran out of 6, where the harness before had written the SDK's 7 | Not recorded | `a07e0da`. A session of one step keeps the SDK's result as it is |
 
 While fixing the last defect the builder found that a session of several steps added up cost estimates that the SDK already carries from step to step, and `a07e0da` fixed that too. It is not counted among the reviewer's defects.
+
+### Second pass
+
+The severities are the reviewer's.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| `usage` in `result.json` held the counts of the last step only, since the SDK gives them for one step and does not carry them across a resume. Three steps of the same size gave 1,000 input and 100 output tokens where the session used 3,000 and 300, and three of growing size 6,000 and 600 against 12,000 and 1,200 | Low | The commit that adds this row. The counts in `usage` are added up over the steps and its other entries are the last step's, and a run of one step still writes the SDK's result as it is |
 
 ## Controls reviewed by an automated review only
 
@@ -580,7 +590,7 @@ The filing helper still does not check that an id belongs to the backlog (D-029)
 
 ## What the reviews show
 
-Fifteen controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 192 defects: 178 have a commit that fixed them, 13 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
+Fifteen controls were handed to a reviewer that was given the code and the properties to break, and two more were read only by an automated review. Between them the records describe 193 defects: 179 have a commit that fixed them, 13 were left open on purpose with the reason written down, and one has no fix recorded. Seven further controls have had no independent review, and the table above names them.
 
 In each of the fifteen the first review found at least one defect. For the egress proxy, the runner, the weekly checks, the month's budget, the gate's instructions, the runner's merge, the workflow's update and the return path the records also say that the builder's own tests were passing at the time. The review of the runner was repeated until a pass found nothing that held a merge, which took five, and the ledger took five as well. The runner's merge had four passes, and each of the last three found a shape inside the limits then stated that broke them, until the limits were stated as bounds measured on the worst shapes found. Its fourth pass still found six defects, and their fixes have not been attacked again. The reviews of the last three controls also found three defects older than the work under review, one of them a way for any writer to pass the runner's scans. That is the case for the rule that a control is reviewed by a model that never sees its builder's report.
 
