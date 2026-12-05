@@ -340,7 +340,8 @@ class MergeSection(unittest.TestCase):
         merge = config["merge"]
         self.assertEqual(merge["append_only"], ["CHANGELOG.md"])
         self.assertNotIn("docs/decisions.md", merge["append_only"])
-        self.assertEqual(merge["open_pull_requests"], 0)
+        # 3 while two pull requests wait for a change to the node repository's tests (issue 56).
+        self.assertEqual(merge["open_pull_requests"], 3)
         self.assertIn("test/acceptance/**", merge["closed"])
         self.assertTrue(set(config["change_limits"]["forbidden_paths"]) <= set(merge["closed"]))
         self.assertLessEqual(len(merge["closed"]), 200)
