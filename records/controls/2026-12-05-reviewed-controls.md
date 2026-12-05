@@ -54,7 +54,7 @@ The fixes are commits in the node's repository, so the rule of D-060 that a fix 
 
 | | |
 |---|---|
-| Guards | A review may block on a weakened check only for a file that is exactly one of the change's files and a way that is exactly one of four, any other is a comment, such a change goes to a person with a draft and is not sent round, and nothing new reaches the reviewer (D-077, GitHub issue 58) |
+| Guards | A review may block on a weakened check only for a file that is exactly one of the change's files and a way that is exactly one of four, any other is a comment, such a change goes to a person with a draft and is not sent round, and nothing new reaches the reviewer (D-077, GitHub issue 60) |
 | Code | The weakened basis in `schemas/review-verdict.schema.json`, `checkReviewVerdict` and `WEAKENED_CHECKS` in `services/control/src/decisions.ts`, `prompts/reviewer.system.md`, and `Pick one issue`, `Assess the review`, `Compose pull request` and `Build the record` in `workflows/src/issue-to-pull-request.js`. From `5d2fc0c` to `68ed63c` on `58-review-blocks-weakened-checks` for the first pass, and to `a71f8dd` for the second |
 | Built by | `claude-opus-5-5`, effort and tokens not recorded |
 | Builder's tests at review | At `68ed63c`, as CI ran them: 473 tests of the control service, 390 of the runner, 118 of the egress proxy and 68 of the harness, 1,084 cases in 9 workflow test files, 44 of them in `workflows/test/weakened-check.test.mjs`, and 126 tests of the scripts, all passing. At `a71f8dd`, for the second pass, CI run 47495149185 passed, and its counts are not recorded here |

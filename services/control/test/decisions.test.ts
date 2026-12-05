@@ -393,7 +393,7 @@ describe('the review verdict', () => {
   // D-077: a fourth basis, a named file of the change that weakens a check in one of a closed list of ways.
   // The runner lets into a change any path of strict UTF-8 that is not empty, does not start with a slash, holds no
   // backslash and no NUL, and has no empty, . or .. part: spaces, Latin-1 letters, other punctuation, control characters
-  // and long names included. A finding has to be able to name each of them (GitHub issue 58, second round).
+  // and long names included. A finding has to be able to name each of them (GitHub issue 60, second round).
   describe('on a path the runner lets into a change', () => {
     const c = (n: number): string => String.fromCharCode(n);
     const admitted = ['features/steps/m' + c(0xe5) + 'linger.steps.mts', 'features/steps/a b.steps.mts', 'docs/@roar+review.md', 'nodes/MetNo/a' + c(96) + 'b.ts',
@@ -488,7 +488,7 @@ describe('the review verdict', () => {
       assert.deepEqual(r.downgraded, []);
     });
 
-    // One finding that names a way or a file badly is that finding's fault alone (GitHub issue 58, second round): it is a
+    // One finding that names a way or a file badly is that finding's fault alone (GitHub issue 60, second round): it is a
     // comment with the reason, and a defect beside it in a file of the change still fails the change.
     const standing: Finding = blocking({ kind: 'behavioural_defect', expected: 'the forecast for Oslo', observed: 'the forecast for Bergen' }, 'nodes/MetNo/store.ts');
     const both = (rests_on: unknown): ReturnType<typeof checkReviewVerdict> =>

@@ -45,6 +45,31 @@ describe('F4: names a tool could load in place of a protected configuration', ()
   }
 });
 
+describe('files that coding agents and editors read as instructions or settings', () => {
+  for (const name of ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md', 'CLAUDE.local.md', 'GEMINI.md', '.cursorrules', '.clinerules', '.windsurfrules', '.mcp.json', 'copilot-instructions.md']) {
+    it(`refuses ${name} at the top and in a folder`, () => {
+      assert.ok(rules(name).includes('never-touch'), name);
+      assert.ok(rules(`nodes/MetNo/${name}`).includes('never-touch'), `nodes/MetNo/${name}`);
+    });
+  }
+  for (const p of ['.claude/settings.json', 'nodes/.claude/skills/a.md', '.cursor/rules/a.mdc', '.codex/config.toml', '.vscode/tasks.json', 'docs/.vscode/settings.json', '.devcontainer/devcontainer.json']) {
+    it(`refuses ${p}`, () => {
+      assert.ok(rules(p).includes('never-touch'), p);
+    });
+  }
+  it('refuses a document named agents.md, because case is ignored, and allows other documents about agents', () => {
+    assert.ok(rules('docs/agents.md').includes('never-touch'));
+    assert.deepEqual(rules('docs/ai-agents.md'), []);
+    assert.deepEqual(rules('docs/claude.txt'), []);
+    assert.deepEqual(rules('nodes/MetNo/agents.ts'), []);
+  });
+  for (const p of ['nodes/.prettierrc', 'nodes/MetNo/.editorconfig', 'test/.gitattributes', 'prettier.config.mjs', '.prettierignore']) {
+    it(`sends ${p} to a person`, () => {
+      assert.deepEqual(evaluateDiff(policy, [file(p)]).outcome, 'person', p);
+    });
+  }
+});
+
 describe('F10: licence names and other cases', () => {
   for (const name of ['LICENSE', 'license', 'License.md', 'LICENSE-MIT', 'LICENCE.txt', 'COPYING', 'NOTICE']) {
     it(`sends ${name} to a person`, () => {

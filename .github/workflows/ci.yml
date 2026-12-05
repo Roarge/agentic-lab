@@ -44,7 +44,7 @@ jobs:
       # The code of the workflows' Code nodes, taken from the sources under workflows/src/ and run with made-up inputs.
       - name: Test the code inside the workflows
         run: node --test "workflows/test/*.test.mjs"
-      # The safety policy is merged by hand, so the tree may not hold it.
+      # The safety policy is merged by hand. Main holds it since pull request 36, and a branch cut before that may not.
       # The service's own tests above run without it. These hold the policy
       # to account and run only when it is there.
       - name: Test the safety policy, when it is in the tree
