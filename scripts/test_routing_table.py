@@ -259,10 +259,13 @@ class TheTable(unittest.TestCase):
 
     def test_a_cap_is_the_run_cap_unless_the_rules_give_one(self):
         t = real_table()
-        self.assertTrue(all(v["cost_cap_usd"] == LOOP["run"]["caps"]["cost_usd"] for v in t["variants"]))
+        own = {(v["model"], v["effort"]): v["cost_cap_usd"] for v in ROUTING["variants"] if "cost_cap_usd" in v}
+        self.assertEqual(own, {("claude-opus-5-5", "medium"): 2.5, ("claude-opus-5-5", "high"): 2.5, ("kimi-k3", "medium"): 2.5})
+        self.assertTrue(all(v["cost_cap_usd"] == own.get((v["model"], v["effort"]), LOOP["run"]["caps"]["cost_usd"]) for v in t["variants"]))
         self.assertEqual(t["planner"]["cost_cap_usd"], LOOP["planner"]["caps"]["cost_usd"])
         routing = copy.deepcopy(ROUTING)
         routing["variants"][2]["cost_cap_usd"] = 2.5
+        del routing["variants"][3]["cost_cap_usd"]
         self.assertEqual(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), [])
         log = [plan(1)]
         t = rt.table(routing, SEEDS, MODELS_FULL, LOOP, log, {"ROA-1": "calibration"}, [], "0" * 64)
@@ -310,19 +313,23 @@ class TheTable(unittest.TestCase):
                 self.assertTrue(up == ref or (est.get(v) is not None and est[target] > est[v]), (d, v, up))
         # At hard the fixed writer's estimate is 0.600, its seed of 0.400 and one counted pass, and the next higher is
         # claude-sonnet-5-5's seed of 0.639. At medium its 7 passes in 7 put it above every seed, so the reference is next.
-        # At simple, as the rules on main read, hy4-flash is next: it has no seed, and its 3 counted passes in 3 give it 1.000.
+        # At simple, hy4-flash has no seed and 3 counted passes in 3, fewer than rule.ladder_minimum_runs, so the reference is next.
         self.assertEqual(t["difficulties"]["hard"]["stronger"]["claude-haiku-5-5@medium"], {"model": "claude-sonnet-5-5", "effort": "medium"})
         self.assertEqual(t["difficulties"]["medium"]["stronger"]["claude-haiku-5-5@medium"], ref)
-        self.assertEqual(t["difficulties"]["simple"]["stronger"]["claude-haiku-5-5@medium"], {"model": "hy4-flash", "effort": "medium"})
+        self.assertEqual(t["difficulties"]["simple"]["stronger"]["claude-haiku-5-5@medium"], ref)
 
     def test_a_variant_without_a_seed_can_be_kept_off_the_ladder_until_it_has_runs_enough(self):
         routing = copy.deepcopy(ROUTING)
-        routing["rule"]["ladder_minimum_runs"] = 5
-        self.assertEqual(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), [])
+        self.assertEqual(routing["rule"]["ladder_minimum_runs"], 5)
         log = rt.results.lines_of(rt.results.RECORDS / "run-log" / "rows.jsonl")
         t = rt.table(routing, SEEDS, MODELS_FULL, LOOP, log, rt.split_of_each_issue(), rt.results.load_findings(log), "0" * 64)
         self.assertEqual(t["difficulties"]["simple"]["stronger"]["claude-haiku-5-5@medium"], t["reference"])
         self.assertNotIn("hy4-flash", [x["model"] for x in t["difficulties"]["simple"]["ladder"]])
+        # Without the key, its three passes put it on the ladder, above the fixed writer.
+        del routing["rule"]["ladder_minimum_runs"]
+        self.assertEqual(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), [])
+        t = rt.table(routing, SEEDS, MODELS_FULL, LOOP, log, rt.split_of_each_issue(), rt.results.load_findings(log), "0" * 64)
+        self.assertEqual(t["difficulties"]["simple"]["stronger"]["claude-haiku-5-5@medium"], {"model": "hy4-flash", "effort": "medium"})
         for bad in (-1, 1.5, "5", True):
             routing["rule"]["ladder_minimum_runs"] = bad
             self.assertTrue(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), bad)
