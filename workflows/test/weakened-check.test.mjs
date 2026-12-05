@@ -206,12 +206,30 @@ for (const does of WEAKENED_CHECKS) {
   a = assessReview(first, [weakened('test/a.test.mts', does)]);
   ok('the way ' + does + ' is said in its own fixed words', a.note.endsWith(tick + 'test/a.test.mts' + tick + ' ' + WAYS[does] + '.'), a.note);
 }
-a = assessReview(first, [weakened(), weakened('b.ts'), weakened('c.ts'), weakened('d.ts'), weakened('e.ts'), weakened('f.ts'), weakened('g.ts')]);
-ok('at most five are named, and the rest are counted', a.note.includes(tick + 'e.ts' + tick) && !a.note.includes(tick + 'f.ts' + tick) && a.note.endsWith(' There are 2 more.'), a.note);
+a = assessReview(first, [weakened('a.ts', 'changes_test_run'), weakened('a.ts', 'changes_test_run'), weakened('a.ts', 'node_reaches_tests'), weakened('b.ts', 'loosens_existing_test')]);
+ok('a file is named once, with each of its ways once, in the order the review gave them', a.note === 'A review of the change against the issue found 4 blocking findings, all of which rest on a weakened check. '
+  + tick + 'a.ts' + tick + ' ' + WAYS.changes_test_run + '. It also ' + WAYS.node_reaches_tests + '. ' + tick + 'b.ts' + tick + ' ' + WAYS.loosens_existing_test + '.' && plain(a.note), a.note);
+a = assessReview(first, ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => weakened(x + '.ts')).concat([weakened('a.ts'), weakened('g.ts'), weakened('g.ts', 'changes_test_run')]));
+ok('at most five files are named, and the files not named are counted, not the findings', a.note.includes(tick + 'e.ts' + tick) && !a.note.includes(tick + 'f.ts' + tick)
+  && a.note.endsWith(' The review names 2 more files on a weakened check.') && a.detail === '10 blocking, 10 on a weakened check', a.note);
+a = assessReview(first, ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => weakened(x + '.ts')));
+ok('one file not named is counted as one', a.note.endsWith(' The review names 1 more file on a weakened check.'), a.note);
+a = assessReview(first, ['a', 'b', 'c', 'd', 'e'].map((x) => weakened(x + '.ts')).concat([weakened('e.ts')]));
+ok('five files named in six findings leave none to count', a.note.endsWith(tick + 'e.ts' + tick + ' ' + WAYS.overrides_agreed_step + '.'), a.note);
 a = assessReview(first, [defect]);
 ok('a blocking finding on anything else is review_blocking, and goes round under the cap as before', a.cause === 'review_blocking' && a.returned === true);
 a = assessReview(first, [{ ...weakened(), severity: 'comment' }]);
 ok('a comment that names a weakened check stops nothing', a.ok === true && a.cause === '' && a.returned === false);
+// Should the control service ever let a blocking finding stand on a way that is not one of the four, the workflow does not
+// take it for a weakened check: it is a blocking finding like any other, and the issue goes round under the cap.
+for (const does of ['protected_file', '__proto__', 'toString', 'constructor', 'hasOwnProperty', 'changes_test_run ', '']) {
+  a = assessReview(first, [weakened('features/steps/x.steps.mts', does)]);
+  ok('a blocking finding on the way ' + JSON.stringify(does) + ' is review_blocking at the workflow\'s side too, and goes round under the cap', a.cause === 'review_blocking' && a.returned === true
+    && a.review.weakened.length === 0 && !a.note.includes('weakened') && !a.note.includes('x.steps.mts'), JSON.stringify([a.cause, a.note]));
+}
+a = assessReview(first, [weakened('a.ts', 'protected_file'), weakened('b.ts', 'changes_test_run')]);
+ok('beside one on a way of the four, it counts as blocking and not as a weakened check, and its file is not named', a.cause === 'review_weakened_check' && a.detail === '2 blocking, 1 on a weakened check'
+  && !a.note.includes(tick + 'a.ts' + tick) && a.note.includes(tick + 'b.ts' + tick), a.note);
 
 // The record and the comment on the issue.
 const ranOk = { 'Assess run': { ok: true, cause: '', head_sha: sha('a'), summary: 'Adds the client.', metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' },
@@ -243,6 +261,36 @@ r = rec(replayed, review);
 ok('a replay ends failed with the same cause, and nothing is said in Linear', r.outcome === 'failed' && r.cause === 'review_weakened_check' && r.report === null, JSON.stringify([r.outcome, r.cause]));
 ok('a weakened check is not among the causes that send an issue round', /const returning = \['check_failed', 'check_timed_out', 'review_blocking'\];/.test(SOURCE));
 
+// The row of such an attempt is what counts it and what the next writer is told from, so it is written before Linear is told,
+// as for an attempt that goes round, and a Run log that does not take it stops the execution with nothing said.
+const conditionOf = (name) => {
+  const at = SOURCE.indexOf("name: '" + name + "'");
+  const m = at < 0 ? null : /leftValue: expr\('\{\{ ([\s\S]*?) \}\}'\)/.exec(SOURCE.slice(at, at + 1400));
+  return (outputs) => (m ? new Function('$', 'return (' + m[1] + ');')((n) => ({ first: () => ({ json: outputs[n] }) })) : undefined);
+};
+const takes = (f) => { try { f(); return true; } catch (e) { return e.message; } };
+const rowFirst = conditionOf('Row first?');
+const reportAfter = conditionOf('Report after the row?');
+const heldRecord = rec(first, assessReview(first, [weakened()]), prAnswer);
+const heldAtCap = rec(last, assessReview(last, [weakened()]), prAnswer);
+const heldReplay = rec(replayed, assessReview(replayed, [weakened()]));
+const passedRecord = rec(first, assessReview(first, [comment]), prAnswer);
+ok('the row of an attempt whose review found a weakened check is written before Linear is told, below the cap and at it', rowFirst({ 'Pick one issue': first, 'Build the record': heldRecord }) === true
+  && rowFirst({ 'Pick one issue': last, 'Build the record': heldAtCap }) === true && reportAfter({ 'Pick one issue': first, 'Build the record': heldRecord }) === true
+  && reportAfter({ 'Pick one issue': last, 'Build the record': heldAtCap }) === true);
+ok('a replay of one writes its row first and says nothing, and a change that passed its review still reports first', rowFirst({ 'Pick one issue': replayed, 'Build the record': heldReplay }) === true
+  && reportAfter({ 'Pick one issue': replayed, 'Build the record': heldReplay }) === false && rowFirst({ 'Pick one issue': first, 'Build the record': passedRecord }) === false
+  && reportAfter({ 'Pick one issue': first, 'Build the record': passedRecord }) === false);
+const lostHeld = takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': heldRecord }, [{}]));
+ok('a row that is not taken stops the execution with nothing said in Linear, says why, and gives the row to enter', typeof lostHeld === 'string'
+  && lostHeld.includes('Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.')
+  && lostHeld.includes('pull request 41') && lostHeld.includes('The row to enter: ') && JSON.parse(lostHeld.slice(lostHeld.indexOf('The row to enter: ') + 18)).cause === 'review_weakened_check', lostHeld);
+ok('a row that is taken lets the report go', takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': heldRecord }, [{ id: 700 }])) === true);
+const reportHeld = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': first, 'Build the record': heldRecord, 'Report after the row': answer }, { statusCode: 200 }));
+ok('a report Linear did not take after the row stops the execution, so a notice says so', reportHeld({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true
+  && reportHeld({ errors: [{ message: 'x' }] }) !== true && reportHeld({}) !== true);
+
+
 // The next attempt, once a person has closed the draft and put the label back, is told what the review found.
 const FOUND = JSON.stringify([weakened('features/steps/request-and-output-counts.steps.mts'), comment]);
 const after = pickWith({ rows: [plannedRow(), attemptRow({ cause: 'review_weakened_check', detail: '1 blocking, 1 on a weakened check', verify_output: '', ci_conclusion: 'success', review_outcome: 'fail',
@@ -264,9 +312,35 @@ ok('the pull request lists the finding with its basis in the same fixed words', 
   + tick + 'features/steps/extra.steps.mts' + tick + ' ' + WAYS.overrides_agreed_step + '.'), body.slice(body.indexOf('## Review'), body.indexOf('## Review') + 600));
 ok('and it says nothing of attempts or of the loop', !/attempt|loop/i.test(body));
 
+// A path from a verdict is printed the same way wherever it is printed: as code on one line, with nothing that can end the code,
+// mention anyone, link anywhere or start a line.
+const NASTY = 'features/steps/a' + tick + ' @roar [x](https://e.example/y) ' + ch(0x85) + '# ROA-12 ' + ch(0x2028) + '<b>' + tick + tick + '.steps.mts';
+const safe = (t) => typeof t === 'string' && t.split('\n').every((l) => (l.split(tick).length - 1) % 2 === 0) && !t.includes('@roar') && !t.includes('https://') && !t.includes('](h')
+  && !t.includes(ch(0x85)) && !t.includes(ch(0x2028)) && !t.includes('ROA-12') && !t.includes('<b>');
+const nastyFindings = [weakened(NASTY, 'changes_test_run'), { severity: 'comment', message: 'A test.', path: NASTY, line: 3, rests_on: { kind: 'test', file: NASTY, name: 'works' } }, { ...defect, path: NASTY }];
+const nastyReview = assessReview(first, nastyFindings);
+ok('the note names the file safely', nastyReview.cause === 'review_weakened_check' && safe(nastyReview.note) && nastyReview.note.includes(tick + 'features/steps/a') && plain(nastyReview.note), nastyReview.note);
+const nastyBody = run(code('Compose pull request'), { 'Pick one issue': { ...first, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...first.issue, url: 'https://linear.app/x/ROA-11' } },
+  'Assess run': { ...ranOk['Assess run'], metrics: { files_changed: 1, lines_added: 1, lines_deleted: 0, turns: 10 } }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
+  'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': nastyReview, 'Get the change for review': change }, {})[0].json.pull_request.body;
+const nastyReviewSection = nastyBody.slice(nastyBody.indexOf('## Review'), nastyBody.indexOf('## Summary from the author'));
+ok('the pull request names it safely in its first paragraph, in the note under Review and in each finding', safe(nastyBody.replace('https://linear.app/x/ROA-11', '').replace('https://github.com/x/runs/1', ''))
+  && (nastyReviewSection.match(/features\/steps\/a'/g) || []).length === 6 && nastyBody.split('\n')[0].includes('features/steps/a'), nastyReviewSection);
+const nastyRecord = rec(first, nastyReview, prAnswer);
+ok('the comment on the issue names it safely', nastyRecord.report !== null && safe(nastyRecord.report.variables.body.replace(url, '')) && nastyRecord.report.variables.body.includes('features/steps/a'), nastyRecord.report.variables.body);
+const inertOf = (name) => { const c = code(name); const i = c.indexOf('const inert = '); return i < 0 ? null : c.slice(i, c.indexOf(';\n', i)); };
+const plainOf = (name) => { const c = code(name); const i = c.indexOf('const plain = '); return i < 0 ? null : c.slice(i, c.indexOf(';\n', i)); };
+const shownOf = (name) => { const c = code(name); const i = c.indexOf('const shown = '); return i < 0 ? null : c.slice(i, c.indexOf(';\n', i)); };
+ok('Assess the review treats a path as Compose pull request treats the paths of its findings, word for word', inertOf('Assess the review') !== null && inertOf('Assess the review') === inertOf('Compose pull request')
+  && plainOf('Assess the review') === plainOf('Compose pull request') && shownOf('Assess the review') === shownOf('Compose pull request'));
+
 // ---------------------------------------------------------------- the runbook
 
 const causes = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass its check or its review'));
 ok('the runbook says what review_weakened_check means and what a person does with it', causes.includes('`review_weakened_check`') && causes.includes('D-077'));
+const rowSection = RUNBOOK.slice(RUNBOOK.indexOf('At `Check the row`'), RUNBOOK.indexOf('At `Check the report`'));
+const reportSection = RUNBOOK.slice(RUNBOOK.indexOf('At `Check the report`'), RUNBOOK.indexOf('At `Check the report`') + 1500);
+ok('the runbook says what a row not taken leaves after such an attempt, and that the row is entered before the label goes back', rowSection.includes('whose review found that a file of the change weakens a check')
+  && rowSection.includes('review_weakened_check') && /before the label goes back/.test(rowSection) && reportSection.includes('weakened check'));
 
 end();

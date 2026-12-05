@@ -4003,6 +4003,15 @@ const verdictScan = first('Scan the verdict');
 const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);
 // A scan is clean when it found no name and no letter from outside the allowed alphabets.
 const hits = (r) => r.body.findings.concat(r.body.mixed_script);
+// The ways a file can weaken a check, in fixed words (D-077). A blocking finding on any other way is not taken for one here,
+// whatever the control service let stand, and counts as blocking like any other.
+const ways = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+const isWay = (d) => typeof d === 'string' && Object.prototype.hasOwnProperty.call(ways, d);
 let cause = compose.cause;
 let detail = compose.detail;
 const review = {
@@ -4075,8 +4084,8 @@ if (compose.wanted) {
       review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
       // A blocking finding that the control service let stand on a weakened check: a file of the change and one of its
       // listed ways (D-077). Such a change goes to a person and is not sent round.
-      review.weakened = review.findings.filter((f) => f.severity === 'blocking' && f.rests_on && f.rests_on.kind === 'weakened_check')
-        .map((f) => ({ file: String(f.rests_on.file), does: String(f.rests_on.does) }));
+      review.weakened = review.findings.filter((f) => f.severity === 'blocking' && f.rests_on && f.rests_on.kind === 'weakened_check' && isWay(f.rests_on.does))
+        .map((f) => ({ file: String(f.rests_on.file), does: f.rests_on.does }));
       if (review.outcome !== 'pass' && review.weakened.length > 0) { cause = 'review_weakened_check'; detail = review.blocking + ' blocking, ' + review.weakened.length + ' on a weakened check'; }
       else if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
     }
@@ -4096,18 +4105,36 @@ const notes = {
   review_check_error: 'No review was made, because the answer could not be checked.',
   review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
 };
-// The ways a file can weaken a check, in fixed words. The path comes from git, since the control service took only a path
-// of the change, and is shown as code.
-const ways = {
-  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
-  changes_test_run: 'changes how tests are found, selected, run or reported',
-  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
-  loosens_existing_test: 'removes or loosens a test that was there before the change',
-};
 const tick = String.fromCharCode(96);
-const known = review.weakened.filter((w) => Object.prototype.hasOwnProperty.call(ways, w.does));
-const weakenedText = known.slice(0, 5).map((w) => ' ' + tick + w.file.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick + ' ' + ways[w.does] + '.').join('')
-  + (known.length > 5 ? ' There are ' + (known.length - 5) + ' more.' : '');
+// A path from a verdict is printed as Compose pull request prints the paths of its findings, word for word: as code on one
+// line, with nothing in it that can end the code, mention anyone, link anywhere or start a line.
+const pick = $('Pick one issue').first().json;
+const team = pick.issue.key.split('-')[0];
+const inert = (t) => String(t)
+  .replace(/[<>]/g, ' ')
+  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
+  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
+  .replace(/#(?=[0-9])/g, '# ')
+  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
+  .replace(/:\\/\\//g, ': //')
+  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
+  .replace(/!\\[/g, '! [')
+  .replace(/\\](?=[(\\[:])/g, '] ')
+  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// A finding is the reviewer's text, and goes in as one such line.
+const plain = (t) => inert(String(t).replace(/[\\s\\p{Cc}]+/gu, ' ')).trim().slice(0, 1000);
+// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
+const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
+// Each file the review names on a weakened check, once, with each of its ways once, in the order the review gave them.
+// Five are named, and the files past them are counted.
+const byFile = [];
+for (const w of review.weakened) {
+  let entry = byFile.find((e) => e.file === w.file);
+  if (!entry) { entry = { file: w.file, ways: [] }; byFile.push(entry); }
+  if (!entry.ways.includes(w.does)) entry.ways.push(w.does);
+}
+const weakenedText = byFile.slice(0, 5).map((e) => ' ' + shown(e.file) + ' ' + e.ways.map((d) => ways[d]).join('. It also ') + '.').join('')
+  + (byFile.length > 5 ? ' The review names ' + count(byFile.length - 5, 'more file', 'more files') + ' on a weakened check.' : '');
 let note = '';
 if (cause === 'review_weakened_check') note = 'A review of the change against the issue found ' + count(review.blocking, 'blocking finding', 'blocking findings') + ', '
   + (review.weakened.length === review.blocking ? (review.blocking === 1 ? 'which rests' : 'all of which rest') : (review.weakened.length === 1 ? 'one of which rests' : review.weakened.length + ' of which rest'))
@@ -4116,7 +4143,7 @@ else if (review.made && review.overruled) note = 'A review of the change against
 else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
-return [{ json: { ok: cause === '', cause, detail, note, skipped: compose.skipped, returned, review } }];`
+return [{ json: { ok: cause === '', cause, detail, note, weakened_text: cause === 'review_weakened_check' ? weakenedText : '', skipped: compose.skipped, returned, review } }];`
     }
   }
 });
@@ -4183,21 +4210,21 @@ const ways = {
   loosens_existing_test: 'removes or loosens a test that was there before the change',
 };
 // A finding is the reviewer's text, and goes in as one such line.
-const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
+const plain = (t) => inert(String(t).replace(/[\\s\\p{Cc}]+/gu, ' ')).trim().slice(0, 1000);
+// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
+const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
-  if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + tick + plain(r.file) + tick + '.';
+  if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + shown(r.file) + '.';
   if (r.kind === 'behavioural_defect') return ' Expected: ' + plain(r.expected) + ' Observed: ' + plain(r.observed);
   if (r.kind === 'policy_rule') return ' Rests on the rule ' + plain(r.rule) + '.';
-  if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' Rests on a weakened check: ' + tick + plain(r.file).split(tick).join("'") + tick + ' ' + ways[r.does] + '.';
+  if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' Rests on a weakened check: ' + shown(r.file) + ' ' + ways[r.does] + '.';
   return '';
 };
-const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
+const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path).split(tick).join("'").slice(0, 200) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
-// A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
-const shown = (p) => tick + plain(p).split(tick).join("'").slice(0, 200) + tick;
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
 // What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
 const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
@@ -4611,7 +4638,9 @@ if (returned) {
   // A push that got no answer may have landed, so nothing is said to have failed.
   else if (cause === 'push_not_known') body = lead + ' was being brought up to date with the default branch ' + main + ', and the push got no answer the loop could read, so it is not known whether the branch on GitHub has the update. A person has to look at the branch.';
   else body = lead + ' could not be brought up to date with the default branch ' + main + ': ' + updateWhy(cause) + '.'
-    + (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
+    // A review that found a weakened check names the files it found, and not the files that were in conflict.
+    + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')
+      : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))
     + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
@@ -4781,7 +4810,8 @@ const reportOnIssue = node({
 });
 
 // An update's row is what keeps the look from handing its pull request back again, and the row of an attempt that sends
-// its issue round is what counts that attempt, so each is written before anything is said in Linear. Until then the issue
+// its issue round, or whose review found a weakened check, is what counts that attempt and what the next attempt is told
+// from, so each is written before anything is said in Linear. Until then the issue
 // is In Progress with its label, out of the queue, and keeps the loop from taking another. The other stages are guarded
 // by the state of their issue in Linear, and their rows keep Linear's answer to the report, so they report first.
 const rowFirst = ifElse({
@@ -4791,7 +4821,7 @@ const rowFirst = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -4805,7 +4835,7 @@ const reportAfterTheRow = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true) && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -4833,7 +4863,8 @@ const reportAfterRow = node({
 });
 
 // The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
-// issue round, whose row is not there says nothing in Linear: the execution stops, and the issue is left In Progress.
+// issue round or whose review found a weakened check, whose row is not there says nothing in Linear: the execution stops,
+// and the issue is left In Progress.
 const checkTheRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4855,7 +4886,8 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const record = $('Build the record').first().json;
   const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
-      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')));
+      : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
   const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
@@ -4879,9 +4911,9 @@ return $input.all();`
   }
 });
 
-// The report of an update, or of an attempt that sends its issue round, comes after its row, and the workspace is removed
-// either way. A report that Linear did not take leaves the issue In Progress with the ready label, and that keeps the loop
-// from taking another. The execution then ends in an error, so that a notice says so.
+// The report of an update, or of an attempt that sends its issue round or whose review found a weakened check, comes after
+// its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
+// ready label, and that keeps the loop from taking another. The execution then ends in an error, so that a notice says so.
 const checkTheReport = node({
   type: 'n8n-nodes-base.code',
   version: 2,

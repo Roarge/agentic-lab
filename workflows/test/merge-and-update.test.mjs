@@ -522,7 +522,7 @@ ok('an update writes its row before anything is said in Linear, and the other st
   lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
   && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
 ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Row first?'"), SOURCE.indexOf("name: 'Row first?'") + 700))
-  && /stage === "update" \|\| \$\("Build the record"\)\.first\(\)\.json\.returned === true\) && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report after the row?'"), SOURCE.indexOf("name: 'Report after the row?'") + 700)));
+  && /stage === "update" \|\| \$\("Build the record"\)\.first\(\)\.json\.returned === true \|\| \$\("Build the record"\)\.first\(\)\.json\.cause === "review_weakened_check"\) && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report after the row?'"), SOURCE.indexOf("name: 'Report after the row?'") + 700)));
 const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
 const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
 ok('a row the Run log took lets the update be reported', theRow({ id: 900 }) === true);
@@ -1002,6 +1002,11 @@ ok('no review could be made', r.cause === 'review_error' && comment(r).includes(
 r = record(update, settledSteps({ ...reviewOf('fail'), cause: 'review_weakened_check' }, null));
 ok('a review that found a weakened check in a settled merge: nothing pushed, the update failed, and the comment says why', r.outcome === 'failed' && r.cause === 'review_weakened_check'
   && comment(r).includes(': a review of the settled merge found that a file of it weakens a check.') && !comment(r).includes('could be made') && plain(comment(r)), comment(r));
+ok('and does not name the files that were in conflict as files that weaken a check', !comment(r).includes('src/a.ts') && !comment(r).includes('The files concerned'), comment(r));
+const weakenedSaid = ' `features/steps/x.steps.mts` changes how tests are found, selected, run or reported.';
+r = record(update, settledSteps({ ...reviewOf('fail'), cause: 'review_weakened_check', weakened_text: weakenedSaid }, null));
+ok('its comment names the file the review found, as Assess the review gives it', comment(r) === 'The pull request ' + pullUrl + ' could not be brought up to date with the default branch `main`: a review of the settled merge found that a file of it weakens a check.'
+  + weakenedSaid + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.' && plain(comment(r)), comment(r));
 r = record(update, settledSteps(reviewOf('pass'), { ok: false, cause: 'merge_not_fast_forward', detail: 'status 409 merge_not_fast_forward' }));
 ok('the branch moved on GitHub before the push', r.outcome === 'failed' && r.cause === 'merge_not_fast_forward' && comment(r).includes('the branch moved on GitHub while it was being brought up to date') && plain(comment(r)));
 
