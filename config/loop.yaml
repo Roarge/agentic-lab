@@ -129,7 +129,11 @@ merge:
     - CHANGELOG.md
   # At this many open pull requests by the loop it takes no new issue, and it
   # still brings the open ones up to date. 0 means no limit.
-  open_pull_requests: 0
+  # It is 3 for now because two pull requests wait for a change to the node
+  # repository's tests, and a third open one holds the next issue back, so that
+  # agreed tests are never written side by side (issue 56). It goes back to 0
+  # or 1 when those two are settled.
+  open_pull_requests: 3
 
 # The safety gate (D-041). A small model reads the issue and nothing else, in
 # one request to its provider's own API, and the control service combines its

@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "34e79ac594affbaf661dac5b8f9eaf4ad231c5a3362e1f587a012256a666b835",
+  "inputs_sha256": "c7e33fe53eea398a4732223ff2024a46e67da4b1d74d7f6720aae82ba6f724ca",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -132,7 +132,7 @@
       ".gitmodules",
       ".husky/**"
     ],
-    "open_pull_requests": 0
+    "open_pull_requests": 3
   },
   "gate": {
     "classifier": {
