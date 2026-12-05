@@ -133,7 +133,9 @@ The last two rows were measured in another harness with reasoning off, and the r
 
 Two writer runs since row 558 enter no cell. Row 559, at 09:06 UTC on 5 December 2026, replayed ROA-6 on `claude-haiku-5-5` at medium effort: its check passed and the review passed the change, for USD 0.0157 for the writer in 17 turns and USD 0.0638 for the review. ROA-6 is held back, so it sets no part of the table. Row 563, ROA-20's fourth live attempt on the same writer at 09:51 UTC for USD 0.1793 in 49 turns, failed its check on 5 ambiguous steps in other issues' features, which a fault in the node repository's test set-up caused and no change for ROA-20 could avoid (D-080). ROA-20 is outside the set of thirty, and a run so stopped would be left out of any cell.
 
-One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established. The routing rules hold it out of the router's choice and of training until it is (D-078).
+One doubt about identity is open. Fireworks' page for Qwen4 Max links to a model card with another name (D-028), and which weights that endpoint serves has not been established. The routing rules hold it out of the router's choice and of training until it is (D-078), and since D-081 its status in `config/models.yaml` is `candidate` again (GitHub issue 61).
+
+The router's table, `config/generated/routing-table.json`, is written from the same files as the record (D-081). On the Run log to row 566 it keeps `claude-haiku-5-5` at medium effort as the first writer at every difficulty, by `no_choice`, since the reference has no counted run. A stronger attempt after it would go to `hy4-flash` at simple, on that model's 3 counted passes in 3 and no seed, to the reference at medium, where the fixed writer's 7 passes in 7 put it above every seed, and to `claude-sonnet-5-5` at hard, whose seed of 0.639 is the next above the fixed writer's 0.600. Nothing asks the router while `router.mode` is off.
 
 ## Review
 

@@ -26,13 +26,22 @@ const INVALID: Record<SchemaName, Record<string, unknown>[]> = {
     { ...VALID.plan, files_to_change: ['/etc/passwd'] },
   ],
   route: [
+    { ...VALID.route, rule: 'chosen' },
     { ...VALID.route, effort: 'extreme' },
-    { ...VALID.route, writer_model: 'Claude Haiku' },
-    { ...VALID.route, difficulty: undefined },
-    { ...VALID.route, decided_by: 'planner' },
-    { ...VALID.route, decided_by: 'planner', overrode: { writer_model: 'claude-opus-5-5', effort: 'high' } },
-    { ...VALID.route, overrode: { writer_model: 'claude-opus-5-5', effort: 'high' }, reason: 'Harder than it looks.' },
-    { ...VALID.route, reason: 'No override.' },
+    { ...VALID.route, model: 'Claude Haiku' },
+    { ...VALID.route, provider: 'Anthropic' },
+    { ...VALID.route, cost_cap_usd: 0 },
+    { ...VALID.route, cost_cap_usd: '1' },
+    { ...VALID.route, table: undefined },
+    { ...VALID.route, table: 'latest' },
+    { ...VALID.route, model: null },
+    { ...VALID.route, cost_cap_usd: null },
+    { ...VALID.route, rule: 'person' },
+    { ...VALID.route, rule: 'budget', model: null, effort: null, provider: null },
+    { ...VALID.route, passed_over: [{ model: 'qwen4-max', effort: 'medium', why: 'tired' }] },
+    { ...VALID.route, passed_over: [{ model: 'qwen4-max', effort: 'medium' }] },
+    { ...VALID.route, passed_over: Array.from({ length: 67 }, () => ({ model: 'qwen4-max', effort: 'medium', why: 'held_out' })) },
+    { ...VALID.route, decided_by: 'router' },
   ],
   review_verdict: [
     { outcome: 'fail', findings: [] },
@@ -89,11 +98,13 @@ describe('every schema follows the house rules', () => {
   }
 
   it('has a version in every $id', () => {
-    assert.deepEqual(schemas.versions, { gate_verdict: '1', plan: '1', route: '1', review_verdict: '1' });
+    assert.deepEqual(schemas.versions, { gate_verdict: '1', plan: '1', route: '2', review_verdict: '1' });
   });
 
-  it('names no model or vendor field anywhere, and no free-form object', () => {
-    for (const f of Object.values(SCHEMA_FILES)) {
+  it('names no model or vendor field in a model decision, and no free-form object', () => {
+    // The route is the router's own answer, not a model's, and names the model and its provider on purpose (D-081). It
+    // is no input to a review.
+    for (const f of Object.values(SCHEMA_FILES).filter((file) => file !== SCHEMA_FILES.route)) {
       const text = readFileSync(path.join(SCHEMA_DIR, f), 'utf8');
       for (const field of ['vendor', 'provider', 'author', 'reviewer', 'pseudonym', 'metadata']) {
         assert.ok(!text.includes(`"${field}"`), `${f} has ${field}`);
@@ -117,7 +128,8 @@ for (const name of Object.keys(SCHEMA_FILES) as SchemaName[]) {
       });
     });
 
-    for (const field of IDENTITY_FIELDS) {
+    // The router's answer has a model and a provider of its own.
+    for (const field of IDENTITY_FIELDS.filter((f) => !(name === 'route' && (f === 'model' || f === 'provider')))) {
       it(`refuses an extra field named ${field} at the top`, () => {
         const issues = schemas.validate(name, { ...VALID[name], [field]: 'claude-opus-5-5' });
         assert.ok(issues.some((e) => e.pointer === '/(field)' && e.rule === 'additionalProperties'));
@@ -143,10 +155,22 @@ describe('nested model fields', () => {
     const inBasis = { ...base, findings: [{ ...findings[0], rests_on: { kind: 'acceptance_criterion', criterion: '1', model: 'x' } }] };
     assert.ok(schemas.validate('review_verdict', inBasis).length > 0);
   });
-  it('refuses a model field inside a planned test and inside overrode', () => {
+  it('refuses a model field inside a planned test, and a field more inside a variant passed over', () => {
     const plan = { ...VALID.plan, criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-12/a.test.mts', name: 'a', model: 'x' }] }] };
     assert.ok(schemas.validate('plan', plan).some((e) => e.pointer === '/criteria/0/tests/0/(field)'));
-    const route = { ...VALID.route, decided_by: 'planner', overrode: { writer_model: 'a', effort: 'low', model: 'x' }, reason: 'r' };
-    assert.ok(schemas.validate('route', route).some((e) => e.pointer === '/overrode/(field)'));
+    const route = { ...VALID.route, passed_over: [{ model: 'qwen4-max', effort: 'medium', why: 'held_out', provider: 'x' }] };
+    assert.ok(schemas.validate('route', route).some((e) => e.pointer === '/passed_over/0/(field)'));
+  });
+});
+
+describe('the route schema and the router', () => {
+  it('accepts an answer without a variant exactly when the rule is person or budget', () => {
+    const none = { ...VALID.route, model: null, effort: null, provider: null, cost_cap_usd: null };
+    assert.deepEqual(schemas.validate('route', { ...none, rule: 'person' }), []);
+    assert.deepEqual(schemas.validate('route', { ...none, rule: 'budget', passed_over: [{ model: 'claude-haiku-5-5', effort: 'medium', why: 'budget' }] }), []);
+    for (const rule of ['default', 'no_choice', 'same_variant', 'stronger_variant', 'reference_last', 'pull_request_writer', 'planner_reference']) {
+      assert.deepEqual(schemas.validate('route', { ...VALID.route, rule }), [], rule);
+      assert.ok(schemas.validate('route', { ...none, rule }).length > 0, rule);
+    }
   });
 });

@@ -143,7 +143,7 @@ export interface Budget {
 /** The text a value of the budget was written as, or undefined when it was not a plain scalar. */
 export type SourceOf = (keys: readonly string[]) => string | undefined;
 
-const PROVIDER_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+export const PROVIDER_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
 
 function onlyKeys(obj: Record<string, unknown>, where: string, allowed: readonly string[]): void {
   for (const key of Object.keys(obj)) {
@@ -288,7 +288,7 @@ function taggedIn(node: unknown, where: string): string | undefined {
 }
 
 /** A whole small file, read with the same care as the journal: no link followed, a regular file only. */
-function readWhole(file: string): Buffer {
+export function readWhole(file: string): Buffer {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
@@ -340,6 +340,9 @@ export interface LedgerAnswer {
   status: number;
   body: Record<string, unknown>;
 }
+
+/** What each provider can still hold now, in nano-dollars, or the answer that refuses to say. */
+export type Headroom = { ok: true; nano: ReadonlyMap<string, bigint> } | { ok: false; answer: LedgerAnswer };
 
 export const LEDGER_TEXT = {
   unknownProvider: 'body.provider is not a configured provider',
@@ -1220,10 +1223,11 @@ export class Ledger {
     const b = this.budget.providers.get(name);
     const t = this.totals.get(name);
     if (b === undefined || t === undefined) return {};
-    const below = (line: bigint, used: bigint): bigint => (used >= line ? 0n : line - used);
-    const totalFree = below(b.stopLineNano, t.spent + t.reserved);
+    const room = roomUnder(b, t, month);
+    const atLeastZero = (nano: bigint): bigint => (nano < 0n ? 0n : nano);
+    const totalFree = atLeastZero(room.total);
     const monthSpent = spentIn(t, month);
-    const monthFree = below(b.monthStopLineNano, monthSpent + t.reserved);
+    const monthFree = atLeastZero(room.month);
     return {
       budget_usd: nanoToUsd(b.budgetNano),
       stop_fraction: this.budget.stopFraction,
@@ -1298,8 +1302,9 @@ export class Ledger {
       status: 409,
       body: { error: line === 'total' ? LEDGER_TEXT.refused : LEDGER_TEXT.refusedMonth, allowed: false, line, ref: r.ref, provider: r.provider, ledger: this.summary(r.provider, month) },
     });
-    if (t.spent + t.reserved + nano > b.stopLineNano) return refusal('total');
-    if (spentIn(t, month) + t.reserved + nano > b.monthStopLineNano) return refusal('month');
+    const room = roomUnder(b, t, month);
+    if (nano > room.total) return refusal('total');
+    if (nano > room.month) return refusal('month');
     if (this.open >= this.maxOpen) return { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } };
     const entry: Entry = { op: 'reserve', ref: r.ref, provider: r.provider, nano, at, ...Ledger.notes(r), ...(r.kind === 'run' ? { kind: 'run' as const } : {}) };
     const failed = this.persist(entry, 'reserve');
@@ -1424,6 +1429,36 @@ export class Ledger {
     return { status: 200, body: { ref, provider: s.provider, state: 'settled', kind, spent_usd: nanoToUsd(s.nano) } };
   }
 
+  /**
+   * What each provider of the budget can still hold now, in nano-dollars: the
+   * smaller of its room under the total's stop line and under this month's,
+   * worked out by the arithmetic reserve() refuses by, at the month reserve()
+   * would check at this moment. An amount at most this is one reserve() would
+   * take under a new ref, and one above it is one reserve() would refuse at a
+   * line. Below zero when what is spent and held already passes a line. It
+   * reads only, and writes nothing to the journal. It is refused with the
+   * answer reserve() would give while the ledger accepts nothing, and while
+   * reserve() refuses every amount: the clock behind the journal, too many
+   * reservations open, or the journal nearly full.
+   */
+  headroom(): Headroom {
+    const refused = this.check();
+    if (refused !== undefined) return { ok: false, answer: refused };
+    const at = this.at();
+    if (this.clockBehind(at)) return { ok: false, answer: { status: 503, body: { error: LEDGER_TEXT.clockBehind, code: 'clock_behind' } } };
+    if (this.open >= this.maxOpen) return { ok: false, answer: { status: 503, body: { error: LEDGER_TEXT.tooManyOpen } } };
+    if (this.nearlyFull) return { ok: false, answer: { status: 503, body: { error: LEDGER_TEXT.nearlyFull } } };
+    const month = this.monthAt(at);
+    const nano = new Map<string, bigint>();
+    for (const [name, b] of this.budget.providers) {
+      const t = this.totals.get(name);
+      if (t === undefined) continue;
+      const room = roomUnder(b, t, month);
+      nano.set(name, room.total < room.month ? room.total : room.month);
+    }
+    return { ok: true, nano };
+  }
+
   /** The state of every provider, the open reservations and the journal. */
   view(): LedgerAnswer {
     // After a write whose outcome is not known the state in memory may differ
@@ -1477,6 +1512,18 @@ function addToMonth(t: Totals, month: string, nano: bigint): void {
 /** What was settled in a month, corrections made in it included. */
 function spentIn(t: Totals, month: string): bigint {
   return t.months.get(month) ?? 0n;
+}
+
+/**
+ * How far below each of a provider's stop lines what is spent and held
+ * stands: the total's, against everything spent, and the month's, against
+ * what was spent in the month. Every open hold counts against both. A new
+ * hold of n nano-dollars passes a line exactly when n is above its room, so
+ * reserve() refuses by these and headroom() gives the smaller. Below zero
+ * when a line is already passed.
+ */
+function roomUnder(b: ProviderBudget, t: Totals, month: string): { total: bigint; month: bigint } {
+  return { total: b.stopLineNano - t.spent - t.reserved, month: b.monthStopLineNano - spentIn(t, month) - t.reserved };
 }
 
 /** The same file, unchanged: device, inode, size and both times. */

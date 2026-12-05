@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Check config/routing.yaml and write records/routing/table.md, the numbers that come with it.
+"""Check config/routing.yaml and write records/routing/table.md, the numbers that come with it, and
+config/generated/routing-table.json, the table the router in the control service reads (D-081).
 
-  scripts/routing-table.py           check the rules and write the record
-  scripts/routing-table.py --check   fail when the rules break their schema or the record on disk is not what would be written
+  scripts/routing-table.py           check the rules and write the record and the table
+  scripts/routing-table.py --check   fail when the rules break their schema or the record or the table on disk is not what would be written
 
-The record is never edited by hand. It reads:
+Neither file is ever edited by hand. They read:
 
   config/routing.yaml                   the rules, checked here, and the record is not written while they fail
   config/seeds.yaml                     the published figure each seed comes from
@@ -17,11 +18,18 @@ The record is never edited by hand. It reads:
 
 Which runs count in a cell, and what a pass is, are in the header of
 config/routing.yaml (D-078). Seeds are shown in a table of their own and
-never as results. Nothing here chooses a writer: the router is designed and
-not built.
+never as results. The arithmetic of the rules is done here and nowhere else:
+the table holds each difficulty's default and, for each admitted variant, the
+one a stronger attempt goes to, and the control service applies the steps
+after a failed attempt, the admission and the budget to it (POST /route).
+route() below is the same function written in Python, and the table carries
+examples of its answers that the control service must give as well, or it
+does not start.
 """
+import hashlib
 import importlib.util
 import json
+import re
 import math
 import re
 import statistics
@@ -42,6 +50,7 @@ SEEDS = ROOT / "config" / "seeds.yaml"
 MODELS = ROOT / "config" / "models.yaml"
 LOOP = ROOT / "config" / "loop.yaml"
 RECORD = ROOT / "records" / "routing" / "table.md"
+GENERATED = ROOT / "config" / "generated" / "routing-table.json"
 
 DIFFICULTIES = ("simple", "medium", "hard")
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
@@ -101,9 +110,10 @@ def benchmark_figure(seeds, model, benchmark):
     return None, None
 
 
-def variant_problem(v, where, models):
-    if not isinstance(v, dict) or set(v) != {"model", "effort"}:
-        return f"{where}: a variant is a model and an effort and nothing else"
+def variant_problem(v, where, models, capped=False):
+    """A variant is a model and an effort. One in the list of variants may also have its own cost cap."""
+    if not isinstance(v, dict) or not {"model", "effort"} <= set(v) or set(v) - {"model", "effort"} - ({"cost_cap_usd"} if capped else set()):
+        return f"{where}: a variant is a model and an effort" + (", with a cost cap or without one," if capped else "") + " and nothing else"
     if v["model"] not in models:
         return f"{where}: {v['model']} is not a model in config/models.yaml"
     if v["effort"] not in EFFORTS:
@@ -127,8 +137,11 @@ def problems(routing, models, loop, seeds):
     if not isinstance(variants, list) or not variants:
         return ["variants: a list of at least one variant"]
     listed = []
+    ceiling = ((loop.get("replay") or {}).get("max_cost_usd")) if isinstance(loop, dict) else None
     for i, v in enumerate(variants):
-        p = variant_problem(v, f"variants[{i}]", models)
+        p = variant_problem(v, f"variants[{i}]", models, capped=True)
+        if not p and "cost_cap_usd" in v and not (is_number(v["cost_cap_usd"]) and 0 < v["cost_cap_usd"] <= (ceiling or 0)):
+            p = f"variants[{i}].cost_cap_usd: US dollars above 0 and at most replay.max_cost_usd in config/loop.yaml, {ceiling}"
         if p:
             out.append(p)
         elif key(v) in listed:
@@ -192,9 +205,11 @@ def problems(routing, models, loop, seeds):
 
     r = routing["rule"]
     minimum = None
-    if not isinstance(r, dict) or set(r) != {"confidence", "margin", "minimum_runs"}:
-        out.append("rule: confidence, margin and minimum_runs, and nothing else")
+    if not isinstance(r, dict) or not {"confidence", "margin", "minimum_runs"} <= set(r) or set(r) - {"confidence", "margin", "minimum_runs", "ladder_minimum_runs"}:
+        out.append("rule: confidence, margin and minimum_runs, with ladder_minimum_runs or without it, and nothing else")
     else:
+        if "ladder_minimum_runs" in r and (not is_int(r["ladder_minimum_runs"]) or r["ladder_minimum_runs"] < 0):
+            out.append("rule.ladder_minimum_runs: a whole number of runs, 0 or more")
         if not is_number(r["confidence"]) or not 0 < r["confidence"] < 1:
             out.append("rule.confidence: above 0 and below 1")
         if not is_number(r["margin"]) or not 0 <= r["margin"] < 1:
@@ -373,7 +388,302 @@ def rate(x):
     return "none" if x is None else f"{x:.3f}"
 
 
-def build(routing, seeds, loop, log, split, snapshots, findings=()):
+# ---------------------------------------------------------------- the table the router reads (D-081)
+
+# The rules a route can follow, in the words the Run log keeps.
+CAUSES_WITH_A_STEP = ("check_failed", "check_timed_out", "review_blocking", "review_weakened_check")
+RULES = ("default", "no_choice", "same_variant", "stronger_variant", "reference_last", "pull_request_writer", "person",
+         "planner_reference", "budget")
+STAGES = ("plan", "write", "update")
+MODES = ("shadow", "on")
+WORDS = ("", "same_author", "stronger_author")
+ASK = {"source", "mode", "stage", "difficulty", "attempt", "earlier", "pull_request_writer"}
+MODEL_ID = re.compile(r"\A[a-z0-9][a-z0-9.-]{0,63}\Z")
+CAUSE = re.compile(r"\A[a-z][a-z_]{0,39}\Z")
+TOKENS = (("input_tokens", "input"), ("output_tokens", "output"), ("cache_read_tokens", "cache_read"), ("cache_write_tokens", "cache_write_1h"))
+
+
+def tag(v):
+    return f"{v[0]}@{v[1]}" if isinstance(v, tuple) else f"{v['model']}@{v['effort']}"
+
+
+def plain(v):
+    return {"model": v[0], "effort": v[1]}
+
+
+def estimated_cost(models, model, ref_runs):
+    """What one attempt of the model would cost at the reference's mean token counts in the cell, at the model's own list
+    prices, with the reference's mean review. The Run log keeps one count of cache writes, the two lifetimes together, so
+    they are priced at the dearer one-hour price, as the proxy prices a write whose lifetime a response does not state
+    (services/egress/src/usage.ts). A long prompt's prices are not applied, since the counts are a whole run's and say
+    nothing of the size of one request."""
+    prices = models[model]["prices"]
+    writer = sum(statistics.mean(results.num(run["row"].get(col)) for run in ref_runs) * prices[price] for col, price in TOKENS) / 1e6
+    return writer + statistics.mean(results.num(run["row"].get("review_cost_usd")) for run in ref_runs)
+
+
+def table(routing, seeds, models, loop, log, split, findings, inputs_sha):
+    """The table the router reads, as data. Everything that needs arithmetic is worked out here."""
+    s = routing["seeds"]
+    rule = routing["rule"]
+    conf, margin, minimum, weight = rule["confidence"], rule["margin"], rule["minimum_runs"], s["weight_runs"]
+    order = [key(v) for v in routing["variants"]]
+    held = {h["model"] for h in routing["admission"]["held_out"]}
+    run_cap = loop["run"]["caps"]["cost_usd"]
+    variants = []
+    for v in routing["variants"]:
+        m = models.get(v["model"])
+        why = "not_configured" if m is None else "held_out" if v["model"] in held else "candidate" if m.get("status") != "in_use" else ""
+        variants.append({"model": v["model"], "effort": v["effort"], "provider": m["provider"] if m else "", "admitted": why == "",
+                         "why": why, "cost_cap_usd": v.get("cost_cap_usd", run_cap)})
+    admitted = [key(v) for v in variants if v["admitted"]]
+    ref = key(routing["reference"])
+    writer = key(routing["fixed_period"]["writer"])
+    by_cell = cells(sort_runs(log, split, set(order), findings))
+
+    difficulties = {}
+    for d in DIFFICULTIES:
+        def stats(v):
+            mine = by_cell.get((d, v), [])
+            passes = sum(1 for run in mine if run["passed"])
+            seed = seed_pass(routing, seeds, v[0], d)
+            return mine, passes, estimate(seed, weight, passes, len(mine)), seed
+        # A variant without a seed stands on its counted runs alone, and the rules may ask for this many before it is a step.
+        needs = rule.get("ladder_minimum_runs", 0)
+        ladder = []
+        for v in admitted:
+            mine, passes, est, seed = stats(v)
+            if est is not None and (seed is not None or len(mine) >= needs):
+                ladder.append({"model": v[0], "effort": v[1], "pass_estimate": round(est, 6), "counted_runs": len(mine)})
+        ladder.sort(key=lambda x: (x["pass_estimate"], order.index((x["model"], x["effort"]))))
+        stronger = {}
+        for v in admitted:
+            if v == ref:
+                continue
+            est = next((x["pass_estimate"] for x in ladder if (x["model"], x["effort"]) == v), None)
+            up = next((x for x in ladder if est is not None and x["pass_estimate"] > est), None)
+            stronger[tag(v)] = {"model": up["model"], "effort": up["effort"]} if up else plain(ref)
+
+        ref_runs, ref_passes, ref_est, _ = stats(ref)
+        default, word, e_ref = writer, "no_choice", None
+        if ref_runs and ref_est and ref_est > 0:
+            e_ref = statistics.mean(run["cost"] for run in ref_runs) / ref_est
+
+            def cost_of(v):
+                mine = by_cell.get((d, v), [])
+                return statistics.mean(run["cost"] for run in mine) if mine else estimated_cost(models, v[0], ref_runs)
+
+            def e(v, bound=False):
+                mine, passes, est, _ = stats(v)
+                p = lower_bound(passes, len(mine), conf) if bound else est
+                return cost_of(v) + (1 - p) * e_ref
+
+            seeded = [v for v in admitted if stats(v)[3] is not None]
+            default = min(seeded, key=lambda v: (e(v), order.index(v)))
+            for _ in range(len(order)):
+                rivals = [c for c in admitted if c != default and len(stats(c)[0]) >= minimum and e(c, True) < (1 - margin) * e(default)]
+                if not rivals:
+                    break
+                default = min(rivals, key=lambda c: (e(c, True), order.index(c)))
+            word = "default"
+        difficulties[d] = {"default": plain(default), "rule": word, "e_reference": None if e_ref is None else round(e_ref, 6),
+                           "stronger": stronger, "ladder": ladder}
+
+    sets = Counter(results.planner(r) for r in results.agreed_sets(log))
+    planner_ref = key(routing["planner"]["reference"])
+    last = max((r["id"] for r in log), default=0)
+    out = {
+        "generated_by": "scripts/routing-table.py",
+        "version": f"{last}-{inputs_sha[:12]}",
+        "inputs_sha256": inputs_sha,
+        "last_row": last,
+        "reference": plain(ref),
+        "fixed_writer": plain(writer),
+        "attempts_max": loop["attempts"]["max"],
+        "escalation": routing["escalation"],
+        "variants": variants,
+        "difficulties": difficulties,
+        "planner": {"default": plain(planner_ref), "rule": "planner_reference", "cost_cap_usd": loop["planner"]["caps"]["cost_usd"],
+                    "provider": models[planner_ref[0]]["provider"],
+                    "sets": [{"model": m, "effort": e, "sets": n} for (m, e), n in sorted(sets.items())]},
+    }
+    out["examples"] = examples(out)
+    return out
+
+
+def a_variant(v, where, extra=()):
+    if not isinstance(v, dict) or set(v) != {"model", "effort", *extra}:
+        raise ValueError(f"{where} is a model and an effort" + (" with " + " and ".join(extra) if extra else "") + ", and nothing else")
+    if not isinstance(v["model"], str) or not MODEL_ID.match(v["model"]):
+        raise ValueError(f"{where}.model is not a model id")
+    if not isinstance(v["effort"], str) or v["effort"] not in EFFORTS:
+        raise ValueError(f"{where}.effort is not an effort")
+
+
+def check_ask(t, ask):
+    """Raise ValueError unless the ask is one a live run makes. Each field is checked, and no other field is taken."""
+    if not isinstance(ask, dict) or set(ask) != ASK:
+        raise ValueError("an ask has source, mode, stage, difficulty, attempt, earlier and pull_request_writer, and nothing else")
+    if ask["source"] != "loop":
+        raise ValueError("only a live run asks the router")
+    if ask["mode"] not in MODES:
+        raise ValueError("the mode is shadow or on")
+    stage, d, attempt, earlier, writer = ask["stage"], ask["difficulty"], ask["attempt"], ask["earlier"], ask["pull_request_writer"]
+    if stage not in STAGES:
+        raise ValueError("the stage is plan, write or update")
+    if d is not None and d not in DIFFICULTIES:
+        raise ValueError("the difficulty is simple, medium, hard or null")
+    if not (isinstance(attempt, int) and not isinstance(attempt, bool) and 1 <= attempt <= t["attempts_max"]):
+        raise ValueError("the attempt is a whole number from 1 to attempts.max")
+    if stage != "write" and attempt != 1:
+        raise ValueError("only a write has a later attempt")
+    if (attempt > 1) != (earlier is not None):
+        raise ValueError("a later attempt names the attempt before it, and a first one names none")
+    if earlier is not None:
+        a_variant(earlier, "earlier", ("cause", "review_next_attempt"))
+        if not isinstance(earlier["cause"], str) or not CAUSE.match(earlier["cause"]):
+            raise ValueError("earlier.cause is not a cause")
+        if earlier["review_next_attempt"] not in WORDS:
+            raise ValueError("earlier.review_next_attempt is same_author, stronger_author or empty")
+    if (stage == "update") != (writer is not None):
+        raise ValueError("an update names the variant that wrote its pull request, and nothing else does")
+    if writer is not None:
+        a_variant(writer, "pull_request_writer")
+
+
+def route(t, ask, headroom):
+    """The router's answer to one ask, on the table t, with headroom the US dollars each provider can still hold now. It
+    raises ValueError for an ask out of turn. The control service gives the same answer (POST /route)."""
+    check_ask(t, ask)
+    stage, d, attempt, earlier = ask["stage"], ask["difficulty"], ask["attempt"], ask["earlier"]
+    by_tag = {tag(v): v for v in t["variants"]}
+    out = {"rule": "", "model": None, "effort": None, "provider": None, "cost_cap_usd": None, "passed_over": [], "table": t["version"]}
+
+    def take(v, word):
+        out.update(rule=word, model=v["model"], effort=v["effort"], provider=v["provider"], cost_cap_usd=v["cost_cap_usd"])
+        return out
+
+    if stage == "plan":
+        p = t["planner"]
+        if headroom.get(p["provider"], 0) >= p["cost_cap_usd"]:
+            return take(dict(p["default"], provider=p["provider"], cost_cap_usd=p["cost_cap_usd"]), "planner_reference")
+        out["passed_over"].append(dict(p["default"], why="budget"))
+        out["rule"] = "budget"
+        return out
+
+    links = t["difficulties"][d]["stronger"] if d else {}
+    ref = tag(t["reference"])
+
+    def chain(start):
+        seen, at = [], start
+        while at not in seen:
+            seen.append(at)
+            nxt = links.get(at) if d else None
+            at = tag(nxt) if nxt else ref
+        return seen
+
+    if stage == "update":
+        start, word = tag(ask["pull_request_writer"]), "pull_request_writer"
+    elif attempt == 1:
+        start, word = tag(t["difficulties"][d]["default"] if d else t["fixed_writer"]), (t["difficulties"][d]["rule"] if d else "no_choice")
+    else:
+        # The rules name a step for some causes. Any other cause, and a weakened check whatever the rules say (D-077), is
+        # a person's to decide, and the router names no variant.
+        cause, said = earlier["cause"], earlier["review_next_attempt"] or "none"
+        step = t["escalation"].get(cause) if cause in CAUSES_WITH_A_STEP else None
+        if isinstance(step, dict):
+            step = step.get(said)
+        if step not in ("same_variant", "stronger_variant") or cause == "review_weakened_check":
+            out["rule"] = "person"
+            return out
+        if attempt == t["attempts_max"]:
+            start, word = ref, "reference_last"
+        elif step == "same_variant":
+            start, word = tag(earlier), "same_variant"
+        else:
+            nxt = links.get(tag(earlier)) if d else None
+            start, word = (tag(nxt) if nxt else ref), "stronger_variant"
+    for at in chain(start):
+        v = by_tag.get(at)
+        if v is None or not v["admitted"]:
+            model, _, effort = at.partition("@")
+            out["passed_over"].append({"model": model, "effort": effort, "why": (v or {}).get("why") or "not_configured"})
+        elif headroom.get(v["provider"], 0) < v["cost_cap_usd"]:
+            out["passed_over"].append({"model": v["model"], "effort": v["effort"], "why": "budget"})
+        else:
+            return take(v, word)
+    out["rule"] = "budget"
+    return out
+
+
+def examples(t):
+    """Asks of every kind, with this module's answers. The control service checks its own answers against them."""
+    plenty = {"anthropic": 100.0, "fireworks": 100.0}
+    writer = dict(t["fixed_writer"])
+    held = next((v for v in t["variants"] if not v["admitted"]), None)
+    asks = []
+    for d in DIFFICULTIES + (None,):
+        asks.append(({"stage": "write", "difficulty": d, "attempt": 1}, plenty))
+    for cause, said in (("check_failed", ""), ("check_timed_out", ""), ("review_blocking", "same_author"), ("review_blocking", "stronger_author"),
+                        ("review_blocking", ""), ("review_weakened_check", ""), ("identity_leak", "")):
+        # The step after each cause at one difficulty, and the stronger variant, which differs by difficulty, at each.
+        for d in (DIFFICULTIES if said == "stronger_author" else ("hard",)):
+            asks.append(({"stage": "write", "difficulty": d, "attempt": 2, "earlier": dict(writer, cause=cause, review_next_attempt=said)}, plenty))
+    asks.append(({"stage": "write", "difficulty": "hard", "attempt": t["attempts_max"], "earlier": dict(writer, cause="check_failed", review_next_attempt="")}, plenty))
+    asks.append(({"stage": "write", "difficulty": "medium", "attempt": t["attempts_max"], "earlier": dict(writer, cause="review_weakened_check", review_next_attempt="")}, plenty))
+    asks.append(({"stage": "update", "difficulty": "simple", "attempt": 1, "pull_request_writer": writer}, plenty))
+    if held:
+        asks.append(({"stage": "update", "difficulty": "simple", "attempt": 1, "pull_request_writer": {"model": held["model"], "effort": held["effort"]}}, plenty))
+        asks.append(({"stage": "write", "difficulty": "hard", "attempt": 2, "earlier": {"model": held["model"], "effort": held["effort"], "cause": "check_failed", "review_next_attempt": ""}}, plenty))
+    asks.append(({"stage": "plan", "difficulty": None, "attempt": 1}, plenty))
+    asks.append(({"stage": "plan", "difficulty": None, "attempt": 1}, {"anthropic": 1.0, "fireworks": 100.0}))
+    asks.append(({"stage": "write", "difficulty": "simple", "attempt": 1}, {"anthropic": 0.5, "fireworks": 100.0}))
+    asks.append(({"stage": "write", "difficulty": "hard", "attempt": 2, "earlier": dict(writer, cause="review_blocking", review_next_attempt="stronger_author")},
+                 {"anthropic": 0.5, "fireworks": 100.0}))
+    asks.append(({"stage": "write", "difficulty": "simple", "attempt": 1}, {"anthropic": 0.5, "fireworks": 0.5}))
+    asks.append(({"stage": "write", "difficulty": "simple", "attempt": 1}, {"fireworks": 100.0}))
+    out = {"answers": [], "refused": []}
+    for i, (a, room) in enumerate(asks):
+        full = {"source": "loop", "stage": a["stage"], "mode": "on" if i % 2 else "shadow", "difficulty": a.get("difficulty"), "attempt": a["attempt"],
+                "earlier": a.get("earlier"), "pull_request_writer": a.get("pull_request_writer")}
+        out["answers"].append({"ask": full, "headroom": room, "answer": route(t, full, room)})
+    first = out["answers"][0]["ask"]
+    later = dict(first, attempt=2, earlier=dict(writer, cause="check_failed", review_next_attempt=""))
+    for change in ({"source": "replay"}, {"source": "probe"}, {"mode": "off"}, {"stage": "gate"}, {"difficulty": "trivial"}, {"attempt": 0},
+                   {"attempt": True}, {"attempt": 1.0}, {"attempt": t["attempts_max"] + 1}, {"attempt": 2}, {"earlier": later["earlier"]},
+                   {"stage": "plan", "attempt": 2, "earlier": later["earlier"]}, {"stage": "update"}, {"pull_request_writer": writer},
+                   {"issue_key": "x"}):
+        out["refused"].append(dict(first, **change))
+    for change in ({"model": "Claude Haiku"}, {"effort": "extreme"}, {"effort": ["medium"]}, {"cause": "Check failed"}, {"review_next_attempt": "none"}, {"extra": 1}):
+        out["refused"].append(dict(later, earlier=dict(later["earlier"], **change)))
+    del out["refused"][-1]["earlier"]["cause"]
+    out["refused"].append({k: v for k, v in first.items() if k != "pull_request_writer"})
+    for r in out["refused"]:
+        try:
+            route(t, r, plenty)
+        except ValueError:
+            continue
+        raise AssertionError(f"an ask meant to be refused was answered: {r}")
+    return out
+
+
+def inputs_digest():
+    """The SHA-256 of every file the table is made from, in a fixed order."""
+    h = hashlib.sha256()
+    for path in (ROUTING, SEEDS, MODELS, LOOP, results.RECORDS / "run-log" / "rows.jsonl", results.FINDINGS,
+                 results.TASKS / "grading.yaml", results.TASKS / "linear.yaml"):
+        data = path.read_bytes()
+        h.update(str(path.relative_to(ROOT)).encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
+    return h.hexdigest()
+
+
+def generated():
+    routing, _, loop, seeds = load()
+    log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+    return table(routing, seeds, load_models(), loop, log, split_of_each_issue(), results.load_findings(log), inputs_digest())
+
+
+def build(routing, seeds, loop, log, split, snapshots, findings=(), the_table=None):
     variants = [key(v) for v in routing["variants"]]
     held = {h["model"] for h in routing["admission"]["held_out"]}
     s = routing["seeds"]
@@ -508,7 +818,48 @@ def build(routing, seeds, loop, log, split, snapshots, findings=()):
             + (f"all from `{next(iter(planners))[0]}` at {next(iter(planners))[1]} effort" if len(planners) == 1 else
                and_list(f"{n} from `{m}` at {e} effort" for (m, e), n in sorted(planners.items())))
             + f", and no second planner's. {name(key(routing['planner']['reference']))} stays the planner.", ""]
+    if the_table is not None:
+        out += router_section(the_table, loop)
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def said(answer):
+    if answer["model"] is None:
+        return f"`{answer['rule']}`" + (", passed over " + and_list(f"`{p['model']}` {p['effort']} ({p['why']})" for p in answer["passed_over"]) if answer["passed_over"] else "")
+    return (f"{name((answer['model'], answer['effort']))} by `{answer['rule']}`, cap USD {answer['cost_cap_usd']:g}"
+            + (", passed over " + and_list(f"`{p['model']}` {p['effort']} ({p['why']})" for p in answer["passed_over"]) if answer["passed_over"] else ""))
+
+
+def router_section(t, loop):
+    mode = ((loop.get("router") or {}).get("mode")) or "off"
+    out = ["## The table the router reads", "",
+           f"`config/generated/routing-table.json` is written with this record from the same files, as version `{t['version']}`: the last row "
+           f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-081). "
+           f"`router.mode` in `config/loop.yaml` is `{mode}`" + (", so no execution asks the router." if mode == "off" else "."), ""]
+    rows = []
+    for d in DIFFICULTIES:
+        x = t["difficulties"][d]
+        rows.append([d, name((x["default"]["model"], x["default"]["effort"])), f"`{x['rule']}`",
+                     "no value" if x["e_reference"] is None else f"{x['e_reference']:.3f}",
+                     name((x["stronger"][tag(t["fixed_writer"])]["model"], x["stronger"][tag(t["fixed_writer"])]["effort"]))])
+    out += results.table(["Difficulty", "Default", "Rule", "E(reference)", f"A stronger attempt after {name((t['fixed_writer']['model'], t['fixed_writer']['effort']))}"], rows) + [""]
+    shut = [v for v in t["variants"] if not v["admitted"]]
+    out += ["A stronger attempt goes to the admitted variant with the next higher pass estimate in the cell, the seed and the counted runs "
+            "together, or to the reference when none is higher. "
+            + ("The router never chooses " + and_list(f"`{v['model']}` {v['effort']} ({v['why'].replace('_', ' ')})" for v in shut) + ". " if shut else "")
+            + f"The planner is {name((t['planner']['default']['model'], t['planner']['default']['effort']))} by `planner_reference`"
+            + (", the only planner that has made a set." if len(t["planner"]["sets"]) == 1 else ".") , ""]
+    rows = []
+    for e in t["examples"]["answers"]:
+        a = e["ask"]
+        earlier = "" if not a.get("earlier") else f"`{a['earlier']['cause']}`" + (f", `{a['earlier']['review_next_attempt']}`" if a["earlier"].get("review_next_attempt") else "")
+        if a.get("pull_request_writer"):
+            earlier = "pull request by " + name((a["pull_request_writer"]["model"], a["pull_request_writer"]["effort"]))
+        room = ", ".join(f"{p} {u:g}" for p, u in sorted(e["headroom"].items()))
+        rows.append([a["stage"], a["difficulty"] or "none", a["attempt"], earlier or "first", room, said(e["answer"])])
+    out += ["What it answers, on this table. The control service gives the same answer to each of these asks, or it does not start.", ""]
+    out += results.table(["Stage", "Difficulty", "Attempt", "Before it", "Can hold, USD", "Answer"], rows) + [""]
+    return out
 
 
 def and_list(items):
@@ -596,6 +947,10 @@ def fixed_period(routing, log, snapshots, writer):
     return out
 
 
+def load_models():
+    return (yaml.safe_load(MODELS.read_text()) or {}).get("models") or {}
+
+
 def load():
     routing = yaml.safe_load(ROUTING.read_text())
     models = set((yaml.safe_load(MODELS.read_text()) or {}).get("models") or {})
@@ -612,17 +967,22 @@ def main():
     log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
     sources = yaml.safe_load((results.RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
     snapshots = [json.loads((results.RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources]
-    page = build(routing, seeds, loop, log, split_of_each_issue(), snapshots, results.load_findings(log))
+    the_table = generated()
+    page = build(routing, seeds, loop, log, split_of_each_issue(), snapshots, results.load_findings(log), the_table)
+    text = json.dumps(the_table, indent=2, ensure_ascii=True) + "\n"
     if sys.argv[1:] == ["--check"]:
         if not RECORD.exists() or RECORD.read_text() != page:
             sys.exit("records/routing/table.md is not what scripts/routing-table.py would write. Run npm run results.")
-        print("config/routing.yaml holds, and records/routing/table.md is up to date")
+        if not GENERATED.exists() or GENERATED.read_text() != text:
+            sys.exit("config/generated/routing-table.json is not what scripts/routing-table.py would write. Run npm run results.")
+        print("config/routing.yaml holds, and records/routing/table.md and config/generated/routing-table.json are up to date")
         return
     if sys.argv[1:]:
         sys.exit(__doc__)
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     RECORD.write_text(page)
-    print(f"{RECORD.relative_to(ROOT)}: {len(page.splitlines())} lines")
+    GENERATED.write_text(text)
+    print(f"{RECORD.relative_to(ROOT)}: {len(page.splitlines())} lines, {GENERATED.relative_to(ROOT)}: version {the_table['version']}")
 
 
 if __name__ == "__main__":

@@ -124,6 +124,18 @@ def app_login(target):
     return value
 
 
+def router_section(section):
+    """Whether an execution asks the router in the control service, and
+    whether it applies the answer (D-081). The router is built and nothing
+    asks it while the mode is off. YAML 1.1, which PyYAML reads, takes a bare
+    off or on for a boolean, so the mode is written in quotes."""
+    if not isinstance(section, dict) or set(section) != {"mode"}:
+        fail("loop.yaml: router must have mode and nothing else")
+    if section["mode"] not in ("off", "shadow", "on") or not isinstance(section["mode"], str):
+        fail('loop.yaml: router.mode must be "off", "shadow" or "on", in quotes')
+    return {"mode": section["mode"]}
+
+
 def attempts_section(section):
     """The attempts section of the generated file: the most attempts the
     workflow makes at an issue against one version of its agreed tests
@@ -574,6 +586,7 @@ def build():
     merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
     app_login(loop["target"])
     attempts = attempts_section(loop.get("attempts"))
+    router = router_section(loop.get("router"))
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
@@ -657,6 +670,7 @@ def build():
         "control": loop["control"],
         "run": loop["run"],
         "without_router": loop["without_router"],
+        "router": router,
         "attempts": attempts,
         "planner": planner,
         "merge": merge,

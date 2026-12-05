@@ -63,10 +63,20 @@ probe:
 replay:
   max_cost_usd: 2.5
 
-# Until the planning and routing stage exists, every issue goes to one writer
-# and no acceptance tests are written before it starts.
+# The writer of the fixed period: every live write and update goes to it
+# while the router's mode is off or shadow.
 without_router:
   writer_model: claude-haiku-5-5
+
+# The router in the control service answers which variant a live run uses,
+# from config/generated/routing-table.json (D-081). Off: no execution asks
+# it. Shadow: an execution asks and records the answer, and the run goes on
+# as when off. On: the answer is applied. Shadow to on is a person's decision,
+# in a pull request with the shadow figures attached. Back to shadow or off
+# needs only a configuration push. In quotes, since YAML 1.1 reads a bare off
+# as false.
+router:
+  mode: "off"
 
 # A writer's attempt whose check fails on a clean copy, or whose change a
 # review fails, leaves the issue ready in Todo, and a later execution makes

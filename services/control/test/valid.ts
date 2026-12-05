@@ -1,4 +1,5 @@
-// Valid model decisions, one per schema, shared by the tests.
+// A valid value for each schema, shared by the tests: the three model
+// decisions and the router's answer.
 
 import type { SchemaName } from '../src/schemas.js';
 
@@ -15,7 +16,7 @@ export const VALID: Record<SchemaName, Record<string, unknown>> = {
     files_to_change: ['nodes/MetNo/store.ts'],
     steps: ['Add the store module.', 'Call it from the Forecast operation.'],
   },
-  route: { difficulty: 'medium', writer_model: 'claude-haiku-5-5', effort: 'medium', decided_by: 'router' },
+  route: { rule: 'no_choice', model: 'claude-haiku-5-5', effort: 'medium', provider: 'anthropic', cost_cap_usd: 1, passed_over: [], table: '566-ea0e4eddeb5b' },
   review_verdict: {
     outcome: 'fail',
     next_attempt: 'same_author',

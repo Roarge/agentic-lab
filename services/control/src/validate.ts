@@ -81,9 +81,6 @@ function modelOutput(obj: Record<string, unknown>, key: string, where: string): 
 }
 
 const CRITERION_ID = (s: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(s);
-const MODEL_ID = (s: string): boolean => /^[a-z0-9][a-z0-9.-]*$/.test(s);
-const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
-const DIFFICULTIES = ['simple', 'medium', 'hard'] as const;
 const STATUSES: readonly FileStatus[] = ['added', 'modified', 'deleted', 'renamed'];
 
 function criterionIds(obj: Record<string, unknown>, key: string, where: string, min: number): string[] {
@@ -147,34 +144,6 @@ export function parsePlanRequest(input: unknown): PlanRequest {
     output: modelOutput(obj, 'output', 'body'),
     issue_key: str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey }),
     criteria: criterionIds(obj, 'criteria', 'body', 1),
-  };
-}
-
-export interface RouteRequest {
-  output: unknown;
-  models: string[];
-  plan_difficulty: (typeof DIFFICULTIES)[number];
-  router_default: { writer_model: string; effort: string } | undefined;
-}
-
-export function parseRouteRequest(input: unknown): RouteRequest {
-  const obj = fields(input, 'body', ['output', 'models', 'plan_difficulty', 'router_default']);
-  const models = list(obj, 'models', 'body', 1, 64).map((item, i) => {
-    if (typeof item !== 'string' || item.length > 64 || !MODEL_ID(item)) throw new ValidationError(`body.models[${String(i)}] is not a model id`);
-    return item;
-  });
-  if (new Set(models).size !== models.length) throw new ValidationError('body.models has a duplicate');
-  let routerDefault: RouteRequest['router_default'];
-  if (obj['router_default'] !== undefined) {
-    const d = fields(obj['router_default'], 'body.router_default', ['writer_model', 'effort']);
-    routerDefault = { writer_model: str(d, 'writer_model', 'body.router_default', 1, 64, { test: MODEL_ID }), effort: oneOf(d, 'effort', 'body.router_default', EFFORTS) };
-    if (!models.includes(routerDefault.writer_model)) throw new ValidationError('body.router_default.writer_model is not in body.models');
-  }
-  return {
-    output: modelOutput(obj, 'output', 'body'),
-    models,
-    plan_difficulty: oneOf(obj, 'plan_difficulty', 'body', DIFFICULTIES),
-    router_default: routerDefault,
   };
 }
 

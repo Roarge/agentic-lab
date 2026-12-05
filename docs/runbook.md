@@ -261,6 +261,12 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 - publish `Weekly safety checks`
 - push the configuration with `scripts/push-loop-config.py`
 
+## The router
+
+`router.mode` in `config/loop.yaml` says whether an execution asks the router in the control service (D-081). Off: nothing asks it. Shadow: an execution asks, records the answer and goes on as when off. On: the answer is applied. Shadow to on is a person's decision, in a pull request with the shadow figures attached. Back to shadow or off is a configuration push and can be made at once. The stop switch stops the router with everything else.
+
+The router answers from `config/generated/routing-table.json` as it was when the control image was built, and every answer names that table's version, the last Run log row it read and the start of the hash of its inputs. A table written since reaches the router only with a new control image. The control service does not start when the table is missing or malformed, or when its own answer to one of the examples in the table differs from the one the table gives. Then run `npm run results`, check that `scripts/routing-table.py --check` passes and the control service's tests pass on that table, and build the image again.
+
 ## Not built yet
 
 These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. A new version of agreed tests after the default branch changed them, a month notice when the month's line refuses a settling run, and a row or notice when the look at open pull requests could not be made are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.

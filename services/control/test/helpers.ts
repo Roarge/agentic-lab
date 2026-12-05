@@ -5,8 +5,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { Ledger, loadBudget, type Budget, type LedgerOptions } from '../src/ledger.js';
-import { silentLogger } from '../src/log.js';
+import { silentLogger, type Logger } from '../src/log.js';
 import { compilePolicy, loadPolicy, type Issue, type Policy } from '../src/policy.js';
+import { loadRoutingTable, type RoutingTable } from '../src/route.js';
 import { loadSchemas, type Schemas } from '../src/schemas.js';
 import { createControlServer, type ServerLimits } from '../src/server.js';
 import { serviceShaFor } from '../src/service-hash.js';
@@ -45,6 +46,15 @@ export const FIXTURE_MONTH_BUDGET_PATH = path.join(FIXTURES, 'month-budget.yaml'
 export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
 /** The real list of models, whose providers the budget must name. The control image's test stage does not hold it. */
 export const REAL_MODELS_PATH = path.join(ROOT, 'config', 'models.yaml');
+/** The routing table scripts/routing-table.py writes, which the image bakes in. The test stage holds it too. */
+export const ROUTING_TABLE_PATH = path.join(ROOT, 'config', 'generated', 'routing-table.json');
+
+let realTable: RoutingTable | undefined;
+/** The routing table in the repository, read and checked against its examples once. */
+export function routingTable(): RoutingTable {
+  realTable ??= loadRoutingTable(ROUTING_TABLE_PATH);
+  return realTable;
+}
 
 export const policy: Policy = loadPolicy(FIXTURE_POLICY_PATH, POLICY_SCHEMA_PATH);
 /**
@@ -91,12 +101,17 @@ export interface Running {
   close(): Promise<void>;
 }
 
-export async function startControl(dataDir = tempDir(), limits: ServerLimits = {}, ledgerOptions: LedgerOptions & { budget?: Budget } = {}): Promise<Running> {
+export async function startControl(
+  dataDir = tempDir(),
+  limits: ServerLimits = {},
+  ledgerOptions: LedgerOptions & { budget?: Budget } = {},
+  extra: { log?: Logger; routing?: RoutingTable } = {},
+): Promise<Running> {
   const stop = new StopSwitch(dataDir);
   // A fresh test directory has no journal, so the test server may create one
   // unless the test says otherwise.
   const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
-  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, log: silentLogger, ...limits });
+  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, routing: extra.routing ?? routingTable(), log: extra.log ?? silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {

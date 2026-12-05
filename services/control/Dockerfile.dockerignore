@@ -6,6 +6,7 @@
 !eslint.config.js
 !compose.yaml
 !config/loop.yaml
+!config/generated/routing-table.json
 !policy/policy.yaml
 !schemas/policy.schema.json
 !schemas/gate-verdict.schema.json

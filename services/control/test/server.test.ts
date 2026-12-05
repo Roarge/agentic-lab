@@ -23,7 +23,7 @@ describe('the API', () => {
   it('reports the policy hash, the hash of what decides and the schema versions', async () => {
     const r = await call(`${c.url}/healthz`, 'GET');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '1', route: '1', review_verdict: '1' }, ledger: 'ok' });
+    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '1', route: '2', review_verdict: '1' }, ledger: 'ok' });
   });
 
   it('applies the rules and then combines them with the classifier', async () => {
@@ -53,15 +53,14 @@ describe('the API', () => {
     assert.ok(!combined.text.includes(MARKER));
   });
 
-  it('validates a plan, a route and a review verdict', async () => {
+  it('validates a plan and a review verdict, and no longer a route', async () => {
     const plan = await call(`${c.url}/validate/plan`, 'POST', { output: `\`\`\`json\n${JSON.stringify(VALID.plan)}\n\`\`\``, issue_key: 'ROA-12', criteria: ['1', '2'] });
     assert.deepEqual([plan.status, plan.body['valid'], plan.body['errors']], [200, true, []]);
     assert.deepEqual(plan.body['value'], VALID.plan);
 
-    const route = await call(`${c.url}/validate/route`, 'POST', { output: VALID.route, models: ['claude-haiku-5-5'], plan_difficulty: 'medium' });
-    assert.deepEqual([route.status, route.body['valid']], [200, true]);
-    const wrongDifficulty = await call(`${c.url}/validate/route`, 'POST', { output: VALID.route, models: ['claude-haiku-5-5'], plan_difficulty: 'hard' });
-    assert.deepEqual(wrongDifficulty.body['errors'], [{ pointer: '/difficulty', rule: 'plan_difficulty', message: 'differs from the difficulty in the plan' }]);
+    // The route is the router's answer, given by POST /route (D-081).
+    const route = await call(`${c.url}/validate/route`, 'POST', { output: VALID.route });
+    assert.deepEqual([route.status, route.body], [404, { error: 'no such route' }]);
 
     const review = await call(`${c.url}/validate/review-verdict`, 'POST', { output: JSON.stringify(VALID.review_verdict), criteria: ['1'], tests: [], changed_paths: ['nodes/MetNo/MetNo.node.ts'] });
     assert.equal(review.status, 200);
@@ -96,7 +95,8 @@ describe('the API', () => {
       ['/gate/rules', 'POST', { ...issue({}), text: 'x'.repeat(100_001) }, 400, 'body.text must be 0 to 100000 characters'],
       ['/diff/check', 'POST', { files: [{ path: `../${MARKER}`, status: 'added', additions: 1, deletions: 0 }] }, 400, 'body.files[0].path is not a plain relative path'],
       ['/diff/check', 'POST', { files: [{ path: 'a', status: 'added', previous_path: 'b', additions: 1, deletions: 0 }] }, 400, 'body.files[0].previous_path is accepted only for a rename'],
-      ['/validate/route', 'POST', { output: {}, models: ['A B'], plan_difficulty: 'medium' }, 400, 'body.models[0] is not a model id'],
+      ['/route', 'POST', { source: 'loop', [MARKER]: 1 }, 400, 'an ask has source, mode, stage, difficulty, attempt, earlier and pull_request_writer, and nothing else'],
+      ['/route', 'GET', undefined, 405, 'the method is not accepted on this route'],
       ['/gate/rules', 'GET', undefined, 405, 'the method is not accepted on this route'],
       ['/nothing', 'POST', {}, 404, 'no such route'],
       ['/healthz?x=1', 'GET', undefined, 400, 'no query is accepted'],
@@ -136,7 +136,7 @@ describe('the stop switch', () => {
         ['/gate/rules', 'POST', issue({})],
         ['/gate/combine', 'POST', {}],
         ['/validate/plan', 'POST', {}],
-        ['/validate/route', 'POST', {}],
+        ['/route', 'POST', {}],
         ['/validate/review-verdict', 'POST', {}],
         ['/diff/check', 'POST', { files: [] }],
       ] as const) {

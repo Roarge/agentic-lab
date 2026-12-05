@@ -4,11 +4,12 @@
 
 import http from 'node:http';
 
-import { checkPlan, checkReviewVerdict, checkRoute, combineGate } from './decisions.js';
+import { checkPlan, checkReviewVerdict, combineGate } from './decisions.js';
 import { parseJsonText, type JsonLimits } from './json.js';
 import type { Ledger, LedgerAnswer } from './ledger.js';
 import type { Logger } from './log.js';
 import { evaluateDiff, evaluateGate, type Policy } from './policy.js';
+import { parseAsk, route as routeAsk, type RoutingTable } from './route.js';
 import type { Schemas } from './schemas.js';
 import type { StopSwitch } from './stop.js';
 import {
@@ -21,7 +22,6 @@ import {
   parseReleaseRequest,
   parseReserveRequest,
   parseReviewRequest,
-  parseRouteRequest,
   parseSettleRequest,
   parseStopRequest,
   ValidationError,
@@ -155,6 +155,8 @@ export interface ControlDeps extends ServerLimits {
   schemas: Schemas;
   stop: StopSwitch;
   ledger: Ledger;
+  /** The routing table baked into the image, read and checked against its examples at start. */
+  routing: RoutingTable;
   log: Logger;
 }
 
@@ -173,9 +175,9 @@ const ROUTES: Record<string, readonly string[]> = {
   '/gate/rules': ['POST'],
   '/gate/combine': ['POST'],
   '/validate/plan': ['POST'],
-  '/validate/route': ['POST'],
   '/validate/review-verdict': ['POST'],
   '/diff/check': ['POST'],
+  '/route': ['POST'],
   '/ledger': ['GET'],
   '/ledger/reserve': ['POST'],
   '/ledger/settle': ['POST'],
@@ -217,7 +219,7 @@ function targetOf(raw: string): Target | undefined {
 }
 
 export function createControlServer(deps: ControlDeps): http.Server {
-  const { policy, schemas, stop, ledger } = deps;
+  const { policy, schemas, stop, ledger, routing } = deps;
   const service = { service_sha256: deps.serviceSha256 };
   const isProvider = (name: string): boolean => ledger.hasProvider(name);
 
@@ -322,16 +324,29 @@ export function createControlServer(deps: ControlDeps): http.Server {
         const b = parsePlanRequest(await body());
         return decide(checkPlan(schemas, b.output, b.issue_key, b.criteria));
       }
-      case '/validate/route': {
-        const b = parseRouteRequest(await body());
-        return decide(checkRoute(schemas, b.output, { models: b.models, planDifficulty: b.plan_difficulty, routerDefault: b.router_default }));
-      }
       case '/validate/review-verdict': {
         const b = parseReviewRequest(await body());
         return decide({ ...checkReviewVerdict(schemas, b.output, { criteria: b.criteria, tests: b.tests, policy, changedPaths: b.changed_paths, treePaths: b.tree_paths }), policy_sha256: policy.sha256 });
       }
       case '/diff/check':
         return decide(evaluateDiff(policy, parseDiffRequest(await body())));
+      case '/route': {
+        // The attempt is read with its text, so that one written 1.0 is refused as the script refuses it.
+        const ask = parseAsk(routing, await body(true));
+        // The headroom is read and the answer worked out and sent in one synchronous step after the stop was checked
+        // with the body, so the answer is that of the ledger at this moment. Nothing is written: the router only
+        // reads the ledger and holds nothing.
+        const room = ledger.headroom();
+        if (!room.ok) {
+          send(res, room.answer.status, room.answer.body);
+          return route;
+        }
+        const answer = routeAsk(routing, ask, room.nano);
+        decide(answer);
+        // The stage, the rule and the version of the table, and nothing else of the ask or the answer.
+        deps.log('route', { stage: ask.stage, rule: answer.rule, table: answer.table });
+        return route;
+      }
       case '/ledger/reserve': {
         const b = parseReserveRequest(await body(true), isProvider);
         return ledgerAnswer(() => ledger.reserve(b));

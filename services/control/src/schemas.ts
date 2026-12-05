@@ -1,4 +1,4 @@
-// JSON Schemas for the four model decisions, compiled once at start.
+// JSON Schemas for the three model decisions and the router's answer, compiled once at start.
 //
 // Errors name a JSON pointer and the rule that failed, with a fixed text for
 // each rule. Neither ajv's own messages nor any part of the offending value
