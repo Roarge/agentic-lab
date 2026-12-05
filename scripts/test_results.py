@@ -120,6 +120,32 @@ class UpdateRows(unittest.TestCase):
 
 
 
+class PlansAskedForAgain(unittest.TestCase):
+    """A planning run whose plan a check during the run could not take, and that was asked for it again (D-074).
+    The run is one row, so what the extra turns cost is in its cost_usd and counts against its issue already."""
+
+    def harness(self, *valid):
+        import json
+        return json.dumps({"outcome": "completed", "answer_checks": [{"n": i + 1, "valid": v, "rules": [] if v else ["maxLength"]} for i, v in enumerate(valid)]})
+
+    def test_a_planning_run_asked_again_is_named_with_how_it_ended(self):
+        out = []
+        results.failures(out, LOG + [
+            row(id=10, stage="plan", outcome="planned", model="claude-opus-5-5", harness=self.harness(False, True)),
+            row(id=11, stage="plan", outcome="failed", cause="plan_invalid", model="claude-opus-5-5", harness=self.harness(False, False)),
+        ])
+        line = next(l for l in out if l.startswith("Planning runs in which a check"))
+        self.assertIn("row 10 (`claude-opus-5-5`, a fault in 1 of 2 answers checked, counted as planned)", line)
+        self.assertIn("row 11 (`claude-opus-5-5`, a fault in 2 of 2 answers checked, counted as failed with `plan_invalid`)", line)
+
+    def test_runs_whose_checks_found_nothing_or_that_had_none_are_not_named(self):
+        for harness in (self.harness(True), self.harness(None), '{"outcome": "completed"}', "", "not json", '{"answer_checks": "x"}'):
+            with self.subTest(harness=harness):
+                out = []
+                results.failures(out, LOG + [row(id=10, stage="plan", outcome="planned", harness=harness)])
+                self.assertFalse(any(l.startswith("Planning runs in which a check") for l in out))
+
+
 def gate_row(key, gate):
     return {"issue_key": key, "gate_outcome": gate}
 

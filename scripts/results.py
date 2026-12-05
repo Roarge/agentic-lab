@@ -428,6 +428,27 @@ def failures(out, log):
     if capped:
         out += ["Writer runs the harness did not report as completed, or that reached a limit: "
                 + ", ".join(f"row {r['id']} (`{r['model']}`, {h.get('outcome')}, counted as {r['outcome']})" for r, h in capped) + ".", ""]
+    # A planner's answer is checked during its run when the workflow asks for it, and the run is asked for it
+    # again while a check finds a fault (D-074). The run stays one row, and its cost holds the turns that mended it.
+    mended = []
+    for r in log:
+        if r["stage"] != "plan" or not r["harness"]:
+            continue
+        try:
+            h = json.loads(r["harness"])
+        except ValueError:
+            continue
+        checks = h.get("answer_checks") if isinstance(h, dict) else None
+        if not isinstance(checks, list):
+            continue
+        faults = sum(1 for c in checks if isinstance(c, dict) and c.get("valid") is False)
+        if faults:
+            mended.append((r, faults, len(checks)))
+    if mended:
+        out += ["Planning runs in which a check during the run found a fault in the plan, so that the run was asked for it again: "
+                + ", ".join(f"row {r['id']} (`{r['model']}`, a fault in {faults} of {checked} answers checked, counted as {r['outcome']}"
+                            + (f" with `{r['cause']}`" if r["cause"] else "") + ")" for r, faults, checked in mended)
+                + ". What the turns after a check cost is in the run's own row and counts against its issue.", ""]
     out += ["What each of these led to is in the decision log. This table counts runs. It does not hold the defects that reviews of the loop's own code found, "
             "which are in `records/controls/`.", ""]
 
