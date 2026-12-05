@@ -136,6 +136,26 @@ def attempts_section(section):
     return {"max": most}
 
 
+def answer_tries(planner):
+    """How often the planner's session may be asked again for a plan that
+    cannot be taken (D-074). The workflow sends it to the runner as the
+    answer check's tries, which the runner takes from 1 to 3, and sends no
+    check at 0."""
+    tries = planner.get("answer_tries")
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 0 <= tries <= 3:
+        fail("loop.yaml: planner.answer_tries must be a whole number from 0 to 3")
+    return tries
+
+
+def again_prompt(prompts):
+    """The text that asks the planner again, with one place for the
+    findings, which the runner fills in."""
+    text = prompts.get("planner_again", "")
+    if text.count("{{findings}}") != 1:
+        fail("prompts/planner.again.md: must hold {{findings}} once")
+    return text
+
+
 def reuse_hours(gate):
     """How many hours an allow of the gate's classifier may be reused for, by
     a later execution that would put the very same question to it. Nought
@@ -528,6 +548,7 @@ def build():
     planner = loop["planner"]
     if planner["model"] not in out_models:
         fail("loop.yaml: planner.model is not in models.yaml")
+    planner["answer_tries"] = answer_tries(planner)
     author = planner["author"]
     if not author["email"].endswith(".invalid"):
         fail("loop.yaml: the planner's address must be under .invalid")
@@ -578,9 +599,10 @@ def build():
             fail(f"loop.yaml: gate.{group} must be a list of distinct label names")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
+    again_prompt(prompts)
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
     scan = re.compile("|".join(r"(?<![a-z0-9])" + re.escape(t).replace(r"\-", "[-_ ]") + r"(?![a-z0-9])" for t in sorted(every_term)))
     for name, text in prompts.items():

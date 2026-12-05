@@ -98,6 +98,11 @@ planner:
     # the hour with the writer, the check and CI.
     wall_clock_s: 1200
     max_turns: 60
+  # How often the session is asked again, in the same run, for a plan the
+  # control service cannot take, with what it found (D-074). Each answer is
+  # checked during the run as it is after it, and the extra turns count
+  # against max_turns and the cost cap above. 0 sends no check.
+  answer_tries: 2
 
 # The merge of the default branch into a branch (D-063). A writer that starts
 # from a tests tag gets the default branch merged in first, and the branch of

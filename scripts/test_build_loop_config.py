@@ -468,6 +468,39 @@ class AttemptsSection(unittest.TestCase):
 
 
 
+class AnswerTries(unittest.TestCase):
+    """How often the planner's session may be asked again for a plan that
+    cannot be taken, which the runner takes from 1 to 3 (D-074). 0 sends no
+    check, and the run hands over its first answer as before."""
+
+    def test_the_real_files_build(self):
+        config = build.build()
+        self.assertEqual(config["planner"]["answer_tries"], 2)
+        self.assertIn("{{findings}}", config["prompts"]["planner_again"])
+
+    def test_takes_a_whole_number_from_0_to_3(self):
+        for tries in (0, 1, 3):
+            with self.subTest(tries=tries):
+                self.assertEqual(build.answer_tries({"answer_tries": tries}), tries)
+
+    def test_refuses_anything_else(self):
+        for tries in (-1, 4, 2.0, "2", True, None):
+            with self.subTest(tries=tries):
+                with self.assertRaises(SystemExit) as caught:
+                    build.answer_tries({"answer_tries": tries})
+                self.assertIn("planner.answer_tries", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.answer_tries({})
+
+    def test_the_prompt_that_asks_again_has_one_place_for_the_findings(self):
+        for text in ("No place.\n", "{{findings}} and {{findings}}\n"):
+            with self.subTest(text=text):
+                with self.assertRaises(SystemExit) as caught:
+                    build.again_prompt({"planner_again": text})
+                self.assertIn("prompts/planner.again.md", str(caught.exception.code))
+        self.assertEqual(build.again_prompt({"planner_again": "Found:\n\n{{findings}}\n"}), "Found:\n\n{{findings}}\n")
+
+
 class GateReuse(unittest.TestCase):
     """How long an allow of the gate's classifier may be reused, which the
     workflow reads as no reuse at all when it is missing."""

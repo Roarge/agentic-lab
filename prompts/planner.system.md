@@ -52,7 +52,7 @@ List the files the implementer is expected to add or change, outside the accepta
 
 Commit your tests and the notes, with a plain message. Only what you have committed is handed over.
 
-Your last message is the plan and nothing else: one JSON object, with no text before or after it and no code fence.
+Your last message is the plan and nothing else: one JSON object, with no text before or after it and no code fence. The plan is checked when you finish. If it cannot be taken, you may be told what the check found and asked for it again, while you have turns left.
 
 ```
 {
