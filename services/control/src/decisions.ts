@@ -286,7 +286,17 @@ export type Basis =
   | { kind: 'acceptance_criterion'; criterion: string }
   | { kind: 'test'; file: string; name: string }
   | { kind: 'policy_rule'; rule: string }
-  | { kind: 'behavioural_defect'; expected: string; observed: string };
+  | { kind: 'behavioural_defect'; expected: string; observed: string }
+  | { kind: 'weakened_check'; file: string; does: string };
+
+/**
+ * The ways a file of a change can weaken a check that a review may block on
+ * (D-077). The list is closed: a blocking finding that names another way, or
+ * a file that is not in the change, is treated as a comment. Each is a thing
+ * a reviewer can see in the diff. The prompt in prompts/reviewer.system.md
+ * names the same four, which a test holds it to.
+ */
+export const WEAKENED_CHECKS = ['overrides_agreed_step', 'changes_test_run', 'node_reaches_tests', 'loosens_existing_test'] as const;
 
 export interface Finding {
   severity: 'blocking' | 'comment';
@@ -318,6 +328,7 @@ export const DOWNGRADE_REASONS = {
   test: 'It names a test that is not one of the agreed tests.',
   rule: 'It names a policy rule that is not a diff rule of the policy in force.',
   defect: 'It names a behavioural defect without a file, or in a file that is neither changed nor in the repository.',
+  weakened: 'It names a weakened check in a file that is not in the change, or in a way that is not one of those listed.',
 } as const;
 
 export interface CheckedReview extends Checked<ReviewVerdict> {
@@ -356,6 +367,10 @@ function downgradeReason(f: Finding, ctx: ReviewContext): string | undefined {
       if (ctx.changedPaths.includes(f.path)) return undefined;
       if (ctx.treePaths === undefined) return undefined;
       return ctx.treePaths.includes(f.path) ? undefined : DOWNGRADE_REASONS.defect;
+    case 'weakened_check':
+      // Only a file the change adds, alters or removes can be what weakens a
+      // check, and only in one of the listed ways. The tree is no help here.
+      return ctx.changedPaths.includes(b.file) && (WEAKENED_CHECKS as readonly string[]).includes(b.does) ? undefined : DOWNGRADE_REASONS.weakened;
   }
 }
 
@@ -370,7 +385,7 @@ export function checkReviewVerdict(schemas: Schemas, output: unknown, ctx: Revie
       const problem = pathProblem(f.path);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/path`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }
-    if (f.rests_on?.kind === 'test') {
+    if (f.rests_on?.kind === 'test' || f.rests_on?.kind === 'weakened_check') {
       const problem = pathProblem(f.rests_on.file);
       if (problem !== undefined) extra.push({ pointer: `/findings/${String(i)}/rests_on/file`, rule: 'path', message: `is not a plain relative path: it ${problem}` });
     }

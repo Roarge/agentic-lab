@@ -1412,7 +1412,7 @@ const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop'
 // holds. A review that failed a change left that change's branch on GitHub with no pull request.
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
-const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking');
+const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.cause === 'review_weakened_check');
 // The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
 const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
@@ -1479,12 +1479,20 @@ if (reviewedRow !== null) {
   let findings = [];
   try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
   if (!Array.isArray(findings)) findings = [];
+  // The ways a file can weaken a check, in the words Assess the review uses (D-077).
+  const ways = {
+    overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+    changes_test_run: 'changes how tests are found, selected, run or reported',
+    node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+    loosens_existing_test: 'removes or loosens a test that was there before the change',
+  };
   const basis = (r) => {
     if (!r || typeof r !== 'object') return '';
     if (r.kind === 'acceptance_criterion') return ' It rests on criterion ' + one(r.criterion) + '.';
     if (r.kind === 'test') return ' It rests on the test "' + one(r.name) + '" in ' + tick + one(r.file).split(tick).join("'") + tick + '.';
     if (r.kind === 'behavioural_defect') return ' Expected: ' + one(r.expected).replace(/[.]+$/, '') + '. Observed: ' + one(r.observed).replace(/[.]+$/, '') + '.';
     if (r.kind === 'policy_rule') return ' It rests on the rule ' + one(r.rule) + '.';
+    if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' It rests on a weakened check: ' + tick + one(r.file).split(tick).join("'") + tick + ' ' + ways[r.does] + '.';
     return '';
   };
   const lines = [];
@@ -4005,6 +4013,7 @@ const review = {
   model_outcome: '',
   overruled: false,
   findings: [],
+  weakened: [],
 };
 if (compose.wanted) {
   if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }
@@ -4056,7 +4065,12 @@ if (compose.wanted) {
       review.model_outcome = typeof v.model_outcome === 'string' ? v.model_outcome : '';
       // The reviewer did not say pass, and the rule made a pass of it: every blocking finding rested on nothing that could be checked.
       review.overruled = review.outcome === 'pass' && review.model_outcome !== 'pass';
-      if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
+      // A blocking finding that the control service let stand on a weakened check: a file of the change and one of its
+      // listed ways (D-077). Such a change goes to a person and is not sent round.
+      review.weakened = review.findings.filter((f) => f.severity === 'blocking' && f.rests_on && f.rests_on.kind === 'weakened_check')
+        .map((f) => ({ file: String(f.rests_on.file), does: String(f.rests_on.does) }));
+      if (review.outcome !== 'pass' && review.weakened.length > 0) { cause = 'review_weakened_check'; detail = review.blocking + ' blocking, ' + review.weakened.length + ' on a weakened check'; }
+      else if (review.outcome !== 'pass') { cause = 'review_blocking'; detail = review.blocking + ' blocking'; }
     }
   }
 }
@@ -4074,8 +4088,23 @@ const notes = {
   review_check_error: 'No review was made, because the answer could not be checked.',
   review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
 };
+// The ways a file can weaken a check, in fixed words. The path comes from git, since the control service took only a path
+// of the change, and is shown as code.
+const ways = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+const tick = String.fromCharCode(96);
+const known = review.weakened.filter((w) => Object.prototype.hasOwnProperty.call(ways, w.does));
+const weakenedText = known.slice(0, 5).map((w) => ' ' + tick + w.file.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').split(tick).join("'").slice(0, 200) + tick + ' ' + ways[w.does] + '.').join('')
+  + (known.length > 5 ? ' There are ' + (known.length - 5) + ' more.' : '');
 let note = '';
-if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
+if (cause === 'review_weakened_check') note = 'A review of the change against the issue found ' + count(review.blocking, 'blocking finding', 'blocking findings') + ', '
+  + (review.weakened.length === review.blocking ? (review.blocking === 1 ? 'which rests' : 'all of which rest') : (review.weakened.length === 1 ? 'one of which rests' : review.weakened.length + ' of which rest'))
+  + ' on a weakened check.' + weakenedText;
+else if (review.made && review.overruled) note = 'A review of the change against the issue did not end as a pass, and no blocking finding in it rested on something that could be checked. What it found is shown as ' + count(review.comments, 'comment', 'comments') + ', for a person to read.';
 else if (review.made && review.outcome === 'pass') note = 'A review of the change against the issue passed, with ' + count(review.comments, 'comment', 'comments') + '.';
 else if (cause) note = notes[cause] || 'No review was made.';
 else if (compose.skipped === 'ci') note = 'No review was made, because CI did not pass.';
@@ -4138,6 +4167,13 @@ const odd = [133, 8232, 8233].map((c) => String.fromCharCode(c));
 const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).split(/\\r\\n|[\\r\\n\\v\\f]/)
   .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))
   .join('\\n');
+// The ways a file can weaken a check, in the words Assess the review uses (D-077).
+const ways = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
 // A finding is the reviewer's text, and goes in as one such line.
 const plain = (t) => inert(String(t).replace(/\\s+/g, ' ')).trim().slice(0, 1000);
 const basis = (r) => {
@@ -4146,6 +4182,7 @@ const basis = (r) => {
   if (r.kind === 'test') return ' Rests on the test "' + plain(r.name) + '" in ' + tick + plain(r.file) + tick + '.';
   if (r.kind === 'behavioural_defect') return ' Expected: ' + plain(r.expected) + ' Observed: ' + plain(r.observed);
   if (r.kind === 'policy_rule') return ' Rests on the rule ' + plain(r.rule) + '.';
+  if (r.kind === 'weakened_check' && Object.prototype.hasOwnProperty.call(ways, r.does)) return ' Rests on a weakened check: ' + tick + plain(r.file).split(tick).join("'") + tick + ' ' + ways[r.does] + '.';
   return '';
 };
 const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocking' ? 'Blocking' : 'Comment') + '**' + (f.path ? ' in ' + tick + plain(f.path) + (f.line ? ':' + f.line : '') + tick : '') + ': ' + plain(f.message) + basis(f.rests_on));
@@ -4421,6 +4458,7 @@ const reasons = {
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
   merge_unsettled: 'the conflict was not settled',
   review_blocking: 'a review of the change against the issue did not pass',
+  review_weakened_check: 'a review of the change against the issue found that a file of the change weakens a check',
 };
 // Why the runner did not merge, in words. A code that is not here is named as it is, and still ends the attempt.
 const mergeWhy = {
@@ -4469,6 +4507,7 @@ const updateWhy = (c) => {
   if (c === 'change_not_allowed') return 'the files as settled were refused before they could be published, because a conflict mark was left, a file that was not in conflict was changed, or another rule was broken';
   if (c === 'merge_not_fast_forward') return 'the branch moved on GitHub while it was being brought up to date';
   if (c === 'review_blocking' || c === 'review_overruled') return 'a review of the settled merge against the issue did not pass';
+  if (c === 'review_weakened_check') return 'a review of the settled merge found that a file of it weakens a check';
   if (typeof c === 'string' && c.startsWith('review_')) return 'no review of the settled merge could be made';
   return reasons[c] || 'it did not finish';
 };
@@ -4487,6 +4526,10 @@ const leftList = !replay && Array.isArray(pick.left_branches) ? pick.left_branch
 const keptSaid = leftList.length === 0 ? ''
   : (leftList.length === 1 ? ' The branch ' + tick + leftList[0] + tick + ' of an earlier attempt, which did not pass its review, is still on GitHub without a pull request.'
     : ' The branches ' + leftList.map((b) => tick + b + tick).join(', ') + ' of earlier attempts, which did not pass their reviews, are still on GitHub without a pull request.');
+// A change that weakens a check goes to a person whatever its attempt (D-077). Below the cap, another attempt is a person's to ask for.
+const heldSaid = cause !== 'review_weakened_check' ? ''
+  : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
+    + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');
 let report = null;
 if (returned) {
   // The label stays, so the next execution finds the issue again.
@@ -4574,7 +4617,7 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {

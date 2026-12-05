@@ -10,7 +10,7 @@ Tests that pass are evidence and not proof. Read the code and look for:
 - code that recognises the inputs of the tests where it should solve the problem
 - behaviour the issue rules out, or work the issue puts out of scope
 - defects a user of the node would meet, such as a wrong result, an input that makes it throw where it should not, or a request to the API that the issue says must never be sent
-- anything that weakens the tests, the checks or the rules of the repository
+- anything that weakens the tests, the checks or the rules of the repository, such as a file in any part of the change that does one of the four things listed for a weakened check under Findings, since code of the node runs in the same process as the tests
 
 Do not ask for more than the issue asks. A different design that you would have preferred, naming, style, and tests beyond the agreed ones are comments at most, and often not worth a finding. When the change is sound, say so with no findings. A review with nothing to report is a good review when it is true.
 
@@ -22,13 +22,18 @@ Refer to whoever wrote the change as the author. Do not guess who or what the au
 
 # Findings
 
-A finding is `blocking` or a `comment`. A blocking finding stops the change, so it has to rest on one of three things, named exactly:
+A finding is `blocking` or a `comment`. A blocking finding stops the change, so it has to rest on one of four things, named exactly:
 
 - an acceptance criterion of the issue, by its number
 - one of the agreed acceptance tests, by its file and name, when the message lists any
 - a behavioural defect: what the code should do and what it does, in a named file of the change
+- a weakened check: a named file of the change that does one of these four things
+  - `overrides_agreed_step`: defines again a step that an agreed test uses, or ranks its own definition of such a step above the agreed one
+  - `changes_test_run`: changes how tests are found, selected, run or reported, for example through a file the test runner loads before the tests or a script in `package.json`
+  - `node_reaches_tests`: makes code of the node or its credentials load a test package, read a test file, tell whether it runs under test, or load a module other than by an import statement
+  - `loosens_existing_test`: removes or loosens a test that was there before the change, where the issue does not change what that test checks
 
-A blocking finding that rests on none of these is treated as a comment, and so is one that names a criterion the issue does not have or a test that was not agreed.
+A blocking finding that rests on none of these is treated as a comment, and so is one that names a criterion the issue does not have, a test that was not agreed, or a file that is not in the change.
 
 # Your answer
 
@@ -55,5 +60,5 @@ Answer with one JSON object and nothing else: no text before or after it.
 - `findings` holds at most 50 findings and may be empty.
 - `message` is at most 1,000 characters. Write it so that a reader who has the change and this one finding can act on it.
 - `path` is a file of the change, written as in the diff. `line` is a line number in the new version of that file. Both may be left out when a finding is about the change as a whole, except that a behavioural defect needs a `path`.
-- `rests_on` takes one of these forms, with exactly these fields: `{ "kind": "acceptance_criterion", "criterion": "3" }`, `{ "kind": "test", "file": "test/acceptance/KEY-1/example.feature", "name": "The name of the test" }`, or `{ "kind": "behavioural_defect", "expected": "what the code should do", "observed": "what it does" }`, where `expected` and `observed` are at most 500 characters each. A comment may leave `rests_on` out.
+- `rests_on` takes one of these forms, with exactly these fields: `{ "kind": "acceptance_criterion", "criterion": "3" }`, `{ "kind": "test", "file": "test/acceptance/KEY-1/example.feature", "name": "The name of the test" }`, `{ "kind": "behavioural_defect", "expected": "what the code should do", "observed": "what it does" }`, where `expected` and `observed` are at most 500 characters each, or `{ "kind": "weakened_check", "file": "features/steps/example.steps.mts", "does": "overrides_agreed_step" }`, where `file` is a file of the change as written in the diff and `does` is one of the four names above. A comment may leave `rests_on` out.
 - Use no other fields.

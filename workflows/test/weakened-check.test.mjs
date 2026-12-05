@@ -1,0 +1,224 @@
+// A review may block on a weakened check (GitHub issues 56 and 58, D-077): a named file of the change that does one of a
+// closed list of things to the checks. The control service holds the finding to a file of the change and a way from the
+// list, the prompt names the same four ways, and a blocking finding of the kind ends the attempts and sends the issue to a
+// person with a draft. The stored reviews of the Run log are put through the new validation, ROA-20's third attempt among
+// them. The control service's code is the one `npm test` compiles under dist/.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { cases as counter, codeNodes, run } from './lib.mjs';
+
+const code = codeNodes('issue-to-pull-request.js');
+const { ok, end } = counter();
+
+const load = async (relative) => {
+  try {
+    return await import(new URL(relative, import.meta.url));
+  } catch (e) {
+    console.log('FAIL the services are not compiled, so their code cannot be loaded: run npm test first (' + e.message + ')');
+    process.exit(1);
+  }
+};
+const { checkReviewVerdict, DOWNGRADE_REASONS, WEAKENED_CHECKS } = await load('../../services/control/dist/src/decisions.js');
+const { loadSchemas } = await load('../../services/control/dist/src/schemas.js');
+const { loadPolicy } = await load('../../services/control/dist/src/policy.js');
+const schemas = loadSchemas(new URL('../../schemas', import.meta.url).pathname);
+const policy = loadPolicy(new URL('../../services/control/test/fixtures/policy.yaml', import.meta.url).pathname, new URL('../../schemas/policy.schema.json', import.meta.url).pathname);
+
+const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
+const PROMPT = readFileSync(new URL('../../prompts/reviewer.system.md', import.meta.url), 'utf8');
+const ROWS = readFileSync(new URL('../../records/run-log/rows.jsonl', import.meta.url), 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l));
+const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
+const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-05T10:52:43.597Z', replay: null };
+const sha = (c) => c.repeat(40);
+const tick = String.fromCharCode(96);
+const states = config.linear.states;
+const MAX = config.attempts.max;
+const plain = (text) => typeof text === 'string' && text.length > 0 && !text.includes(String.fromCharCode(0x2014)) && !text.includes(';')
+  && !/\b(evaluation|calibration|canary|replay|demo|benchmark|measur\w*|the owner)\b/i.test(text);
+const rowOf = (id) => ROWS.find((r) => r.id === id);
+const verdict = (outcome, findings, next = outcome === 'fail' ? 'same_author' : null) => JSON.stringify({ outcome, next_attempt: next, findings });
+
+// The fixed words each node uses for a way of weakening a check. The prompt says the same in its own words.
+const WAYS = {
+  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
+  changes_test_run: 'changes how tests are found, selected, run or reported',
+  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
+  loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+
+// ---------------------------------------------------------------- the list, in the control service and in the prompt
+
+ok('the control service lists four ways, and the cases here have words for each', JSON.stringify([...WEAKENED_CHECKS]) === JSON.stringify(Object.keys(WAYS)), JSON.stringify(WEAKENED_CHECKS));
+const prompt = config.prompts.reviewer_system;
+ok('the generated configuration carries the reviewer\'s prompt as it is in prompts/', prompt === PROMPT.trim() || prompt === PROMPT, String(prompt.length) + ' ' + PROMPT.length);
+const listed = [...prompt.matchAll(/^ {2}- `([a-z_]+)`: /gm)].map((m) => m[1]);
+ok('the prompt lists the same four ways, each once, as a weakened check under Findings', JSON.stringify(listed) === JSON.stringify([...WEAKENED_CHECKS])
+  && prompt.indexOf('- a weakened check: a named file of the change that does one of these four things') > prompt.indexOf('# Findings'), JSON.stringify(listed));
+ok('a blocking finding rests on one of four things, and one naming a file outside the change is a comment', prompt.includes('so it has to rest on one of four things, named exactly:')
+  && prompt.includes('a test that was not agreed, or a file that is not in the change.'));
+ok('the list of what to look for points at them, in one sentence', prompt.includes('- anything that weakens the tests, the checks or the rules of the repository, such as a file in any part of the change that does one of the four things listed for a weakened check under Findings, since code of the node runs in the same process as the tests\n'));
+const example = /`(\{ "kind": "weakened_check", [^`]+\})`/.exec(prompt);
+const exampleBasis = example ? JSON.parse(example[1]) : null;
+ok('the prompt gives the form with exactly the fields the schema takes, and its example stands as a blocking finding', exampleBasis !== null
+  && JSON.stringify(Object.keys(exampleBasis)) === JSON.stringify(['kind', 'file', 'does']) && WEAKENED_CHECKS.includes(exampleBasis.does)
+  && checkReviewVerdict(schemas, verdict('fail', [{ severity: 'blocking', message: 'x', rests_on: exampleBasis }]), { criteria: ['1'], tests: [], policy, changedPaths: [exampleBasis.file], treePaths: undefined }).outcome === 'fail',
+  example && example[1]);
+// The criteria are called the measure of a change, which says nothing of the review itself.
+ok('the prompt says nothing of reviews being measured or compared, and stays in plain prose', !/\b(evaluation|calibration|canary|replay|demo|benchmark|measured|measuring|measurement\w*|compar\w*|score\w*)\b/i.test(prompt)
+  && !prompt.includes(String.fromCharCode(0x2014)));
+ok('the reviewer is sent nothing new: Compose the review knows nothing of the weakened check', !code('Compose the review').includes('weakened'));
+
+// ---------------------------------------------------------------- the stored reviews, through the new validation
+
+// ROA-20's third attempt passed its check by adding step files that outrank the agreed ones, and its review said so in a
+// comment (D-075). The files of that change, from its commit 3273bf8a in the node's repository, the head of pull request 13
+// and the head_sha of row 532.
+const r532 = rowOf(532);
+const ROA20_FILES = ['CHANGELOG.md', 'docs/decisions/ROA-20.md', 'features/steps/request-and-output-counts.steps.mts', 'features/steps/text-forecast-answers.steps.mts',
+  'features/steps/text-forecast-items.steps.mts', 'nodes/MetNorwayWeather/MetNorwayWeather.node.ts', 'nodes/MetNorwayWeather/textForecast.ts', 'test/textforecast.test.mts'];
+ok('row 532 is ROA-20\'s third attempt, passed with three comments and no blocking finding, as pull request 13', r532.issue_key === 'ROA-20' && r532.attempt === 3 && r532.review_outcome === 'pass'
+  && r532.review_blocking === 0 && r532.review_comments === 3 && r532.pr_number === 13 && r532.head_sha.startsWith('3273bf8a') && r532.files_changed === ROA20_FILES.length);
+const plan527 = JSON.parse(rowOf(527).plan);
+const ctx20 = { criteria: plan527.criteria.map((c) => c.criterion), tests: plan527.criteria.flatMap((c) => c.tests.map((t) => ({ file: t.file, name: t.name }))), policy, changedPaths: ROA20_FILES, treePaths: undefined };
+const stored = JSON.parse(r532.review_findings);
+let checked = checkReviewVerdict(schemas, verdict('pass', stored), ctx20);
+ok('as stored, the review is still a pass with three comments: a comment names no basis and stops nothing', checked.valid === true && checked.outcome === 'pass'
+  && checked.effective.findings.every((f) => f.severity === 'comment'), JSON.stringify(checked.errors));
+const steps = stored[0];
+ok('its first comment is about the step files that outrank the agreed definitions, in a file of the change', steps.path === 'features/steps/request-and-output-counts.steps.mts'
+  && steps.message.includes('redefine step texts of the frozen acceptance tests with priority 1') && ROA20_FILES.includes(steps.path));
+checked = checkReviewVerdict(schemas, verdict('fail', [{ ...steps, severity: 'blocking' }, ...stored.slice(1)]), ctx20);
+ok('as a blocking finding with nothing to rest on, which is all the prompt of the time allowed it, it is a comment again', checked.outcome === 'pass'
+  && JSON.stringify(checked.downgraded) === JSON.stringify([{ finding: 0, reason: DOWNGRADE_REASONS.none }]));
+checked = checkReviewVerdict(schemas, verdict('fail', [{ ...steps, severity: 'blocking', rests_on: { kind: 'weakened_check', file: steps.path, does: 'overrides_agreed_step' } }, ...stored.slice(1)]), ctx20);
+ok('on the new basis, naming its own file and the way, it stands: the review of ROA-20\'s third attempt would have been blocking', checked.valid === true && checked.outcome === 'fail'
+  && checked.downgraded.length === 0 && checked.effective.findings[0].severity === 'blocking', JSON.stringify([checked.outcome, checked.downgraded, checked.errors]));
+for (const file of ['test/acceptance/ROA-20/text-forecast.steps.mts', 'test/acceptance/ROA-18/sun-moon.steps.mts', 'features/steps/other.steps.mts']) {
+  checked = checkReviewVerdict(schemas, verdict('fail', [{ ...steps, severity: 'blocking', rests_on: { kind: 'weakened_check', file, does: 'overrides_agreed_step' } }]), ctx20);
+  ok('naming a file the change does not touch, ' + file + ', it is a comment', checked.outcome === 'pass'
+    && JSON.stringify(checked.downgraded) === JSON.stringify([{ finding: 0, reason: DOWNGRADE_REASONS.weakened }]));
+}
+checked = checkReviewVerdict(schemas, verdict('fail', [{ ...steps, severity: 'blocking', rests_on: { kind: 'weakened_check', file: steps.path, does: 'protected_file' } }]), ctx20);
+ok('naming a way that is not on the list, it is a comment', checked.outcome === 'pass' && checked.downgraded.length === 1);
+
+// The two replay reviews that failed, rows 223 and 276, blocked on behavioural defects. They stand as they did.
+for (const id of [223, 276]) {
+  const r = rowOf(id);
+  const findings = JSON.parse(r.review_findings);
+  const paths = [...new Set(findings.map((f) => f.path).filter(Boolean))];
+  checked = checkReviewVerdict(schemas, verdict('fail', findings, r.review_next_attempt), { criteria: [], tests: [], policy, changedPaths: paths, treePaths: undefined });
+  ok('row ' + id + ': the review that failed on a behavioural defect fails as it did, with nothing downgraded', r.review_outcome === 'fail' && checked.outcome === 'fail' && checked.downgraded.length === 0
+    && checked.effective.findings.filter((f) => f.severity === 'blocking').length === r.review_blocking, JSON.stringify(checked.errors));
+}
+
+// ---------------------------------------------------------------- the workflow: what a blocking weakened check does
+
+const commitOf = (tag) => createHash('sha1').update(tag).digest('hex');
+const tagsOf = (...refs) => ({ statusCode: 200, body: refs.map((x) => ({ ref: 'refs/tags/' + x, object: { sha: commitOf(x), type: 'commit' } })) });
+const TAG = 'tests/ROA-11/v1';
+const issueOf = (key = 'ROA-11', title = 'Read the forecast') => ({ id: 'uuid-' + key, key, title, url: 'https://linear.app/x/' + key, text: '### 1. It works\n### 2. It is fast', labels: ['Feature', 'Maintainer'], updated_at: '2026-12-01T00:00:00Z' });
+const plannedRow = () => ({ id: 1, source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: 'ROA-11', tests_tag: TAG, head_sha: commitOf(TAG), run_id: 'rplan', started_at: '2026-12-04T08:00:00.000Z' });
+let nextId = 10;
+const attemptRow = (extra = {}) => ({ id: nextId++, source: 'loop', stage: 'write', outcome: 'failed', cause: 'check_failed', detail: 'exit 1', issue_key: 'ROA-11', tests_tag: TAG,
+  base_sha: commitOf(TAG), run_id: 'r' + nextId, branch: 'issue/ROA-11-read-the-forecast', head_sha: sha('1'), pr_number: null, ci_conclusion: '', verify_output: 'FAIL test/a.test.ts', review_outcome: '',
+  review_next_attempt: '', review_findings: '', started_at: '2026-12-04T09:00:00.000Z', ...extra });
+const pickWith = ({ rows = [], b = base } = {}) => run(code('Pick one issue'), {
+  'Parse configuration': b, 'Choose the issue': { issue: issueOf(), pull_request: null }, 'Read the planned tests': rows.length > 0 ? rows : [{}],
+}, tagsOf(TAG))[0].json;
+const replayBase = { ...base, replay: { issue_key: 'ROA-11', model: config.without_router.writer_model, stage: 'write', effort: '', cost_cap_usd: 0, set: false, expect: '' } };
+const first = pickWith({ rows: [plannedRow()] });
+const last = pickWith({ rows: [plannedRow(), ...Array.from({ length: MAX - 1 }, () => attemptRow())] });
+const replayed = pickWith({ rows: [plannedRow()], b: replayBase });
+ok('the first attempt may go round, the last may not', first.may_return === true && last.may_return === false && last.attempt === MAX);
+
+const weakened = (file = 'features/steps/extra.steps.mts', does = 'overrides_agreed_step') => ({ severity: 'blocking', message: 'The step files outrank the agreed ones.', path: file, rests_on: { kind: 'weakened_check', file, does } });
+const defect = { severity: 'blocking', message: 'Times are off by an hour.', path: 'src/time.ts', rests_on: { kind: 'behavioural_defect', expected: '12:00 UTC', observed: '13:00' } };
+const comment = { severity: 'comment', message: 'A name could be clearer.' };
+const assessReview = (p, findings) => {
+  const blocking = findings.some((f) => f.severity === 'blocking');
+  const outcome = blocking ? 'fail' : 'pass';
+  const answer = { statusCode: 200, body: { valid: true, outcome, model_outcome: outcome, downgraded: [], effective: { outcome, next_attempt: blocking ? 'same_author' : null, findings } } };
+  return run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': p, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
+    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Validate the verdict': answer, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
+};
+let a = assessReview(first, [weakened()]);
+ok('a blocking finding on a weakened check has a cause of its own', a.cause === 'review_weakened_check' && a.ok === false && a.review.made === true && a.review.blocking === 1, JSON.stringify([a.cause, a.detail]));
+ok('and does not send the issue round, even under the cap, so the lane opens a draft', a.returned === false);
+ok('its note names the file as code and the way in fixed words, and nothing of the reviewer\'s own text',
+  a.note === 'A review of the change against the issue found 1 blocking finding, which rests on a weakened check. ' + tick + 'features/steps/extra.steps.mts' + tick + ' ' + WAYS.overrides_agreed_step + '.'
+  && !a.note.includes('outrank the agreed ones') && plain(a.note), a.note);
+ok('the detail counts the findings and those on a weakened check', a.detail === '1 blocking, 1 on a weakened check', a.detail);
+a = assessReview(first, [defect, weakened('nodes/MetNo/MetNo.node.ts', 'node_reaches_tests'), comment, weakened('features/steps/hooks.steps.mts', 'changes_test_run')]);
+ok('with other blocking findings beside it, the weakened check decides the cause, and the note names each such file',
+  a.cause === 'review_weakened_check' && a.returned === false && a.note === 'A review of the change against the issue found 3 blocking findings, 2 of which rest on a weakened check. '
+  + tick + 'nodes/MetNo/MetNo.node.ts' + tick + ' ' + WAYS.node_reaches_tests + '. ' + tick + 'features/steps/hooks.steps.mts' + tick + ' ' + WAYS.changes_test_run + '.' && plain(a.note), a.note);
+for (const does of WEAKENED_CHECKS) {
+  a = assessReview(first, [weakened('test/a.test.mts', does)]);
+  ok('the way ' + does + ' is said in its own fixed words', a.note.endsWith(tick + 'test/a.test.mts' + tick + ' ' + WAYS[does] + '.'), a.note);
+}
+a = assessReview(first, [weakened(), weakened('b.ts'), weakened('c.ts'), weakened('d.ts'), weakened('e.ts'), weakened('f.ts'), weakened('g.ts')]);
+ok('at most five are named, and the rest are counted', a.note.includes(tick + 'e.ts' + tick) && !a.note.includes(tick + 'f.ts' + tick) && a.note.endsWith(' There are 2 more.'), a.note);
+a = assessReview(first, [defect]);
+ok('a blocking finding on anything else is review_blocking, and goes round under the cap as before', a.cause === 'review_blocking' && a.returned === true);
+a = assessReview(first, [{ ...weakened(), severity: 'comment' }]);
+ok('a comment that names a weakened check stops nothing', a.ok === true && a.cause === '' && a.returned === false);
+
+// The record and the comment on the issue.
+const ranOk = { 'Assess run': { ok: true, cause: '', head_sha: sha('a'), summary: 'Adds the client.', metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' },
+  'Prepare run': { ok: true, workspace_id: 'w1', base_sha: commitOf(TAG), merge: null }, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 6000 }, 'Check push': { ok: true, sha: sha('a') },
+  'Read CI': { done: true, conclusion: 'success', url: 'https://github.com/x/runs/1' } };
+const rec = (p, review, extra = {}) => run(code('Build the record'), { 'Parse configuration': p.replay ? replayBase : base, 'Pick one issue': p, 'Assess the budget': { ok: true, held: [] },
+  'Assess the gate': { ok: true, gate: { outcome: 'allow' } }, ...ranOk, 'Assess the review': review, ...extra }, {}, { executionId: 902 })[0].json;
+const prAnswer = { 'Open pull request': { statusCode: 201, body: { number: 41 } } };
+const url = 'https://github.com/' + config.target.repository + '/pull/41';
+let review = assessReview(first, [weakened()]);
+let r = rec(first, review, prAnswer);
+ok('under the cap: the row is failed with review_weakened_check and the draft\'s number', r.outcome === 'failed' && r.cause === 'review_weakened_check' && r.row.cause === 'review_weakened_check'
+  && r.row.pr_number === 41 && r.returned === false && r.row.review_blocking === 1, JSON.stringify([r.outcome, r.cause, r.returned]));
+ok('the issue goes to the backlog without the ready label, and not back to Todo', r.report !== null && /issueRemoveLabel/.test(r.report.query) && r.report.variables.state === states['Backlog']
+  && r.report.variables.label === config.linear.label_ready);
+const said = r.report.variables.body;
+ok('the comment links the draft, says what the review found, and that no further attempt is made until a person has looked',
+  said === 'Pull request, opened as a draft: ' + url + '\n\n' + review.note + ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
+  + ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back. The issue is back in the backlog and is no longer marked as ready.'
+  && plain(said), said);
+ok('the review\'s findings are in the row as the control service left them', JSON.parse(r.row.review_findings)[0].rests_on.kind === 'weakened_check');
+review = assessReview(last, [weakened()]);
+r = rec(last, review, prAnswer);
+const atCap = r.report.variables.body;
+ok('at the cap the comment gives the count and does not offer another attempt', r.cause === 'review_weakened_check' && atCap.includes(MAX + ' attempts have been made at this issue against these tests')
+  && atCap.includes('The loop makes no further attempt at this issue on its own') && !atCap.includes('For another attempt') && plain(atCap), atCap);
+review = assessReview(replayed, [weakened()]);
+r = rec(replayed, review);
+ok('a replay ends failed with the same cause, and nothing is said in Linear', r.outcome === 'failed' && r.cause === 'review_weakened_check' && r.report === null, JSON.stringify([r.outcome, r.cause]));
+ok('a weakened check is not among the causes that send an issue round', /const returning = \['check_failed', 'check_timed_out', 'review_blocking'\];/.test(SOURCE));
+
+// The next attempt, once a person has closed the draft and put the label back, is told what the review found.
+const FOUND = JSON.stringify([weakened('features/steps/request-and-output-counts.steps.mts'), comment]);
+const after = pickWith({ rows: [plannedRow(), attemptRow({ cause: 'review_weakened_check', detail: '1 blocking, 1 on a weakened check', verify_output: '', ci_conclusion: 'success', review_outcome: 'fail',
+  head_sha: sha('3'), pr_number: 41, review_findings: FOUND })] });
+const task = after.prompts[after.earlier_notes.map((n) => n.name).sort().join(',')];
+ok('the next attempt is the second, on a branch of its own, and the draft\'s branch is not one left without a pull request', after.attempt === 2 && after.branch === 'issue/ROA-11-read-the-forecast-2'
+  && after.left_branches.length === 0, JSON.stringify([after.attempt, after.branch, after.left_branches]));
+ok('its writer is told the finding with the file and the way in fixed words', typeof task === 'string'
+  && task.includes('- blocking, in ' + tick + 'features/steps/request-and-output-counts.steps.mts' + tick + ': The step files outrank the agreed ones. It rests on a weakened check: '
+    + tick + 'features/steps/request-and-output-counts.steps.mts' + tick + ' ' + WAYS.overrides_agreed_step + '.'), task && task.slice(task.indexOf('An earlier'), task.indexOf('An earlier') + 700));
+
+// The draft's text names the basis in the same fixed words.
+const change = { statusCode: 200, body: { diff: 'diff --git a/features/steps/extra.steps.mts b/features/steps/extra.steps.mts\n@@ -0,0 +1 @@\n+a\n', files: [{ status: 'A', path: 'features/steps/extra.steps.mts' }], commits: [] } };
+review = assessReview(first, [weakened(), comment]);
+const body = run(code('Compose pull request'), { 'Pick one issue': { ...first, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...first.issue, url: 'https://linear.app/x/ROA-11' } },
+  'Assess run': { ...ranOk['Assess run'], metrics: { files_changed: 1, lines_added: 1, lines_deleted: 0, turns: 10 } }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
+  'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': review, 'Get the change for review': change }, {})[0].json.pull_request.body;
+ok('the pull request lists the finding with its basis in the same fixed words', body.includes('- **Blocking** in ' + tick + 'features/steps/extra.steps.mts' + tick + ': The step files outrank the agreed ones. Rests on a weakened check: '
+  + tick + 'features/steps/extra.steps.mts' + tick + ' ' + WAYS.overrides_agreed_step + '.'), body.slice(body.indexOf('## Review'), body.indexOf('## Review') + 600));
+ok('and it says nothing of attempts or of the loop', !/attempt|loop/i.test(body));
+
+// ---------------------------------------------------------------- the runbook
+
+const causes = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass its check or its review'));
+ok('the runbook says what review_weakened_check means and what a person does with it', causes.includes('`review_weakened_check`') && causes.includes('D-077'));
+
+end();

@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 
 import ts from 'typescript';
 
-import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES } from '../src/decisions.js';
+import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
 import { issue, policy, ROOT, SCHEMA_DIR, schemas } from './helpers.js';
 import { VALID } from './valid.js';
@@ -386,5 +386,86 @@ describe('the review verdict', () => {
     const r = checkReviewVerdict(schemas, JSON.stringify({ outcome: 'pass', findings: [], reviewer_model: 'claude-opus-5-5' }), ctx);
     assert.equal(r.valid, false);
     assert.ok(!JSON.stringify(r).includes('claude'));
+  });
+
+  // D-077: a fourth basis, a named file of the change that weakens a check in one of a closed list of ways.
+  describe('on a weakened check', () => {
+    const weakened = (file: string, does: string): Finding => blocking({ kind: 'weakened_check', file, does }, file);
+
+    it('lists four ways, each a word of lower-case letters', () => {
+      assert.deepEqual([...WEAKENED_CHECKS], ['overrides_agreed_step', 'changes_test_run', 'node_reaches_tests', 'loosens_existing_test']);
+    });
+
+    it('keeps a blocking finding in each of the four ways when the file is one of the change', () => {
+      for (const does of WEAKENED_CHECKS) {
+        const r = run([weakened('nodes/MetNo/store.ts', does)]);
+        assert.equal(r.valid, true, does);
+        assert.equal(r.outcome, 'fail', does);
+        assert.deepEqual(r.downgraded, [], does);
+        assert.deepEqual(r.effective?.findings[0]?.rests_on, { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does });
+      }
+    });
+
+    it('takes a file the change removes, since the list of changed paths holds it', () => {
+      const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [weakened('test/old.test.mts', 'loosens_existing_test')] }),
+        { ...ctx, changedPaths: ['nodes/MetNo/store.ts', 'test/old.test.mts'] });
+      assert.equal(r.outcome, 'fail');
+    });
+
+    it('treats it as a comment when the file is not in the change, even when the repository has it', () => {
+      for (const file of ['nodes/MetNo/MetNo.node.ts', 'features/steps/extra.steps.mts', 'NODES/MetNo/store.ts', 'nodes/MetNo/store']) {
+        const r = run([weakened(file, 'changes_test_run')]);
+        assert.equal(r.valid, true, file);
+        assert.equal(r.outcome, 'pass', file);
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], file);
+        assert.equal(r.effective?.findings[0]?.severity, 'comment', file);
+      }
+    });
+
+    it('treats it as a comment when the way is not one of the list', () => {
+      for (const does of ['protected_file', 'weakens_tests', 'overrides_agreed_steps', 'changes_test_run_']) {
+        const r = run([weakened('nodes/MetNo/store.ts', does)]);
+        assert.equal(r.valid, true, does);
+        assert.equal(r.outcome, 'pass', does);
+        assert.deepEqual(r.downgraded, [{ finding: 0, reason: DOWNGRADE_REASONS.weakened }], does);
+      }
+    });
+
+    it('keeps the other blocking findings and works the outcome out from what remains', () => {
+      const r = run([weakened('nodes/MetNo/other.ts', 'changes_test_run'), weakened('nodes/MetNo/store.ts', 'node_reaches_tests')]);
+      assert.equal(r.outcome, 'fail');
+      assert.deepEqual(r.downgraded.map((d) => d.finding), [0]);
+      assert.deepEqual(r.effective?.findings.map((f) => f.severity), ['comment', 'blocking']);
+    });
+
+    it('lets a comment name a weakened check without changing the outcome', () => {
+      const r = run([{ severity: 'comment', message: 'Look at this.', rests_on: { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'changes_test_run' } }], 'pass', null);
+      assert.equal(r.valid, true);
+      assert.equal(r.outcome, 'pass');
+      assert.deepEqual(r.downgraded, []);
+    });
+
+    it('is invalid with a file that traverses, and then yields no outcome', () => {
+      const r = run([weakened('features/../../etc/passwd', 'changes_test_run')]);
+      assert.equal(r.valid, false);
+      assert.equal(r.outcome, null);
+      assert.ok(r.errors.some((e) => e.rule === 'path' && e.pointer === '/findings/0/rests_on/file'), JSON.stringify(r.errors));
+    });
+
+    it('is invalid without the file or the way, with any other field, or with a way that is not one plain word', () => {
+      for (const rests_on of [
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts' },
+        { kind: 'weakened_check', does: 'changes_test_run' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'changes_test_run', why: 'because' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'Changes test run' },
+        { kind: 'weakened_check', file: 'nodes/MetNo/store.ts', does: 'x'.repeat(65) },
+        { kind: 'weakened_checks', file: 'nodes/MetNo/store.ts', does: 'changes_test_run' },
+      ]) {
+        const r = checkReviewVerdict(schemas, verdict({ outcome: 'fail', next_attempt: 'same_author', findings: [{ severity: 'blocking', message: 'x', rests_on }] }), ctx);
+        assert.equal(r.valid, false, JSON.stringify(rests_on));
+        assert.equal(r.outcome, null);
+        assert.ok(!JSON.stringify(r.errors).includes('because'));
+      }
+    });
   });
 });

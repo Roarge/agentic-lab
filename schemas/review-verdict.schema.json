@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:schema:review-verdict:1",
   "title": "Review verdict",
-  "description": "The review of one change: pass or fail, and the findings. A blocking finding must rest on an acceptance criterion, a named test, a policy rule or a behavioural defect in a named file. One that does not is treated as a comment, and pass or fail is worked out again from the findings that remain.",
+  "description": "The review of one change: pass or fail, and the findings. A blocking finding must rest on an acceptance criterion, a named test, a policy rule, a behavioural defect in a named file or a named file of the change that weakens a check. One that does not is treated as a comment, and pass or fail is worked out again from the findings that remain.",
   "type": "object",
   "additionalProperties": false,
   "required": ["outcome", "findings"],
@@ -97,6 +97,21 @@
             "kind": { "const": "behavioural_defect" },
             "expected": { "$ref": "#/$defs/short_text" },
             "observed": { "$ref": "#/$defs/short_text" }
+          }
+        },
+        {
+          "description": "A file of the change that weakens a check in one of the ways the control service lists. The file has to be one of the change's files and the way one of the list, or the finding is treated as a comment.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "file", "does"],
+          "properties": {
+            "kind": { "const": "weakened_check" },
+            "file": { "$ref": "#/$defs/path" },
+            "does": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z_]*$"
+            }
           }
         }
       ]

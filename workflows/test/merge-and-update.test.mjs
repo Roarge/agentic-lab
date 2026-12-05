@@ -998,6 +998,10 @@ r = record(update, settledSteps(reviewOf('pass', { overruled: true }), null));
 ok('a pass the rule made of the reviewer\'s fail does not let a settled merge out', r.outcome === 'failed' && r.cause === 'review_overruled' && plain(comment(r)));
 r = record(update, settledSteps({ ok: false, cause: 'review_error', detail: 'status 529', review: { made: false, findings: [] } }, null));
 ok('no review could be made', r.cause === 'review_error' && comment(r).includes('no review of the settled merge could be made'));
+// A settled merge that a review finds weakens a check (D-077) is not pushed either, and is said as what it is.
+r = record(update, settledSteps({ ...reviewOf('fail'), cause: 'review_weakened_check' }, null));
+ok('a review that found a weakened check in a settled merge: nothing pushed, the update failed, and the comment says why', r.outcome === 'failed' && r.cause === 'review_weakened_check'
+  && comment(r).includes(': a review of the settled merge found that a file of it weakens a check.') && !comment(r).includes('could be made') && plain(comment(r)), comment(r));
 r = record(update, settledSteps(reviewOf('pass'), { ok: false, cause: 'merge_not_fast_forward', detail: 'status 409 merge_not_fast_forward' }));
 ok('the branch moved on GitHub before the push', r.outcome === 'failed' && r.cause === 'merge_not_fast_forward' && comment(r).includes('the branch moved on GitHub while it was being brought up to date') && plain(comment(r)));
 
