@@ -133,11 +133,34 @@ for (const [what, change, part] of connectionChanges) {
 }
 
 // The fields n8n fills in itself, and nothing more.
-ok('the ignore list is the one named in the check', JSON.stringify(IGNORED) === JSON.stringify({ node: ['id'], nodeAfterCreation: ['credentials'], positionWhenSourceGivesNone: true, emptyOutputAsNull: true, top: ['description', 'settings', 'nodeGroups'] }));
+ok('the ignore list is the one named in the check', JSON.stringify(IGNORED) === JSON.stringify({ node: ['id'], positionWhenSourceGivesNone: true, emptyOutputAsNull: true, top: ['description', 'nodeGroups'] }));
 x = clone(loop); x.nodes.forEach((n) => { n.id = 'other'; });
 ok('a node id that n8n gave is not compared', against(x).length === 0);
+// A node's credentials and the workflow's settings are compared (D-094).
 x = clone(loop); node(x, 'Get check runs').credentials = { githubAppApi: { name: 'Another account' } };
-ok('nor a credential, which is set by name after the workflow is created', against(x).length === 0);
+ok('a credential with another name fails', says(against(x), "node 'Get check runs'.credentials.githubAppApi.name"));
+x = clone(loop); node(x, 'Get check runs').credentials = { githubApi: { name: 'GitHub App account' } };
+ok('a credential of another type fails', says(against(x), "node 'Get check runs'.credentials.githubApi"));
+x = clone(loop); delete node(x, 'Get check runs').credentials;
+ok('a credential missing from the export fails', says(against(x), "node 'Get check runs'.credentials"));
+x = clone(loop); node(x, 'Build the record').credentials = { linearApi: { name: 'Linear account' } };
+ok('a credential the source does not name fails', says(against(x), "node 'Build the record'.credentials"));
+x = clone(loop); x.settings.timezone = 'UTC';
+ok('a changed setting fails', says(against(x), 'settings.timezone'));
+x = clone(loop); delete x.settings.executionTimeout;
+ok('a setting missing from the export fails', says(against(x), 'settings.executionTimeout'));
+x = clone(loop); x.settings.saveManualExecutions = false;
+ok('a setting the source does not give fails', says(against(x), 'settings.saveManualExecutions'));
+const refuses = (f, part) => { const m = takes(f); return typeof m === 'string' && m.includes(part); };
+const built = (body) => () => buildSource("import { workflow, newCredential, node } from '@n8n/workflow-sdk';\n" + body, 'x.js');
+const one = (cred, settings = '') => built(`export default workflow('x', 'X'${settings}).add(node({ type: 't', version: 1, config: { name: 'A', credentials: ${cred} } }));`);
+ok('a source names a credential with newCredential', JSON.stringify(one("{ linearApi: newCredential('Linear account') }")().node('A').credentials) === '{"linearApi":{"name":"Linear account"}}');
+ok('a credential by id in a source is refused', refuses(one("{ linearApi: newCredential('Linear account', '12') }"), 'an id is never given'));
+ok('a credential written out by hand is refused', refuses(one("{ linearApi: { id: '12', name: 'Linear account' } }"), "not given by newCredential"));
+ok('credentials that are not an object are refused', refuses(one("[newCredential('Linear account')]"), 'not an object of credential types'));
+ok('the settings in a source are the third argument of workflow()', JSON.stringify(one("{ linearApi: newCredential('L') }", ", { timezone: 'Europe/Oslo' }")().settings) === '{"timezone":"Europe/Oslo"}');
+ok('settings in the options form are refused', refuses(one("{ linearApi: newCredential('L') }", ", { settings: { timezone: 'UTC' } }"), 'not an object of plain values'));
+ok('a setting that is not a plain value is refused', refuses(one("{ linearApi: newCredential('L') }", ", { errorWorkflow: { id: 1 } }"), 'not an object of plain values'));
 x = clone(loop); conn(x)['Loop stopped?'].main[0] = [];
 ok('an output with nothing on it is the same as null', JSON.stringify(conn(loop)['Loop stopped?'].main[0]) === 'null' && against(x).length === 0);
 const probe = JSON.parse(read('../probe-a-writer.json'));

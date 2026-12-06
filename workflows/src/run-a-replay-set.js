@@ -2,9 +2,9 @@
 // of replays held in the data table "Replay set", says how the run stands,
 // adds rows to the set and hands back the rows of the set or of the Run log. scripts/replay-set.py calls it on a local address, and
 // it is published only while that script runs. The key to n8n's own API stays
-// in n8n's credential store. Credentials are set by name after creation and
-// never appear here.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+// in n8n's credential store. A node names its credential by type and name,
+// never by id (D-094).
+import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 
 const receiveRequest = trigger({
   type: 'n8n-nodes-base.webhook',
@@ -181,6 +181,7 @@ const askN8n = node({
   version: 4.5,
   config: {
     name: 'Ask n8n',
+    credentials: { n8nApi: newCredential('n8n account') },
     parameters: {
       method: expr('{{ $json.method }}'),
       url: expr('{{ $json.url }}'),
@@ -219,7 +220,7 @@ const answer = node({
   }
 });
 
-export default workflow('run-a-replay-set', 'Run a replay set')
+export default workflow('run-a-replay-set', 'Run a replay set', { executionOrder: 'v1' })
   .add(receiveRequest)
   .to(checkTheRequest)
   .to(rowsWanted

@@ -68,7 +68,7 @@ const writeTheNotice = node({
   }
 });
 
-export default workflow('when-the-loop-fails', 'When the loop fails')
+export default workflow('when-the-loop-fails', 'When the loop fails', { executionOrder: 'v1' })
   .add(anExecutionFailed)
   .to(describeTheFailure)
   .to(writeTheNotice);

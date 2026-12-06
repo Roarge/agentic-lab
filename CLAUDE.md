@@ -56,7 +56,7 @@ Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they descr
 
 ## The running n8n
 
-Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key), `Linear account` and `n8n account` (a key to n8n's own public API). The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation.
+Build and read through n8n's MCP server. The stored credentials are `GitHub App account`, `Anthropic account`, `Bearer Auth account` (the Fireworks key), `Linear account` and `n8n account` (a key to n8n's own public API). The MCP server leaves HTTP Request nodes without credentials when it creates a workflow. Set them with a separate `setNodeCredential` operation. A source names each node's credential with `newCredential('<name>')` and the workflow's settings as the third argument of `workflow()`, and `scripts/check-workflows.mjs` compares both with the export (D-094).
 
 The MCP server cannot start an evaluation run or delete an execution. A small workflow that calls `http://localhost:5678/api/v1` with the `n8n account` credential does it, and the key stays inside n8n. `Run a replay set` is that workflow for evaluation runs.
 

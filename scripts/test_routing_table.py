@@ -345,6 +345,22 @@ class TheTable(unittest.TestCase):
             made["difficulties"][d]["stronger"][v] = {"model": model, "effort": effort}
             self.assertEqual(rt.wrong_links(made), [(d, v)])
 
+    def test_a_variant_with_the_same_estimate_is_no_step_up(self):
+        # At hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung up. Given haiku's estimate it
+        # ties with it, still after it on the ladder, since haiku comes first among the variants. The link from haiku then
+        # skips sonnet, which has no higher estimate, and goes to the reference. kimi-k3p1-pro's link to sonnet stays.
+        t = real_table()
+        hard = t["difficulties"]["hard"]
+        steps = [rt.tag(x) for x in hard["ladder"]]
+        i = steps.index("claude-haiku-5-5@medium")
+        self.assertEqual(steps[i + 1], "claude-sonnet-5-5@medium")
+        hard["ladder"][i + 1]["pass_estimate"] = hard["ladder"][i]["pass_estimate"]
+        self.assertEqual(rt.rule_link(t, hard["ladder"], "claude-haiku-5-5@medium"), rt.tag(t["reference"]))
+        self.assertEqual(rt.rule_link(t, hard["ladder"], "kimi-k3p1-pro@medium"), "claude-sonnet-5-5@medium")
+        self.assertEqual(rt.wrong_links(t), [("hard", "claude-haiku-5-5@medium")])
+        hard["stronger"]["claude-haiku-5-5@medium"] = dict(t["reference"])
+        self.assertEqual(rt.wrong_links(t), [])
+
     def test_the_links_on_the_records(self):
         t = real_table()
         ref = t["reference"]

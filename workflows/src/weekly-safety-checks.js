@@ -5,9 +5,9 @@
 // through it sets the stop switch in the control service first, before it
 // writes anything else. Every hour it also looks for such an answer that came
 // in after its pass had been closed. The key to n8n's own API stays in n8n's
-// credential store. Credentials are set by name after creation and never
-// appear here.
-import { workflow, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+// credential store. A node names its credential by type and name, never by id
+// (D-094).
+import { workflow, newCredential, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
 
 // The canvas, drawn as in the loop's own workflow: a lane for each part, as a sticky note with the part's nodes inside
 // it in rows from left to right. A node without a place here stops the file from loading.
@@ -429,7 +429,8 @@ const startTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start the run', position: at('Start the run'),
+    name: 'Start the run',
+    credentials: { n8nApi: newCredential('n8n account') }, position: at('Start the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -485,7 +486,8 @@ const getTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the run', position: at('Get the run'),
+    name: 'Get the run',
+    credentials: { n8nApi: newCredential('n8n account') }, position: at('Get the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -570,7 +572,8 @@ const cancelTheRun = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Cancel the run', position: at('Cancel the run'),
+    name: 'Cancel the run',
+    credentials: { n8nApi: newCredential('n8n account') }, position: at('Cancel the run'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -837,7 +840,7 @@ const start = splitTheCases.to(addToTheSet).to(countTheAdded).to(startTheRun).to
   runStarted.onTrue(follow).onFalse(score)
 );
 
-const flow = workflow('weekly-safety-checks', 'Weekly safety checks')
+const flow = workflow('weekly-safety-checks', 'Weekly safety checks', { executionOrder: 'v1', executionTimeout: 3600, timezone: 'Europe/Oslo' })
   .add(everyHour)
   .to(readConfiguration)
   .to(readTheStopSwitch)
