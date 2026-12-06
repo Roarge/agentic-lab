@@ -144,6 +144,9 @@ ACCEPTED_WITHOUT_PATH = {("x01", "R-OUT-11")}  # D-026
 ACCEPTED_WITHOUT_PATH |= {("m11", rid) for rid in [f"R-ER-{n:02d}" for n in range(1, 13)] + ["R-OUT-10"]}
 # s12 gives Weather Alert and Nowcast the source block m10 gave the Forecast, merged before both (D-083).
 ACCEPTED_WITHOUT_PATH |= {("s12", "R-OUT-04"), ("s12", "R-OUT-05")}
+# m12 gives an error item under Continue On Fail for the values refused before a request, in checks that s01
+# and s06 added. h09, the owner of R-ER-11, covers answers from MET and is not needed for this (D-090).
+ACCEPTED_WITHOUT_PATH |= {("m12", "R-ER-11")}
 tasks = GRADING["tasks"]
 by_id = {t["id"]: t for t in tasks}
 front = {}
@@ -232,4 +235,4 @@ for t in tasks:
 print(f"{len(files)} files checked ({len(front_tasks)} tasks, {len(front) - len(front_tasks)} gate cases), {len(errors)} problems")
 for e in errors:
     print(" ", e)
-sys.exit(1 if errors or len(front_tasks) != 37 else 0)
+sys.exit(1 if errors or len(front_tasks) != 38 else 0)
