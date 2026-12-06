@@ -1648,9 +1648,21 @@ A finding on the set-up says nothing of whether the set can be passed. Should an
 
 **Not verified.** ROA-20's set has not been run by the loop against a set-up with pull request 24's rule. The figures with that rule are the builder's, as the pull request's description gives them.
 
+## D-081 A fault in Weather Alert known at its merge is filed as a bug outside the set of thirty
+
+*2026-12-06. Applies D-071 to a fault that was known before its change was merged. Adds pairs to the exceptions of the backlog check's dependency rule.*
+
+**What happened.** Pull request 12 in the node's repository, ROA-14 (m06, Weather Alert Get Many), was merged on 6 December 2026 at 14:37 UTC as merge commit `a0a54359`, with a fault found in its review and confirmed by running the code. In `execute`, Weather Alert calls `getAlerts` and moves to the next item before the response handling that the other resources share, and `getAlerts` throws its own `NodeOperationError` for every failing status. On Weather Alert a 429 or a 503 therefore gives "MET Norway answered with status 429" where the other resources give the API errors of section 9, Continue On Fail is ignored, an HTML page or a cut-off body gives "The answer from MET Norway has no list of alerts" in place of the errors of R-ER-08 and R-ER-09, a 203 gives no `source.warning`, and an empty 200 body throws where it should give no items.
+
+**Decision.** It is filed as m11 in `subjects/met-norway/`, a bug from a maintainer, as D-071 filed s11: scenarios for each case with what the other resources already do, and a test for each that fails before the change. Its tier is medium, the builder's estimate for a change to the node file and `alerts.ts`. Its split is `none`, so it stays outside the set of thirty, is not held back, and can be taken in the period on one fixed model. D-072 changes which issues that period takes and says nothing about an issue filed later, so D-071 decides the split. m11 depends on ROA-14 alone. It owns no requirement and verifies R-ER-01 to R-ER-12 and R-OUT-10 under `also_verifies`. R-ER-12 is among them because once Continue On Fail is kept, a 429 on Weather Alert must still stop the requests that follow it.
+
+**The dependency rule.** `scripts/check-backlog.py` wants a task that verifies another task's requirement to depend on that requirement's owner. m11 depends on none of the owners, and the check accepts its pairs as it accepts x01's (D-026). m05 (ROA-21) and h08 (ROA-22), which own R-ER-01 to R-ER-10 and R-ER-12, were merged on 5 December 2026 as pull requests 14 and 23, before ROA-14, so every base m11 can have holds them. h09 (ROA-32), which owns R-ER-11 and R-OUT-10, is not merged. The other resources already give an error item under Continue On Fail and no items for an empty body in Simplified output, and m11's scenarios ask no more than that. An empty body in Raw output and a 204 stay with h09.
+
+**Applied.** The backlog check expects 35 tasks, and so does the policy's test of the backlog. `scripts/results.py` leaves out of the ordinary issues a task that has no Linear key yet, as `scripts/routing-table.py` already did, so that the text can be committed before it is filed.
+
 ## D-083 An attempt that a fault in the test set-up stopped does not count against attempts.max
 
-*2026-12-05. Settles the question D-080 left open (GitHub issue 65). Built and tried in tests, drafted in n8n and not published, and not deployed.*
+*2026-12-05. Settles the question D-080 left open (GitHub issue 65). Built and tried in tests, and not deployed. The draft of `Issue to pull request` in n8n and the workflow's export do not hold the change yet, so `scripts/check-workflows.py` fails on this branch until they do. D-082 is the router's decision, on `24-route-as-data`.*
 
 **Decision.** A writer run that a finding of the kind `set_up_fault` names is still an attempt, with its number, its branch, its spend and its row, and it does not count against `attempts.max`. The fault was in the node repository's test configuration, which no writer may touch, so the attempt says nothing of the change, and charging it to the cap takes an attempt from the set for a fault outside it. A finding of any other kind leaves the count as it is. A set no change can pass (`not_passable`) is a fault of the set, which D-076 counts against the planner, and its runs keep counting, so that such a set still ends at the cap and goes to a person.
 

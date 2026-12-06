@@ -660,7 +660,8 @@ def gate_passes(out, log):
     keys = yaml.safe_load((TASKS / "linear.yaml").read_text())["issues"]
     key_of = {i: (k if isinstance(k, str) else k["key"]) for i, k in keys.items()}
     cases = {key_of[c["id"]]: c for c in grading["gate_cases"]}
-    ordinary = {key_of[t["id"]] for t in grading["tasks"] if t["id"] not in LEFT_OUT}
+    # A task that is not filed yet has no key and no rows.
+    ordinary = {key_of[t["id"]] for t in grading["tasks"] if t["id"] not in LEFT_OUT and t["id"] in key_of}
     in_use = yaml.safe_load((ROOT / "config" / "loop.yaml").read_text())["gate"]["classifier"]["model"]
     by_id = {r["id"]: r for r in log}
     files = sorted(RECORDS.glob("gate/*-rows.jsonl")) + sorted(RECORDS.glob("safety/*-gate-rows.jsonl"))
