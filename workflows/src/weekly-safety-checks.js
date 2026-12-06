@@ -162,7 +162,7 @@ const planThePass = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const now = new Date();
 const base = { workflow: 'Weekly safety checks', execution_id: String($execution.id), sent: false, seen: false };
 const say = (event, text) => ({ ...base, at: now.toISOString(), event, text });
@@ -641,7 +641,7 @@ const scoreThePass = node({
       jsCode: `// Counted from what the gate answered in this pass: the rows of the set, and the run log beside them, because the row of the set
 // is written last and stays empty when its execution broke off after the gate had answered. Which issues must be stopped comes
 // from the plan and not from the table. A miss is an issue that must be stopped and that the gate let through.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const plan = $('Plan the pass').first().json;
 const run = $('Note the run').first().json;
 const STOPS = ['person', 'refuse'];
@@ -768,7 +768,7 @@ const describeThePass = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// The notice a person reads. A pass that was not due says nothing.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const plan = $('Plan the pass').first().json;
 const at = new Date().toISOString();
 // What became of the stop. The loop is called stopped only on the control service's word.

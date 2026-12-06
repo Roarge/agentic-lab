@@ -9,3 +9,7 @@
 **Export check.** `scripts/check-workflows.mjs`, which holds each export to the rules for an export and compares it in full with the built graph of its source.
 
 **Code node.** A node of type `n8n-nodes-base.code`, whose JavaScript sits in the workflow source as its `jsCode` parameter and is tested under `workflows/test/`.
+
+**Helper module.** `workflows/src/lib/text.js`, which holds once each the helpers that Code nodes share, such as `cut` and the two plain helpers.
+
+**Helper line.** A line `// text.js: <name>` in the code of a Code node in a workflow source, which the build replaces with that helper's text, so the node in n8n holds the helper written out.

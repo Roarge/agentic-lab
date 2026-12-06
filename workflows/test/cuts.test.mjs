@@ -6,9 +6,12 @@
 // end of a text drops a second half that it leaves at the start.
 import { readdirSync } from 'node:fs';
 import { cases as counter, codeNodeMap, run } from './lib.mjs';
+import { helpersOf } from '../build/graph.mjs';
 
 const { ok, end } = counter();
-const CUT = 'const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };';
+// cut itself, as workflows/src/lib/text.js gives it to a node. Its behaviour, and that each node holds it as the module
+// has it, are in text.test.mjs.
+const CUT = 'const cut = ' + helpersOf().get('cut').body;
 
 // Each snippet holds one cut that does not go through cut, with the reason.
 const ALLOWED = {
@@ -65,17 +68,12 @@ for (const file of sources) {
     for (const snippet of Object.keys(ALLOWED)) if (rest.includes(snippet)) { used.add(snippet); rest = rest.split(snippet).join(''); }
     const left = rest.split('\n').filter((l) => l.includes('.slice(0, ') || /\.slice\([^)]*length -/.test(l) || /\.substr(ing)?\(/.test(l));
     ok(file + ', ' + name + ': every cut of a text goes through cut', left.length === 0, left.map((l) => l.trim().slice(0, 160)).join(' | '));
-    if (/\bcut\(/.test(own.replace(/const cut = /, ''))) ok(file + ', ' + name + ': cut is the one helper, word for word', code.includes(CUT) && code.split('const cut = ').length === 2);
+    if (/\bcut\(/.test(own)) ok(file + ', ' + name + ': a node that cuts holds cut', code.includes(CUT));
   }
 }
 ok('every reason given here is still needed', Object.keys(ALLOWED).every((s) => used.has(s)), Object.keys(ALLOWED).filter((s) => !used.has(s)).join(' | '));
 
-// The helper itself.
-const cut = new Function('return ' + CUT.slice('const cut = '.length, -1))();
 const emoji = String.fromCodePoint(0x1f600);
-ok('a text no longer than the length is kept whole', cut('abc', 3) === 'abc' && cut('abc', 5) === 'abc' && cut('ab' + emoji, 4) === 'ab' + emoji && cut(12, 5) === '12');
-ok('a cut that would split a pair steps back before it', cut('ab' + emoji + 'c', 3) === 'ab' && cut('ab' + emoji + 'c', 4) === 'ab' + emoji && cut(emoji + emoji, 3) === emoji);
-ok('a cut never leaves half a character', Array.from({ length: 12 }, (x, n) => cut(('a' + emoji).repeat(5), n + 1)).every((t) => t.isWellFormed()));
 
 // A few of the cuts through the nodes that write to GitHub, Linear, the Run log or a notice.
 const main = codeNodeMap('issue-to-pull-request.js');

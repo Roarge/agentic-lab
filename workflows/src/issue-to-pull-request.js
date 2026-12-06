@@ -239,12 +239,11 @@ const parseConfiguration = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const row = $input.first().json;
 const config = JSON.parse(row.value);
 // Which trigger started this execution decides whether it is a replay, and where its request is read from.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 let from = null;
 if (ran('Replay request')) from = { set: false, b: $('Replay request').first().json.body || {} };
 else if (ran('Replay set')) from = { set: true, b: $('Replay set').first().json || {} };
@@ -351,8 +350,7 @@ const noteTheSwitch = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 // The loop is called stopped or started only on the control service's word.
 const asked = $('Parse configuration').first().json.stop_form;
 const a = $input.first().json || {};
@@ -677,7 +675,7 @@ const chooseAHandBack = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const read = $('Read the open pull requests').first().json;
@@ -953,8 +951,7 @@ const checkTheHandBackRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
@@ -990,7 +987,7 @@ const readTheMove = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const h = $('Choose a hand-back').first().json.hand_back;
 const FIELD = { label: 'issueAddLabel', todo: 'issueUpdate' };
 const res = ran('Hand back the issue') ? ($('Hand back the issue').first().json || {}) : null;
@@ -1044,9 +1041,8 @@ const noteWhatLinearDid = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const base = $('Parse configuration').first().json;
 const h = $('Choose a hand-back').first().json.hand_back;
 const PARTS = ['comment', 'label', 'todo'];
@@ -1144,7 +1140,7 @@ const noteTheStoppedHandBack = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const config = $('Parse configuration').first().json.config;
 const look = $('Choose a hand-back').first().json;
 // After a third try, or a stop the look found with no row: then only what earlier rows hold is known.
@@ -1193,9 +1189,8 @@ const checkTheNotice = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
@@ -1232,8 +1227,7 @@ const checkWhatWasWritten = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
 if (typeof id !== 'number' || !Number.isFinite(id)) {
@@ -1271,9 +1265,8 @@ const chooseTheIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const res = $input.first().json;
@@ -1364,9 +1357,8 @@ const pickOneIssue = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
@@ -1509,12 +1501,7 @@ if (reviewedRow !== null) {
   try { findings = JSON.parse(reviewedRow.review_findings || '[]'); } catch (e) { findings = []; }
   if (!Array.isArray(findings)) findings = [];
   // The ways a file can weaken a check, in the words Assess the review uses (D-077).
-  const ways = {
-    overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
-    changes_test_run: 'changes how tests are found, selected, run or reported',
-    node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
-    loosens_existing_test: 'removes or loosens a test that was there before the change',
-  };
+  // text.js: weakenedWays as ways
   const basis = (r) => {
     if (!r || typeof r !== 'object') return '';
     if (r.kind === 'acceptance_criterion') return ' It rests on criterion ' + one(r.criterion) + '.';
@@ -1965,8 +1952,7 @@ const composeTheGate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
@@ -2056,7 +2042,7 @@ const live = base.replay === null && pick.replay === false && ['plan', 'write', 
 // reads back empty, and an answer lasts reuse_hours from the execution that asked for it.
 const answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);
 // Rows that cannot be read leave nothing to reuse.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
   && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)
   && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
@@ -2154,8 +2140,7 @@ const weighTheEarlierAnswer = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const compose = $('Compose the gate').first().json;
 const res = $input.first().json;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
@@ -2246,8 +2231,7 @@ const weighTheRelease = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const weighed = $('Weigh the earlier answer').first().json;
 const config = $('Parse configuration').first().json.config;
 const name = config.gate.release_label;
@@ -2271,7 +2255,7 @@ const at = (e) => (e && typeof e.createdAt === 'string' ? Date.parse(e.createdAt
 const puts = (issue ? nodes(issue.history) : []).filter((e) => e && Array.isArray(e.addedLabelIds) && e.addedLabelIds.some((id) => ids.includes(id)) && Number.isFinite(at(e)));
 const newest = puts.length > 0 ? Math.max(...puts.map(at)) : NaN;
 const lastPuts = puts.filter((e) => at(e) === newest);
-const plain = (t) => cut(String(t).replace(/[\\p{Cc}\\p{Cf}\\p{Default_Ignorable_Code_Point}\\u{2028}\\u{2029}]/gu, ' ').replace(/\\s+/g, ' ').trim(), 100);
+// text.js: plainName as plain
 const nameOf = (e) => (e.actor && typeof e.actor === 'object' && typeof e.actor.name === 'string' ? plain(e.actor.name) : '');
 const counted = (e) => nameOf(e) !== '' && e.actor.app === false && (e.botActor === null || e.botActor === undefined);
 const put = lastPuts.length > 0 ? lastPuts[0] : null;
@@ -2394,9 +2378,8 @@ const assessTheGate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the gate').first().json;
@@ -2671,8 +2654,7 @@ const checkTheMark = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const config = $('Parse configuration').first().json.config;
 const res = $('Mark in progress').first().json || {};
 const u = res.data && res.data.issueUpdate && typeof res.data.issueUpdate === 'object' ? res.data.issueUpdate : null;
@@ -2759,9 +2741,8 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const pick = $('Pick one issue').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -2926,8 +2907,7 @@ const noteTheRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
@@ -2988,8 +2968,7 @@ const assessRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const pick = $('Pick one issue').first().json;
 const note = $('Note the run').first().json;
 const res = $input.first().json;
@@ -3143,8 +3122,7 @@ const checkThePlan = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
@@ -3232,8 +3210,7 @@ const checkTheTag = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -3480,8 +3457,7 @@ const checkTheSettling = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const made = $('Assess run').first().json.head_sha;
 const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
@@ -3537,9 +3513,8 @@ const assessTheUpdate = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const pick = $('Pick one issue').first().json;
 const prep = $('Prepare run').first().json;
 const verify = $input.first().json;
@@ -3640,8 +3615,7 @@ const checkTheUpdatePush = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const expected = $('Assess the update').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -3766,8 +3740,7 @@ const assessChecks = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const verify = $('Verify change').first().json;
 const assessed = $('Assess run').first().json.head_sha;
 const kept = $('Read the check output').first().json;
@@ -3865,8 +3838,7 @@ const checkPush = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const expected = $('Assess run').first().json.head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -4025,7 +3997,7 @@ const composeTheReview = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const config = $('Parse configuration').first().json.config;
 const pick = $('Pick one issue').first().json;
 const issue = $('Choose the issue').first().json.issue;
@@ -4250,9 +4222,8 @@ const assessTheReview = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the review').first().json;
@@ -4265,12 +4236,7 @@ const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isA
 const hits = (r) => r.body.findings.concat(r.body.mixed_script);
 // The ways a file can weaken a check, in fixed words (D-077). A blocking finding on any other way is not taken for one here,
 // whatever the control service let stand, and counts as blocking like any other.
-const ways = {
-  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
-  changes_test_run: 'changes how tests are found, selected, run or reported',
-  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
-  loosens_existing_test: 'removes or loosens a test that was there before the change',
-};
+// text.js: weakenedWays as ways
 const isWay = (d) => typeof d === 'string' && Object.prototype.hasOwnProperty.call(ways, d);
 let cause = compose.cause;
 let detail = compose.detail;
@@ -4370,23 +4336,13 @@ const tick = String.fromCharCode(96);
 // line, with nothing in it that can end the code, mention anyone, link anywhere or start a line.
 const pick = $('Pick one issue').first().json;
 const team = pick.issue.key.split('-')[0];
-const inert = (t) => String(t)
-  .replace(/[<>]/g, ' ')
-  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
-  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
-  .replace(/#(?=[0-9])/g, '# ')
-  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
-  .replace(/:\\/\\//g, ': //')
-  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
-  .replace(/!\\[/g, '! [')
-  .replace(/\\](?=[(\\[:])/g, '] ')
-  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// text.js: inert
 // A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
 // note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
 // and every character that hides or turns text.
-const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
+// text.js: plainInert as plain
 // A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
-const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
+// text.js: shown
 // Each file the review names on a weakened check, once, with each of its ways once, in the order the review gave them.
 // Five are named, and the files past them are counted.
 const byFile = [];
@@ -4432,9 +4388,8 @@ const composePullRequest = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const checks = $('Assess checks').first().json;
@@ -4448,17 +4403,7 @@ const m = assess.metrics;
 // no HTML, no mention, no issue or pull request number, no address, no Markdown link or image,
 // and no key of another issue of the team, in any case, which the tracker would link after a word such as closes.
 const team = pick.issue.key.split('-')[0];
-const inert = (t) => String(t)
-  .replace(/[<>]/g, ' ')
-  .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
-  .replace(/@(?=[A-Za-z0-9])/g, '@ ')
-  .replace(/#(?=[0-9])/g, '# ')
-  .replace(/\\bGH-(?=[0-9])/gi, 'GH- ')
-  .replace(/:\\/\\//g, ': //')
-  .replace(/\\bwww\\.(?=[A-Za-z0-9])/gi, 'www. ')
-  .replace(/!\\[/g, '! [')
-  .replace(/\\](?=[(\\[:])/g, '] ')
-  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+// text.js: inert
 // The author's summary keeps its lines, so it goes last and inside a quote: every line is quoted, a line that
 // would be a heading or a rule is escaped, and nothing it opens can swallow a section, because none follows it.
 // The three other characters that some readers take for a line break are written as numbers, never as themselves.
@@ -4467,18 +4412,13 @@ const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).spl
   .map((l) => '> ' + l.replace(/^(\\s*)(#{1,6}(?:\\s|$)|=+\\s*$|-+\\s*$|(?:[-*_]\\s*){3,}$)/, '$1\\\\$2'))
   .join('\\n');
 // The ways a file can weaken a check, in the words Assess the review uses (D-077).
-const ways = {
-  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
-  changes_test_run: 'changes how tests are found, selected, run or reported',
-  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
-  loosens_existing_test: 'removes or loosens a test that was there before the change',
-};
+// text.js: weakenedWays as ways
 // A finding is the reviewer's text, and goes in as one such line, without the characters that clean takes out of a writer's
 // note: every control character but the line break and the tab, which become spaces here, the line and paragraph separators,
 // and every character that hides or turns text.
-const plain = (t) => cut(inert(String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '').replace(/[\\s\\p{Cc}]+/gu, ' ')).trim(), 1000);
+// text.js: plainInert as plain
 // A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
-const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
+// text.js: shown
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
@@ -4639,9 +4579,8 @@ const buildTheRecord = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const base = $('Parse configuration').first().json;
@@ -5216,9 +5155,8 @@ const checkTheRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const pick = $('Pick one issue').first().json;
 const written = $input.all().map((i) => i.json || {});
 const id = written.length === 1 ? written[0].id : undefined;
@@ -5267,9 +5205,8 @@ const checkTheReport = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 if (ran('Report after the row')) {
   const res = $('Report after the row').first().json || {};
   const data = res.data && typeof res.data === 'object' ? res.data : null;
@@ -5297,7 +5234,7 @@ const closeTheBudget = node({
       language: 'javaScript',
       jsCode: `// What each reservation is settled with. A part that was billed counts with its cost, a part that may have been
 // billed counts with all that was held for it, and a part that was certainly never asked counts with nothing.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const budget = first('Assess the budget');
 // An update that met a conflict held the settling run and its review once the conflict was known.
@@ -5389,10 +5326,9 @@ const readTheSettles = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 // One item whatever was settled, so that what follows runs once. The amount is the one the ledger says it holds.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const closing = $('Close the budget').all().map((i) => i.json).filter((c) => c.none !== true);
 const answers = ran('Settle the budget') ? $input.all().map((i) => i.json) : [];
 let settled = 0;
@@ -5426,9 +5362,8 @@ const runLogRow = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const record = $('Build the record').first().json;
 const res = first('Report on the issue');

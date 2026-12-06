@@ -11,6 +11,56 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 export const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+export const HELPERS_FILE = path.join(SRC, 'lib', 'text.js');
+
+const read = new Map();
+/** The helpers of workflows/src/lib/text.js, as a map from name to the text a node gets, from "const" on. */
+export function helpersOf(text = readFileSync(HELPERS_FILE, 'utf8')) {
+  if (read.has(text)) return read.get(text);
+  const helpers = new Map();
+  read.set(text, helpers);
+  for (const block of text.split(/\n\s*\n/)) {
+    const m = /^((?:\/\/[^\n]*\n)*)export const ([A-Za-z]\w*) = ([\s\S]*)$/.exec(block.trim());
+    if (!m) {
+      if (/\bexport\b/.test(block)) throw new Error('text.js: a block that is not one helper: ' + block.trim().slice(0, 80));
+      continue;
+    }
+    if (/^export\b/m.test(m[3])) throw new Error('text.js: a block that is not one helper: ' + block.trim().slice(0, 80));
+    if (helpers.has(m[2])) throw new Error('text.js: two helpers named ' + m[2]);
+    helpers.set(m[2], { comment: m[1], body: m[3] });
+  }
+  return helpers;
+}
+
+// A line of a Code node that names a helper: "// text.js: cut", or "// text.js: plainInert as plain".
+// In a source the first line of a node's code follows the backtick that opens it.
+const HELPER_LINE = /(?:^|(?<=`))([ \t]*)\/\/ text\.js: (.*)$/gm;
+
+/**
+ * The source with every line that names a helper replaced by the helper, written as the text of a template literal, so
+ * that the source needs nothing from outside. This is the form of a source that goes to n8n's MCP server.
+ */
+export function inlineSource(text, helpers = helpersOf()) {
+  const asTemplate = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+  return inlineHelpers(text, new Map([...helpers].map(([name, h]) => [name, { comment: asTemplate(h.comment), body: asTemplate(h.body) }])), 'the source', false);
+}
+
+/** The code with every line that names a helper replaced by the helper, indented as the line was. */
+export function inlineHelpers(code, helpers, where = 'a Code node', once = true, record = null) {
+  const named = new Set();
+  return code.replace(HELPER_LINE, (line, indent, spec) => {
+    const m = /^([A-Za-z]\w*)(?: as ([A-Za-z]\w*))?$/.exec(spec.trim());
+    if (!m) throw new Error(`${where}: a helper line that names no helper: ${line.trim()}`);
+    const helper = helpers.get(m[1]);
+    if (!helper) throw new Error(`${where}: names the helper ${m[1]}, which text.js does not have`);
+    const local = m[2] || m[1];
+    if (once && named.has(local)) throw new Error(`${where}: names the helper ${local} twice`);
+    named.add(local);
+    if (record) record.push({ helper: m[1], local, indent });
+    const text = helper.comment + 'const ' + local + ' = ' + helper.body;
+    return text.split('\n').map((l) => (l === '' ? l : indent + l)).join('\n');
+  });
+}
 
 const IF_TYPE = 'n8n-nodes-base.if';
 const STICKY_TYPE = 'n8n-nodes-base.stickyNote';
@@ -68,12 +118,18 @@ function chain(head, tail = head) {
   };
 }
 
-function definitionOf(kind, { type, version, config = {} }) {
+function definitionOf(kind, { type, version, config = {} }, used = new Map()) {
   if (typeof type !== 'string' || type === '') throw new Error(`a ${kind} without a type`);
   if (typeof version !== 'number') throw new Error(`${kind} ${config.name}: no version`);
   if (typeof config.name !== 'string' || config.name === '') throw new Error(`a ${kind} of type ${type} without a name`);
   for (const key of Object.keys(config)) if (!NODE_FIELDS.includes(key)) throw new Error(`${config.name}: the config field ${key} is not one this builder knows`);
-  const definition = { name: config.name, type, typeVersion: version, parameters: config.parameters === undefined ? {} : config.parameters };
+  let parameters = config.parameters === undefined ? {} : config.parameters;
+  let helpers = [];
+  if (typeof parameters.jsCode === 'string' && /^[ \t]*\/\/ text\.js: /m.test(parameters.jsCode)) {
+    parameters = { ...parameters, jsCode: inlineHelpers(parameters.jsCode, helpersOf(), config.name, true, helpers) };
+  }
+  used.set(config.name, helpers);
+  const definition = { name: config.name, type, typeVersion: version, parameters };
   for (const key of NODE_FIELDS) if (key !== 'name' && key !== 'parameters' && config[key] !== undefined) definition[key] = config[key];
   return definition;
 }
@@ -101,9 +157,9 @@ function workflowBuilder(id, name, registry) {
 
 /** Evaluates the source text of a workflow into its graph. `label` names it in errors. */
 export function buildSource(text, label = 'source') {
-  const registry = { roots: [], all: [] };
+  const registry = { roots: [], all: [], used: new Map() };
   const make = (kind) => (spec) => {
-    const n = new GraphNode(definitionOf(kind, spec));
+    const n = new GraphNode(definitionOf(kind, spec, registry.used));
     registry.all.push(n);
     return n;
   };
@@ -167,7 +223,9 @@ export function buildSource(text, label = 'source') {
     const width = Math.max(...n.outputs.keys()) + 1;
     connections[n.name] = { main: Array.from({ length: width }, (_, i) => (n.outputs.get(i) || []).map((t) => ({ node: t.name, type: 'main', index: 0 }))) };
   }
-  return { id: result.id, name: result.name, nodes, connections, node: (name) => byName.get(name) };
+  // The helpers each Code node names, by node name, which are not part of the graph n8n holds.
+  const helpers = (name) => registry.used.get(name) || [];
+  return { id: result.id, name: result.name, nodes, connections, node: (name) => byName.get(name), helpers };
 }
 
 /** The built graph of the source with this file name under workflows/src/. */

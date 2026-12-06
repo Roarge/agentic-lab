@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- `workflows/src/lib/text.js`, which holds once each the helpers that Code nodes share: `cut`, `ran`, `inert`, `plainInert`, `shown`, `plainName` and the words for each way a file can weaken a check (D-089). A node names a helper with a line `// text.js: <name>`, and the build writes it out in its place. `node workflows/build/inline.mjs <source>` prints a source with its helpers written out, the form that goes to n8n. `workflows/test/text.test.mjs` tests each helper on what it does, and that each node holds the module's text for each helper it names and no other copy.
 - `workflows/build/graph.mjs`, which builds a workflow source into its graph: every node with its type, version, parameters, settings and position, and every connection from a node's given output, the IF branches and the sticky notes of the lanes included (D-086). The tests' `codeNodes`, `codeNodeMap` and `run` take their code from it.
 - `scripts/check-workflows.mjs`, which compares each export in `workflows/` with the built graph of its source in full and keeps every refusal of the Python check it replaces, each now shown by a case in `workflows/test/check-workflows.test.mjs` (D-086). On the exports of 6 December 2026 it found no difference beyond the fields it names. Credentials and the workflow's settings are not compared yet (GitHub issue 69).
 - `docs/agents/issue-tracker.md`, which says where work is tracked, and `GLOSSARY.md`, which names the terms of the export check.
@@ -16,6 +17,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The 35 hand copies of `cut`, 27 of `ran`, three of the words for a weakened check and the copies of `inert`, both `plain` helpers and `shown` in the five workflow sources are helper lines (D-089). The built code of every Code node is what n8n holds today, character for character, so nothing changes in n8n. `cuts.test.mjs` and `weakened-check.test.mjs` take the helper's text and words from the module.
 - `scripts/check-identity.sh` accepts a merge commit made with GitHub's merge button by the repository's own account: two or more parents, the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer (D-088). Every other commit still needs the root commit's name and address as author and committer, and `scripts/test_check_identity.py` holds both.
 - The tests that matched the text of `workflows/src/issue-to-pull-request.js` to show its wiring, a node's parameters or an IF node's condition ask the built graph instead, each with the meaning it had (D-086). A `${` in the code of a Code node is no longer refused, since the code is now read as JavaScript reads it. U+2028 and U+2029 written as characters in that code are refused, as the four-digit escape of either already was.
 - `scripts/check-workflows.py` is gone, and CI runs the new check in the job that has Node.

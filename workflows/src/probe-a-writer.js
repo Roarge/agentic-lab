@@ -43,8 +43,7 @@ const prepareProbe = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const row = $input.first().json;
 const config = JSON.parse(row.value);
 const asked = $('Receive request').first().json.body || {};
@@ -210,8 +209,7 @@ const prepareRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const probe = $('Prepare probe').first().json;
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
@@ -302,8 +300,7 @@ const noteTheRun = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const started = res.statusCode === 202 && typeof body.run_id === 'string';
@@ -376,9 +373,8 @@ const buildTheRecord = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: cut
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const last = (name) => (ran(name) ? $(name).last().json : null);
 const probe = $('Prepare probe').first().json;
@@ -484,7 +480,7 @@ const closeTheBudget = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+      jsCode: `// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const probe = $('Prepare probe').first().json;
 const budget = first('Assess the budget');
@@ -552,7 +548,7 @@ const runLogRow = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// The row, with what the ledger held for the probe and what it counted at the end.
-const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
+// text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const row = { ...$('Build the record').first().json.row };
 const probe = $('Prepare probe').first().json;
