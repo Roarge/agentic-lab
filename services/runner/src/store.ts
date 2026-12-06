@@ -136,6 +136,10 @@ export interface RunRecord {
   skills?: SkillSet | null;
   /** identity_term and unusual_letter hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
+  /** For a review: identity_term and unusual_letter hits in the reviewer's final message, the verdict. */
+  verdict_findings?: Finding[];
+  /** For a review: what was reviewed, and the names of the material files. */
+  review?: { base_sha: string; head_sha: string; tests_tag: string | null; material: string[]; changed_paths: number };
   /**
    * Set once the run's files are cleaned: true when the runner cut the
    * transcript, with the bytes it kept. The marker line in the transcript is
