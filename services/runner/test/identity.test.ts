@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, decodeEscapes, decodedForms, hasLoneSurrogateEscape, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+import { compileTerms, DECODE_ROUNDS, decodeEscapes, decodedForms, decodeLine, hasLoneSurrogateEscape, hasUnusualLetter, MAX_DECODED_LINE, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -230,5 +230,47 @@ describe('surrogates and bytes that are not UTF-8', () => {
     assert.deepEqual(decodedForms('secr\\xe9tmodel'), ['secr�tmodel', 'secrétmodel']);
     assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr\\xe9tmodel.'), [0]);
     assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr%E9tmodel.'), [0]);
+  });
+});
+
+describe('escapes inside escapes, long lines and the bound on decoding', () => {
+  const matcher = compileTerms(['secretmodel']);
+  it('find a name or a letter behind an escape written inside another, in any order of the decoders', () => {
+    for (const nested of ['%5Cu0065', '\\x5cu0065', '%5cx65', '&#x25;65', '%26%23101%3B', '\\x26#x65;', '&#92;u0065']) {
+      assert.deepEqual(matcher.lineHits(`made by secr${nested}tmodel.`), [0], nested);
+    }
+    for (const nested of ['%5Cu043e', '\\x5cu043e', '%26%231086%3B', '&#92;u043e']) {
+      assert.equal(hasUnusualLetter(`br${nested}ken`), true, nested);
+    }
+    assert.equal(hasUnusualLetter('Troms%5Cu00f8'), false);
+  });
+
+  it('decode a run of 100,000 bytes either way without failing', () => {
+    const run = '%41'.repeat(100_000);
+    const decoded = decodeLine(run);
+    assert.equal(decoded.undecided, false);
+    assert.ok(decoded.forms.includes('A'.repeat(100_000)));
+    assert.equal(hasUnusualLetter('\\xd0\\xbe'.repeat(50_000)), true);
+    assert.equal(hasUnusualLetter('\\xe9'.repeat(100_000)), false);
+    assert.deepEqual(matcher.lineHits('%73%65%63%72%65%74%6d%6f%64%65%6c ' + '%41'.repeat(100_000)), [0]);
+  });
+
+  it('report a line too long to decode, never skip it', () => {
+    const long = 'a'.repeat(MAX_DECODED_LINE + 1);
+    assert.equal(decodeLine(long).undecided, true);
+    assert.equal(hasUnusualLetter(long), true);
+    assert.deepEqual(scanUnusualLetters(`short\n${long}`), [2]);
+    assert.deepEqual(matcher.lineHits(`secretmodel ${long}`), [0]);
+  });
+
+  it('decode at most DECODE_ROUNDS times, and report a line that still changes after that', () => {
+    // %41 with n more levels of %25: each pass of percent-decoding takes one off, and the last gives A.
+    const deep = (n: number): string => '%' + '25'.repeat(n) + '41';
+    const within = deep(DECODE_ROUNDS - 1);
+    assert.equal(decodeLine(within).undecided, false, within);
+    assert.equal(hasUnusualLetter(within), false);
+    const beyond = deep(DECODE_ROUNDS + 1);
+    assert.equal(decodeLine(beyond).undecided, true, beyond);
+    assert.equal(hasUnusualLetter(beyond), true);
   });
 });
