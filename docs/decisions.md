@@ -1852,6 +1852,8 @@ Two helpers join `workflows/src/lib/text.js` (D-089). `clean` is the function `P
 
 **Not done.** Evidence does not show the agreed tests failing on the default branch before the change, because the loop does not record that yet (GitHub issue 63). It shows what the loop knows: the tag and whether the check that runs them passed. That the check runs them holds in the node's repository as of `origin/main` on 6 December 2026: `npm run check` ends with `npm test`, which is `vitest run`, and `vitest.config.mts` gives each directory under `test/acceptance/` with feature files a project of its own, takes `test/**/*.test.{mts,ts}` into the unit project, and fails a run with no tests or with a skipped one. A writer cannot change that file, which the policy's `never-touch` rule refuses in every folder. A Mermaid sketch, which the skill does not offer for a hand-over, is refused like any other kind.
 
+**Applied.** Deployed at 20:08 UTC on 6 December 2026. `Compose pull request` was changed in n8n from the built source and `Issue to pull request` published at version `989b303d`, and the export taken through n8n's own export afterwards matches the source. The loop configuration `95a13a02a6ab`, which holds the new writer prompt, was stored at 19:59 UTC, and the runner was built again from `f408984` with that configuration in its image and restarted at 20:07 UTC, in a gap with no execution and no container running. The new image is tagged `d091` and the one before it `d090`.
+
 ## D-092 The reviewer becomes an agent run through the harness, and the runner reads the change for it
 
 *2026-12-06. GitHub issue 71.*
