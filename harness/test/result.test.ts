@@ -32,6 +32,7 @@ const APPLIED: Applied = {
   denied_tools: ['WebFetch'],
   setting_sources: [],
   inline_settings: { attribution: false },
+  skills: { plugin: 'project', names: [], refused: [], sha256: null },
   environment: { CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000' },
 };
 

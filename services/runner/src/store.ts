@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { AnswerCheckRecord } from './answers.js';
 import { writeAtomic } from './fsutil.js';
 import type { CommitInfo, FileChange, Finding } from './inspect.js';
+import type { SkillSet } from './skills.js';
 import type { RunStatus } from './state.js';
 import { isActive } from './state.js';
 import type { Policy } from './validate.js';
@@ -127,6 +128,12 @@ export interface RunRecord {
    * it and the rules that failed. No part of the answer is kept.
    */
   answer_checks?: AnswerCheckRecord[];
+  /**
+   * What .claude/skills/ held at start_sha, read from the clean clone before
+   * the agent started (D-087): its git tree id and the skills in it. Null when
+   * it could not be read. Absent in records from before skills were recorded.
+   */
+  skills?: SkillSet | null;
   /** identity_term and unusual_letter hits in the writer's final message. Listed apart: they do not block a push. */
   summary_findings: Finding[];
   /**

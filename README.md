@@ -26,7 +26,7 @@ The project this repository is drawn from ran inside the company I work for. San
 
 ## What the agent may do, and what is closed to it
 
-A writer may read a clean copy of the repository, edit files, run the repository's own checks and commit to a working branch inside its container. It talks to one model API through a proxy and to no other host.
+A writer may read a clean copy of the repository, edit files, run the repository's own checks and commit to a working branch inside its container. It may also load the skills the repository keeps for its own way of working. Nothing else the repository holds for coding tools, such as settings, hooks or `CLAUDE.md`, is loaded (D-087). It talks to one model API through a proxy and to no other host.
 
 Closed to it:
 

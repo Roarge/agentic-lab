@@ -636,6 +636,8 @@ describe('a run on a workspace whose merge is in conflict', () => {
     const ws = s.runner.workspace(wsId);
     const head = run.head_sha ?? '';
     assert.deepEqual([run.applied, run.settles, run.start_sha], [true, true, marked]);
+    // The skill set is read at the commit with the marks, which the clean clone holds under its own ref. This repository has none.
+    assert.deepEqual(run.skills, { tree: null, names: [] });
     const base = baseDir(s, wsId);
     assert.deepEqual(parents(base, head), [r.ref, r.def]);
     assert.match(g(base, ['cat-file', 'commit', head]), /^author Quiet Heron <heron@example\.invalid> /m);

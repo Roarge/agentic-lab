@@ -146,6 +146,10 @@ const probeClose = (budget, start, r = probeRow, known = true) => run(probeCode(
   'Prepare probe': known ? probe : { known: false }, ...(budget ? { 'Assess the budget': budget } : {}), 'Build the record': { row: r },
   ...(start ? { 'Start writer with the Fireworks key': start } : {}),
 }, {})[0].json;
+// The probe's row records the skill set of its run the same way as the loop's (D-087).
+const probeRecord = (skills) => JSON.parse(run(probeCode('Build the record'), { 'Prepare probe': probe, 'Get run': { statusCode: 200, body: { status: 'done', findings: [], summary_findings: [], result: {}, usage: {}, applied: true, head_sha: 'b'.repeat(40), ...(skills === undefined ? {} : { skills }) } } }, {})[0].json.row.harness);
+ok('probe: the harness column holds the run\'s skill set', JSON.stringify(probeRecord({ tree: 'd'.repeat(40), names: ['tdd'] }).skills) === JSON.stringify({ tree: 'd'.repeat(40), names: ['tdd'] }));
+ok('probe: null without one', probeRecord(undefined).skills === null);
 ok('probe: a metered run settles at its cost', probeClose(held, { statusCode: 202, body: { run_id: 'r' } }).usd === 0.031);
 ok('probe: unmetered requests count the whole hold', probeClose(held, { statusCode: 202, body: { run_id: 'r' } }, { ...probeRow, requests_unmetered: null }).usd === 0.25);
 ok('probe: the runner refused the reservation, nothing was spent', probeClose(held, { statusCode: 409, body: { code: 'reservation_not_for_a_run' } }).usd === 0);

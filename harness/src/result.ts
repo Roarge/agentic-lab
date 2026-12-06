@@ -41,6 +41,8 @@ export interface Applied {
   denied_tools: string[];
   setting_sources: string[];
   inline_settings: unknown;
+  /** The skills copied from the workspace's .claude/skills into the harness's plugin, and those not taken. */
+  skills: { plugin: string; names: string[]; refused: { name: string; reason: string }[]; sha256: string | null };
   /** The agent's environment with the key and the proxy URL left out. */
   environment: Record<string, string>;
 }
