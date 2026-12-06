@@ -1980,3 +1980,25 @@ That does not make a forged report impossible. The head run executes the planner
 The Run log keeps the commits, the counts of each kind and the reasons in the row's harness field, under `tests_before`, and the files and names of the tests behind a refusal only in its detail. A comment in Linear gives the reason and no name a planner wrote.
 
 **Not done.** A set that fails at planning does not go back to the planner in the same run. Whether that is worth a second planning run is left until the Run log shows how often a set is refused.
+
+## D-100 The report of the agreed tests comes over standard output, in one block that carries a nonce of the run
+
+*2026-12-06. A follow-up of the security review of pull request 85 (D-099).*
+
+**What happened.** D-099 had the runner's reporter write the report to a file in a directory outside the copy. The head run executes the planner's own test and step files, which run as the same user in the same container, so a detached process could overwrite that file between the reporter's write and the container's exit, and the runner would read the forgery as the report. The review asked for the report to come by a channel that test code cannot write to unseen.
+
+**Decision.** No report file remains. The reporter writes the report to its own standard output, in base64 between a begin and an end marker, and both markers carry a nonce: 64 hexadecimal digits from 256 random bits that the runner makes for each run of the suite. After the container has stopped, the runner reads its standard output, without standard error, whole up to 32 MiB, and reads no part of a stream longer than that. A report counts only when every marker in that output carries the run's nonce and there is exactly one begin and one end, in that order. A marker with another nonce, a second block or a block that does not close ends the check as `tests_check_error` with `report_forged`. Text printed by test code with a guessed nonce is therefore refused whether or not the reporter's own block is beside it, and the reporter's block cannot be hidden by a second one, since two blocks are refused as well. The exit code still has to be 0 or 1, and a reporter without a nonce, or one that cannot write its block, ends Vitest with 70.
+
+The nonce is not in the container's environment, its command or the reporter's source, all of which test code can read. The runner writes it to a file, mode 0400, in a directory of its own outside the copy and mounted at `/runner-nonce`. The reporter reads the file and removes it when Vitest loads the reporter, which is before any test file or setup file runs. A run of the node's suite on 6 December 2026 as an unprivileged user with every capability dropped, as the runner starts verify containers, confirmed each point: a test found no file at `/runner-nonce/nonce`, it could read the main process's environment and command line and found no nonce in either, and opening `/proc/<pid>/mem` of the main process failed with EACCES. A test file that printed a forged block was refused.
+
+A read-only mount whose mode test code cannot read is not possible here. The runner, the reporter and the tests run as one user in one container, so any file the reporter can read, test code can read too. Removing the file before any test loads is what keeps it from them. The directory has to be writable for that, so its disk use is watched with the copy's under the one cap.
+
+**What test code can still reach.** The nonce lives in the memory of Vitest's main process from the moment the reporter is loaded. Three things would let code read it there, and none of them is a planner's test file as things stand:
+
+- The node's `vitest.config.mts`, and `test/support/feature-projects.mts` that it imports, run in the main process and are loaded as the configuration is read, which comes before the reporters, so they could read the file. A probe on 6 December 2026 confirmed that the configuration still finds it. Both are default-branch code. A planner may change only `test/acceptance/<key>/`, so neither changes in a run of agreed tests.
+- With Vitest's `threads` pool, tests run in the main process, where `/proc/self/mem` is readable. The node's configuration sets no pool, so Vitest 5 uses `forks`, and tests run in child processes. Changing that is a change to the default branch.
+- Reading the memory of the main process from a child needs ptrace access. That is refused because the Yama setting `kernel.yama.ptrace_scope` of this machine's kernel is 1, under which a process cannot attach to its parent, and the container drops every capability. On a kernel with that setting at 0, a test could read the main process's memory and find the nonce.
+
+So the block can be forged only by code from the default branch, or by test code on a host whose kernel allows ptrace between processes of one user. Neither holds for the runner as it runs on this machine.
+
+**Not done.** The setting of `kernel.yama.ptrace_scope` is not checked when the runner starts.

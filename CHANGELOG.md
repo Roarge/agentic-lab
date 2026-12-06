@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The runner reads the report of the agreed tests from the verify container's standard output, as one block whose markers carry a nonce of the run, and no longer from a file. A forged block, a second block or a marker with another nonce ends the check (D-100).
 - The runner's identity scan decodes twenty named references to symbols that no renderer shows as a letter, such as `&mdash;`, `&hellip;`, `&ldquo;`, `&trade;` and `&euro;`, and no longer counts them as unusual letters. A term written next to one is still found. They are known by their exact names only, so `&COPY;` or `&Mdash;` still counts as an unusual letter, and so does every reference to a letter, such as `&eacute;`. A name such as `&constructor;` is no longer taken for a known one.
 - `workflows/test/fixtures/guards.json` holds each pin on one line under the name of its node, so a diff of a pin shows the name beside it. The pins themselves are unchanged.
 

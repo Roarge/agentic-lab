@@ -19,6 +19,8 @@ export class DockerError extends Error {
 export interface DockerResponse {
   status: number;
   body: Buffer;
+  /** True when the body passed maxBodyBytes and was not read to its end. */
+  cut?: boolean;
 }
 
 export interface Mount {
@@ -78,7 +80,7 @@ export interface NetworkInspect {
 }
 
 export interface Docker {
-  request(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<DockerResponse>;
+  request(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; maxBodyBytes?: number }): Promise<DockerResponse>;
 }
 
 /** Docker over HTTP at baseUrl, for example http://socket-proxy:2375. */
@@ -100,7 +102,18 @@ export function httpDocker(baseUrl: string): Docker {
           },
           (res) => {
             const chunks: Buffer[] = [];
-            res.on('data', (c: Buffer) => chunks.push(c));
+            let size = 0;
+            res.on('data', (c: Buffer) => {
+              size += c.length;
+              // A body past its cap is not read on, and is answered as cut, with what came before the cap.
+              if (options.maxBodyBytes !== undefined && size > options.maxBodyBytes) {
+                chunks.push(c);
+                res.destroy();
+                resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks), cut: true });
+                return;
+              }
+              chunks.push(c);
+            });
             res.on('end', () => {
               resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks) });
             });
@@ -125,7 +138,7 @@ function message(res: DockerResponse): string {
   return res.body.toString('utf8').slice(0, 200);
 }
 
-async function call(docker: Docker, method: string, path: string, ok: number[], body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number }): Promise<DockerResponse> {
+async function call(docker: Docker, method: string, path: string, ok: number[], body?: unknown, options?: { signal?: AbortSignal; timeoutMs?: number; maxBodyBytes?: number }): Promise<DockerResponse> {
   const res = await docker.request(method, path, body, options);
   if (!ok.includes(res.status)) throw new DockerError(`${method} ${path.split('?')[0] ?? ''}: ${String(res.status)} ${message(res)}`, res.status);
   return res;
@@ -175,6 +188,18 @@ export async function containerOutput(docker: Docker, id: string, tailBytes: num
   const res = await call(docker, 'GET', `/containers/${enc(id)}/logs?stdout=1&stderr=1&tail=2000`, [200]);
   const out = demultiplex(res.body);
   return out.length > tailBytes ? out.subarray(out.length - tailBytes).toString('utf8') : out.toString('utf8');
+}
+
+/**
+ * The whole standard output of a container that has stopped, demultiplexed, or null when the stream passes maxBytes. Only
+ * stdout is read, so nothing written to stderr is taken for it.
+ */
+export async function containerStdout(docker: Docker, id: string, maxBytes: number): Promise<string | null> {
+  // Each frame has an 8-byte header, so the stream of maxBytes of output is a little longer than that.
+  const res = await call(docker, 'GET', `/containers/${enc(id)}/logs?stdout=1&stderr=0`, [200], undefined, { maxBodyBytes: maxBytes * 2 });
+  if (res.cut === true) return null;
+  const out = demultiplex(res.body);
+  return out.length > maxBytes ? null : out.toString('utf8');
 }
 
 /** Docker frames each chunk of a non-TTY stream with an 8-byte header. */
