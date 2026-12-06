@@ -2,6 +2,16 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-06
+
+### Added
+
+- A bug report for the node, m11, not yet filed in Linear: Weather Alert Get Many must answer failing statuses, Continue On Fail, HTML pages, unreadable and empty bodies and 203 as the other resources do, which ROA-14 did not (D-081). It is graded medium, depends on ROA-14 alone and stays outside the set of thirty with the split `none`.
+
+### Changed
+
+- `scripts/check-backlog.py` and the policy's test of the backlog expect 35 tasks, and the backlog check accepts m11's requirements without a dependency on their owners. `scripts/results.py` leaves out a task that has no Linear key yet (D-081).
+
 ## 2026-12-05
 
 ### Added
