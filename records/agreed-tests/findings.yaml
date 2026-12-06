@@ -101,3 +101,16 @@ findings:
       decisions: [D-080]
       rows: [563]
     date: 2026-12-05
+
+  - issue_key: ROA-32
+    tests_tag: tests/ROA-32/v1
+    tests_commit: 544fc451cd38263634a0a93fc71df84df82398c2
+    kind: not_passable
+    statement: >-
+      The step that reads the Sun events in order, at line 404 of `output.steps.mts`, captures the sentence after its first `event `,
+      and its pattern for each event needs that word, so it finds three events where the scenario lists four and fails whatever the
+      node outputs. All five attempts stopped on that scenario alone.
+    evidence:
+      linear_issues: [ROA-32]
+      rows: [600, 601, 602, 603, 604]
+    date: 2026-12-06

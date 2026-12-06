@@ -1,0 +1,1579 @@
+{
+  "generated_by": "scripts/routing-table.py",
+  "version": "566-e17015081a3e",
+  "inputs_sha256": "e17015081a3e1ae2d449e338b20f7cb12ed640eeca99292aa6a0e61117f7bbd2",
+  "last_row": 566,
+  "reference": {
+    "model": "claude-opus-5-5",
+    "effort": "medium"
+  },
+  "fixed_writer": {
+    "model": "claude-haiku-5-5",
+    "effort": "medium"
+  },
+  "attempts_max": 5,
+  "escalation": {
+    "check_failed": "same_variant",
+    "check_timed_out": "same_variant",
+    "review_blocking": {
+      "same_author": "same_variant",
+      "stronger_author": "stronger_variant",
+      "none": "same_variant"
+    },
+    "review_weakened_check": "person",
+    "last_attempt": "reference"
+  },
+  "variants": [
+    {
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "provider": "anthropic",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.0,
+      "figure": 0.4
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "provider": "anthropic",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.0,
+      "figure": 0.639
+    },
+    {
+      "model": "claude-opus-5-5",
+      "effort": "medium",
+      "provider": "anthropic",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 2.5,
+      "figure": 0.658
+    },
+    {
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "provider": "anthropic",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 2.5,
+      "figure": 0.658
+    },
+    {
+      "model": "glm-5p3-flash",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.0,
+      "figure": 0.37
+    },
+    {
+      "model": "deepseek-v4p1-flash-1017",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.0,
+      "figure": 0.385
+    },
+    {
+      "model": "hy4-flash",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.0,
+      "figure": null
+    },
+    {
+      "model": "minimax-m3",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.5,
+      "figure": null
+    },
+    {
+      "model": "glm-5p3",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 2.0,
+      "figure": 0.412
+    },
+    {
+      "model": "qwen4-max",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": false,
+      "why": "held_out",
+      "cost_cap_usd": 1.0,
+      "figure": null
+    },
+    {
+      "model": "kimi-k3p1-pro",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 1.5,
+      "figure": 0.597
+    },
+    {
+      "model": "kimi-k3",
+      "effort": "medium",
+      "provider": "fireworks",
+      "admitted": true,
+      "why": "",
+      "cost_cap_usd": 2.5,
+      "figure": 0.23
+    }
+  ],
+  "difficulties": {
+    "simple": {
+      "default": {
+        "model": "claude-haiku-5-5",
+        "effort": "medium"
+      },
+      "rule": "no_choice",
+      "e_reference": null,
+      "stronger": {
+        "claude-haiku-5-5@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "claude-sonnet-5-5@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "claude-opus-5-5@high": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        "glm-5p3-flash@medium": {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium"
+        },
+        "deepseek-v4p1-flash-1017@medium": {
+          "model": "glm-5p3",
+          "effort": "medium"
+        },
+        "hy4-flash@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "minimax-m3@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "glm-5p3@medium": {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium"
+        },
+        "qwen4-max@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3p1-pro@medium": {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3@medium": {
+          "model": "glm-5p3-flash",
+          "effort": "medium"
+        }
+      },
+      "ladder": [
+        {
+          "model": "kimi-k3",
+          "effort": "medium",
+          "pass_estimate": 0.8075,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3-flash",
+          "effort": "medium",
+          "pass_estimate": 0.8425,
+          "counted_runs": 0
+        },
+        {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium",
+          "pass_estimate": 0.84625,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3",
+          "effort": "medium",
+          "pass_estimate": 0.853,
+          "counted_runs": 0
+        },
+        {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium",
+          "pass_estimate": 0.89925,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.90975,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.9145,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "pass_estimate": 0.9145,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.94,
+          "counted_runs": 3
+        },
+        {
+          "model": "hy4-flash",
+          "effort": "medium",
+          "pass_estimate": 1.0,
+          "counted_runs": 3
+        }
+      ]
+    },
+    "medium": {
+      "default": {
+        "model": "claude-haiku-5-5",
+        "effort": "medium"
+      },
+      "rule": "no_choice",
+      "e_reference": null,
+      "stronger": {
+        "claude-haiku-5-5@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "claude-sonnet-5-5@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "claude-opus-5-5@high": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        "glm-5p3-flash@medium": {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium"
+        },
+        "deepseek-v4p1-flash-1017@medium": {
+          "model": "glm-5p3",
+          "effort": "medium"
+        },
+        "hy4-flash@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "minimax-m3@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "glm-5p3@medium": {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium"
+        },
+        "qwen4-max@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3p1-pro@medium": {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3@medium": {
+          "model": "glm-5p3-flash",
+          "effort": "medium"
+        }
+      },
+      "ladder": [
+        {
+          "model": "kimi-k3",
+          "effort": "medium",
+          "pass_estimate": 0.615,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3-flash",
+          "effort": "medium",
+          "pass_estimate": 0.685,
+          "counted_runs": 0
+        },
+        {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium",
+          "pass_estimate": 0.6925,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3",
+          "effort": "medium",
+          "pass_estimate": 0.706,
+          "counted_runs": 0
+        },
+        {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium",
+          "pass_estimate": 0.7985,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.8195,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.829,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "pass_estimate": 0.829,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.933333,
+          "counted_runs": 7
+        }
+      ]
+    },
+    "hard": {
+      "default": {
+        "model": "claude-haiku-5-5",
+        "effort": "medium"
+      },
+      "rule": "no_choice",
+      "e_reference": null,
+      "stronger": {
+        "claude-haiku-5-5@medium": {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium"
+        },
+        "claude-sonnet-5-5@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "claude-opus-5-5@high": {
+          "model": "claude-opus-5-5",
+          "effort": "high"
+        },
+        "glm-5p3-flash@medium": {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium"
+        },
+        "deepseek-v4p1-flash-1017@medium": {
+          "model": "glm-5p3",
+          "effort": "medium"
+        },
+        "hy4-flash@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "minimax-m3@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "glm-5p3@medium": {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium"
+        },
+        "qwen4-max@medium": {
+          "model": "claude-opus-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3p1-pro@medium": {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium"
+        },
+        "kimi-k3@medium": {
+          "model": "glm-5p3-flash",
+          "effort": "medium"
+        }
+      },
+      "ladder": [
+        {
+          "model": "kimi-k3",
+          "effort": "medium",
+          "pass_estimate": 0.23,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3-flash",
+          "effort": "medium",
+          "pass_estimate": 0.37,
+          "counted_runs": 0
+        },
+        {
+          "model": "deepseek-v4p1-flash-1017",
+          "effort": "medium",
+          "pass_estimate": 0.385,
+          "counted_runs": 0
+        },
+        {
+          "model": "glm-5p3",
+          "effort": "medium",
+          "pass_estimate": 0.412,
+          "counted_runs": 0
+        },
+        {
+          "model": "kimi-k3p1-pro",
+          "effort": "medium",
+          "pass_estimate": 0.597,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.6,
+          "counted_runs": 1
+        },
+        {
+          "model": "claude-sonnet-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.639,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "pass_estimate": 0.658,
+          "counted_runs": 0
+        },
+        {
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "pass_estimate": 0.658,
+          "counted_runs": 0
+        }
+      ]
+    }
+  },
+  "planner": {
+    "default": {
+      "model": "claude-opus-5-5",
+      "effort": "high"
+    },
+    "rule": "planner_reference",
+    "cost_cap_usd": 3.0,
+    "provider": "anthropic",
+    "sets": [
+      {
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "sets": 22
+      }
+    ]
+  },
+  "examples": {
+    "answers": [
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "no_choice",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "medium",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "no_choice",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "hard",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "no_choice",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": null,
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "no_choice",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "check_failed",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "check_timed_out",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": "same_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "simple",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": "stronger_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "stronger_variant",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "medium",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": "stronger_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "stronger_variant",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": "stronger_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "stronger_variant",
+          "model": "claude-sonnet-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_weakened_check",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "person",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "identity_leak",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "person",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 5,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "check_failed",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "reference_last",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "medium",
+          "attempt": 5,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_weakened_check",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "person",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "update",
+          "mode": "on",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium"
+          }
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "pull_request_writer",
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 1.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "update",
+          "mode": "shadow",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": {
+            "model": "qwen4-max",
+            "effort": "medium"
+          }
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "pull_request_writer",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [
+            {
+              "model": "qwen4-max",
+              "effort": "medium",
+              "why": "held_out"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "qwen4-max",
+            "effort": "medium",
+            "cause": "check_failed",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [
+            {
+              "model": "qwen4-max",
+              "effort": "medium",
+              "why": "held_out"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "update",
+          "mode": "shadow",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": {
+            "model": "no-such-model",
+            "effort": "medium"
+          }
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "pull_request_writer",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [
+            {
+              "model": "no-such-model",
+              "effort": "medium",
+              "why": "not_configured"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "no-such-model",
+            "effort": "medium",
+            "cause": "check_failed",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-opus-5-5",
+          "effort": "medium",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [
+            {
+              "model": "no-such-model",
+              "effort": "medium",
+              "why": "not_configured"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "medium",
+          "attempt": 5,
+          "earlier": {
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "cause": "check_failed",
+            "review_next_attempt": ""
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "same_variant",
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "provider": "anthropic",
+          "cost_cap_usd": 2.5,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "simple",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-opus-5-5",
+            "effort": "high",
+            "cause": "review_blocking",
+            "review_next_attempt": "stronger_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 0.5,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "plan",
+          "mode": "shadow",
+          "difficulty": null,
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 100.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "planner_reference",
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "provider": "anthropic",
+          "cost_cap_usd": 3.0,
+          "passed_over": [],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "plan",
+          "mode": "on",
+          "difficulty": null,
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 1.0,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-opus-5-5",
+              "effort": "high",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 0.5,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-haiku-5-5",
+              "effort": "medium",
+              "why": "budget"
+            },
+            {
+              "model": "claude-opus-5-5",
+              "effort": "medium",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "hard",
+          "attempt": 2,
+          "earlier": {
+            "model": "claude-haiku-5-5",
+            "effort": "medium",
+            "cause": "review_blocking",
+            "review_next_attempt": "stronger_author"
+          },
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 0.5,
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-sonnet-5-5",
+              "effort": "medium",
+              "why": "budget"
+            },
+            {
+              "model": "claude-opus-5-5",
+              "effort": "medium",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "shadow",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "anthropic": 0.5,
+          "fireworks": 0.5
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-haiku-5-5",
+              "effort": "medium",
+              "why": "budget"
+            },
+            {
+              "model": "claude-opus-5-5",
+              "effort": "medium",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      },
+      {
+        "ask": {
+          "source": "loop",
+          "stage": "write",
+          "mode": "on",
+          "difficulty": "simple",
+          "attempt": 1,
+          "earlier": null,
+          "pull_request_writer": null
+        },
+        "headroom": {
+          "fireworks": 100.0
+        },
+        "answer": {
+          "rule": "budget",
+          "model": null,
+          "effort": null,
+          "provider": null,
+          "cost_cap_usd": null,
+          "passed_over": [
+            {
+              "model": "claude-haiku-5-5",
+              "effort": "medium",
+              "why": "budget"
+            },
+            {
+              "model": "claude-opus-5-5",
+              "effort": "medium",
+              "why": "budget"
+            }
+          ],
+          "table": "566-e17015081a3e"
+        }
+      }
+    ],
+    "refused": [
+      {
+        "source": "replay",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "probe",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "off",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "gate",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "trivial",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 0,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": true,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1.0,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 6,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "cause": "check_failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "plan",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "cause": "check_failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "update",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium"
+        }
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null,
+        "pull_request_writer": null,
+        "issue_key": "x"
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "Claude Haiku",
+          "effort": "medium",
+          "cause": "check_failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "extreme",
+          "cause": "check_failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": [
+            "medium"
+          ],
+          "cause": "check_failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "cause": "Check failed",
+          "review_next_attempt": ""
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "cause": "check_failed",
+          "review_next_attempt": "none"
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 2,
+        "earlier": {
+          "model": "claude-haiku-5-5",
+          "effort": "medium",
+          "review_next_attempt": "",
+          "extra": 1
+        },
+        "pull_request_writer": null
+      },
+      {
+        "source": "loop",
+        "stage": "write",
+        "mode": "shadow",
+        "difficulty": "simple",
+        "attempt": 1,
+        "earlier": null
+      }
+    ]
+  }
+}
