@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { compileTerms, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+import { compileTerms, hasUnusualLetter, HIDDEN, IdentityTermError, scanText, scanUnusualLetters, stripHidden, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -155,5 +158,49 @@ describe('identity term matcher', () => {
     assert.throws(() => compileTerms(['ok', 'b[']), IdentityTermError);
     assert.throws(() => compileTerms(Array.from({ length: 201 }, (_, i) => `t${String(i)}x`)), IdentityTermError);
     assert.equal(termProblem('claude-opus 5.5/x_y'), undefined);
+  });
+});
+
+/** workflows/src/lib/text.js, found from this file upwards. */
+function textHelpers(): string {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 8; i++) {
+    const candidate = path.join(dir, 'workflows', 'src', 'lib', 'text.js');
+    if (existsSync(candidate)) return readFileSync(candidate, 'utf8');
+    dir = path.dirname(dir);
+  }
+  throw new Error('workflows/src/lib/text.js not found');
+}
+
+describe('characters that hide or split a name', () => {
+  const hidden: string[] = [];
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const ch = String.fromCodePoint(cp);
+    HIDDEN.lastIndex = 0;
+    if (HIDDEN.test(ch)) hidden.push(ch);
+  }
+
+  it('are the characters clean() in the workflow takes out, written the same', () => {
+    const m = /export const clean = \(t\) => String\(t\)\.replace\(\/(.*?)\/gu, ''\);/.exec(textHelpers());
+    assert.ok(m, 'clean() not found in text.js');
+    assert.equal(HIDDEN.source, m[1]);
+    assert.equal(HIDDEN.flags, 'gu');
+    assert.ok(!hidden.includes('\t') && !hidden.includes('\n'));
+    assert.ok(hidden.length > 4000, String(hidden.length));
+  });
+
+  it('do not keep a word split by any one of them from being found', () => {
+    const matcher = compileTerms(['secretmodel']);
+    const missed = hidden.filter((ch) => matcher.lineHits(`made by secret${ch}model.`).length === 0);
+    assert.deepEqual(missed.map((ch) => ch.codePointAt(0)?.toString(16)), []);
+  });
+
+  it('do not hide a name they stand next to', () => {
+    const matcher = compileTerms(['secretmodel']);
+    for (const ch of ['\u0001', '\u0085', '\u2028', '\u0600', '\ufff9']) {
+      assert.deepEqual(matcher.lineHits(`x${ch}secretmodel`), [0], ch.codePointAt(0)?.toString(16));
+    }
+    assert.equal(stripHidden('a\u200bb\tc'), 'ab\tc');
   });
 });

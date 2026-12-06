@@ -232,6 +232,24 @@ describe('the scan before a review', () => {
     }
   });
 
+  it('finds a term split by a format character the workflow would take out, in the material, an added line and a commit message', async () => {
+    const split = (c: string): string => `secret${c}model`;
+    const repo = makeRepo({ 'README.md': 'x\n' });
+    const head = apply(repo.dir, { write: { 'src/b.ts': `// by ${split('\ufff9')}\n` }, message: `Made by ${split('\u{13430}')}` });
+    const dest = path.join(scratch(), 'copy');
+    try {
+      const r = review(repo.base, head, { material: { 'issue.md': `Mentions ${split('\u0600')}.\n` } });
+      delete r.tests_tag;
+      await makeReviewCopy(repo.dir, dest, r);
+      const scan = await scanReview(dest, r, TERMS, POLICY, 1_000_000);
+      const where = scan.findings.filter((f) => f.rule === 'identity_term').map((f) => `${f.path.startsWith('commit:') ? 'commit' : f.path} ${f.field ?? ''}`.trim()).sort();
+      assert.deepEqual(where, ['commit message', 'material:issue.md', 'src/b.ts content']);
+      assert.deepEqual(verdictFindings(TERMS, `{"outcome":"pass"} ${split('\u{110bd}')}`).map((f) => f.rule), ['identity_term']);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
   it('finds an unusual letter in the material', async () => {
     const { repo, base, head } = setUp();
     const dest = path.join(scratch(), 'copy');

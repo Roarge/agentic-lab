@@ -30,6 +30,8 @@ FROM build AS test
 COPY compose.yaml ./
 COPY config/models.yaml config/
 COPY config/generated/loop-config.json config/generated/
+# The characters the identity scan takes out are held equal to those clean() takes out in the workflow.
+COPY workflows/src/lib/text.js workflows/src/lib/
 RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 RUN npm run typecheck --workspace services/runner && npm run lint --workspace services/runner && npm test --workspace services/runner
 
