@@ -265,7 +265,12 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 `router.mode` in `config/loop.yaml` says whether an execution asks the router in the control service (D-081). Off: nothing asks it. Shadow: an execution asks, records the answer and goes on as when off. On: the answer is applied. Shadow to on is a person's decision, once shadow mode has answered every ask on at least 10 planned issues, in a pull request with the shadow figures attached. Back to shadow or off is a configuration push and can be made at once. The stop switch stops the router with everything else.
 
-The router answers from `config/generated/routing-table.json` as it was when the control image was built, and every answer names that table's version, the last Run log row it read and the start of the hash of its inputs. A table written since reaches the router only with a new control image. The control service does not start when the table is missing or malformed, or when its own answer to one of the examples in the table differs from the one the table gives. Then run `npm run results`, check that `scripts/routing-table.py --check` passes and the control service's tests pass on that table, and build the image again.
+The router answers from `config/generated/routing-table.json` as it was when the control image was built, and every answer names that table's version, the last Run log row it read and the start of the hash of its inputs. A table written since reaches the router only with a new control image. The control service does not start when the table is missing, malformed or at odds with itself, or when its own answer to one of the examples in the table differs from the one the table gives. It cannot tell a table older than the records from a current one, so the check of that comes before the image is built. No script builds the control image. From the root of a checkout that holds the policy:
+
+1. `python3 scripts/routing-table.py --check`. When it fails, run `npm run results` and bring the table and the routing record to the default branch in a change of their own, then check again.
+2. `docker build -f services/control/Dockerfile --target test .`, which runs the control service's tests, the real policy's among them, on that table.
+3. `docker build -f services/control/Dockerfile -t agentic-lab/control .`
+4. `docker compose up -d control`
 
 ## Not built yet
 
