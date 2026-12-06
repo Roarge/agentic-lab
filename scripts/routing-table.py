@@ -632,7 +632,7 @@ def route(t, ask, headroom):
         if step not in ("same_variant", "stronger_variant") or cause == "review_weakened_check":
             out["rule"] = "person"
             return out
-        # The last attempt goes to the reference, unless the attempt before it was on a variant above the reference.
+        # The last counted attempt goes to the reference, unless the attempt before it was on a variant above the reference.
         if attempt == t["attempts_max"] and not above(t, tag(earlier), ref):
             start, word = ref, "reference_last"
         elif step == "same_variant":

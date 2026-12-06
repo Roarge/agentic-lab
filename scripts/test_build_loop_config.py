@@ -441,6 +441,51 @@ class AppLogin(unittest.TestCase):
         self.refused(None)
 
 
+class NotCounted(unittest.TestCase):
+    """The rows of the Run log whose attempts do not count against
+    attempts.max: those a fault in the test set-up stopped, as a finding in
+    records/agreed-tests/findings.yaml names them (D-080, D-085)."""
+
+    def test_only_the_rows_of_a_fault_in_the_test_set_up_are_taken(self):
+        findings = [{"kind": "set_up_fault", "evidence": {"rows": [563, 12]}}, {"kind": "not_passable", "evidence": {"rows": [547, 548]}},
+                    {"kind": "clash", "evidence": {"rows": [530]}}, {"kind": "fault_got_past", "evidence": {"rows": [330]}},
+                    {"kind": "not_passable", "evidence": {"github_issues": [57]}}]
+        self.assertEqual(build.not_counted(findings), [12, 563])
+        self.assertEqual(build.not_counted([]), [])
+
+    def test_a_finding_past_the_bound_is_refused_here_as_well(self):
+        with self.assertRaises(SystemExit) as caught:
+            build.not_counted([{"kind": "set_up_fault", "evidence": {"rows": [1, 2, 3]}}])
+        self.assertIn("at most 2", str(caught.exception.code))
+
+    def test_the_loop_the_results_page_and_the_routing_record_leave_out_the_same_rows(self):
+        results = build.results
+        log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+        findings = results.load_findings(log)
+        carried = set(build.build()["attempts"]["not_counted"])
+        self.assertEqual(carried, results.stopped_by_set_up(findings))
+        spec = importlib.util.spec_from_file_location("routing_table", HERE / "routing-table.py")
+        rt = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rt)
+        routing = rt.load()[0]
+        variants = {rt.key(v) for v in routing["variants"]}
+        runs = {r["row"]["id"]: r["reason"] for r in rt.sort_runs(log, rt.split_of_each_issue(), variants, findings)}
+        # The routing record counts none of them in a cell. Row 563 is left out there first for its task, outside the thirty,
+        # so the record lists it for that reason, and it would be left out for the fault in the set-up otherwise.
+        self.assertTrue(all(runs.get(x) is not None for x in carried), {x: runs.get(x) for x in carried})
+        self.assertTrue({x for x, why in runs.items() if why == "set_up"} <= carried)
+        split = dict(rt.split_of_each_issue(), **{log_row["issue_key"]: "calibration" for log_row in log if log_row["id"] in carried})
+        runs = {r["row"]["id"]: r["reason"] for r in rt.sort_runs(log, split, variants, findings)}
+        self.assertEqual({x for x, why in runs.items() if why == "set_up"}, carried)
+
+    def test_the_bound_is_the_one_the_workflow_keeps(self):
+        source = (HERE.parent / "workflows" / "src" / "issue-to-pull-request.js").read_text()
+        self.assertIn(f"const MOST_NOT_COUNTED = {build.results.NOT_COUNTED_PER_SET};", source)
+
+    def test_the_findings_are_among_the_inputs_of_the_hash(self):
+        self.assertIn(build.results.FINDINGS, build.HASHED)
+
+
 class RouterSection(unittest.TestCase):
     """Whether an execution asks the router, and whether it applies the answer
     (D-082). Off asks nothing, shadow asks and records, on applies."""
@@ -477,7 +522,7 @@ class AttemptsSection(unittest.TestCase):
         self.assertIn("attempts", str(caught.exception.code))
 
     def test_the_real_files_build(self):
-        self.assertEqual(build.build()["attempts"], {"max": 5})
+        self.assertEqual(build.build()["attempts"], {"max": 5, "not_counted": [563]})
 
     def test_takes_a_whole_number_from_1_to_10(self):
         for most in (1, 3, 10):
