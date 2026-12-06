@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- `scripts/results.py` names `tests_broken_by_default` among the causes whose rows are never an attempt, so such a row stays out of the count by its cause and not only because it has no run (D-099).
 - `workflows/test/fixtures/guards.json` holds each pin on one line under the name of its node, so a diff of a pin shows the name beside it. The pins themselves are unchanged.
 
 ### Added

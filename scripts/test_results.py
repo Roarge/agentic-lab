@@ -510,6 +510,15 @@ class Attempts(unittest.TestCase):
         results.attempts(out, log, [])
         self.assertNotIn("not counted", "\n".join(out))
 
+    def test_a_row_whose_tests_the_default_branch_broke_is_never_an_attempt(self):
+        # Even with a cost and a run recorded, as a row written by mistake might have, the cause alone keeps it out.
+        broken = self.write(520, 2, 0.0, None, outcome="failed", cause="tests_broken_by_default")
+        self.assertTrue(broken["run_id"])
+        log = [self.write(519, 1, 0.05, 1, outcome="failed", cause="check_failed"), broken,
+               self.write(521, 2, 0.04, 0, pr_number=9, review_outcome="pass", review_cost_usd=0.07)]
+        self.assertFalse(results.ran(broken))
+        self.assertEqual(results.attempt_numbers(log), {519: 1, 521: 2})
+
     def test_another_tag_starts_the_count_again(self):
         log = [self.write(1, 1, 0.05, 1), self.write(2, 1, 0.05, 0, tests_tag="tests/ROA-11/v2")]
         self.assertEqual(results.attempt_numbers(log), {1: 1, 2: 1})
