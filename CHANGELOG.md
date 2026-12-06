@@ -7,6 +7,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 ### Added
 
 - The settling writer's prompt names the skill `resolving-conflicts`, which the node's repository adds in its pull request 31: read why each side exists before settling a hunk, keep both where they fit, name what was dropped, invent nothing, run `npm run check` before committing and never abort (D-087).
+- The runner starts the agent's container with Docker's init (`Init: true`), which reaps the processes the harness ends before each step, and the harness stands under it as its one child, taking every process but the two as the agent's (D-087). As PID 1 those processes stayed as zombies. A test runs the pinned SDK through a resumed session after the processes of the first step were ended.
 
 - D-087 is deployed since 18:07 UTC on 6 December 2026: the harness and runner images from `9f3e364` (the previous ones tagged `before-d087`), `Issue to pull request` at version `ea783ff7`, the draft of `Probe a writer` at `479b1d76` and the loop configuration `516d4ceb2526`. A probe on `claude-haiku-5-5` recorded the six skills of the node's repository in its row.
 

@@ -516,6 +516,16 @@ describe('the writer runs the checks as verification does', () => {
   });
 });
 
+describe('the agent container', () => {
+  it('runs the harness under Docker\'s init, which reaps what the harness ends, and the other containers without it', () => {
+    const volume = dataVolume('v');
+    const agent = agentSpec({ image: 'h', instance: 'i', run: 'r', role: 'writer', network: 'n', volume, workRel: 'w', taskRel: 't', outRel: 'o', depsRel: null, memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
+    assert.equal(agent.HostConfig.Init, true);
+    const verify = verifySpec({ image: 'h', instance: 'i', id: 'v', volume, copyRel: 'c', depsRel: null, command: ['npm'], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
+    assert.equal(verify.HostConfig.Init, undefined);
+  });
+});
+
 describe('CPU limits', () => {
   const base = { RUNNER_BIND: '127.0.0.1', RUNNER_DATA_DIR: '/d', RUNNER_DATA_VOLUME: 'v', RUNNER_OUT_NETWORK: 'n', RUNNER_HARNESS_IMAGE: 'h', RUNNER_EGRESS_IMAGE: 'e', RUNNER_NPM_IMAGE: 'm' };
 
