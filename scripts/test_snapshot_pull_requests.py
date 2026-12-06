@@ -1,4 +1,5 @@
-"""The parts of the pull request snapshot that read git's output."""
+"""The parts of the pull request snapshot that read git's output, and the time a snapshot is stamped with."""
+import datetime
 import importlib.util
 import unittest
 from pathlib import Path
@@ -48,6 +49,47 @@ class Snapshot(unittest.TestCase):
         self.assertEqual(snapshot.reverted_ids('Revert "Add x"\n\nThis reverts commit 0123456789abcdef0123456789abcdef01234567.'),
                          ["0123456789abcdef0123456789abcdef01234567"])
         self.assertEqual(snapshot.reverted_ids("Fix the revert of commit abc"), [])
+
+
+class TakenAt(unittest.TestCase):
+    """A snapshot of 6 December 2026 was stamped 20:55:34 but read its list of pull requests before 20:55:28, when one
+    was merged, so the merge was missing from a snapshot that claimed a later time. GitHub is made up here, and its clock
+    moves on ten seconds with every read."""
+
+    SOURCE = {"repository": "o/r", "app_login": "bot", "required_check": "check", "issue_key_pattern": "ROA-[0-9]+"}
+
+    def setUp(self):
+        self.clock = datetime.datetime(2026, 12, 6, 20, 55, 0, tzinfo=datetime.timezone.utc)
+        self.reads = []
+        self.saved = (snapshot.gh, snapshot.now)
+        snapshot.gh = self.fake_gh
+        snapshot.now = lambda: self.clock
+
+    def tearDown(self):
+        snapshot.gh, snapshot.now = self.saved
+
+    def fake_gh(self, path):
+        self.reads.append((self.clock, path))
+        self.clock += datetime.timedelta(seconds=10)
+        commit = {"sha": "a" * 40, "commit": {"committer": {"date": "2026-12-06T20:40:00Z"}, "message": "x"}}
+        if path == "repos/o/r":
+            return {"default_branch": "main"}
+        if path.startswith("repos/o/r/pulls?"):
+            return [{"number": 35, "title": "A change (ROA-71)", "user": {"login": "bot"}, "head": {"ref": "issue/ROA-71-x"},
+                     "state": "open", "draft": False, "created_at": "2026-12-06T20:51:40Z", "closed_at": None,
+                     "merged_at": None, "merge_commit_sha": None}]
+        if path.endswith("/commits") or path.startswith("repos/o/r/commits?"):
+            return [commit]
+        if path.endswith("/check-runs"):
+            return {"check_runs": []}
+        return []
+
+    def test_the_stamp_is_taken_before_the_first_read(self):
+        taken = snapshot.when(snapshot.snapshot(self.SOURCE, None)["taken_at"])
+        self.assertGreater(len(self.reads), 5)
+        self.assertLessEqual(taken, self.reads[0][0])
+        listed = next(at for at, path in self.reads if path.startswith("repos/o/r/pulls?"))
+        self.assertLess(taken, listed)
 
 
 if __name__ == "__main__":
