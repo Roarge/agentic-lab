@@ -195,9 +195,9 @@ reviewer:
   api_version: "2026-10-21"
   # Thinking counts against this. A verdict that is cut short is no verdict.
   max_output_tokens: 12000
-  # Four minutes. With 20 for the writer, 11 for the check of the agreed tests,
-  # 15 for the check and 10 for CI the attempt stays inside the hour that n8n
-  # allows one execution (D-029, D-098).
+  # Four minutes. With 18 for the writer, 11 for the check of the agreed tests,
+  # 15 for the check and 10 for CI the attempt leaves 2 minutes of the hour that
+  # n8n allows one execution (D-029, D-098).
   timeout_s: 240
   # The largest request that is sent to the reviewer, in bytes of its
   # instructions and message. The ledger holds what a request of this size
@@ -230,10 +230,11 @@ run:
     cost_usd: 1.0
     requests: 400
     max_in_flight: 4
-    # 20 minutes. With 11 for the check of the agreed tests, 15 for the check,
-    # 10 for CI and 4 for the review an attempt stays inside the hour that n8n
-    # allows one execution (D-029, D-098). It was 25 before that check.
-    wall_clock_s: 1200
+    # 18 minutes. With 11 for the check of the agreed tests, 15 for the check,
+    # 10 for CI and 4 for the review an attempt leaves 2 minutes of the hour that
+    # n8n allows one execution for every other step (D-029, D-098). It was 25
+    # before that check.
+    wall_clock_s: 1080
     max_turns: 80
 
 # What a writer's change may touch. The forbidden paths repeat the node

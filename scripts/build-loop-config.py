@@ -174,6 +174,9 @@ EXECUTION_S = 3600
 CHANGE_CHECK_S = 900
 CI_WAIT_S = 600
 TESTS_CLONES_S = 60
+# What an execution keeps for every step that has no time of its own here: the
+# gate, Linear, the budget, the record and the Run log (D-098).
+SPARE_S = 120
 
 
 def tests_before_section(section, run, planner, reviewer):
@@ -187,11 +190,11 @@ def tests_before_section(section, run, planner, reviewer):
             fail(f"loop.yaml: tests_before.{key} must be a whole number from 30 to {top}")
     recheck = 2 * section["recheck_timeout_s"] + TESTS_CLONES_S
     attempt = run["caps"]["wall_clock_s"] + recheck + CHANGE_CHECK_S + CI_WAIT_S + reviewer["timeout_s"]
-    if attempt > EXECUTION_S:
-        fail(f"loop.yaml: a writer's attempt can take {attempt} s with the recheck of its tests, past the {EXECUTION_S} s of one execution")
+    if attempt + SPARE_S > EXECUTION_S:
+        fail(f"loop.yaml: a writer's attempt can take {attempt} s with the recheck of its tests, which leaves less than {SPARE_S} s of the {EXECUTION_S} s of one execution")
     planning = planner["caps"]["wall_clock_s"] + 2 * section["timeout_s"] + TESTS_CLONES_S
-    if planning > EXECUTION_S:
-        fail(f"loop.yaml: planning can take {planning} s with the check of its tests, past the {EXECUTION_S} s of one execution")
+    if planning + SPARE_S > EXECUTION_S:
+        fail(f"loop.yaml: planning can take {planning} s with the check of its tests, which leaves less than {SPARE_S} s of the {EXECUTION_S} s of one execution")
     return {**section, "request_timeout_ms": {"plan": (2 * section["timeout_s"] + TESTS_CLONES_S) * 1000, "write": recheck * 1000}}
 
 

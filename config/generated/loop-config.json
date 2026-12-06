@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "6595ea034129ec9a8736172644e9ad7729335206b1eaf8a48026af91808b3a0a",
+  "inputs_sha256": "a31a62f1cd0fce096e88cd0d5b5fe5737b237bc11e39c04ca1362c7bec938102",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -44,7 +44,7 @@
       "cost_usd": 1.0,
       "requests": 400,
       "max_in_flight": 4,
-      "wall_clock_s": 1200,
+      "wall_clock_s": 1080,
       "max_turns": 80
     }
   },

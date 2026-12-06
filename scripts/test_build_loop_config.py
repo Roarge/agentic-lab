@@ -643,11 +643,18 @@ class TestsBeforeTimes(unittest.TestCase):
         self.assertEqual(t["request_timeout_ms"]["write"], (2 * 300 + 60) * 1000)
         self.assertEqual(t["request_timeout_ms"]["plan"], (2 * 900 + 60) * 1000)
         attempt = self.LOOP["run"]["caps"]["wall_clock_s"] + 660 + 900 + 600 + self.LOOP["reviewer"]["timeout_s"]
-        self.assertLessEqual(attempt, 3600)
+        self.assertLessEqual(attempt + 120, 3600)
 
     def test_refuses_a_writer_whose_attempt_no_longer_fits_with_the_recheck(self):
         with self.assertRaises(SystemExit):
             self.times(self.section(), writer=1500)
+
+    def test_keeps_two_minutes_of_the_hour_for_the_other_steps(self):
+        self.times(self.section(), writer=1080)
+        with self.assertRaises(SystemExit):
+            self.times(self.section(), writer=1081)
+        with self.assertRaises(SystemExit):
+            self.times(self.section(), writer=1200)
 
     def test_refuses_a_recheck_longer_than_five_minutes_a_run(self):
         with self.assertRaises(SystemExit):
