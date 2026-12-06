@@ -1719,3 +1719,13 @@ The script builds the links so, and its tests check every ask on the records and
 **Left open.** Sun and Moon items have the same gap, and no issue gives them their product. s12 does not cover them.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 36 tasks. The router's table is built again, since `grading.yaml` is among its inputs (D-082). s12 was filed as ROA-69 on 6 December 2026 and given the ready label in Todo.
+
+## D-084 Sun and Moon items without the full source block are filed as a bug outside the set of thirty
+
+*2026-12-06. The gap D-083 left open, filed as D-083 filed Weather Alert's and Nowcast's.*
+
+**What happened.** Get Sun Events and Get Moon Events give items whose `source` holds only `attribution` and `licenceUrl`, with `derived` and `derivedNote` on simplified items, where R-OUT-04 asks every item for `fetchedAt`, `revalidatedAt`, `expires`, `lastModified`, `fromStore` and `product`. The node's record of ROA-13 kept the credit alone for Sun and Moon items until an issue gave their product, and m07 and s08 each left the `source` block to m10, so no issue gave it.
+
+**Decision.** It is filed as s13 in `subjects/met-norway/`, a bug from a maintainer in the form of s12: one criterion for each field of R-OUT-04 on both operations in Simplified and Raw output, one for the whole block, and a test for each that fails before the change. `product` is `sunrise/3.0` for both operations, named by the path and version of the requests `/sunrise/3.0/sun` and `/sunrise/3.0/moon` in section 2 of the specification, as the other products are. Simplified items keep `derived` and `derivedNote` (R-OUT-06), and raw items carry neither. Its tier is simple, its split `none` (D-071). It depends on ROA-18, which added both operations, and ROA-19, which gave their items `timeUtc` and the derived marking. ROA-19 depends on m10, the owner of R-OUT-04 to R-OUT-06, so the backlog check needs no exception for it.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 37 tasks, and the router's table is built again from the changed grading file (D-082).
