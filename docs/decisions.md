@@ -1707,3 +1707,15 @@ The script builds the links so, and its tests check every ask on the records and
 **Left open.** What the workflow does with `person` when a person has put the ready label back after such an attempt is for piece 5, when the answer is applied. A provider that fails during a run is not replaced inside the attempt, as the plan says.
 
 **Not verified.** Nothing calls `POST /route`. The control image with the table has not been built in this session, and CI builds no image. Headroom has been read only from ledgers made in tests, not from a month of real spend.
+
+## D-083 Weather Alert and Nowcast items without the full source block are filed as a bug outside the set of thirty
+
+*2026-12-06. Applies D-071 and D-081 to a gap that no issue owned.*
+
+**What happened.** After ROA-68 was merged on 6 December 2026 at 15:52 UTC (pull request 27 in the node's repository, merge commit `55f3d9d6`), the items of Weather Alert Get Many and Nowcast Get still carry a `source` with only `attribution` and `licenceUrl`, and `warning` after a 203. R-OUT-04 asks every item for `fetchedAt`, `revalidatedAt`, `expires`, `lastModified`, `fromStore` and `product`. Forecast, Ocean Forecast, Subseasonal Forecast, Tide, Air Quality and Text Forecast items carry them, and the node's chain of products has no entry for MetAlerts or Nowcast. m10 (ROA-13) gave the full block to Forecast items and left the value of `product` for each other product to that product's own issue. m06 and s09 each left the `source` block to m10, so neither of them gave it, and the node's record of ROA-13 kept the credit alone for Sun and Moon items on the same ground.
+
+**Decision.** It is filed as s12 in `subjects/met-norway/`, a bug from a maintainer, with one criterion for each field of R-OUT-04 on both resources in Simplified and Raw output, one for the whole block with the credit of R-OUT-05, and a test for each that fails before the change. `product` is `metalerts/2.0` and `nowcast/2.0`, named by the path and version of the request as `airqualityforecast/0.1`, `tidalwater/1.1` and `textforecast/3.0` are. Its tier is simple, a value and an entry in one chain. Its split is `none`, as D-071 gives an issue filed later. It depends on ROA-14, ROA-68 and ROA-24, which added Nowcast. It verifies R-OUT-04 and R-OUT-05 without depending on their owner m10, which was merged on 5 December 2026 at 01:49 UTC as pull request 15, before ROA-24 and ROA-14, and the backlog check accepts the two pairs as it accepts m11's (D-081).
+
+**Left open.** Sun and Moon items have the same gap, and no issue gives them their product. s12 does not cover them.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 36 tasks. The router's table is built again, since `grading.yaml` is among its inputs (D-082).
