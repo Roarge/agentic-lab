@@ -167,6 +167,38 @@ def router_section(section):
     return {"mode": section["mode"]}
 
 
+# What one execution of the loop may take, and the steps of a writer's attempt
+# that are not set in loop.yaml (D-029): the check of the change and the wait
+# for CI. A check of the agreed tests also clones the repository twice.
+EXECUTION_S = 3600
+CHANGE_CHECK_S = 900
+CI_WAIT_S = 600
+TESTS_CLONES_S = 60
+# What an execution keeps for every step that has no time of its own here: the
+# gate, Linear, the budget, the record and the Run log (D-099).
+SPARE_S = 120
+
+
+def tests_before_section(section, run, planner):
+    """The times of the check of the agreed tests, and that an attempt still
+    fits in one execution with the writer's recheck in it (D-099)."""
+    if not isinstance(section, dict) or set(section) != {"timeout_s", "recheck_timeout_s"}:
+        fail("loop.yaml: tests_before must have timeout_s and recheck_timeout_s and nothing else")
+    for key, top in (("timeout_s", 1500), ("recheck_timeout_s", 300)):
+        v = section[key]
+        if not isinstance(v, int) or isinstance(v, bool) or not 30 <= v <= top:
+            fail(f"loop.yaml: tests_before.{key} must be a whole number from 30 to {top}")
+    recheck = 2 * section["recheck_timeout_s"] + TESTS_CLONES_S
+    # The review has an execution of its own (D-092), so it is not in the sum.
+    attempt = run["caps"]["wall_clock_s"] + recheck + CHANGE_CHECK_S + CI_WAIT_S
+    if attempt + SPARE_S > EXECUTION_S:
+        fail(f"loop.yaml: a writer's attempt can take {attempt} s with the recheck of its tests, which leaves less than {SPARE_S} s of the {EXECUTION_S} s of one execution")
+    planning = planner["caps"]["wall_clock_s"] + 2 * section["timeout_s"] + TESTS_CLONES_S
+    if planning + SPARE_S > EXECUTION_S:
+        fail(f"loop.yaml: planning can take {planning} s with the check of its tests, which leaves less than {SPARE_S} s of the {EXECUTION_S} s of one execution")
+    return {**section, "request_timeout_ms": {"plan": (2 * section["timeout_s"] + TESTS_CLONES_S) * 1000, "write": recheck * 1000}}
+
+
 def attempts_section(section):
     """The attempts section of the generated file: the most attempts the
     workflow makes at an issue against one version of its agreed tests
@@ -722,6 +754,7 @@ def build():
         "merge": merge,
         "gate": gate,
         "reviewer": reviewer,
+        "tests_before": tests_before_section(loop.get("tests_before"), loop["run"], planner),
         "safety": safety,
         "probe": loop["probe"],
         "replay": loop["replay"],

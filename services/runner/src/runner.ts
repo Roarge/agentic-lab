@@ -48,6 +48,8 @@ import {
   NODE_MODULES_CACHE_DIRS,
   PROXY_ADMIN_PORT,
   proxySpec,
+  REPORT_MOUNT,
+  REPORTER_MOUNT,
   verifySpec,
   type Volume,
 } from './sandbox.js';
@@ -57,7 +59,8 @@ import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { classify, suiteOutcome, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -252,6 +255,24 @@ export async function alignLockfileTime(copy: string, depsDir: string, key: stri
 }
 
 const STOP_WAIT_MS = 6_000;
+
+/**
+ * The suite as the runner runs it to judge a set of agreed tests (D-099). The reporter is the runner's own, mounted
+ * read-only, because Vitest's JSON reporter keeps only the stack of an error and QuickPickle's stack of a scenario has no
+ * message, so an undefined step could not be told from any other failure. It writes the report to a directory the runner
+ * makes empty for each run, outside the copy of the repository, so no file of the tree under test can stand in for it.
+ */
+const TESTS_REPORT = 'report.json';
+export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
+/** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
+const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
+
+/** The directories a verify container can write, which its disk watch measures together under one cap (D-099). */
+export function verifyDiskDirs(copy: string, reportDir?: string): string[] {
+  return reportDir === undefined ? [copy] : [copy, reportDir];
+}
+
+export type TestsBeforeResult = { base_sha: string; head_sha: string; duration_ms: number } & ({ error: string } | TestsBeforeAnswer);
 
 export interface VerifyResult {
   exit_code: number | null;
@@ -938,18 +959,70 @@ export class Runner {
     }
   }
 
-  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest): Promise<VerifyResult> {
+  /**
+   * Whether the agreed tests of an issue fail on the workspace's head only for want of the implementation (D-099). The
+   * suite runs on the default branch alone and on the head, each in a verify container of its own with the runner's
+   * reporter, and testsbefore.ts compares the two reports. Nothing is cached between calls. The command is the runner's
+   * own, so the caller names only the issue and the time allowed.
+   */
+  async testsBefore(id: string, req: TestsBeforeRequest): Promise<TestsBeforeResult> {
+    const ws = this.workspace(id);
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
+    const base = ws.merge !== undefined ? ws.merge.default_sha : ws.base_sha;
+    const head = ws.head_sha;
+    if (base === head) throw new RunnerError(409, 'the workspace has no commit beyond the default branch', 'nothing_to_check');
+    const started = Date.now();
+    const suite = async (commit: string): Promise<{ files: ReportFile[] } | { error: string }> => {
+      const vid = newId('v');
+      await this.#verifySlots.acquire(vid);
+      try {
+        const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, report: TESTS_REPORT });
+        return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), report: typeof r.report === 'string' ? r.report : null });
+      } finally {
+        this.#verifySlots.release();
+      }
+    };
+    const before = await suite(base);
+    const after = 'files' in before ? await suite(head) : null;
+    const duration_ms = Date.now() - started;
+    const common = { base_sha: base, head_sha: head, duration_ms };
+    if (!('files' in before)) {
+      this.#log('tests_before_done', { workspace_id: id, error: 'base_' + before.error, duration_ms });
+      return { ...common, error: 'base_' + before.error };
+    }
+    if (after === null || !('files' in after)) {
+      const error = 'head_' + (after === null ? 'not_run' : after.error);
+      this.#log('tests_before_done', { workspace_id: id, error, duration_ms });
+      return { ...common, error };
+    }
+    const answer = classify(before.files, after.files, req.key);
+    this.#log('tests_before_done', { workspace_id: id, fit: answer.fit, tests: answer.tests, duration_ms });
+    return { ...common, ...answer };
+  }
+
+  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest, at?: { commit: string; report: string }): Promise<VerifyResult & { report?: string | null }> {
     const id = ws.id;
     const copyRel = this.#rel(id, 'verify', vid);
     const copy = this.#abs(copyRel);
-    const head = ws.head_sha;
+    const head = at === undefined ? ws.head_sha : at.commit;
     await this.#withLock(id, async () => {
       await fs.mkdir(path.dirname(copy), { recursive: true });
       await cloneReachable(this.#abs(this.#rel(id, 'base')), copy);
     });
     let containerId: string | null = null;
     const started = Date.now();
+    // The directory for a report, outside the copy and made empty here. One that is there already is refused.
+    const reportRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-report');
+    const reporterRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-reporter');
     try {
+      if (reportRel !== undefined && reporterRel !== undefined) {
+        // The runner and the container run as the same user, so the directory needs no more than its owner's rights. It is
+        // watched with the copy, under the same cap, so a write to it cannot fill the disk.
+        await fs.mkdir(this.#abs(reportRel), { recursive: false, mode: 0o700 });
+        await fs.mkdir(this.#abs(reporterRel), { recursive: false });
+        await fs.writeFile(path.join(this.#abs(reporterRel), TESTS_REPORTER_FILE), testsReporter(`${REPORT_MOUNT}/${TESTS_REPORT}`), { flag: 'wx', mode: 0o444 });
+      }
       await git(['checkout', '-q', '-f', '--detach', head], { cwd: copy });
       await git(['remote', 'remove', 'origin'], { cwd: copy });
       const depsRel = ws.deps.status === 'ready' && ws.deps.key !== null ? path.posix.join('deps', ws.deps.key, 'node_modules') : null;
@@ -969,6 +1042,7 @@ export class Runner {
           volume: this.#volume,
           copyRel,
           depsRel,
+          ...(reportRel === undefined || reporterRel === undefined ? {} : { reportRel, reporterRel }),
           command: req.command,
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
@@ -981,7 +1055,7 @@ export class Runner {
       const timeout = AbortSignal.timeout(req.timeout_s * 1000);
       const full = new AbortController();
       const name = containerId;
-      const disk = watchDisk([copy], this.#diskLimits(), () => {
+      const disk = watchDisk(verifyDiskDirs(copy, reportRel === undefined ? undefined : this.#abs(reportRel)), this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, name, 2).catch(() => undefined);
       });
@@ -999,7 +1073,11 @@ export class Runner {
       const raw = await containerOutput(this.#docker, containerId, limit + 1);
       const duration = Date.now() - started;
       this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: duration });
+      // The report a run of the suite wrote into its copy, read as any file a container wrote.
+      const report = reportRel === undefined || at === undefined ? undefined
+        : await readUntrusted(path.join(this.#abs(reportRel), at.report), TESTS_REPORT_MAX_BYTES).then((b) => (b === null ? null : b.toString('utf8'))).catch(() => null);
       return {
+        ...(report === undefined ? {} : { report }),
         exit_code: code,
         timed_out: timedOut,
         ...(disk.exceeded ? { cause: 'disk_limit' as const } : {}),
@@ -1011,6 +1089,8 @@ export class Runner {
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
       await this.#remove(copy);
+      if (reportRel !== undefined) await this.#remove(this.#abs(reportRel));
+      if (reporterRel !== undefined) await this.#remove(this.#abs(reporterRel));
     }
   }
 

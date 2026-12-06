@@ -75,11 +75,26 @@ reachedFrom('Wait for CI', ['Pushed?', 0], ['CI finished?', 1], ['Update pushed?
 
 // ------------------------------------------------------------------ the planner's plan (M9)
 
-// The agreed tests are tagged only for a plan that passed its check.
+// The agreed tests are tagged only for a plan that passed its check, and only once the tests have been run and found to
+// fail for want of the change alone (D-099).
 decides('Plan valid?', '$json.ok', 'true');
-outputs('Plan valid?', ['Tag the tests'], ['Build the record']);
+outputs('Plan valid?', ['Check the tests'], ['Build the record']);
 reachedFrom('Plan valid?', ['Check the plan', 0]);
-reachedFrom('Tag the tests', ['Plan valid?', 0]);
+outputs('Check the tests', ['Assess the tests']);
+reachedFrom('Check the tests', ['Plan valid?', 0], ['Recheck the tests?', 0]);
+reachedFrom('Assess the tests', ['Check the tests', 0]);
+decides('Tests fit?', '$json.ok', 'true');
+outputs('Tests fit?', ['Tests for a plan?'], ['Build the record']);
+decides('Tests for a plan?', '$("Pick one issue").first().json.stage', 'equals', 'plan');
+outputs('Tests for a plan?', ['Tag the tests'], ['Anthropic model?']);
+reachedFrom('Tag the tests', ['Tests for a plan?', 0]);
+
+// A writer whose workspace merged a default branch that moved since the tests were planned starts only once they have
+// been run again and still fail for want of the change alone. Any other writer starts as before.
+decides('Recheck the tests?', '$("Pick one issue").first().json.stage === "write" && ($("Prepare run").first().json.merge || {}).outcome === "merged"', 'true');
+outputs('Recheck the tests?', ['Check the tests'], ['Anthropic model?']);
+reachedFrom('Recheck the tests?', ['Bring up to date?', 1]);
+reachedFrom('Anthropic model?', ['Recheck the tests?', 1], ['Tests for a plan?', 1], ['Settling budget held?', 0]);
 
 // ------------------------------------------------------------------ the provider's key (M10)
 

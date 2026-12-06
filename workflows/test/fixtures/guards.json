@@ -35,7 +35,7 @@
    },
    "Bring up to date?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "update"}], "combinator": "and"},
-    "outputs": [[["Merged?", 0]], [["Anthropic model?", 0]]]
+    "outputs": [[["Merged?", 0]], [["Recheck the tests?", 0]]]
    },
    "Budget held?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -131,7 +131,7 @@
    },
    "Plan valid?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Tag the tests", 0]], [["Build the record", 0]]]
+    "outputs": [[["Check the tests", 0]], [["Build the record", 0]]]
    },
    "Planning?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "plan"}], "combinator": "and"},
@@ -144,6 +144,10 @@
    "Pushed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Wait for CI", 0]], [["Build the record", 0]]]
+   },
+   "Recheck the tests?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"write\" && ($(\"Prepare run\").first().json.merge || {}).outcome === \"merged\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Check the tests", 0]], [["Anthropic model?", 0]]]
    },
    "Release possible?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.release_possible === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -237,6 +241,14 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.takeover.refused !== \"\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Read the refused issue", 0]], [["Mark the review taken", 0]]]
    },
+   "Tests fit?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Tests for a plan?", 0]], [["Build the record", 0]]]
+   },
+   "Tests for a plan?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "plan"}], "combinator": "and"},
+    "outputs": [[["Tag the tests", 0]], [["Anthropic model?", 0]]]
+   },
    "Update pushed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Wait for CI", 0]], [["Build the record", 0]]]
@@ -257,6 +269,7 @@
    "Assess the gate": [[["Gate away in a live run?", 0]]],
    "Assess the review": [[["An update?", 0]]],
    "Assess the settling budget": [[["Settling budget held?", 0]]],
+   "Assess the tests": [[["Tests fit?", 0]]],
    "Assess the update": [[["Update verified?", 0]]],
    "Check push": [[["Pushed?", 0]]],
    "Check the hand-back row": [[["Move asked?", 0]]],
@@ -293,7 +306,7 @@
   "after": {
    "Agreed and under the cap?": [["Check the takeover", 0], ["Take over a review?", 1]],
    "Anthropic classifier?": [["Release possible?", 1], ["Reuse possible?", 1], ["Take the release?", 1]],
-   "Anthropic model?": [["Bring up to date?", 1], ["Settling budget held?", 0]],
+   "Anthropic model?": [["Recheck the tests?", 1], ["Settling budget held?", 0], ["Tests for a plan?", 1]],
    "Ask the classifier with the Anthropic key": [["Anthropic classifier?", 0]],
    "Ask the classifier with the Fireworks key": [["Anthropic classifier?", 1]],
    "Ask the gate?": [["Budget held?", 0]],
@@ -301,10 +314,11 @@
    "Assess the gate": [["Combine the gate", 0], ["Reuse the answer?", 0], ["Take the release?", 0]],
    "Assess the review": [["Review started?", 1], ["Scan the verdict", 0], ["Start the review?", 1]],
    "Bring up to date?": [["Workspace ready?", 0]],
-   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
+   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Tests fit?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
    "CI of an update?": [["CI finished?", 0]],
    "Check the rules": [["Reuse possible?", 0]],
    "Check the send-back": [["Anything to send back?", 1], ["Send the changed issue back", 0]],
+   "Check the tests": [["Plan valid?", 0], ["Recheck the tests?", 0]],
    "Choose a hand-back": [["Any to look at?", 1], ["Read the stop notices", 0]],
    "Clear the stop switch": [["Stop asked?", 1]],
    "Comment on the hand-back": [["Comment now?", 0]],
@@ -343,6 +357,7 @@
    "Read the settled workspace": [["Settling a merge?", 0]],
    "Read the settles": [["Anything to settle?", 1], ["Settle the budget", 0]],
    "Read the stop switch": [["From the stop form?", 1]],
+   "Recheck the tests?": [["Bring up to date?", 1]],
    "Release possible?": [["Reuse the answer?", 1]],
    "Remove workspace": [["Report after the row", 0], ["Report after the row?", 1]],
    "Replay result": [["From a replay set?", 0]],
@@ -365,8 +380,9 @@
    "Start writer with the Fireworks key": [["Anthropic model?", 1]],
    "Stop asked?": [["From the stop form?", 0]],
    "Stopped unnoticed?": [["Hand back?", 1]],
-   "Tag the tests": [["Plan valid?", 0]],
+   "Tag the tests": [["Tests for a plan?", 0]],
    "Takeover refused?": [["Take over a review?", 0]],
+   "Tests for a plan?": [["Tests fit?", 0]],
    "Validate the plan": [["Planning?", 0]],
    "Validate the verdict": [["Review finished?", 0]],
    "Verify change": [["Settling a merge?", 1]],

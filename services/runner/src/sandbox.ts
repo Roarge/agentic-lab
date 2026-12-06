@@ -211,6 +211,11 @@ export function exportSpec(o: { image: string; instance: string; run: string; vo
 }
 
 /** The verification container: hardened like the agent, with no network at all. */
+/** Where a verify container that writes a report finds the directory for it (D-099). */
+export const REPORT_MOUNT = '/runner-report';
+/** Where it finds the runner's own reporter, read-only (D-099). */
+export const REPORTER_MOUNT = '/runner-reporter';
+
 export function verifySpec(o: {
   image: string;
   instance: string;
@@ -218,12 +223,18 @@ export function verifySpec(o: {
   volume: Volume;
   copyRel: string;
   depsRel: string | null;
+  /** A directory the runner made empty for this container alone, outside the copy, mounted at REPORT_MOUNT for a report. */
+  reportRel?: string;
+  /** A directory that holds the runner's reporter, mounted read-only at REPORTER_MOUNT. */
+  reporterRel?: string;
   command: string[];
   memoryBytes: number;
   pidsLimit: number;
   nanoCpus: number;
 }): ContainerSpec {
   const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', false)];
+  if (o.reportRel !== undefined) mounts.push(o.volume.subpath(o.reportRel, REPORT_MOUNT, false));
+  if (o.reporterRel !== undefined) mounts.push(o.volume.subpath(o.reporterRel, REPORTER_MOUNT, true));
   const tmpfs: Record<string, string> = {
     '/tmp': 'rw,noexec,nosuid,size=256m',
     '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,

@@ -12,6 +12,7 @@ import {
   parsePushRequest,
   parseRunRequest,
   parseTagRequest,
+  parseTestsBeforeRequest,
   parseVerifyRequest,
   parseWorkspaceRequest,
   RUN_ID,
@@ -151,6 +152,11 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       case 'POST /workspaces/:id/verify': {
         const body = parseVerifyRequest(await readJson(req));
         send(res, 200, await runner.verify(wsId ?? '', body));
+        return;
+      }
+      case 'POST /workspaces/:id/tests-before': {
+        const body = parseTestsBeforeRequest(await readJson(req));
+        send(res, 200, await runner.testsBefore(wsId ?? '', body));
         return;
       }
       case 'POST /workspaces/:id/push': {
