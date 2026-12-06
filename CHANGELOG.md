@@ -6,6 +6,8 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- Inside a term of the runner's identity scan, the minus sign U+2212, written plainly or as `&minus;`, matches like any other dash, so `claude&minus;opus` is found for the term `claude-opus`.
+- The runner's identity scan decodes twenty named references to symbols that no renderer shows as a letter, such as `&mdash;`, `&hellip;`, `&ldquo;`, `&trade;` and `&euro;`, and no longer counts them as unusual letters. A term written next to one is still found. They are known by their exact names only, so `&COPY;` or `&Mdash;` still counts as an unusual letter, and so does every reference to a letter, such as `&eacute;`. A name such as `&constructor;` is no longer taken for a known one.
 - `scripts/results.py` names `tests_broken_by_default` among the causes whose rows are never an attempt, so such a row stays out of the count by its cause and not only because it has no run (D-099).
 - `workflows/test/fixtures/guards.json` holds each pin on one line under the name of its node, so a diff of a pin shows the name beside it. The pins themselves are unchanged.
 
