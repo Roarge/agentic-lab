@@ -76,6 +76,19 @@ ok('each way is said in plain words with no dash or semicolon', Object.values(wa
 
 // ---------------------------------------------------------------- every node holds the module's text, and only that copy
 
+// A copy of a helper is found by its body with all white space taken out, so a copy written compactly, indented or
+// under another name counts too. In a source the body is also looked for as the text of a template literal.
+const squeeze = (s) => s.replace(/\s+/g, '');
+const asTemplate = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+const copiesIn = (code, helper, inSource = false) => {
+  const body = helpers.get(helper).body;
+  const forms = [...new Set([squeeze(body), ...(inSource ? [squeeze(asTemplate(body))] : [])])];
+  return forms.reduce((n, f) => n + squeeze(code).split(f).length - 1, 0);
+};
+ok('a compact copy of cut is found', copiesIn('const cut=(t,n)=>{const s=String(t);const c=s.charCodeAt(n-1);return s.slice(0,s.length>n&&c>=55296&&c<=56319?n-1:n);};', 'cut') === 1);
+ok('a copy under another name is found, for every helper', [...helpers].every(([name, h]) => copiesIn('const other' + name + ' =\n    ' + h.body.split('\n').join('\n      '), name) === 1));
+ok('a copy written as the text of a template literal is found in a source', [...helpers].every(([name, h]) => copiesIn('jsCode: `const x = ' + asTemplate(h.body) + '`', name, true) === 1));
+
 const sources = readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js'));
 let named = 0;
 for (const file of sources) {
@@ -89,10 +102,8 @@ for (const file of sources) {
       const text = (h.comment + 'const ' + local + ' = ' + h.body).split('\n').map((l) => (l === '' ? l : indent + l)).join('\n');
       ok(`${file}, ${node.name}: holds the module's text of ${helper}`, code.includes(text));
     }
-    // Counted with the indentation of every line taken off, so that an indented copy counts too.
-    const flat = (s) => s.split('\n').map((l) => l.trimStart()).join('\n');
-    for (const [helper, h] of helpers) {
-      const copies = flat(code).split(flat(h.body)).length - 1;
+    for (const [helper] of helpers) {
+      const copies = copiesIn(code, helper);
       const asNamed = used.filter((u) => u.helper === helper).length;
       ok(`${file}, ${node.name}: no copy of ${helper} but the one it names`, copies === asNamed, `${copies} copies, ${asNamed} named`);
     }
@@ -101,7 +112,7 @@ for (const file of sources) {
 ok('the five sources name the helpers 72 times between them: cut 35, ran 27, the words for a weakened check 3, inert, plainInert and shown 2 each, plainName once', named === 72, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
-  ok(file + ': holds no hand copy of a helper', !/const (cut|ran|inert) = \(|const plain = \(t\) => cut\(|const ways = \{\n\s*overrides_agreed_step/.test(text));
+  ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));
 }
 
 // ---------------------------------------------------------------- the form that goes to n8n
@@ -123,7 +134,41 @@ ok('a node that names a helper builds', withCode('// text.js: cut\\nreturn [];')
 ok('a helper the module does not have is refused', /does not have/.test(withCode('// text.js: cutter\\nreturn [];')));
 ok('a helper named twice under one name is refused', /twice/.test(withCode('// text.js: cut\\n// text.js: cut\\nreturn [];')));
 ok('a helper line that names no helper is refused', /names no helper/.test(withCode('// text.js: cut and ran\\nreturn [];')));
-ok('a block of the module that is not one helper is refused', /not one helper/.test(takes(() => helpersOf(MODULE + '\nexport const a = 1;\nexport const b = 2;\n'))));
+ok('a block of the module that holds two helpers is refused', /nor one helper/.test(takes(() => helpersOf(MODULE + '\nexport const a = 1;\nexport const b = 2;\n'))));
 ok('two helpers of one name are refused', /two helpers named cut/.test(takes(() => helpersOf(MODULE + '\nexport const cut = 1;\n'))));
+const ranCut = MODULE.replace('export const ran = (name) => { try {', 'export const ran = (name) => { try {\n\n');
+ok('an empty line inside a helper is refused, and does not cut the helper short', ranCut !== MODULE && /ran does not parse on its own/.test(takes(() => helpersOf(ranCut))), takes(() => helpersOf(ranCut)));
+ok('a block that is neither a comment nor a helper is refused', /neither a comment nor one helper/.test(takes(() => helpersOf(MODULE + '\nconst loose = 1;\n'))));
+ok('a helper that NEEDS does not list is refused', /NEEDS does not say what extra needs/.test(takes(() => helpersOf(MODULE.replace('\n// What each helper needs', '\nexport const extra = 1;\n\n// What each helper needs')))));
+ok('NEEDS naming what is not a helper is refused', /NEEDS names gone/.test(takes(() => helpersOf(MODULE.replace('  cut: {},', '  cut: {},\n  gone: {},')))));
+ok('a module without NEEDS is refused', /no NEEDS/.test(takes(() => helpersOf(MODULE.slice(0, MODULE.indexOf('\n// What each helper needs'))))));
+
+// What a helper needs from its node, which the build checks.
+ok('NEEDS lists every helper a body calls and every name of the node it reads', [...helpers].every(([name, h]) => {
+  const calls = ['cut', 'inert', 'plain'].filter((x) => new RegExp('\\b' + x + '\\(').test(h.body));
+  const reads = ['team', 'pick', 'tick'].filter((x) => new RegExp('\\b' + x + '\\b').test(h.body));
+  return calls.every((x) => x in h.needs.helpers) && reads.every((x) => h.needs.node.includes(x));
+}));
+ok('a node that names plainInert without inert is refused', /names plainInert, which needs the helper inert named as inert/.test(withCode('// text.js: cut\\n// text.js: plainInert as plain\\nreturn [];')));
+ok('a node that names inert without declaring team and pick is refused', /names inert, which needs team declared in the node/.test(withCode('const pick = 1;\\n// text.js: inert\\nreturn [];'))
+  && /needs pick declared/.test(withCode('const team = 1;\\n// text.js: inert\\nreturn [];')));
+ok('a node that names shown with plainName as its plain is refused', /names shown, which needs the helper plainInert named as plain, and plain is plainName/.test(withCode('const tick = 1;\\n// text.js: cut\\n// text.js: plainName as plain\\n// text.js: shown\\nreturn [];')));
+ok('a node that names shown without tick is refused', /needs tick declared/.test(withCode('const team = 1; const pick = 1;\\n// text.js: cut\\n// text.js: inert\\n// text.js: plainInert as plain\\n// text.js: shown\\nreturn [];')));
+ok('a node with all that its helpers need builds', withCode('const { team } = x; const pick = 1; const tick = 2;\\n// text.js: cut\\n// text.js: inert\\n// text.js: plainInert as plain\\n// text.js: shown\\nreturn [];') === true);
+ok('a name only assigned or read is not declared', /needs team declared/.test(withCode('const pick = 1; o.team = 2; const teams = 3;\\n// text.js: inert\\nreturn [];')));
+
+// The source with its helpers written out changes the code of Code nodes only, as the build does.
+const wrap = (code, extra = '') => sdk + extra + 'const c = node({ type: "n8n-nodes-base.code", version: 2, config: { name: "C", parameters: { jsCode: ' + code + ' } } });\nexport default workflow("w", "W").add(s).to(c);';
+const same = (text) => {
+  const a = buildSource(text, 'a.js');
+  const b = buildSource(inlineSource(text), 'b.js');
+  return JSON.stringify([a.nodes, a.connections]) === JSON.stringify([b.nodes, b.connections]);
+};
+const noted = wrap('`// text.js: cut\nreturn [];`', "// text.js: cut\nconst n = sticky('// text.js: cut', [], { name: 'N' });\n")
+  .replace('trigger } from', 'trigger, sticky } from').replace('.add(s).to(c);', '.add(s).to(c).add(n);');
+ok('a helper line in a top-level comment or a sticky note is left as it is in both forms', inlineSource(noted).includes("\n// text.js: cut\nconst n = sticky('// text.js: cut'") && same(noted));
+const rawCode = wrap('String.raw`const team = 1; const pick = 2;\n// text.js: cut\n// text.js: inert\n// text.js: plainInert as plain\nreturn [];`');
+ok('a String.raw jsCode gets its helpers written out as they are and builds the same', !/\/\/ text\.js: /.test(inlineSource(rawCode)) && same(rawCode));
+ok('a cooked jsCode with escapes gets its helpers written out and builds the same', same(wrap('`const team = 1; const pick = 2; const tick = String.fromCharCode(96);\n// text.js: cut\n// text.js: inert\n// text.js: plainInert as plain\n// text.js: shown\nreturn [\\`x\\`];`')));
 
 end();

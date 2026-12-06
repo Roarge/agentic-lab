@@ -8,12 +8,10 @@
 // needs nothing from outside. Each helper below is one block, separated from the next by an empty line, and its text
 // from "const" on is what a node gets. A comment inside a block goes with it.
 //
-// Some helpers use names that the node that names them has to define, since they differ from node to node:
-//   ran           n8n's $
-//   inert         team, the team key of the issue's tracker, and pick, the output of Pick one issue
-//   plainInert    cut and inert, so a node that names it names those too
-//   shown         tick (a backtick), cut and the node's plain, which is plainInert
-//   plainName     cut
+// Some helpers use names that the node that names them has to define, or other helpers under given names. NEEDS at the
+// end of this file lists them, and the build refuses a node that names a helper without what it needs: a name in
+// "node" has to be declared in the node's own code, and each entry of "helpers" has to be a helper the node names,
+// under that local name. ran also uses n8n's $, which every Code node has.
 // The two plain helpers do different things. plainInert makes a text from a model safe to quote in GitHub and Linear:
 // it takes out every character that hides or turns text, makes links, mentions and issue keys inert, puts it on one
 // line and cuts it at 1000. plainName makes a person's name from Linear one line of at most 100 characters, with
@@ -50,4 +48,16 @@ export const weakenedWays = {
   changes_test_run: 'changes how tests are found, selected, run or reported',
   node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
   loosens_existing_test: 'removes or loosens a test that was there before the change',
+};
+
+// What each helper needs from the node that names it. Not a helper, and the build reads it as a plain object. team is
+// the team key of the issue's tracker, pick the output of Pick one issue and tick a backtick.
+export const NEEDS = {
+  cut: {},
+  ran: {},
+  inert: { node: ['team', 'pick'] },
+  plainInert: { helpers: { cut: 'cut', inert: 'inert' } },
+  shown: { node: ['tick'], helpers: { cut: 'cut', plain: 'plainInert' } },
+  plainName: { helpers: { cut: 'cut' } },
+  weakenedWays: {},
 };
