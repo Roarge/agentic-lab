@@ -1852,6 +1852,8 @@ Two helpers join `workflows/src/lib/text.js` (D-089). `clean` is the function `P
 
 **Not done.** Evidence does not show the agreed tests failing on the default branch before the change, because the loop does not record that yet (GitHub issue 63). It shows what the loop knows: the tag and whether the check that runs them passed. That the check runs them holds in the node's repository as of `origin/main` on 6 December 2026: `npm run check` ends with `npm test`, which is `vitest run`, and `vitest.config.mts` gives each directory under `test/acceptance/` with feature files a project of its own, takes `test/**/*.test.{mts,ts}` into the unit project, and fails a run with no tests or with a skipped one. A writer cannot change that file, which the policy's `never-touch` rule refuses in every folder. A Mermaid sketch, which the skill does not offer for a hand-over, is refused like any other kind.
 
+**Applied.** Deployed at 20:08 UTC on 6 December 2026. `Compose pull request` was changed in n8n from the built source and `Issue to pull request` published at version `989b303d`, and the export taken through n8n's own export afterwards matches the source. The loop configuration `95a13a02a6ab`, which holds the new writer prompt, was stored at 19:59 UTC, and the runner was built again from `f408984` with that configuration in its image and restarted at 20:07 UTC, in a gap with no execution and no container running. The new image is tagged `d091` and the one before it `d090`.
+
 ## D-092 The reviewer becomes an agent run through the harness, and the runner reads the change for it
 
 *2026-12-06. GitHub issue 71.*
@@ -1873,3 +1875,13 @@ The scan reads the net change from base to head, with the messages, authors and 
 The copy stays writable, as the plan has it, and what the agent may write there is discarded. The tool list is what keeps the reviewer from changing it, and the harness's comparison with the init message is what shows the list held.
 
 **Not done.** The workflow, the reviewer's prompts, the Run log's `review_kind` and `review_turns`, the results page, `config/routing.yaml`, `docs/models.md` and the runbook are the second part. The paired reviews of the earlier changes are spend and run only once both parts are merged and deployed. No review run has been made against a real model yet.
+
+## D-093 A 304 or an empty body sent with gzip encoding is filed as a bug outside the set of thirty
+
+*2026-12-06. A fault left in the node after the merge of ROA-26, filed in the form of m12.*
+
+**What happened.** ROA-26 was merged as pull request 34 in the node's repository at 19:46 UTC on 6 December 2026, and a fault remains after it. MET answers a conditional request with a 304 whose body is empty and whose headers say `content-encoding: gzip`, as the recording `tf-landoverview-ims` shows. `decode` in the node's `transport.ts` passes the 0 bytes to `inflate`, and `DecompressionStream` throws a `TypeError` with an empty message. The request is made outside the part of `execute` that turns a failure into an error item, so the execution stops whether Continue On Fail is on or off, and every revalidation that MET answers with 304 fails.
+
+**Decision.** It is filed as m13 in `subjects/met-norway/`, a bug from a maintainer. One scenario replays the recorded pair for Land Overview, the 200 of `tf-landoverview` and then the 304 of `tf-landoverview-ims` with its headers unchanged and no bytes of body, and expects the stored body back with the timing R-CA-08 gives. The other serves an empty 200 with gzip and with deflate encoding to Weather Alert Get Many and expects no items. Each comes with a test that fails before the change. Its tier is medium and its split `none` (D-071). It depends on ROA-26, which added revalidation, ROA-22, which reads the bodies that `decode` hands on, and ROA-20, the Text Forecast operation of the scenario. ROA-22 depends on m02, the owner of R-REQ-02, and ROA-26 owns R-CA-07 and R-CA-08, so the backlog check needs no exception for it.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 39 tasks, and the router's table is built again from the changed grading file (D-082). m13 was filed as ROA-72 on 6 December 2026, with ROA-26, ROA-22 and ROA-20 blocking it, and given the ready label in Todo, since all three are Done.

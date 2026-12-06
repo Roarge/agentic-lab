@@ -82,7 +82,7 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The table the router reads
 
-`config/generated/routing-table.json` is written with this record from the same files, as version `566-17cdcd03ead4`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
+`config/generated/routing-table.json` is written with this record from the same files, as version `566-9a2b2ea3f88b`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
 
 | Difficulty | Default | Rule | E(reference) | A stronger attempt after `claude-haiku-5-5` medium |
 |---|---|---|---|---|
