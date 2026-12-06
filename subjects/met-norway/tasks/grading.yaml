@@ -55,6 +55,7 @@ tasks:
   # routing table, and the ten tasks of each tier above stay as they are (D-071).
   - {id: s11, tier: simple, split: none, kind: Bug, requester: User, depends_on: [m02, m03], requirements: [], also_verifies: [R-REQ-04], scope: "Requests for several input items of one execution start at least 200 ms apart, as the requests through one requester already do"}
   - {id: m11, tier: medium, split: none, kind: Bug, requester: Maintainer, depends_on: [m06], requirements: [], also_verifies: [R-ER-01, R-ER-02, R-ER-03, R-ER-04, R-ER-05, R-ER-06, R-ER-07, R-ER-08, R-ER-09, R-ER-10, R-ER-11, R-ER-12, R-OUT-10], scope: "Weather Alert Get Many answers MET's responses through the handling the other resources share: status errors, Continue On Fail, HTML, unreadable and empty bodies, 203"}
+  - {id: s12, tier: simple, split: none, kind: Bug, requester: Maintainer, depends_on: [m06, m11, s09], requirements: [], also_verifies: [R-OUT-04, R-OUT-05], scope: "Weather Alert and Nowcast items carry the full source block with their product, as the items of the other resources already do"}
 
   # Not graded. Part of the package, not of the task set.
   - {id: x01, tier: none, split: none, kind: Feature, requester: User, depends_on: [m03], requirements: [R-TX-01, R-TX-02], also_verifies: [R-OUT-11], scope: "Text Forecast operation"}

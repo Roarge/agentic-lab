@@ -1416,7 +1416,7 @@ const attempt = earlier.length + 1;
 // cap stops here, before anything is held.
 const most = config.attempts && Number.isInteger(config.attempts.max) && config.attempts.max >= 1 ? config.attempts.max : 0;
 if (most === 0) throw new Error('the configuration has no attempts.max');
-// The rows of earlier attempts that a fault in the repository's test set-up stopped do not count against the cap (D-083).
+// The rows of earlier attempts that a fault in the repository's test set-up stopped do not count against the cap (D-084).
 // Findings in the lab's records name them, and the configuration carries their ids alone. A row is left out only when its
 // id is listed and it is one of the earlier attempts above, and at most MOST_NOT_COUNTED of them, so a mistake in the list
 // cannot give a set of tests attempts without end. Nothing in a row but its id is read for this. A stored configuration
@@ -1630,7 +1630,7 @@ return [{ json: {
   // How many earlier attempts at these tests do not count against the cap, so that what Linear is told counts as the loop does.
   attempts_not_counted: notCounted,
   // The number this attempt counts as against the cap. It is the number an ask to the router carries, so that the last
-  // counted attempt is the one that goes to the reference (D-082, D-083).
+  // counted attempt is the one that goes to the reference (D-082, D-084).
   attempt_counted: counted,
   may_return: mayReturn,
   // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
@@ -4825,7 +4825,7 @@ const failedWhy = (c) => (c === 'review_blocking' && blocking !== null && blocki
 const attempts = Number.isInteger(pick.attempt) && pick.attempt > 0 ? pick.attempt : 1;
 // An attempt that ended before its run does not count among them.
 const made = attempts - (note && note.started ? 0 : 1);
-// Earlier attempts that a fault in the test set-up stopped are made and are not counted against the cap (D-083).
+// Earlier attempts that a fault in the test set-up stopped are made and are not counted against the cap (D-084).
 const notCounted = Number.isInteger(pick.attempts_not_counted) && pick.attempts_not_counted > 0 ? pick.attempts_not_counted : 0;
 const notCountedSaid = notCounted === 0 ? ''
   : ' ' + (notCounted === 1 ? 'An earlier attempt, which' : notCounted + ' earlier attempts, which') + ' a fault in the repository' + String.fromCharCode(39) + 's test set-up stopped, '

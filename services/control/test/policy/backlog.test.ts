@@ -84,9 +84,9 @@ describe('the policy over the backlog', () => {
   const files = all.filter((f) => !cases.has(idOf(f)));
 
   // 34 since the bug report s11 was filed beside the set of thirty (D-071),
-  // and 35 since m11 (D-081).
-  it('reads all 35 issue texts', () => {
-    assert.equal(files.length, 35);
+  // 35 since m11 (D-081) and 36 since s12 (D-083).
+  it('reads all 36 issue texts', () => {
+    assert.equal(files.length, 36);
   });
 
   for (const f of files) {

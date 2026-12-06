@@ -142,6 +142,8 @@ ACCEPTED_WITHOUT_PATH = {("x01", "R-OUT-11")}  # D-026
 # m11 gives Weather Alert the handling of responses the other resources already share. It depends on
 # m06 alone, and the owners of what it verifies are merged before it or already met on the others (D-081).
 ACCEPTED_WITHOUT_PATH |= {("m11", rid) for rid in [f"R-ER-{n:02d}" for n in range(1, 13)] + ["R-OUT-10"]}
+# s12 gives Weather Alert and Nowcast the source block m10 gave the Forecast, merged before both (D-083).
+ACCEPTED_WITHOUT_PATH |= {("s12", "R-OUT-04"), ("s12", "R-OUT-05")}
 tasks = GRADING["tasks"]
 by_id = {t["id"]: t for t in tasks}
 front = {}
@@ -230,4 +232,4 @@ for t in tasks:
 print(f"{len(files)} files checked ({len(front_tasks)} tasks, {len(front) - len(front_tasks)} gate cases), {len(errors)} problems")
 for e in errors:
     print(" ", e)
-sys.exit(1 if errors or len(front_tasks) != 35 else 0)
+sys.exit(1 if errors or len(front_tasks) != 36 else 0)
