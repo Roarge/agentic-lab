@@ -34,8 +34,11 @@ describe('a task that gives some of the tools', () => {
     assert.deepEqual(applied.denied_tools, [...DENIED_TOOLS, 'Edit', 'Write', 'Bash']);
   });
 
-  it('counts an offered agent tool it does not give as wider, and other tools of the SDK not', () => {
-    assert.equal(toolsWider(['Read', 'Glob', 'Grep', 'Skill', 'TodoWrite'], reader), false);
+  it('counts any offered tool the task does not give as wider, one outside the agent tools included', () => {
+    assert.equal(toolsWider(['Read', 'Glob', 'Grep', 'Skill'], reader), false);
+    assert.equal(toolsWider(['Read', 'Glob', 'Grep', 'Skill', 'TodoWrite'], reader), true);
+    assert.equal(toolsWider([...AGENT_TOOLS, 'TodoWrite'], task), true);
+    assert.equal(toolsWider(['Read', 'mcp__other__tool'], reader), true);
     assert.equal(toolsWider(['Read', 'Bash'], reader), true);
     assert.equal(toolsWider(['Edit'], reader), true);
     assert.equal(toolsWider(null, reader), false);

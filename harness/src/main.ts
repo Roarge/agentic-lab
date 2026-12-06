@@ -43,9 +43,9 @@ export function deniedFor(task: Task): string[] {
   return [...DENIED_TOOLS, ...AGENT_TOOLS.filter((t) => !task.tools.includes(t))];
 }
 
-/** Whether an init message reports a tool of AGENT_TOOLS that the task does not give. */
+/** Whether an init message reports any tool the task does not give, one outside AGENT_TOOLS included. */
 export function toolsWider(reported: readonly string[] | null | undefined, task: Task): boolean {
-  return (reported ?? []).some((t) => AGENT_TOOLS.includes(t) && !task.tools.includes(t));
+  return (reported ?? []).some((t) => !task.tools.includes(t));
 }
 
 // Passed inline as flag settings. No settings file is read.
