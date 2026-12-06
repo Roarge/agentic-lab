@@ -54,9 +54,10 @@ import {
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
 import { skillSetAt } from './skills.js';
+import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import type { MergeRequest, PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
+import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -330,6 +331,18 @@ export async function recordApplied(a: AppliedRecord): Promise<void> {
 export const IDENTITY_TERMS_CHANGED = 'the run\'s identity terms differ from those the run that settled the merge was given, and the settled files were scanned only with those';
 
 /**
+ * A review is of the workspace's head and of nothing else: a commit the
+ * workspace has moved past, or a merge still in conflict, is refused before
+ * the ledger is asked, and again once the run has its slot.
+ */
+function reviewHeadInForce(ws: WorkspaceRecord, req: RunRequest): void {
+  if (req.review === undefined) return;
+  if (startOf(ws) !== req.review.head_sha || ws.merge?.status === 'conflict') {
+    throw new RunnerError(409, `the review cannot start: ${REVIEW_REFUSALS.review_head_moved}`, 'review_head_moved');
+  }
+}
+
+/**
  * Refuses a run on a workspace whose merge a run settled with other identity
  * terms. The settled files were scanned with the settling run's terms, and
  * later inspections look at the branch from the settling commit, so every
@@ -383,6 +396,8 @@ export function harnessTask(req: RunRequest): {
   max_output_tokens: number;
   disable_experimental_betas: boolean;
   answer_tries?: number;
+  tools?: string[];
+  skills_root?: string;
 } {
   return {
     model: req.model,
@@ -395,7 +410,20 @@ export function harnessTask(req: RunRequest): {
     disable_experimental_betas: req.disable_experimental_betas,
     // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
     ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
+    // A reviewer reads and does not change: the tools that read and the Skill tool, with the skills of the default branch.
+    ...(req.role === REVIEWER_ROLE ? { tools: [...REVIEWER_TOOLS], skills_root: SKILLS_MOUNT } : {}),
   };
+}
+
+/** The tools a reviewer has. The harness refuses every other tool. */
+export const REVIEWER_TOOLS = ['Read', 'Glob', 'Grep', 'Skill'] as const;
+
+/** A review made ready for its run: where its copy, material and skills are, and the paths the change touches. */
+interface PreparedReview {
+  copyRel: string;
+  materialRel: string;
+  skillsRel: string;
+  changedPaths: string[];
 }
 
 export class Runner {
@@ -1134,6 +1162,7 @@ export class Runner {
     if (model === undefined) throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
     // Checked before the ledger is asked as well, so the ref stays free.
     termsInForce(this.workspace(wsId), req);
+    reviewHeadInForce(this.workspace(wsId), req);
     const priced: RunRequest = { ...req, ...armPrices(req, model) };
     const ref = req.reservation_ref;
     // Checked and marked with no await between, so a second request with the ref waits for nothing and is refused.
@@ -1195,6 +1224,7 @@ export class Runner {
     const wsId = ws.id;
     if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
     termsInForce(ws, req);
+    reviewHeadInForce(ws, req);
     const id = newId('r');
     const run: RunRecord = {
       id,
@@ -1270,15 +1300,24 @@ export class Runner {
       await this.#setStatus(run, 'running');
       // The work copy may hold what a previous agent left. Start clean.
       run.start_sha = startOf(ws);
-      await this.#withLock(ws.id, () => this.#recreateWork(ws));
-      await this.#recordSkills(run, ws);
-      await this.#runAgent(run, ws, req, key, signal);
-      key.forget();
-      if (signal.aborted) throw new Error('stopped');
-      await this.#setStatus(run, 'exporting');
-      // stop-all is checked under the lock before the head moves. Once it
-      // has moved, the run is finished and is recorded as done.
-      await this.#exportAndApply(run, ws, req, signal);
+      if (req.review === undefined) {
+        await this.#withLock(ws.id, () => this.#recreateWork(ws));
+        await this.#recordSkills(run, ws);
+        await this.#runAgent(run, ws, req, key, signal);
+        key.forget();
+        if (signal.aborted) throw new Error('stopped');
+        await this.#setStatus(run, 'exporting');
+        // stop-all is checked under the lock before the head moves. Once it
+        // has moved, the run is finished and is recorded as done.
+        await this.#exportAndApply(run, ws, req, signal);
+      } else {
+        const review = await this.#withLock(ws.id, () => this.#prepareReview(run, ws, req));
+        await this.#runAgent(run, ws, req, key, signal, review);
+        key.forget();
+        if (signal.aborted) throw new Error('stopped');
+        await this.#setStatus(run, 'exporting');
+        await this.#readVerdict(run, ws, req);
+      }
       run.timings['duration_ms'] = Date.now() - started;
       await this.#setStatus(run, 'done');
       this.#log('run_done', {
@@ -1314,7 +1353,79 @@ export class Runner {
    * fresh one.
    */
   async #cleanRun(ws: WorkspaceRecord, run: RunRecord): Promise<void> {
-    await this.#cleanRunFiles(run, [this.#rel(ws.id, 'work')]);
+    const runRel = this.#rel(ws.id, 'runs', run.id);
+    // A review's copy goes whole, with anything the agent may have written in it.
+    const review = run.role === REVIEWER_ROLE ? [this.#rel(ws.id, 'review'), path.posix.join(runRel, 'material'), path.posix.join(runRel, 'skills')] : [];
+    await this.#cleanRunFiles(run, [this.#rel(ws.id, 'work'), ...review]);
+  }
+
+  /**
+   * Makes the review's copy, its material and the skills of the default branch, and
+   * scans what the reviewer will read. A hit ends the run with its findings
+   * and nothing sent, as a refusal of the ledger does. Run under the
+   * workspace's lock, since it reads the clean clone.
+   */
+  async #prepareReview(run: RunRecord, ws: WorkspaceRecord, req: RunRequest): Promise<PreparedReview> {
+    const review = req.review;
+    if (review === undefined) throw new Error('not a review');
+    const runRel = this.#rel(ws.id, 'runs', run.id);
+    const prepared: PreparedReview = {
+      copyRel: this.#rel(ws.id, 'review'),
+      materialRel: path.posix.join(runRel, 'material'),
+      skillsRel: path.posix.join(runRel, 'skills'),
+      changedPaths: [],
+    };
+    const clean = path.join(this.#abs(this.#rel(ws.id)), 'base');
+    const ended = async (err: ReviewError): Promise<never> => {
+      run.cause = err.code;
+      run.findings = err.findings;
+      run.usage = structuredClone(NOTHING_SENT);
+      run.cost_usd = '0';
+      await this.#store.saveRun(run);
+      this.#log('review_refused', { run_id: run.id, workspace_id: ws.id, code: err.code, findings: err.findings.length });
+      throw err;
+    };
+    try {
+      // The head may have moved between the request and the slot.
+      if (startOf(ws) !== review.head_sha || ws.merge?.status === 'conflict') throw new ReviewError('review_head_moved');
+      const bases = await recordedBases(clean, review.head_sha, {
+        base_sha: ws.base_sha,
+        inspect_from: inspectFrom(ws),
+        merged_default: ws.merge !== undefined && ws.merge.status !== 'up_to_date' ? ws.merge.default_sha : null,
+        default_branch: ws.default_branch,
+      });
+      if (!bases.includes(review.base_sha)) throw new ReviewError('review_base_not_recorded');
+      await this.#remove(this.#abs(prepared.copyRel));
+      await makeReviewCopy(clean, this.#abs(prepared.copyRel), review);
+      const scan = await scanReview(this.#abs(prepared.copyRel), review, req.identity_terms, req.policy, this.#config.maxFileBytes);
+      if (scan.findings.length > 0) throw new ReviewError('review_material_named', scan.findings);
+      if (scan.unscanned.length > 0) throw new ReviewError('review_file_unscanned', scan.unscanned);
+      prepared.changedPaths = scan.changed_paths;
+      run.stats = scan.stats;
+      await writeMaterial(this.#abs(prepared.materialRel), review.material);
+      // What the reviewer may load: the skills of the default branch's head as the clean clone fetched it, a commit
+      // neither the request nor the change chooses. Without a default branch it gets none.
+      const skillsFrom = await defaultHead(clean, ws.default_branch);
+      await fs.mkdir(this.#abs(prepared.skillsRel), { recursive: true, mode: 0o755 });
+      if (skillsFrom !== null) await writeSkillsAt(clean, skillsFrom, this.#abs(prepared.skillsRel));
+      run.skills = skillsFrom === null ? null : await skillSetAt(clean, skillsFrom).catch(() => null);
+      run.review = { base_sha: review.base_sha, head_sha: review.head_sha, tests_tag: review.tests_tag ?? null, material: Object.keys(review.material).sort(), changed_paths: scan.changed_paths.length };
+      await this.#store.saveRun(run);
+      return prepared;
+    } catch (err) {
+      if (err instanceof ReviewError) return ended(err);
+      throw err;
+    }
+  }
+
+  /** The reviewer's word: its result, and the hits in its final message, which the workflow reads with the verdict. Nothing is applied. */
+  async #readVerdict(run: RunRecord, ws: WorkspaceRecord, req: RunRequest): Promise<void> {
+    const outDir = this.#abs(path.posix.join(this.#rel(ws.id, 'runs', run.id), 'out'));
+    run.result = await readRunResult(path.join(outDir, 'result.json'));
+    const message = (run.result as { final_message?: unknown } | null)?.final_message;
+    run.verdict_findings = verdictFindings(req.identity_terms, typeof message === 'string' ? message : null);
+    run.timings['exported_at'] = now();
+    await this.#store.saveRun(run);
   }
 
   /**
@@ -1400,7 +1511,8 @@ export class Runner {
   }
 
   /** Steps 1 to 3: network, proxy, agent, time cap, usage, clean-up. */
-  async #runAgent(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, key: Secret, signal: AbortSignal): Promise<void> {
+  async #runAgent(run: RunRecord, ws: WorkspaceRecord, req: RunRequest, key: Secret, signal: AbortSignal, review?: PreparedReview): Promise<void> {
+    const workRel = review?.copyRel ?? this.#rel(ws.id, 'work');
     const prefix = `${this.#config.namePrefix}-${run.id}`;
     const runDirRel = this.#rel(ws.id, 'runs', run.id);
     for (const sub of ['task', 'out', 'export']) await fs.mkdir(this.#abs(path.posix.join(runDirRel, sub)), { recursive: true, mode: 0o755 });
@@ -1487,10 +1599,12 @@ export class Runner {
           role: req.role,
           network: `${prefix}-net`,
           volume: this.#volume,
-          workRel: this.#rel(ws.id, 'work'),
+          workRel,
           taskRel: path.posix.join(runDirRel, 'task'),
           outRel: path.posix.join(runDirRel, 'out'),
-          depsRel,
+          // A reviewer runs nothing, so it gets no dependencies.
+          depsRel: review === undefined ? depsRel : null,
+          ...(review === undefined ? {} : { readOnly: { [MATERIAL_MOUNT]: review.materialRel, [SKILLS_MOUNT]: review.skillsRel } }),
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
           nanoCpus: this.#config.cpus.agent,
@@ -1508,7 +1622,7 @@ export class Runner {
       // The directories the agent can write, summed every few seconds.
       const full = new AbortController();
       const agentName = agentId;
-      const disk = watchDisk([this.#abs(this.#rel(ws.id, 'work')), this.#abs(path.posix.join(runDirRel, 'out'))], this.#diskLimits(), () => {
+      const disk = watchDisk([this.#abs(workRel), this.#abs(path.posix.join(runDirRel, 'out'))], this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
       });
@@ -1518,7 +1632,8 @@ export class Runner {
           : watchAnswers({
               outDir: this.#abs(path.posix.join(runDirRel, 'out')),
               taskDir: this.#abs(path.posix.join(runDirRel, 'task')),
-              spec: req.answer_check,
+              // A verdict is checked against the paths the change touches, as the runner read them from the review's copy.
+              spec: req.answer_check.kind === 'plan' ? req.answer_check : { ...req.answer_check, changed_paths: review?.changedPaths ?? [] },
               checker: this.#answerChecker,
               onCheck: (record) => {
                 run.answer_checks = [...(run.answer_checks ?? []), record];

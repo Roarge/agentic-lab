@@ -58,7 +58,7 @@ describe('task validation', () => {
   });
 
   it('refuses an unknown field', () => {
-    rejects({ ...valid(), tools: ['WebFetch'] }, /not accepted: "tools"/);
+    rejects({ ...valid(), allowed_tools: ['WebFetch'] }, /not accepted: "allowed_tools"/);
     rejects({ ...valid(), git_author: { name: 'Test Author', email: 'author@example.invalid', signing_key: 'x' } }, /git_author has a field/);
   });
 
@@ -88,6 +88,27 @@ describe('task validation', () => {
     rejects({ ...valid(), answer_tries: 4 }, /answer_tries must be between 0 and 3/);
     rejects({ ...valid(), answer_tries: -1 }, /answer_tries must be between 0 and 3/);
     rejects({ ...valid(), answer_tries: 1.5 }, /answer_tries must be an integer/);
+  });
+
+  it('gives every tool and the workspace\'s skills when tools and skills_root are left out', () => {
+    const t = validateTask(valid());
+    assert.deepEqual(t.tools, ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill']);
+    assert.equal(t.skills_root, '/workspace');
+  });
+
+  it('takes a list of some of the tools, in the fixed order, and a skills folder of the two', () => {
+    const t = validateTask({ ...valid(), tools: ['Skill', 'Grep', 'Read', 'Glob'], skills_root: '/skills' });
+    assert.deepEqual(t.tools, ['Read', 'Glob', 'Grep', 'Skill']);
+    assert.equal(t.skills_root, '/skills');
+  });
+
+  it('refuses a tool list that is empty, names a tool twice or names another tool, and any other skills folder', () => {
+    rejects({ ...valid(), tools: [] }, /tools must be a list of some of/);
+    rejects({ ...valid(), tools: ['Read', 'Read'] }, /names a tool twice/);
+    rejects({ ...valid(), tools: ['Read', 'WebFetch'] }, /tools must be a list of some of/);
+    rejects({ ...valid(), tools: 'Read' }, /tools must be a list of some of/);
+    rejects({ ...valid(), skills_root: '/workspace/.claude' }, /skills_root must be one of/);
+    rejects({ ...valid(), skills_root: '/' }, /skills_root must be one of/);
   });
 
   it('refuses max_turns that is not a whole number in range', () => {

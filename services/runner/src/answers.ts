@@ -1,4 +1,5 @@
-// The check of a planning run's answer inside the run that wrote it (D-074).
+// The check of a planning run's answer, and of a review run's verdict, inside
+// the run that wrote it (D-074, and the agent reviewer of issue 71).
 //
 // The harness writes each answer it would hand over to out/answer-<n>.txt.
 // The runner reads it as any file a container wrote, asks the control
@@ -17,16 +18,36 @@ import path from 'node:path';
 import { readUntrusted, UnsafeFileError } from './fsutil.js';
 
 /** What a run request asks to have checked, and how often the answer may be asked for again. */
-export interface AnswerCheckRequest {
-  kind: 'plan';
-  issue_key: string;
-  /** The ids of the issue's acceptance criteria, as the plan has to name them. */
+export type AnswerCheckRequest = PlanCheckRequest | ReviewCheckRequest;
+
+interface CheckRequestBase {
+  /** The ids of the issue's acceptance criteria, as the plan or the verdict has to name them. */
   criteria: string[];
   /** How many answers are checked in the run, and so how often the session may be asked again. */
   tries: number;
   /** The text that asks again, with {{findings}} where the findings go. */
   again_prompt: string;
 }
+
+export interface PlanCheckRequest extends CheckRequestBase {
+  kind: 'plan';
+  issue_key: string;
+}
+
+/**
+ * A reviewer's verdict, checked as /validate/review-verdict checks it after
+ * the run. The paths the change touches are not in the request: the runner
+ * reads them from the review's own copy (ReviewCheck).
+ */
+export interface ReviewCheckRequest extends CheckRequestBase {
+  kind: 'review';
+  /** The agreed tests, which a finding may rest on. */
+  tests: { file: string; name: string }[];
+}
+
+/** A review's check as the runner sends it: the request with the paths the change touches. */
+export type ReviewCheck = ReviewCheckRequest & { changed_paths: string[] };
+export type AnswerCheckSpec = PlanCheckRequest | ReviewCheck;
 
 export interface CheckFinding {
   pointer: string;
@@ -37,7 +58,7 @@ export interface CheckFinding {
 export type AnswerCheck = { kind: 'checked'; valid: boolean; findings: CheckFinding[] } | { kind: 'unavailable'; detail: string };
 
 export interface AnswerChecker {
-  check(spec: AnswerCheckRequest, text: string): Promise<AnswerCheck>;
+  check(spec: AnswerCheckSpec, text: string): Promise<AnswerCheck>;
 }
 
 /** What the run record keeps of one check: no part of the answer and no finding's text. */
@@ -99,6 +120,38 @@ export const KNOWN_PLAN_RULES = [
 ] as const;
 type KnownPlanRule = (typeof KNOWN_PLAN_RULES)[number];
 
+/**
+ * Every rule a finding of the control service's check of a verdict can name:
+ * the answer as a whole and the keywords of schemas/review-verdict.schema.json.
+ * scripts/test_plan_rules.py holds the keywords to the schema.
+ */
+export const KNOWN_REVIEW_RULES = [
+  'too_long',
+  'not_one_object',
+  'not_json',
+  'too_deep',
+  'too_many_tokens',
+  'duplicate_key',
+  'additionalProperties',
+  'required',
+  'type',
+  'enum',
+  'const',
+  'pattern',
+  'minLength',
+  'maxLength',
+  'maxItems',
+  'minimum',
+  'maximum',
+  'oneOf',
+  'if',
+  'discriminator',
+] as const;
+type KnownReviewRule = (typeof KNOWN_REVIEW_RULES)[number];
+
+/** The fields of schemas/review-verdict.schema.json, the only names a pointer of a verdict may hold. */
+export const VERDICT_FIELDS = ['outcome', 'next_attempt', 'findings', 'severity', 'rests_on', 'kind', 'criterion', 'file', 'name', 'rule', 'expected', 'observed', 'does', 'path', 'line', 'message'] as const;
+
 /** The fields of schemas/plan.schema.json, the only names a pointer may hold. scripts/test_plan_rules.py compares them with the schema. */
 export const PLAN_FIELDS = ['issue_key', 'difficulty', 'difficulty_reason', 'criteria', 'criterion', 'tests', 'file', 'name', 'files_to_change', 'steps'] as const;
 const MAX_ANSWER_TEXT = 1024 * 1024;
@@ -146,11 +199,15 @@ export function httpAnswerChecker(baseUrl: string, timeoutMs = 10_000): AnswerCh
     async check(spec, text) {
       let res: Response;
       try {
-        res = await fetch(`${baseUrl}/validate/plan`, {
+        const [route, body] =
+          spec.kind === 'plan'
+            ? ['/validate/plan', { output: text, issue_key: spec.issue_key, criteria: spec.criteria }]
+            : ['/validate/review-verdict', { output: text, criteria: spec.criteria, tests: spec.tests, changed_paths: spec.changed_paths }];
+        res = await fetch(`${baseUrl}${route}`, {
           method: 'POST',
           redirect: 'error',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ output: text, issue_key: spec.issue_key, criteria: spec.criteria }),
+          body: JSON.stringify(body),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch {
@@ -254,15 +311,40 @@ const TEXTS: Record<KnownPlanRule, (message: string, pointer: string, criteria: 
   },
 };
 
-function isKnownRule(rule: string): rule is KnownPlanRule {
-  return (KNOWN_PLAN_RULES as readonly string[]).includes(rule);
+/** The texts for a verdict's findings. The rules both checks share read as they do for a plan. */
+const REVIEW_TEXTS: Record<KnownReviewRule, (message: string) => string> = {
+  too_long: () => TEXTS.too_long('', '', []),
+  not_one_object: () => TEXTS.not_one_object('', '', []),
+  not_json: () => TEXTS.not_json('', '', []),
+  too_deep: () => TEXTS.too_deep('', '', []),
+  too_many_tokens: () => TEXTS.too_many_tokens('', '', []),
+  duplicate_key: () => TEXTS.duplicate_key('', '', []),
+  additionalProperties: () => TEXTS.additionalProperties('', '', []),
+  required: () => TEXTS.required('', '', []),
+  type: () => TEXTS.type('', '', []),
+  enum: () => TEXTS.enum('', '', []),
+  const: () => 'is not the accepted value',
+  pattern: () => TEXTS.pattern('', '', []),
+  minLength: (m) => TEXTS.minLength(m, '', []),
+  maxLength: (m) => TEXTS.maxLength(m, '', []),
+  maxItems: (m) => TEXTS.maxItems(m, '', []),
+  minimum: () => 'is smaller than accepted',
+  maximum: () => 'is larger than accepted',
+  oneOf: () => 'is in none of the accepted forms',
+  if: () => 'does not fit the rest of its object',
+  discriminator: () => 'names a kind that is not accepted',
+};
+
+function isKnownRule(rule: string, kind: 'plan' | 'review'): boolean {
+  return ((kind === 'plan' ? KNOWN_PLAN_RULES : KNOWN_REVIEW_RULES) as readonly string[]).includes(rule);
 }
 
-/** True for a pointer made of the plan's field names, positions and "(field)", at most eight deep. */
-function plainPointer(pointer: string): boolean {
+/** True for a pointer made of the answer's field names, positions and "(field)", at most eight deep. */
+function plainPointer(pointer: string, kind: 'plan' | 'review'): boolean {
   if (pointer.length > MAX_POINTER || !pointer.startsWith('/')) return false;
+  const names: readonly string[] = kind === 'plan' ? PLAN_FIELDS : VERDICT_FIELDS;
   const segments = pointer.slice(1).split('/');
-  return segments.length <= 8 && segments.every((s) => (PLAN_FIELDS as readonly string[]).includes(s) || INDEX.test(s) || s === UNKNOWN_FIELD);
+  return segments.length <= 8 && segments.every((s) => names.includes(s) || INDEX.test(s) || s === UNKNOWN_FIELD);
 }
 
 /**
@@ -274,11 +356,12 @@ function plainPointer(pointer: string): boolean {
  * such findings there are. No text of the control service's answer reaches
  * the container.
  */
-export function againMessage(template: string, findings: readonly CheckFinding[], criteria: readonly string[]): string {
-  const known = findings.filter((f) => isKnownRule(f.rule));
+export function againMessage(template: string, findings: readonly CheckFinding[], criteria: readonly string[], kind: 'plan' | 'review' = 'plan'): string {
+  const known = findings.filter((f) => isKnownRule(f.rule, kind));
   const lines = known.slice(0, MAX_FINDINGS_SHOWN).map((f) => {
-    const subject = f.pointer === '' ? 'The answer as a whole' : plainPointer(f.pointer) ? `\`${f.pointer}\`` : 'A part of the answer';
-    return `- ${subject} ${TEXTS[f.rule as KnownPlanRule](f.message, f.pointer, criteria)}.`;
+    const subject = f.pointer === '' ? 'The answer as a whole' : plainPointer(f.pointer, kind) ? `\`${f.pointer}\`` : 'A part of the answer';
+    const text = kind === 'plan' ? TEXTS[f.rule as KnownPlanRule](f.message, f.pointer, criteria) : REVIEW_TEXTS[f.rule as KnownReviewRule](f.message);
+    return `- ${subject} ${text}.`;
   });
   if (known.length > MAX_FINDINGS_SHOWN) lines.push(`- And ${String(known.length - MAX_FINDINGS_SHOWN)} more.`);
   if (known.length < findings.length) lines.push('- And a fault of another kind, which cannot be described here.');
@@ -295,7 +378,7 @@ export interface AnswerWatchOptions {
   outDir: string;
   /** The run's task directory, which the container reads and cannot write. */
   taskDir: string;
-  spec: AnswerCheckRequest;
+  spec: AnswerCheckSpec;
   checker: AnswerChecker;
   intervalMs?: number;
   onCheck: (record: AnswerCheckRecord) => void;
@@ -374,7 +457,7 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
         record.findings = answer.findings.length;
         record.rules = [...new Set(answer.findings.map((f) => f.rule))];
         body['valid'] = answer.valid;
-        if (!answer.valid) body['message'] = againMessage(o.spec.again_prompt, answer.findings, o.spec.criteria);
+        if (!answer.valid) body['message'] = againMessage(o.spec.again_prompt, answer.findings, o.spec.criteria, o.spec.kind);
       } else {
         detail = answer.detail;
       }

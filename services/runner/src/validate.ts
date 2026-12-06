@@ -184,6 +184,59 @@ export interface RunRequest {
    * again with what was found (D-074).
    */
   answer_check?: AnswerCheckRequest;
+  /**
+   * Set for a review run, and only for one: the role is then reviewer. The
+   * agent reads a copy of the workspace at head_sha with no other refs than
+   * the base, the head and the agreed tests, and the material beside it.
+   */
+  review?: ReviewRequest;
+}
+
+/** The role of a run that reviews a change. It gets only the tools that read, and nothing it changes is kept. */
+export const REVIEWER_ROLE = 'reviewer';
+
+export interface ReviewRequest {
+  /** The commit the change is read from. It has to be an ancestor of head_sha. */
+  base_sha: string;
+  /** The commit reviewed, which has to be the workspace's head. */
+  head_sha: string;
+  /** The tag of the agreed tests, the one tag the copy keeps, when the change has agreed tests. */
+  tests_tag?: string;
+  /** The files of the material folder, by name: what the reviewer reads beside the repository. */
+  material: Record<string, string>;
+}
+
+/** A name in the material folder. */
+export const MATERIAL_NAME = /^[a-z][a-z0-9-]{0,39}\.md$/;
+export const MAX_MATERIAL_FILES = 8;
+export const MAX_MATERIAL_BYTES = 256 * 1024;
+// The form of the tag the planning lane makes, tests/<issue key>/v<n>.
+const TESTS_TAG = /^tests\/[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}\/v[1-9][0-9]{0,5}$/;
+
+function parseReview(input: unknown): ReviewRequest {
+  const where = 'body.review';
+  const obj = fields(input, where, ['base_sha', 'head_sha', 'tests_tag', 'material']);
+  const sha = (key: string): string => {
+    const value = obj[key];
+    if (typeof value !== 'string' || !FULL_SHA.test(value)) throw new ValidationError(`${where}.${key} must be a commit id of 40 lower-case hex characters`);
+    return value;
+  };
+  const review: ReviewRequest = { base_sha: sha('base_sha'), head_sha: sha('head_sha'), material: {} };
+  if (review.base_sha === review.head_sha) throw new ValidationError(`${where}.base_sha and ${where}.head_sha must differ`);
+  if (obj['tests_tag'] !== undefined) review.tests_tag = str(obj, 'tests_tag', where, TESTS_TAG, 40);
+  const material = obj['material'];
+  if (typeof material !== 'object' || material === null || Array.isArray(material)) throw new ValidationError(`${where}.material must be an object of files`);
+  const entries = Object.entries(material as Record<string, unknown>);
+  if (entries.length === 0 || entries.length > MAX_MATERIAL_FILES) throw new ValidationError(`${where}.material must hold 1 to ${String(MAX_MATERIAL_FILES)} files`);
+  for (const [name, text] of entries) {
+    // The name is not repeated: it is the caller's text.
+    if (!MATERIAL_NAME.test(name)) throw new ValidationError(`${where}.material has a file name that is not accepted`);
+    if (typeof text !== 'string' || !PLAIN_TEXT(text) || Buffer.byteLength(text) > MAX_MATERIAL_BYTES) {
+      throw new ValidationError(`${where}.material.${name} must be text of at most ${String(MAX_MATERIAL_BYTES)} bytes`);
+    }
+    review.material[name] = text;
+  }
+  return review;
 }
 
 const RUN_FIELDS = [
@@ -207,6 +260,7 @@ const RUN_FIELDS = [
   'policy',
   'identity_terms',
   'answer_check',
+  'review',
 ] as const;
 const PRICE_FIELDS = ['input', 'output', 'cache_read', 'cache_write_5m', 'cache_write_1h'] as const;
 
@@ -252,10 +306,15 @@ export const MAX_ANSWER_TRIES = 3;
 const MAX_AGAIN_PROMPT = 16 * 1024;
 const FINDINGS_PLACE = '{{findings}}';
 
+// The forms the control service takes for a test of a plan.
+const MAX_TESTS = 200;
+
 function parseAnswerCheck(input: unknown): AnswerCheckRequest {
   const where = 'body.answer_check';
+  const kind = (input as Record<string, unknown> | null)?.['kind'];
+  if (kind === 'review') return parseReviewCheck(input);
   const obj = fields(input, where, ['kind', 'issue_key', 'criteria', 'tries', 'again_prompt']);
-  if (obj['kind'] !== 'plan') throw new ValidationError(`${where}.kind must be "plan"`);
+  if (obj['kind'] !== 'plan') throw new ValidationError(`${where}.kind must be "plan" or "review"`);
   const criteria = stringList(obj, 'criteria', where, 50, (c) => (CRITERION_ID.test(c) ? undefined : 'is not a criterion id'), 1);
   if (new Set(criteria).size !== criteria.length) throw new ValidationError(`${where}.criteria names a criterion twice`);
   const again = str(obj, 'again_prompt', where, PLAIN_TEXT, MAX_AGAIN_PROMPT);
@@ -267,6 +326,23 @@ function parseAnswerCheck(input: unknown): AnswerCheckRequest {
     tries: int(obj, 'tries', where, 1, MAX_ANSWER_TRIES),
     again_prompt: again,
   };
+}
+
+function parseReviewCheck(input: unknown): AnswerCheckRequest {
+  const where = 'body.answer_check';
+  const obj = fields(input, where, ['kind', 'criteria', 'tests', 'tries', 'again_prompt']);
+  const criteria = stringList(obj, 'criteria', where, 50, (c) => (CRITERION_ID.test(c) ? undefined : 'is not a criterion id'), 1);
+  if (new Set(criteria).size !== criteria.length) throw new ValidationError(`${where}.criteria names a criterion twice`);
+  const list = obj['tests'];
+  if (!Array.isArray(list) || list.length > MAX_TESTS) throw new ValidationError(`${where}.tests must be a list of at most ${String(MAX_TESTS)} tests`);
+  const tests = list.map((t, i) => {
+    const tw = `${where}.tests[${String(i)}]`;
+    const one = fields(t, tw, ['file', 'name']);
+    return { file: str(one, 'file', tw, PLAIN_TEXT, 400), name: str(one, 'name', tw, PLAIN_TEXT, 400) };
+  });
+  const again = str(obj, 'again_prompt', where, PLAIN_TEXT, MAX_AGAIN_PROMPT);
+  if (again.split(FINDINGS_PLACE).length !== 2) throw new ValidationError(`${where}.again_prompt must hold ${FINDINGS_PLACE} once`);
+  return { kind: 'review', criteria, tests, tries: int(obj, 'tries', where, 1, MAX_ANSWER_TRIES), again_prompt: again };
 }
 
 export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string>): RunRequest {
@@ -357,6 +433,13 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   if (obj['answer_check'] !== undefined) run.answer_check = parseAnswerCheck(obj['answer_check']);
   if (dropSystemBlocks !== undefined) run.drop_system_blocks = dropSystemBlocks;
   if (maxStructuralTokens !== undefined) run.max_structural_tokens = maxStructuralTokens;
+  if (obj['review'] !== undefined) run.review = parseReview(obj['review']);
+  // A reviewer always reads a review's copy with only the tools that read, and only a reviewer does.
+  if ((role === REVIEWER_ROLE) !== (run.review !== undefined)) throw new ValidationError(`body.review is given exactly when body.role is "${REVIEWER_ROLE}"`);
+  // A reviewer's answer is checked only as a verdict, and a writer's never is.
+  if (run.answer_check !== undefined && (run.answer_check.kind === 'review') !== (role === REVIEWER_ROLE)) {
+    throw new ValidationError(`body.answer_check.kind is "review" exactly for the role "${REVIEWER_ROLE}"`);
+  }
   return run;
 }
 
