@@ -123,6 +123,18 @@ ok('the keys of an entry are those three alone', Array.isArray(h.answer_checks) 
 const writeHarness = JSON.parse(run(code('Assess run'), { 'Pick one issue': write, 'Note the run': note, 'Parse configuration': base }, runRecord({}))[0].json.harness);
 ok('a writer\'s run has null as well', writeHarness.answer_checks === null);
 
+// ---------------------------------------------------------------- the skill set of a run (D-087)
+const tree = 'c'.repeat(40);
+h = harnessOf(runRecord({ skills: { tree, names: ['code-review', 'tdd'], extra: 'not kept' } }));
+ok('the harness column gains skills: the tree id of .claude/skills and the skills the runner read at the run\'s commit', JSON.stringify(h.skills) === JSON.stringify({ tree, names: ['code-review', 'tdd'] }), JSON.stringify(h.skills));
+const writerSkills = JSON.parse(run(code('Assess run'), { 'Pick one issue': write, 'Note the run': note, 'Parse configuration': base }, runRecord({ skills: { tree, names: ['tdd'] } }))[0].json.harness);
+ok('a writer\'s run records its skill set the same way', JSON.stringify(writerSkills.skills) === JSON.stringify({ tree, names: ['tdd'] }), JSON.stringify(writerSkills.skills));
+ok('a commit without the folder keeps a tree of null and no names', JSON.stringify(harnessOf(runRecord({ skills: { tree: null, names: [] } })).skills) === JSON.stringify({ tree: null, names: [] }));
+ok('a record without a skill set, or with null, has null', harnessOf(runRecord({})).skills === null && harnessOf(runRecord({ skills: null })).skills === null && harnessOf(runRecord({ skills: 'x' })).skills === null);
+h = harnessOf(runRecord({ skills: { tree: 'not a tree id', names: ['ok-name', 'Not OK', 'x'.repeat(65), 7, '../up', ...Array.from({ length: 40 }, (_, i) => 's' + i)] } }));
+ok('a tree that is no id is null, and only names of the harness\'s form are kept, at most 32 of what was given', h.skills.tree === null && h.skills.names[0] === 'ok-name'
+  && h.skills.names.every((s) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)) && h.skills.names.length <= 32 && !h.skills.names.includes('../up'), JSON.stringify(h.skills));
+
 // ---------------------------------------------------------------- what Linear is told of a plan that cannot be taken
 
 const plain = (text) => typeof text === 'string' && text.length > 0 && !text.includes(String.fromCharCode(0x2014)) && !text.includes(';')

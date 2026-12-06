@@ -71,7 +71,7 @@ Before a second planner is compared with this one, the agreed tests of each are 
 
 ### The candidates
 
-Eleven models are configured as writers: the three Claude models, and eight open models that Fireworks serves through an endpoint compatible with Anthropic's Messages API. One harness, the Claude Agent SDK, runs all eleven, so a difference between two runs is a difference between models and not between tools.
+Eleven models are configured as writers: the three Claude models, and eight open models that Fireworks serves through an endpoint compatible with Anthropic's Messages API. One harness, the Claude Agent SDK, runs all eleven, so a difference between two runs is a difference between models and not between tools. Since D-087 every planner and writer may load the node repository's skills through the Skill tool, whatever its model. That is built and not yet run, so no row so far had them.
 
 Before any of them was given work, the plan assumed that the open models would be the cheap writers. The price list already said otherwise. Claude Haiku 5.5 costs USD 0.10 per million input tokens and USD 0.50 per million output tokens, and only `hy4-flash` is cheaper on both counts. Prices are in `config/models.yaml` with the page and the date they were read.
 

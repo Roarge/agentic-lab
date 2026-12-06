@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { agentEnv } from '../src/env.js';
-import { AGENT_TOOLS, agentOptions, appliedFor, INLINE_SETTINGS } from '../src/main.js';
+import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginCommandsDiffer, pluginSkillsDiffer } from '../src/main.js';
 import { validateTask } from '../src/task.js';
 
 const task = validateTask({
@@ -55,5 +55,55 @@ describe('agent options', () => {
     assert.equal(applied.environment['CLAUDE_CODE_ATTRIBUTION_HEADER'], '0');
     assert.equal(applied.environment['ANTHROPIC_API_KEY'], '(set, not recorded)');
     assert.ok(!JSON.stringify(applied).includes('placeholder'));
+  });
+
+  it('offer the Skill tool and no other way to load something, and refuse subagents, web tools and notebooks', () => {
+    const options = agentOptions(task, env, new AbortController(), () => undefined);
+    assert.ok(options.tools !== undefined && Array.isArray(options.tools) && options.tools.includes('Skill'));
+    assert.deepEqual(options.allowedTools, AGENT_TOOLS);
+    assert.ok(!DENIED_TOOLS.includes('Skill'));
+    for (const name of ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Workflow']) {
+      assert.ok(DENIED_TOOLS.includes(name), name);
+      assert.ok(!AGENT_TOOLS.includes(name), name);
+    }
+    assert.deepEqual(options.settingSources, []);
+    assert.equal(options.strictMcpConfig, true);
+    assert.deepEqual(options.mcpServers, {});
+    assert.equal(options.settings, INLINE_SETTINGS);
+    assert.equal(INLINE_SETTINGS.disableAllHooks, true);
+    assert.equal(INLINE_SETTINGS.disableSkillShellExecution, true);
+  });
+
+  it('load no plugin and enable no skill when the workspace has none', () => {
+    const options = agentOptions(task, env, new AbortController(), () => undefined);
+    assert.deepEqual(options.plugins, []);
+    assert.deepEqual(options.skills, []);
+  });
+
+  it('take an init message as differing when it reports other skills of the plugin than those copied, in any order', () => {
+    assert.equal(pluginSkillsDiffer(['project:tdd', 'project:code-review', 'doctor'], ['code-review', 'tdd']), false);
+    assert.equal(pluginSkillsDiffer(['project:tdd', 'project:code-review', 'project:beta'], ['code-review', 'tdd']), true);
+    assert.equal(pluginSkillsDiffer(['project:tdd'], ['code-review', 'tdd']), true);
+    assert.equal(pluginSkillsDiffer(null, []), false);
+    assert.equal(pluginSkillsDiffer(undefined, ['tdd']), true);
+  });
+
+  it('take the commands reported at start as differing on another name or another description of a plugin skill', () => {
+    const collected = { names: ['tdd'], refused: [], sha256: 'a'.repeat(64), descriptions: { tdd: 'Use for tdd.' }, files: [] };
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: '(project) Use for tdd.' }, { name: 'doctor', description: 'x' }], collected), false);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: 'Use for tdd.' }], collected), false);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: '(project) Use for anything.' }], collected), true);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: 'Use for tdd.' }, { name: 'project:beta', description: 'b' }], collected), true);
+    assert.equal(pluginCommandsDiffer([], collected), true);
+  });
+
+  it('load only the harness\'s plugin of skills, without its MCP servers, and enable exactly its skills', () => {
+    const skills = { pluginDir: '/tmp/skills-x/plugin', names: ['code-review', 'tdd'], refused: [{ name: 'odd', reason: 'no SKILL.md' }], sha256: 'a'.repeat(64) };
+    const options = agentOptions(task, env, new AbortController(), () => undefined, undefined, skills);
+    assert.deepEqual(options.plugins, [{ type: 'local', path: '/tmp/skills-x/plugin', skipMcpDiscovery: true }]);
+    assert.deepEqual(options.skills, ['project:code-review', 'project:tdd']);
+    assert.deepEqual(options.settingSources, []);
+    const applied = appliedFor(task, env, skills);
+    assert.deepEqual(applied.skills, { plugin: 'project', names: ['code-review', 'tdd'], refused: [{ name: 'odd', reason: 'no SKILL.md' }], sha256: 'a'.repeat(64) });
   });
 });

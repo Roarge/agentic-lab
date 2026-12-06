@@ -3016,6 +3016,14 @@ for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
 if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
 const summary = typeof result.final_message === 'string' ? cut(result.final_message, 12000) : '';
+// The skill set the run had (D-087), as the runner read it from the commit the run began at: the git tree id of .claude/skills
+// and the skills in it. Null for a run whose record has none, and a tree of null for a commit without the folder.
+const skillSet = run && run.skills && typeof run.skills === 'object'
+  ? {
+    tree: typeof run.skills.tree === 'string' && /^[0-9a-f]{40,64}$/.test(run.skills.tree) ? run.skills.tree : null,
+    names: Array.isArray(run.skills.names) ? run.skills.names.filter((s, i) => i < 32 && typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)) : [],
+  }
+  : null;
 // What the run record keeps of the checks of a planning run's answer (D-074): for each answer its number, whether it was taken
 // and the rules that failed. Nothing else of the checks reaches the Run log, and a run without any has null.
 const answerChecks = run && Array.isArray(run.answer_checks) && run.answer_checks.length > 0
@@ -3067,6 +3075,7 @@ return [{ json: {
     cost_cap_reached: usage.cap ? usage.cap.cost_cap_reached : null,
     request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,
     answer_checks: answerChecks,
+    skills: skillSet,
   }),
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
   scan_body: { terms: $('Parse configuration').first().json.config.identity_terms, texts: { branch: pick.branch, title: pick.pr_title, summary } },
