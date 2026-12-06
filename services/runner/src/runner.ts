@@ -267,6 +267,11 @@ export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporte
 /** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
 const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
 
+/** The directories a verify container can write, which its disk watch measures together under one cap (D-097). */
+export function verifyDiskDirs(copy: string, reportDir?: string): string[] {
+  return reportDir === undefined ? [copy] : [copy, reportDir];
+}
+
 export type TestsBeforeResult = { base_sha: string; head_sha: string; duration_ms: number } & ({ error: string } | TestsBeforeAnswer);
 
 export interface VerifyResult {
@@ -1012,9 +1017,9 @@ export class Runner {
     const reporterRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-reporter');
     try {
       if (reportRel !== undefined && reporterRel !== undefined) {
-        await fs.mkdir(this.#abs(reportRel), { recursive: false });
-        // The container's user writes the report, and nothing else is in the directory for it to find.
-        await fs.chmod(this.#abs(reportRel), 0o777);
+        // The runner and the container run as the same user, so the directory needs no more than its owner's rights. It is
+        // watched with the copy, under the same cap, so a write to it cannot fill the disk.
+        await fs.mkdir(this.#abs(reportRel), { recursive: false, mode: 0o700 });
         await fs.mkdir(this.#abs(reporterRel), { recursive: false });
         await fs.writeFile(path.join(this.#abs(reporterRel), TESTS_REPORTER_FILE), testsReporter(`${REPORT_MOUNT}/${TESTS_REPORT}`), { flag: 'wx', mode: 0o444 });
       }
@@ -1050,7 +1055,7 @@ export class Runner {
       const timeout = AbortSignal.timeout(req.timeout_s * 1000);
       const full = new AbortController();
       const name = containerId;
-      const disk = watchDisk([copy], this.#diskLimits(), () => {
+      const disk = watchDisk(verifyDiskDirs(copy, reportRel === undefined ? undefined : this.#abs(reportRel)), this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, name, 2).catch(() => undefined);
       });

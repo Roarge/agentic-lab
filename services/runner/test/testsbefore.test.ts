@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 
-import { TESTS_COMMAND } from '../src/runner.js';
+import { watchDisk } from '../src/disk.js';
+import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
 import { dataVolume, REPORT_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
 import { classify, failureKind, readReport, ReportError, suiteOutcome, testsReporter, type ReportFile } from '../src/testsbefore.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
@@ -155,6 +156,33 @@ describe('a report counts only from the runner and from a suite that ended as Vi
   it('leaves the mounts of a plain verify as they were', () => {
     const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', depsRel: null, command: ['npm'], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
     assert.deepEqual((spec.HostConfig.Mounts ?? []).map((m) => m.Target), ['/workspace']);
+  });
+});
+
+describe('the report directory is held to the disk cap of the verify container', () => {
+  it('is watched with the copy when there is one, and a plain verify watches the copy alone', () => {
+    assert.deepEqual(verifyDiskDirs('/d/c', '/d/c-report'), ['/d/c', '/d/c-report']);
+    assert.deepEqual(verifyDiskDirs('/d/c'), ['/d/c']);
+  });
+
+  it('ends the run when a large write to the report directory passes the cap, though the copy is small', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'report-cap-'));
+    try {
+      const copy = path.join(dir, 'c');
+      const report = path.join(dir, 'c-report');
+      mkdirSync(copy);
+      mkdirSync(report);
+      writeFileSync(path.join(copy, 'a.txt'), 'x');
+      writeFileSync(path.join(report, 'report.json'), Buffer.alloc(64 * 1024));
+      let ended = 0;
+      const watch = watchDisk(verifyDiskDirs(copy, report), { capBytes: 32 * 1024, maxEntries: 1000, walkMs: 5000 }, () => (ended += 1), 1);
+      for (let i = 0; i < 200 && ended === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+      watch.stop();
+      assert.equal(ended, 1);
+      assert.equal(watch.reason, 'bytes');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
