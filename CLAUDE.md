@@ -46,6 +46,8 @@ The descriptive text here answers, in this order, what a reader asks of a loop o
 
 ## Records
 
+The repository's decision record is `docs/decisions.md`. There is no `docs/adr/`.
+
 Write to `CHANGELOG.md` and `docs/decisions.md` as part of the change they describe. Put ideas that will not be done now in `docs/ideas.md`.
 
 `docs/models.md` is the record of which models were used, in the tests and in the flow, and of the results that decided each choice. Change it in the same commit as any change of a stage's model, any new comparison between models and any new record under `records/` that bears on a choice. A model that was set without a comparison is described as that.
