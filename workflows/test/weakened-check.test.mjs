@@ -319,9 +319,9 @@ ok('the note names the file safely', nastyReview.cause === 'review_weakened_chec
 const nastyBody = run(code('Compose pull request'), { 'Pick one issue': { ...first, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...first.issue, url: 'https://linear.app/x/ROA-11' } },
   'Assess run': { ...ranOk['Assess run'], metrics: { files_changed: 1, lines_added: 1, lines_deleted: 0, turns: 10 } }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
   'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': nastyReview, 'Get the change for review': change }, {})[0].json.pull_request.body;
-const nastyReviewSection = nastyBody.slice(nastyBody.indexOf('## Review'), nastyBody.indexOf('## Summary from the author'));
+const nastyReviewSection = nastyBody.slice(nastyBody.indexOf('## Review'), nastyBody.indexOf('## Merge Danger'));
 ok('the pull request names it safely in its first paragraph, in the note under Review and in each finding', safe(nastyBody.replace('https://linear.app/x/ROA-11', '').replace('https://github.com/x/runs/1', ''))
-  && (nastyReviewSection.match(/features\/steps\/a'/g) || []).length === 6 && nastyBody.split('\n')[0].includes('features/steps/a'), nastyReviewSection);
+  && (nastyReviewSection.match(/features\/steps\/a'/g) || []).length === 6 && nastyBody.split('\n')[2].includes('features/steps/a'), nastyReviewSection);
 const nastyRecord = rec(first, nastyReview, prAnswer);
 ok('the comment on the issue names it safely', nastyRecord.report !== null && safe(nastyRecord.report.variables.body.replace(url, '')) && nastyRecord.report.variables.body.includes('features/steps/a'), nastyRecord.report.variables.body);
 const inertOf = (name) => { const c = code(name); const i = c.indexOf('const inert = '); return i < 0 ? null : c.slice(i, c.indexOf(';\n', i)); };
@@ -358,7 +358,7 @@ const oddRecord = rec(first, oddReview, prAnswer);
 ok('the note of the review holds none of them, and names the file by what is left of it', oddReview.cause === 'review_weakened_check' && !HIDDEN.test(oddReview.note)
   && oddReview.note.includes(tick + 'features/steps/x.steps.mts' + tick), oddReview.note);
 ok('nor does the pull request, in any finding, its basis or the list of where to look', !HIDDEN.test(oddBody) && oddBody.includes('- **Comment** in ' + tick + 'features/steps/x.steps.mts:2' + tick + ': Odd text.')
-  && oddBody.includes('Expected: onetwo Observed: three'), oddBody.slice(oddBody.indexOf('## Review'), oddBody.indexOf('## Summary')));
+  && oddBody.includes('Expected: onetwo Observed: three'), oddBody.slice(oddBody.indexOf('## Review'), oddBody.indexOf('## Merge Danger')));
 ok('nor does the comment on the issue', oddRecord.report !== null && !HIDDEN.test(oddRecord.report.variables.body) && oddRecord.report.variables.body.includes(tick + 'features/steps/x.steps.mts' + tick), oddRecord.report.variables.body);
 const oddCell = oddRecord.row.review_findings;
 ok('the Run log keeps each such character as its escape, so the cell shows it and reads back as the review gave it', !HIDDEN.test(oddCell)

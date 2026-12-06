@@ -41,6 +41,18 @@ export const plainInert = (t) => cut(inert(String(t).replace(/[\u0000-\u0008\u00
 
 export const shown = (p) => tick + cut(plain(p).split(tick).join("'"), 200) + tick;
 
+// clean takes out what plainInert takes out, the same list, and keeps the lines and the spacing of a text, which a
+// writer's note and a sketch need. keysInert breaks only the key of another issue of the team, as inert does, and leaves
+// the rest of a text as it is, for text shown as code.
+
+// Every control character but the line break and the tab, the line and paragraph separators, and every character that
+// hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
+// older table of Unicode does not name yet.
+export const clean = (t) => String(t).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u{2028}\u{2029}\p{Default_Ignorable_Code_Point}\p{Cf}\u{00ad}\u{034f}\u{0600}-\u{0605}\u{061c}\u{06dd}\u{070f}\u{0890}\u{0891}\u{08e2}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}-\u{180f}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{206f}\u{3164}\u{fe00}-\u{fe0f}\u{feff}\u{ffa0}\u{fff0}-\u{fffb}\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu, '');
+
+export const keysInert = (t) => String(t)
+  .replace(/(?<![A-Za-z0-9])([A-Za-z][A-Za-z0-9]{0,9})-([0-9]+)/g, (m0, k, d) => (k.toUpperCase() !== team || m0.toUpperCase() === pick.issue.key ? m0 : k + '- ' + d));
+
 export const plainName = (t) => cut(String(t).replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u{2028}\u{2029}]/gu, ' ').replace(/\s+/g, ' ').trim(), 100);
 
 export const weakenedWays = {
@@ -58,6 +70,8 @@ export const NEEDS = {
   inert: { node: ['team', 'pick'] },
   plainInert: { helpers: { cut: 'cut', inert: 'inert' } },
   shown: { node: ['tick'], helpers: { cut: 'cut', plain: 'plainInert' } },
+  clean: {},
+  keysInert: { node: ['team', 'pick'] },
   plainName: { helpers: { cut: 'cut' } },
   weakenedWays: {},
 };
