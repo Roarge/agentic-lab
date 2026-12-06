@@ -234,6 +234,10 @@ describe('a table that is malformed or disagrees with the script', () => {
       ['a link from a variant the table lacks', (d) => (links(d, 'medium')['no-such-model@medium'] = { model: 'claude-opus-5-5', effort: 'medium' })],
       ['a link from the reference', (d) => (links(d, 'medium')['claude-opus-5-5@medium'] = { model: 'claude-opus-5-5', effort: 'high' })],
       ['a variant without a link', (d) => delete links(d, 'medium')['kimi-k3@medium']],
+      // Each of these goes up to a variant above with a higher estimate, past the first such rung of the ladder.
+      ['a link up past the first rung that qualifies, at simple', (d) => (links(d, 'simple')['glm-5p3-flash@medium'] = { model: 'glm-5p3', effort: 'medium' })],
+      ['a link to the reference past a rung that qualifies, at hard', (d) => (links(d, 'hard')['claude-haiku-5-5@medium'] = { model: 'claude-opus-5-5', effort: 'medium' })],
+      ['a link up past three rungs that qualify, at medium', (d) => (links(d, 'medium')['kimi-k3@medium'] = { model: 'kimi-k3p1-pro', effort: 'medium' })],
       ['every ladder reversed', (d) => DIFFICULTIES.forEach((l) => ladder(d, l).reverse())],
       ['two steps of a ladder swapped', (d) => ladder(d, 'hard').splice(0, 2, ladder(d, 'hard')[1], ladder(d, 'hard')[0])],
       ['a ladder step twice', (d) => ladder(d, 'simple').push({ ...obj(ladder(d, 'simple').at(-1)) })],
