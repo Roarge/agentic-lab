@@ -3330,7 +3330,7 @@ const summary = {
 const named = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((t) => (t && typeof t === 'object' ? String(t.kind || '') + ' ' + String(t.file || '') + (t.name ? ' > ' + String(t.name) : '') : ''));
 let cause = '';
 let detail = '';
-if (res.statusCode !== 200 || typeof b.fit !== 'boolean' && summary.error === '') {
+if (res.statusCode !== 200 || (typeof b.fit !== 'boolean' && summary.error === '')) {
   cause = 'tests_check_error';
   detail = 'status ' + (res.statusCode || 'none') + ' ' + cut(typeof b.error === 'string' ? b.error : '', 200);
 } else if (summary.error !== '') {

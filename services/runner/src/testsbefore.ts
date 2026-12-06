@@ -1,6 +1,6 @@
 // Whether a set of agreed tests fails only for want of the implementation (GitHub issue 63, D-097).
 //
-// The runner runs the node's test suite twice in a verify container with Vitest's JSON reporter: once on the
+// The runner runs the node's test suite twice in a verify container with a reporter of its own: once on the
 // default branch alone and once on the workspace's head, which holds the set merged into the default branch. This
 // module reads the two reports and says, test by test, how each test of the set ended, and which tests outside the
 // set passed on the default branch and do not with the set. It reads the reports only, never the planner's words.
@@ -61,6 +61,64 @@ export interface ReportFile {
 }
 
 export class ReportError extends Error {}
+
+/** The exit codes with which Vitest has written its report: 0 when every test passed and 1 when one failed. */
+export const TESTS_EXIT_CODES: readonly (number | null)[] = [0, 1];
+
+/** How one run of the suite ended, as the verify container gave it, and the report it left, or null when it left none. */
+export interface SuiteRun {
+  exit_code: number | null;
+  timed_out: boolean;
+  cause?: 'disk_limit';
+  report: string | null;
+}
+
+/**
+ * The files of one run's report, or why there are none. A report counts only when Vitest ended as it does after writing
+ * one, so a file left by a process that ended otherwise is not read.
+ */
+export function suiteOutcome(r: SuiteRun): { files: ReportFile[] } | { error: string } {
+  if (r.timed_out) return { error: 'timed_out' };
+  if (r.cause === 'disk_limit') return { error: 'disk_limit' };
+  if (r.report === null || !TESTS_EXIT_CODES.includes(r.exit_code)) return { error: 'no_report' };
+  try {
+    return { files: readReport(r.report) };
+  } catch (err) {
+    if (!(err instanceof ReportError)) throw err;
+    return { error: 'report_unreadable' };
+  }
+}
+
+/** The name of the runner's reporter in the directory mounted for it. */
+export const TESTS_REPORTER_FILE = 'reporter.mjs';
+
+/**
+ * The source of the reporter that the runner mounts read-only into a verify container. It writes, for each file, the
+ * state and the errors of the file and of each of its tests, as the name and message of each error and then its stack,
+ * in the shape readReport reads. It imports nothing, so it runs without the node's dependencies.
+ */
+export function testsReporter(reportPath: string): string {
+  return `import { writeFileSync } from 'node:fs';
+const text = (e) => {
+  const name = typeof e?.name === 'string' ? e.name : '';
+  const message = String(e?.message ?? '');
+  return [name !== '' && !message.startsWith(name) ? name + ': ' + message : message, String(e?.stack ?? '')].join('\\n');
+};
+export default class {
+  onTestRunEnd(modules) {
+    const testResults = [];
+    for (const m of modules) {
+      const tests = [...m.children.allTests()].map((t) => {
+        const r = t.result();
+        return { fullName: t.fullName, title: t.name, status: r.state, failureMessages: (r.errors ?? []).map(text) };
+      });
+      testResults.push({ name: m.moduleId, status: m.state() === 'failed' ? 'failed' : 'passed', message: m.errors().map(text).join('\\n'), assertionResults: tests });
+    }
+    writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({ testResults }), { flag: 'wx' });
+  }
+}
+`;
+}
 
 const ROOT = '/workspace/';
 

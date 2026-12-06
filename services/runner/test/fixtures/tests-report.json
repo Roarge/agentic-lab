@@ -1,0 +1,248 @@
+{
+ "testResults": [
+  {
+   "name": "/workspace/test/acceptance/ROA-90/probe.feature",
+   "status": "failed",
+   "message": "",
+   "assertionResults": [
+    {
+     "fullName": "Feature: Probe of the report > Scenario: A step nobody defined",
+     "title": "Scenario: A step nobody defined",
+     "status": "failed",
+     "failureMessages": [
+      "Error: Scenario finished with 1 errors:\n\na step that no file defines for the probe (#3)\nUndefined. No step definition that the tests of test/acceptance/ROA-90/ load matches this step. They load the step files of features/steps/, of the directories listed in test/support/feature-projects.mts and of test/acceptance/ROA-90/, and of no other directory. The test author defines the step in test/acceptance/ROA-90/, for example:\nGiven('a step that no file defines for the probe', async function (world) {\n  // Write code here that turns the phrase above into concrete actions"
+     ]
+    },
+    {
+     "fullName": "Feature: Probe of the report > Scenario: A step that fails on an assertion",
+     "title": "Scenario: A step that fails on an assertion",
+     "status": "failed",
+     "failureMessages": [
+      "AssertionError: Scenario finished with 1 errors:\n\nthe probe asserts wrongly (#6)\nexpected 1 to be 2 // Object.is equality\n    at async /workspace/test/acceptance/ROA-90/probe.feature:6:1\n    at async file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:20"
+     ]
+    },
+    {
+     "fullName": "Feature: Probe of the report > Scenario: A step that throws a type error",
+     "title": "Scenario: A step that throws a type error",
+     "status": "failed",
+     "failureMessages": [
+      "TypeError: Scenario finished with 1 errors:\n\nthe probe reads a missing property (#9)\nCannot read properties of undefined (reading 'x')\n    at async /workspace/test/acceptance/ROA-90/probe.feature:9:1\n    at async file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:20"
+     ]
+    },
+    {
+     "fullName": "Feature: Probe of the report > Scenario: Two steps match",
+     "title": "Scenario: Two steps match",
+     "status": "failed",
+     "failureMessages": [
+      "Error: Scenario finished with 1 errors:\n\nthe probe step twice (#12)\nAmbiguous step: 'the probe step twice'\nThese definitions match it with the same priority, 0:\n - test/acceptance/ROA-90/probe.steps.mts:5 the probe step twice"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "/workspace/test/acceptance/ROA-90/missing.test.mts",
+   "status": "failed",
+   "message": "Error: Cannot find module '../../../nodes/MetNorwayWeather/NoSuchModule.ts' imported from /workspace/test/acceptance/ROA-90/missing.test.mts\nError: Cannot find module '../../../nodes/MetNorwayWeather/NoSuchModule.ts' imported from /workspace/test/acceptance/ROA-90/missing.test.mts\n    at reviveInvokeError (file:///workspace/node_modules/vite/dist/node/module-runner.js:825:14)",
+   "assertionResults": []
+  },
+  {
+   "name": "/workspace/test/acceptance/ROA-90/probe.test.mts",
+   "status": "failed",
+   "message": "",
+   "assertionResults": [
+    {
+     "fullName": "probe > fails on an assertion",
+     "title": "fails on an assertion",
+     "status": "failed",
+     "failureMessages": [
+      "AssertionError: expected 1 to be 2 // Object.is equality\nAssertionError: expected 1 to be 2 // Object.is equality\n    at /workspace/test/acceptance/ROA-90/probe.test.mts:3:49\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20"
+     ]
+    },
+    {
+     "fullName": "probe > fails on a type error",
+     "title": "fails on a type error",
+     "status": "failed",
+     "failureMessages": [
+      "TypeError: Cannot read properties of undefined (reading 'x')\nTypeError: Cannot read properties of undefined (reading 'x')\n    at /workspace/test/acceptance/ROA-90/probe.test.mts:4:83\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26\n    at file:///workspace/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "/workspace/test/acceptance/ROA-10/altitude.feature",
+   "status": "passed",
+   "message": "",
+   "assertionResults": [
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "title": "Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "title": "Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "title": "Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "title": "Scenario Outline: An altitude in whole metres inside the range is accepted unchanged",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "title": "Scenario Outline: An altitude with a fraction is rounded to the nearest whole metre, a half away from zero",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "title": "Scenario Outline: An altitude outside the range once rounded is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario: No Altitude means nothing to round and nothing to refuse",
+     "title": "Scenario: No Altitude means nothing to round and nothing to refuse",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: Altitude is rounded to whole metres and values out of range are refused > Scenario: An altitude written with a decimal comma is refused before any request",
+     "title": "Scenario: An altitude written with a decimal comma is refused before any request",
+     "status": "passed",
+     "failureMessages": []
+    }
+   ]
+  },
+  {
+   "name": "/workspace/test/acceptance/ROA-11/forecast.feature",
+   "status": "passed",
+   "message": "",
+   "assertionResults": [
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: Compact is requested by default",
+     "title": "Scenario: Compact is requested by default",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: Complete is requested when chosen",
+     "title": "Scenario: Complete is requested when chosen",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: No altitude parameter when Altitude is empty",
+     "title": "Scenario: No altitude parameter when Altitude is empty",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: Raw output gives the body from MET unchanged",
+     "title": "Scenario: Raw output gives the body from MET unchanged",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: Raw output gives one item per request",
+     "title": "Scenario: Raw output gives one item per request",
+     "status": "passed",
+     "failureMessages": []
+    },
+    {
+     "fullName": "Feature: MET Norway Weather node with Forecast Get and raw output > Scenario: Resource and Operation follow the standard n8n settings",
+     "title": "Scenario: Resource and Operation follow the standard n8n settings",
+     "status": "passed",
+     "failureMessages": []
+    }
+   ]
+  }
+ ]
+}

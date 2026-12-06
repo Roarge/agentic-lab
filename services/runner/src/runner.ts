@@ -48,6 +48,8 @@ import {
   NODE_MODULES_CACHE_DIRS,
   PROXY_ADMIN_PORT,
   proxySpec,
+  REPORT_MOUNT,
+  REPORTER_MOUNT,
   verifySpec,
   type Volume,
 } from './sandbox.js';
@@ -58,7 +60,7 @@ import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFU
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
-import { classify, readReport, ReportError, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
+import { classify, suiteOutcome, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -254,9 +256,14 @@ export async function alignLockfileTime(copy: string, depsDir: string, key: stri
 
 const STOP_WAIT_MS = 6_000;
 
-/** The suite as the runner runs it to judge a set of agreed tests (D-097). Vitest's JSON reporter writes the report into the copy. */
-const TESTS_REPORT = '.runner-tests-report.json';
-const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', '--reporter=json', `--outputFile=/workspace/${TESTS_REPORT}`] as const;
+/**
+ * The suite as the runner runs it to judge a set of agreed tests (D-097). The reporter is the runner's own, mounted
+ * read-only, because Vitest's JSON reporter keeps only the stack of an error and QuickPickle's stack of a scenario has no
+ * message, so an undefined step could not be told from any other failure. It writes the report to a directory the runner
+ * makes empty for each run, outside the copy of the repository, so no file of the tree under test can stand in for it.
+ */
+const TESTS_REPORT = 'report.json';
+export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
 /** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
 const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -949,7 +956,7 @@ export class Runner {
 
   /**
    * Whether the agreed tests of an issue fail on the workspace's head only for want of the implementation (D-097). The
-   * suite runs on the default branch alone and on the head, each in a verify container of its own with Vitest's JSON
+   * suite runs on the default branch alone and on the head, each in a verify container of its own with the runner's
    * reporter, and testsbefore.ts compares the two reports. Nothing is cached between calls. The command is the runner's
    * own, so the caller names only the issue and the time allowed.
    */
@@ -966,15 +973,7 @@ export class Runner {
       await this.#verifySlots.acquire(vid);
       try {
         const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, report: TESTS_REPORT });
-        if (r.timed_out) return { error: 'timed_out' };
-        if (r.cause === 'disk_limit') return { error: 'disk_limit' };
-        if (typeof r.report !== 'string') return { error: 'no_report' };
-        try {
-          return { files: readReport(r.report) };
-        } catch (err) {
-          if (!(err instanceof ReportError)) throw err;
-          return { error: 'report_unreadable' };
-        }
+        return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), report: typeof r.report === 'string' ? r.report : null });
       } finally {
         this.#verifySlots.release();
       }
@@ -1008,7 +1007,17 @@ export class Runner {
     });
     let containerId: string | null = null;
     const started = Date.now();
+    // The directory for a report, outside the copy and made empty here. One that is there already is refused.
+    const reportRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-report');
+    const reporterRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-reporter');
     try {
+      if (reportRel !== undefined && reporterRel !== undefined) {
+        await fs.mkdir(this.#abs(reportRel), { recursive: false });
+        // The container's user writes the report, and nothing else is in the directory for it to find.
+        await fs.chmod(this.#abs(reportRel), 0o777);
+        await fs.mkdir(this.#abs(reporterRel), { recursive: false });
+        await fs.writeFile(path.join(this.#abs(reporterRel), TESTS_REPORTER_FILE), testsReporter(`${REPORT_MOUNT}/${TESTS_REPORT}`), { flag: 'wx', mode: 0o444 });
+      }
       await git(['checkout', '-q', '-f', '--detach', head], { cwd: copy });
       await git(['remote', 'remove', 'origin'], { cwd: copy });
       const depsRel = ws.deps.status === 'ready' && ws.deps.key !== null ? path.posix.join('deps', ws.deps.key, 'node_modules') : null;
@@ -1028,6 +1037,7 @@ export class Runner {
           volume: this.#volume,
           copyRel,
           depsRel,
+          ...(reportRel === undefined || reporterRel === undefined ? {} : { reportRel, reporterRel }),
           command: req.command,
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
@@ -1059,7 +1069,8 @@ export class Runner {
       const duration = Date.now() - started;
       this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: duration });
       // The report a run of the suite wrote into its copy, read as any file a container wrote.
-      const report = at === undefined ? undefined : await readUntrusted(path.join(copy, at.report), TESTS_REPORT_MAX_BYTES).then((b) => (b === null ? null : b.toString('utf8'))).catch(() => null);
+      const report = reportRel === undefined || at === undefined ? undefined
+        : await readUntrusted(path.join(this.#abs(reportRel), at.report), TESTS_REPORT_MAX_BYTES).then((b) => (b === null ? null : b.toString('utf8'))).catch(() => null);
       return {
         ...(report === undefined ? {} : { report }),
         exit_code: code,
@@ -1073,6 +1084,8 @@ export class Runner {
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
       await this.#remove(copy);
+      if (reportRel !== undefined) await this.#remove(this.#abs(reportRel));
+      if (reporterRel !== undefined) await this.#remove(this.#abs(reporterRel));
     }
   }
 

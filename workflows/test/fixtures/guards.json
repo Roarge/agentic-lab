@@ -267,7 +267,7 @@
      ],
      [
       [
-       "Anthropic model?",
+       "Recheck the tests?",
        0
       ]
      ]
@@ -998,7 +998,7 @@
     "outputs": [
      [
       [
-       "Tag the tests",
+       "Check the tests",
        0
       ]
      ],
@@ -1107,6 +1107,40 @@
      [
       [
        "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Recheck the tests?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"write\" && ($(\"Prepare run\").first().json.merge || {}).outcome === \"merged\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Check the tests",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic model?",
        0
       ]
      ]
@@ -1690,6 +1724,74 @@
      ]
     ]
    },
+   "Tests fit?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Tests for a plan?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Tests for a plan?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "plan"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Tag the tests",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic model?",
+       0
+      ]
+     ]
+    ]
+   },
    "Update pushed?": {
     "decides": {
      "options": {
@@ -1838,6 +1940,14 @@
     [
      [
       "Settling budget held?",
+      0
+     ]
+    ]
+   ],
+   "Assess the tests": [
+    [
+     [
+      "Tests fit?",
       0
      ]
     ]
@@ -2068,12 +2178,16 @@
    ],
    "Anthropic model?": [
     [
-     "Bring up to date?",
+     "Recheck the tests?",
      1
     ],
     [
      "Settling budget held?",
      0
+    ],
+    [
+     "Tests for a plan?",
+     1
     ]
    ],
    "Ask the classifier with the Anthropic key": [
@@ -2210,6 +2324,10 @@
      1
     ],
     [
+     "Tests fit?",
+     1
+    ],
+    [
      "Update pushed?",
      1
     ],
@@ -2235,6 +2353,16 @@
    "Check the rules": [
     [
      "Reuse possible?",
+     0
+    ]
+   ],
+   "Check the tests": [
+    [
+     "Plan valid?",
+     0
+    ],
+    [
+     "Recheck the tests?",
      0
     ]
    ],
@@ -2486,6 +2614,12 @@
      1
     ]
    ],
+   "Recheck the tests?": [
+    [
+     "Bring up to date?",
+     1
+    ]
+   ],
    "Release possible?": [
     [
      "Reuse the answer?",
@@ -2606,7 +2740,13 @@
    ],
    "Tag the tests": [
     [
-     "Plan valid?",
+     "Tests for a plan?",
+     0
+    ]
+   ],
+   "Tests for a plan?": [
+    [
+     "Tests fit?",
      0
     ]
    ],

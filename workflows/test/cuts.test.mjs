@@ -38,6 +38,8 @@ const ALLOWED = {
   '(Array.isArray(v.reasons) ? v.reasons : []).map(String).slice(0, 20)': 'a list of reasons',
   'JSON.stringify(refusedPaths.slice(0, 20))': 'a list of paths',
   'body.base_sha.slice(0, 12)': 'a commit hash checked as one',
+  "b.reasons.map(word).filter((r) => r !== '').slice(0, 10)": 'a list of reasons checked as lower-case words',
+  '(Array.isArray(list) ? list : []).slice(0, 20)': 'a list of tests, each of which is cut as a whole',
   "String(pick.tests_sha || 'no commit').slice(0, 12)": 'a commit hash from GitHub',
   'run.answer_checks.slice(0, 3)': 'a list of checks',
   '.test(r)).slice(0, 20)': 'a list of rule names',
