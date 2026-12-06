@@ -150,6 +150,9 @@ ACCEPTED_WITHOUT_PATH |= {("m12", "R-ER-11")}
 # m14 keeps an error raised while a parameter is read unchanged with Continue On Fail off, in the handling m12
 # added. It needs m12 and not h09 (D-097).
 ACCEPTED_WITHOUT_PATH |= {("m14", "R-ER-11")}
+# m15 gives an answer whose body cannot be decoded the error of R-ER-09, and its error item under Continue On
+# Fail, in the handling of answers that h08 and m13 left. h09 is not needed for this (D-098).
+ACCEPTED_WITHOUT_PATH |= {("m15", "R-ER-11")}
 tasks = GRADING["tasks"]
 by_id = {t["id"]: t for t in tasks}
 front = {}
@@ -238,4 +241,4 @@ for t in tasks:
 print(f"{len(files)} files checked ({len(front_tasks)} tasks, {len(front) - len(front_tasks)} gate cases), {len(errors)} problems")
 for e in errors:
     print(" ", e)
-sys.exit(1 if errors or len(front_tasks) != 40 else 0)
+sys.exit(1 if errors or len(front_tasks) != 41 else 0)
