@@ -12,6 +12,18 @@ The loop answers those three. It decides first whether an issue is work for an a
 
 The design is in [the plan](docs/plan.md). The change from a demonstration to a system a team can run, and what that added, is in [D-048](docs/decisions.md).
 
+### Why not Claude Code?
+
+A fair question, since Claude Code built most of this repository, and every planner, writer and reviewer in the loop runs on the Claude Agent SDK that Claude Code is built on. n8n has answered it on its own site. In [Should I use Claude Code or n8n?](https://blog.n8n.io/should-i-use-claude-code-or-n8n/) (July 2026), Ophir Prusak calls the either-or framing wrong and sorts work by what the process is, who makes the decisions, who maintains it and what a failure would cost. Custom software belongs in code. A recurring process that runs unattended and connects systems that already exist belongs in a workflow, with the steps that need judgement handed to a model inside it. His rule of thumb: "When the downside is small, velocity should win, and it usually points to Claude Code. As the downside grows, staying in control starts to outrank speed, and it usually points to n8n." The comparison page [n8n vs. Claude Code](https://n8n.io/vs/claude-code/) draws the same line by layer. "Claude Code runs one-shot tasks," it says, while n8n keeps the schedule, the history of every execution, the retries and the error workflow. Both pages are n8n arguing its own case, and should be read that way.
+
+The loop has that shape. Reading Linear on a schedule, the gate's rules, the budget, the Run log and the hand-back of a pull request that no longer merges are n8n nodes that behave the same way on every run and spend no tokens. A model is called only where judgement is the work itself, which here means agreeing the tests, writing the change and reviewing it. Prusak's cost argument holds in this repository as well, since a rule checked by a node is free however often it runs and a model asked the same question is paid for every time.
+
+The other answer is plainer. I am an avid Claude Code user, and I wanted to see what n8n could do with a problem of real size. Model routing had also been on my mind: whether a cheap model can take the easy issues and a strong one the hard ones, and how to tell which is which before paying for both. n8n writes about the same question in [LLM routing](https://blog.n8n.io/llm-routing/) and offers a Model Selector node for it. Here the routing table is data checked by the control service instead, so that it can be tested and measured (D-078, D-082). AI tooling moves fast enough that habits go stale within months. Building something real with an unfamiliar tool, and watching what it does, is how I find out what it is good for.
+
+### A recreation
+
+The project this repository is drawn from ran inside the company I work for. Sanitising that work for publication would always carry some risk of company information surviving in a comment, a name or a commit, and I was not willing to take it. Everything here was built again on my own machine, with MET Norway's public weather API as the subject. It is a recreation of the idea rather than a sanitised copy of the original.
+
 ## What the agent may do, and what is closed to it
 
 A writer may read a clean copy of the repository, edit files, run the repository's own checks and commit to a working branch inside its container. It talks to one model API through a proxy and to no other host.
