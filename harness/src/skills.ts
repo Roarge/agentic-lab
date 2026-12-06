@@ -124,6 +124,8 @@ export interface SkillsCollected {
   names: string[];
   refused: { name: string; reason: string }[];
   sha256: string | null;
+  /** Each skill's description as the plugin's SKILL.md gives it. */
+  descriptions: Record<string, string>;
   /** Each file of the plugin, by its path inside the plugin, manifest included. Empty when nothing was taken. */
   files: Taken[];
 }
@@ -158,7 +160,7 @@ function filesOf(dir: string, rel: string, depth: number, out: Taken[]): string 
  */
 export function collectSkills(workspace: string): SkillsCollected {
   const refused: SkillsCollected['refused'] = [];
-  const none: SkillsCollected = { names: [], refused, sha256: null, files: [] };
+  const none: SkillsCollected = { names: [], refused, sha256: null, descriptions: {}, files: [] };
   // Each part of the path is checked, so that a link at .claude does not lead elsewhere.
   let dir = workspace;
   for (const part of SKILLS_DIR.split(path.sep)) {
@@ -170,7 +172,7 @@ export function collectSkills(workspace: string): SkillsCollected {
     }
   }
 
-  const skills: { name: string; files: Taken[] }[] = [];
+  const skills: { name: string; description: string; files: Taken[] }[] = [];
   let total = 0;
   for (const entry of readdirSync(dir).sort()) {
     const full = path.join(dir, entry);
@@ -216,7 +218,7 @@ export function collectSkills(workspace: string): SkillsCollected {
       continue;
     }
     total += size;
-    skills.push({ name: entry, files });
+    skills.push({ name: entry, description: read.description, files });
   }
   if (skills.length === 0) return none;
 
@@ -229,7 +231,7 @@ export function collectSkills(workspace: string): SkillsCollected {
       files.push({ rel: `skills/${file.rel}`, content: file.content });
     }
   }
-  return { names: skills.map((s) => s.name), refused, sha256: hash.digest('hex'), files };
+  return { names: skills.map((s) => s.name), refused, sha256: hash.digest('hex'), descriptions: Object.fromEntries(skills.map((s) => [s.name, s.description])), files };
 }
 
 /** Writes the plugin into target, which must not exist yet, and leaves it read-only. */

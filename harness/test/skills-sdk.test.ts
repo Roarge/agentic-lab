@@ -17,7 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { agentEnv } from '../src/env.js';
-import { agentOptions, pluginSkillsDiffer, pluginSkillsSeen, skillsForStep } from '../src/main.js';
+import { agentOptions, pluginCommandsDiffer, pluginSkillsDiffer, pluginSkillsSeen, skillsForStep } from '../src/main.js';
 import { collectSkills, pluginMatches, prepareSkills, removePlugin, type SkillsPrepared } from '../src/skills.js';
 import { validateTask } from '../src/task.js';
 import { startFakeUpstream, type Block } from './fake-upstream.js';
@@ -40,6 +40,7 @@ interface Seen {
   init: Record<string, unknown> | null;
   result: Record<string, unknown> | null;
   requests: { url: string; body: Record<string, unknown> }[];
+  commands?: { name: string; description: string }[] | undefined;
 }
 
 function removeTree(dir: string): void {
@@ -223,11 +224,14 @@ describe('a plugin the agent changed', { timeout: 240_000 }, () => {
     try {
       const env = { ...agentEnv(task, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${String(fake.port)}`, ANTHROPIC_API_KEY: 'placeholder' }), HOME: home, PATH: process.env['PATH'] ?? '' };
       const options = { ...agentOptions(task, env, new AbortController(), () => undefined, undefined, skills), cwd: ws };
-      for await (const message of query({ prompt: task.prompt, options })) {
+      const q = query({ prompt: task.prompt, options });
+      const started = q.initializationResult().catch(() => null);
+      for await (const message of q) {
         const m = message as Record<string, unknown>;
         if (m['type'] === 'system' && m['subtype'] === 'init') seen.init ??= m;
         if (m['type'] === 'result') seen.result = m;
       }
+      seen.commands = (await started)?.commands;
     } finally {
       fake.close();
     }
@@ -282,6 +286,8 @@ describe('a plugin the agent changed', { timeout: 240_000 }, () => {
     );
     assert.equal(two.result?.['subtype'], 'success');
     assert.equal(pluginSkillsDiffer(two.init?.['skills'] as string[], collected.names), false);
+    assert.ok(two.commands !== undefined);
+    assert.equal(pluginCommandsDiffer(two.commands, collected), false);
     assert.ok(two.requests.some((r) => JSON.stringify(r.body).includes(SKILL_BODY)));
     clean(two);
   });
@@ -294,6 +300,7 @@ describe('a plugin the agent changed', { timeout: 240_000 }, () => {
     const seen = await session('changed-before-start', fresh, () => ({ type: 'text', text: 'Done.' }));
     assert.deepEqual(pluginSkillsSeen(seen.init?.['skills'] as string[]), ['alpha', 'beta']);
     assert.equal(pluginSkillsDiffer(seen.init?.['skills'] as string[], collected.names), true);
+    assert.equal(pluginCommandsDiffer(seen.commands ?? [], collected), true);
     removePlugin(path.dirname(fresh.pluginDir));
   });
 

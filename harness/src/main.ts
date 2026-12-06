@@ -22,6 +22,7 @@ import {
   type ResultReport,
 } from './result.js';
 import { converse, type Step } from './session.js';
+import { endLeftovers } from './processes.js';
 import { PLUGIN_NAME, collectSkills, freshPlugin, pluginMatches, removePlugin, type SkillsCollected, type SkillsPrepared } from './skills.js';
 import { parseTask, type Task } from './task.js';
 
@@ -143,6 +144,23 @@ export function skillsForStep(collected: SkillsCollected, previous: string | nul
   return { pluginDir: freshPlugin(collected), names: collected.names, refused: collected.refused, sha256: collected.sha256 };
 }
 
+/**
+ * Whether the commands the SDK reports at start differ from the copy in the
+ * plugin's skills: another name, or another description for one of them. The
+ * SDK reports no more of a skill than these, so a change to a skill's text
+ * shows only in the read-back of the folder.
+ */
+export function pluginCommandsDiffer(commands: readonly { name: string; description: string }[], collected: SkillsCollected): boolean {
+  const prefix = `${PLUGIN_NAME}:`;
+  const seen = commands.filter((c) => c.name.startsWith(prefix));
+  if (pluginSkillsDiffer(seen.map((c) => c.name), collected.names)) return true;
+  // The SDK puts the plugin's name in parentheses before a plugin skill's description.
+  return seen.some((c) => {
+    const want = collected.descriptions[c.name.slice(prefix.length)];
+    return want === undefined || (c.description !== want && c.description !== `(${PLUGIN_NAME}) ${want}`);
+  });
+}
+
 export function appliedFor(task: Task, env: Record<string, string>, skills: SkillsPrepared = NO_SKILLS): Applied {
   return {
     model: task.model,
@@ -208,6 +226,11 @@ export async function run(): Promise<number> {
     const collected = collectSkills(WORKSPACE);
     const skills: SkillsPrepared = { pluginDir: null, names: collected.names, refused: collected.refused, sha256: collected.sha256 };
     let pluginDir: string | null = null;
+    // Only as PID 1 of its container does the harness receive every orphan the
+    // agent leaves and see every process it must end before a step.
+    if (collected.names.length > 0 && process.pid !== 1) {
+      throw new Error('the harness is not PID 1 of its container, so it cannot end what the agent leaves running, and the skills are not loaded');
+    }
     applied = appliedFor(task, env, skills);
     progress('start', {
       model: task.model,
@@ -226,10 +249,26 @@ export async function run(): Promise<number> {
     let assistantMessages = 0;
     const session = await converse({
       task: current,
-      ask: (step) => {
+      ask: async function* (step) {
+        // Nothing the agent started in an earlier step may run beside this
+        // one, or it could change the new copy of the skills after its check.
+        const ended = await endLeftovers();
+        if (ended.length > 0) progress('processes_ended', { count: ended.length });
         const forStep = skillsForStep(collected, pluginDir);
         pluginDir = forStep.pluginDir;
-        return query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step, forStep) });
+        const q = query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step, forStep) });
+        if (collected.names.length > 0) {
+          q.initializationResult()
+            .then((init) => {
+              if (pluginCommandsDiffer(init.commands, collected)) {
+                error ??= 'the agent was offered other skills than the harness copied';
+                progress('skills_differ', { from: 'commands' });
+                abort.abort();
+              }
+            })
+            .catch(() => undefined);
+        }
+        yield* q;
       },
       onMessage: (message) => {
         appendFileSync(transcript, `${JSON.stringify(message)}\n`);

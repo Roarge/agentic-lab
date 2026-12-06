@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { agentEnv } from '../src/env.js';
-import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginSkillsDiffer } from '../src/main.js';
+import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginCommandsDiffer, pluginSkillsDiffer } from '../src/main.js';
 import { validateTask } from '../src/task.js';
 
 const task = validateTask({
@@ -86,6 +86,15 @@ describe('agent options', () => {
     assert.equal(pluginSkillsDiffer(['project:tdd'], ['code-review', 'tdd']), true);
     assert.equal(pluginSkillsDiffer(null, []), false);
     assert.equal(pluginSkillsDiffer(undefined, ['tdd']), true);
+  });
+
+  it('take the commands reported at start as differing on another name or another description of a plugin skill', () => {
+    const collected = { names: ['tdd'], refused: [], sha256: 'a'.repeat(64), descriptions: { tdd: 'Use for tdd.' }, files: [] };
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: '(project) Use for tdd.' }, { name: 'doctor', description: 'x' }], collected), false);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: 'Use for tdd.' }], collected), false);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: '(project) Use for anything.' }], collected), true);
+    assert.equal(pluginCommandsDiffer([{ name: 'project:tdd', description: 'Use for tdd.' }, { name: 'project:beta', description: 'b' }], collected), true);
+    assert.equal(pluginCommandsDiffer([], collected), true);
   });
 
   it('load only the harness\'s plugin of skills, without its MCP servers, and enable exactly its skills', () => {
