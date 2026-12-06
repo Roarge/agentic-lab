@@ -110,7 +110,7 @@ The harness is told to make no traffic beyond model calls (`CLAUDE_CODE_DISABLE_
 
 No path from this machine is mounted. That covers this repository, the Docker socket, the home directory and any credential file. The Agent SDK has a sandbox of its own, based on bubblewrap, which is left off because the container is the boundary and nesting the two needs a weakened mode.
 
-The harness loads no settings, hooks, skills or MCP servers from the workspace (`settingSources: []`, `strictMcpConfig: true`). It reads the writer instructions from the base commit and passes them in the system prompt, so a writer that edits the instruction file in its branch changes nothing about its own run.
+The harness loads no settings, hooks, commands, agents, CLAUDE.md or MCP servers from the workspace (`settingSources: []`, `strictMcpConfig: true`). It loads the workspace's skills alone, through a copy it makes before the agent starts, with each skill's front matter cut to its name and description (D-087). It reads the writer instructions from the base commit and passes them in the system prompt, so a writer that edits the instruction file in its branch changes nothing about its own run.
 
 ## Credentials
 
@@ -137,7 +137,7 @@ That check has a second reading. Each credential in n8n has a setting named Allo
 - Docker's default seccomp profile.
 - Base images pinned by digest: every Dockerfile starts from `node:24-slim` at a fixed digest. The runner starts its containers from local tags built from them (`agentic-lab/harness`, `agentic-lab/egress` and `agentic-lab/verify` by default), so a tag means whatever was last built on this machine.
 
-Permission mode in the harness is `dontAsk` with an explicit list of tools: read, edit, write, search and shell. Web tools and subagents are off. The bypass mode is not used.
+Permission mode in the harness is `dontAsk` with an explicit list of tools: read, edit, write, search, shell and the Skill tool for the workspace's skills (D-087). Web tools and subagents are off. The bypass mode is not used.
 
 ## Limits
 

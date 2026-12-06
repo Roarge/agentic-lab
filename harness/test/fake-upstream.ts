@@ -43,7 +43,7 @@ export interface RecordedConnection {
   remote: string;
 }
 
-type Block =
+export type Block =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> };
 
@@ -135,7 +135,7 @@ export function jsonBody(model: string, block: Block, id: string): string {
   });
 }
 
-export function createHandler(recordFile: string, listener: 'http' | 'https'): http.RequestListener {
+export function createHandler(recordFile: string, listener: 'http' | 'https', script: (turns: number) => Block = scriptedBlock): http.RequestListener {
   let counter = 0;
   return (req, res) => {
     const chunks: Buffer[] = [];
@@ -175,7 +175,7 @@ export function createHandler(recordFile: string, listener: 'http' | 'https'): h
         return;
       }
       const model = typeof body['model'] === 'string' ? body['model'] : 'unknown';
-      const block = scriptedBlock(assistantTurns(body));
+      const block = script(assistantTurns(body));
       if (body['stream'] === true) {
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', 'request-id': `req_${id}` });
         res.end(sseBody(model, block, id));
@@ -204,13 +204,15 @@ export async function startFakeUpstream(opts: {
   host?: string;
   recordFile: string;
   tls?: { port: number; cert: string; key: string };
+  /** The answers to give, by the number of earlier assistant turns. The default is scriptedBlock. */
+  script?: (turns: number) => Block;
 }): Promise<{ port: number; tlsPort: number | null; close(): void }> {
-  const plain = http.createServer(createHandler(opts.recordFile, 'http'));
+  const plain = http.createServer(createHandler(opts.recordFile, 'http', opts.script));
   logConnections(plain, opts.recordFile, 'http');
   await new Promise<void>((resolve) => plain.listen(opts.port, opts.host ?? '0.0.0.0', resolve));
   let secure: https.Server | null = null;
   if (opts.tls !== undefined) {
-    const server = https.createServer({ cert: opts.tls.cert, key: opts.tls.key }, createHandler(opts.recordFile, 'https'));
+    const server = https.createServer({ cert: opts.tls.cert, key: opts.tls.key }, createHandler(opts.recordFile, 'https', opts.script));
     secure = server;
     logConnections(server, opts.recordFile, 'https');
     const tlsPort = opts.tls.port;

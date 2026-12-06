@@ -22,6 +22,8 @@ import {
   type ResultReport,
 } from './result.js';
 import { converse, type Step } from './session.js';
+import { endLeftovers } from './processes.js';
+import { PLUGIN_NAME, collectSkills, freshPlugin, pluginMatches, removePlugin, type SkillsCollected, type SkillsPrepared } from './skills.js';
 import { parseTask, type Task } from './task.js';
 
 export const TASK_DIR = '/task';
@@ -29,10 +31,11 @@ export const TASK_FILE = '/task/task.json';
 export const WORKSPACE = '/workspace';
 export const OUT_DIR = '/out';
 
-// The tools the agent has: read, edit, write, search and the shell.
-export const AGENT_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'];
+// The tools the agent has: read, edit, write, search, the shell, and the
+// Skill tool for the skills of the workspace (see skills.ts).
+export const AGENT_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill'];
 // Named again as deny rules, so that no setting can bring them back.
-export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Skill', 'Workflow'];
+export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Workflow'];
 export const SETTING_SOURCES: [] = [];
 
 // Passed inline as flag settings. No settings file is read.
@@ -50,7 +53,13 @@ export const INLINE_SETTINGS = {
     'cc-plugin-verbs@builtin': false,
   },
   disableAllHooks: true,
+  // A skill's !`command` would otherwise run as the skill is loaded, with no
+  // tool call the agent made.
+  disableSkillShellExecution: true,
 } as const;
+
+/** No skills: the options a run gets when the workspace has none. */
+export const NO_SKILLS: SkillsPrepared = { pluginDir: null, names: [], refused: [], sha256: null };
 
 const STDERR_TAIL = 4000;
 
@@ -68,7 +77,14 @@ function sdkVersion(): string | null {
   }
 }
 
-export function agentOptions(task: Task, env: Record<string, string>, abort: AbortController, stderr: (s: string) => void, step?: Step): Options {
+export function agentOptions(
+  task: Task,
+  env: Record<string, string>,
+  abort: AbortController,
+  stderr: (s: string) => void,
+  step?: Step,
+  skills: SkillsPrepared = NO_SKILLS,
+): Options {
   const options: Options = {
     cwd: WORKSPACE,
     model: task.model,
@@ -80,8 +96,12 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
     settings: INLINE_SETTINGS,
     strictMcpConfig: true,
     mcpServers: {},
-    plugins: [],
-    skills: [],
+    // The one plugin is the harness's copy of the workspace's skills, written
+    // anew for this step. The SDK loads every skill a plugin holds whatever
+    // this option names, so the copy itself is what limits the skills, and the
+    // run stops when the init message reports others (pluginSkillsDiffer).
+    plugins: skills.pluginDir === null ? [] : [{ type: 'local', path: skills.pluginDir, skipMcpDiscovery: true }],
+    skills: skills.names.map((name) => `${PLUGIN_NAME}:${name}`),
     tools: AGENT_TOOLS,
     allowedTools: AGENT_TOOLS,
     disallowedTools: DENIED_TOOLS,
@@ -100,7 +120,48 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
   return options;
 }
 
-export function appliedFor(task: Task, env: Record<string, string>): Applied {
+/** The plugin's skills an init message reports, as names without the plugin's prefix, sorted. */
+export function pluginSkillsSeen(reported: readonly string[] | null | undefined): string[] {
+  const prefix = `${PLUGIN_NAME}:`;
+  return (reported ?? []).filter((s) => s.startsWith(prefix)).map((s) => s.slice(prefix.length)).sort();
+}
+
+/** Whether an init message reports another set of the plugin's skills than the one copied. */
+export function pluginSkillsDiffer(reported: readonly string[] | null | undefined, names: readonly string[]): boolean {
+  const seen = pluginSkillsSeen(reported);
+  const want = [...names].sort();
+  return seen.length !== want.length || seen.some((s, i) => s !== want[i]);
+}
+
+/**
+ * The skills for one step: a new copy of the plugin, read back before it is
+ * handed over, and the previous copy removed. The agent can change a copy
+ * while it works, and each step starts the SDK again, which reads the plugin
+ * again, so no step reads a copy an earlier step could have changed.
+ */
+export function skillsForStep(collected: SkillsCollected, previous: string | null): SkillsPrepared {
+  if (previous !== null) removePlugin(path.dirname(previous));
+  return { pluginDir: freshPlugin(collected), names: collected.names, refused: collected.refused, sha256: collected.sha256 };
+}
+
+/**
+ * Whether the commands the SDK reports at start differ from the copy in the
+ * plugin's skills: another name, or another description for one of them. The
+ * SDK reports no more of a skill than these, so a change to a skill's text
+ * shows only in the read-back of the folder.
+ */
+export function pluginCommandsDiffer(commands: readonly { name: string; description: string }[], collected: SkillsCollected): boolean {
+  const prefix = `${PLUGIN_NAME}:`;
+  const seen = commands.filter((c) => c.name.startsWith(prefix));
+  if (pluginSkillsDiffer(seen.map((c) => c.name), collected.names)) return true;
+  // The SDK puts the plugin's name in parentheses before a plugin skill's description.
+  return seen.some((c) => {
+    const want = collected.descriptions[c.name.slice(prefix.length)];
+    return want === undefined || (c.description !== want && c.description !== `(${PLUGIN_NAME}) ${want}`);
+  });
+}
+
+export function appliedFor(task: Task, env: Record<string, string>, skills: SkillsPrepared = NO_SKILLS): Applied {
   return {
     model: task.model,
     effort: task.effort,
@@ -113,6 +174,7 @@ export function appliedFor(task: Task, env: Record<string, string>): Applied {
     denied_tools: [...DENIED_TOOLS],
     setting_sources: [...SETTING_SOURCES],
     inline_settings: INLINE_SETTINGS,
+    skills: { plugin: PLUGIN_NAME, names: [...skills.names], refused: skills.refused.map((r) => ({ ...r })), sha256: skills.sha256 },
     environment: recordedEnvironment(env),
   };
 }
@@ -159,13 +221,25 @@ export async function run(): Promise<number> {
     writeFileSync(transcript, '', { mode: 0o644 });
     task = parseTask(readFileSync(TASK_FILE, 'utf8'));
     const env = agentEnv(task, process.env);
-    applied = appliedFor(task, env);
+    // Read before the agent starts, so the skills are those of the commit the
+    // run began at. Each step gets its own copy of them (skillsForStep).
+    const collected = collectSkills(WORKSPACE);
+    const skills: SkillsPrepared = { pluginDir: null, names: collected.names, refused: collected.refused, sha256: collected.sha256 };
+    let pluginDir: string | null = null;
+    // Only as PID 1 of its container does the harness receive every orphan the
+    // agent leaves and see every process it must end before a step.
+    if (collected.names.length > 0 && process.pid !== 1) {
+      throw new Error('the harness is not PID 1 of its container, so it cannot end what the agent leaves running, and the skills are not loaded');
+    }
+    applied = appliedFor(task, env, skills);
     progress('start', {
       model: task.model,
       max_turns: task.max_turns,
       effort: task.effort,
       max_output_tokens: task.max_output_tokens,
       disable_experimental_betas: task.disable_experimental_betas,
+      skills: skills.names,
+      skills_refused: skills.refused.length,
     });
 
     const stderr = (chunk: string): void => {
@@ -175,7 +249,27 @@ export async function run(): Promise<number> {
     let assistantMessages = 0;
     const session = await converse({
       task: current,
-      ask: (step) => query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step) }),
+      ask: async function* (step) {
+        // Nothing the agent started in an earlier step may run beside this
+        // one, or it could change the new copy of the skills after its check.
+        const ended = await endLeftovers();
+        if (ended.length > 0) progress('processes_ended', { count: ended.length });
+        const forStep = skillsForStep(collected, pluginDir);
+        pluginDir = forStep.pluginDir;
+        const q = query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step, forStep) });
+        if (collected.names.length > 0) {
+          q.initializationResult()
+            .then((init) => {
+              if (pluginCommandsDiffer(init.commands, collected)) {
+                error ??= 'the agent was offered other skills than the harness copied';
+                progress('skills_differ', { from: 'commands' });
+                abort.abort();
+              }
+            })
+            .catch(() => undefined);
+        }
+        yield* q;
+      },
       onMessage: (message) => {
         appendFileSync(transcript, `${JSON.stringify(message)}\n`);
         const seenInit = readInit(message);
@@ -189,6 +283,18 @@ export async function run(): Promise<number> {
             skills: seenInit.skills?.length ?? null,
             slash_commands: seenInit.slash_commands?.length ?? null,
           });
+          // Read back once more after the SDK has read the copy. A process the
+          // agent left running could have changed it in between.
+          if (pluginDir !== null && !pluginMatches(collected, pluginDir)) {
+            error ??= 'the copy of the skills changed while the agent started';
+            progress('skills_changed', {});
+            abort.abort();
+          }
+          if (pluginSkillsDiffer(seenInit.skills, collected.names)) {
+            error ??= 'the agent was offered other skills than the harness copied';
+            progress('skills_differ', { seen: pluginSkillsSeen(seenInit.skills).slice(0, 40) });
+            abort.abort();
+          }
           return;
         }
         const seenResult = readResult(message);

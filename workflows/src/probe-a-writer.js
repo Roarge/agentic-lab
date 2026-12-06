@@ -409,6 +409,14 @@ for (const f of findings) rules[f.rule] = (rules[f.rule] || 0) + 1;
 for (const f of summaryFindings) rules['summary:' + f.rule] = (rules['summary:' + f.rule] || 0) + 1;
 if (cause === 'change_not_allowed' || cause === 'identity_leak' || cause === 'letters_not_allowed') detail = JSON.stringify(rules);
 const n = (v) => (v === undefined ? null : v);
+// The skill set the run had (D-087), as the runner read it from the commit the run began at: the git tree id of .claude/skills
+// and the skills in it. Null for a run whose record has none, and a tree of null for a commit without the folder.
+const skillSet = run && run.skills && typeof run.skills === 'object'
+  ? {
+    tree: typeof run.skills.tree === 'string' && /^[0-9a-f]{40,64}$/.test(run.skills.tree) ? run.skills.tree : null,
+    names: Array.isArray(run.skills.names) ? run.skills.names.filter((s, i) => i < 32 && typeof s === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(s)) : [],
+  }
+  : null;
 const harness = JSON.stringify({
   outcome: n(result.outcome),
   sdk_version: n(result.sdk_version),
@@ -418,6 +426,7 @@ const harness = JSON.stringify({
   request_cap_reached: usage.cap ? usage.cap.request_cap_reached : null,
   refused: n(requests.refused),
   refused_names: n(requests.refused_names),
+  skills: skillSet,
 });
 const row = {
   started_at: probe.started_at,
