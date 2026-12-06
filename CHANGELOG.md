@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- `workflows/src/lib/text.js`, which holds once each the helpers that Code nodes share: `cut`, `ran`, `inert`, `plainInert`, `shown`, `plainName` and the words for each way a file can weaken a check (D-089). A node names a helper with a line `// text.js: <name>`, and the build writes it out in its place. `node workflows/build/inline.mjs <source>` prints a source with its helpers written out, the form that goes to n8n. `workflows/test/text.test.mjs` tests each helper on what it does, and that each node holds the module's text for each helper it names and no other copy, compact or renamed. The module's `NEEDS` says what each helper needs from its node, and the build refuses a node without it.
 - The runner starts the agent's container with Docker's init (`Init: true`), which reaps the processes the harness ends before each step, and the harness stands under it as its one child, taking every process but the two as the agent's (D-087). As PID 1 those processes stayed as zombies. A test runs the pinned SDK through a resumed session after the processes of the first step were ended.
 
 - D-087 is deployed since 18:07 UTC on 6 December 2026: the harness and runner images from `9f3e364` (the previous ones tagged `before-d087`), `Issue to pull request` at version `ea783ff7`, the draft of `Probe a writer` at `479b1d76` and the loop configuration `516d4ceb2526`. A probe on `claude-haiku-5-5` recorded the six skills of the node's repository in its row.
@@ -21,6 +22,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The 35 hand copies of `cut`, 27 of `ran`, three of the words for a weakened check and the copies of `inert`, both `plain` helpers and `shown` in the five workflow sources are helper lines (D-089). The built code of every Code node is what n8n holds today, character for character, so nothing changes in n8n. `cuts.test.mjs` and `weakened-check.test.mjs` take the helper's text and words from the module.
 - `scripts/check-identity.sh` accepts a merge commit made with GitHub's merge button by the repository's own account: two or more parents, the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer (D-088). Every other commit still needs the root commit's name and address as author and committer, and `scripts/test_check_identity.py` holds both.
 - `scripts/check-identity.sh` splits a commit's fields on the unit separator, so a tab in a name cannot move them, and refuses an indented co-author, sign-off or generated-by line (D-088).
 - The tests that matched the text of `workflows/src/issue-to-pull-request.js` to show its wiring, a node's parameters or an IF node's condition ask the built graph instead, each with the meaning it had (D-086). A `${` in the code of a Code node is no longer refused, since the code is now read as JavaScript reads it. U+2028 and U+2029 written as characters in that code are refused, as the four-digit escape of either already was.
