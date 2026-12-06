@@ -1803,6 +1803,8 @@ The runner records the skill set of each run in its run record as `skills`: the 
 
 **Decision.** The account, the display name on GitHub's merge commit and the address on it are one person, so such a merge keeps the repository at one committer, and the check was too strict. `scripts/check-identity.sh` also accepts a commit with two or more parents whose author address is the root commit's and whose committer is `GitHub` with GitHub's noreply address, whatever the author's display name. A commit GitHub made that is not a merge, a merge by another address and a merge with any other committer still fail, and the rule against co-author, sign-off and generated-by lines applies to every commit. No name or address of a person is written into a file: the check compares with the root commit's values as before. `scripts/test_check_identity.py` builds a small repository for each case, and CI runs it with the other script tests.
 
+After its review the check splits each commit's fields on the unit separator and not on a tab, so a tab in a name or an address cannot move the fields after it, and a commit whose fields do not split into six fails. A co-author, sign-off or generated-by line fails with white space before it too. A test each.
+
 ## D-089 The helpers the Code nodes share are kept once, in a module, and written out when a workflow is built
 
 *2026-12-06. GitHub issue 72.*
