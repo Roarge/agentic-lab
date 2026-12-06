@@ -45,6 +45,29 @@ for (const [what, planted] of [
   x = clone(loop); x.nodes.find((n) => n.type === 'n8n-nodes-base.stickyNote').parameters.content += ' ' + planted;
   ok('an export that holds ' + what + ' is refused (' + planted.slice(0, 12) + ')', says(exportProblems('x.json', text(x)), 'holds ' + what));
 }
+// Malformed exports, on the loop's export and on each export that has no source.
+for (const file of ['issue-to-pull-request.json', 'export-a-workflow.json', 'file-backlog-issues-in-linear.json', 'store-loop-configuration.json']) {
+  const e = JSON.parse(read('../' + file));
+  const anyNode = e.nodes.find((n) => n.type !== 'n8n-nodes-base.stickyNote');
+  const hook = e.nodes.find((n) => n.type === 'n8n-nodes-base.webhook');
+  let y = clone(e); y.nodes = Object.fromEntries(y.nodes.map((n) => [n.name, n]));
+  if (hook) y.nodes[hook.name].parameters.path = 'a-real-path';
+  ok(file + ': nodes that are not a list are refused', says(exportProblems(file, text(y)), 'nodes is not a list'));
+  y = clone(e); y.nodes.find((n) => n.name === anyNode.name).credentials = [{ name: 'GitHub App account' }];
+  ok(file + ': credentials written as a list are refused', says(exportProblems(file, text(y)), 'credentials that are not an object'));
+  y = clone(e); y.nodes.find((n) => n.name === anyNode.name).credentials = { githubAppApi: { name: 12 } };
+  ok(file + ': a credential whose name is not a text is refused', says(exportProblems(file, text(y)), 'whose name is not a text'));
+  y = clone(e); y.nodes.find((n) => n.name === anyNode.name).credentials = { githubAppApi: 'GitHub App account' };
+  ok(file + ': a credential that is not an object is refused', says(exportProblems(file, text(y)), "carries more than a credential's name"));
+  y = clone(e); y.nodes.push('a node');
+  ok(file + ': a node that is not an object is refused', says(exportProblems(file, text(y)), 'a node that is not an object'));
+  ok(file + ': the export as it stands passes', exportProblems(file, read('../' + file)).length === 0);
+}
+for (const [how, planted] of [['written with a JSON escape', 'me\\u0040example.org'], ['written with a fullwidth @', 'me\uFF20example.org']]) {
+  x = clone(loop); const sticky = x.nodes.find((n) => n.type === 'n8n-nodes-base.stickyNote');
+  const written = text(x).replace(JSON.stringify(sticky.parameters.content).slice(0, -1), JSON.stringify(sticky.parameters.content).slice(0, -1) + ' ' + planted);
+  ok('an email address ' + how + ' is refused', written !== text(x) && says(exportProblems('x.json', written), 'holds an email address'));
+}
 x = clone(loop); const [a, b] = x.nodes.filter((n) => n.type !== 'n8n-nodes-base.stickyNote'); b.position = [...a.position];
 ok('two nodes on one place of the canvas are refused', says(exportProblems('x.json', text(x)), '2 nodes stand on one place'));
 x = clone(loop); const notes = x.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote'); notes[1].position = [...notes[0].position];
@@ -55,6 +78,7 @@ ok('two sticky notes may share a place, since a lane is drawn round its nodes', 
 const graph = buildSource(read('../src/issue-to-pull-request.js'), 'issue-to-pull-request.js');
 const against = (e) => compare('issue-to-pull-request.js', graph, 'issue-to-pull-request.json', e);
 ok('the loop\'s export is its built graph', against(loop).length === 0);
+ok('an export whose nodes are not a list is compared without a crash, and fails', says(against({ ...clone(loop), nodes: {} }), 'is not in the export'));
 ok('the source draws one sticky note for each lane', graph.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote').length === 11
   && graph.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote').every((n) => n.name.startsWith('Note: ')));
 x = clone(loop); x.nodes = x.nodes.filter((n) => n.name !== 'Note: Budget');
@@ -169,12 +193,13 @@ const i = "const i = ifElse({ version: 2.2, config: { name: 'I' } });\nconst a =
 ok('a source that builds', builds(t + i + 'export default workflow("w", "W").add(s).to(i.onTrue(a).onFalse(b));') === true);
 ok('an IF output named twice is refused', /named twice/.test(builds(t + i + 'export default workflow("w", "W").add(s).to(i.onTrue(a).onTrue(b));')));
 ok('.to() after an IF node is refused', /after the IF node/.test(builds(t + i + 'export default workflow("w", "W").add(s).to(i).to(a);')));
-ok('two nodes of one name are refused', /two nodes named/.test(builds(t + i + 'const c = node({ type: "x", version: 1, config: { name: "A" } });\nexport default workflow("w", "W").add(s).to(a).to(c);')));
+ok('two nodes of one name are refused', /two nodes named/.test(builds(t + 'const a = node({ type: "x", version: 1, config: { name: "A" } });\nconst c = node({ type: "x", version: 1, config: { name: "A" } });\nexport default workflow("w", "W").add(s).to(a).to(c);')));
 ok('a config field the builder does not know is refused', /not one this builder knows/.test(builds("const s = trigger({ type: 'x', version: 1, config: { name: 'S', webhookId: 'w' } });\nexport default workflow('w', 'W').add(s);")));
 ok('a node without a version is refused', /no version/.test(builds("const s = trigger({ type: 'x', config: { name: 'S' } });\nexport default workflow('w', 'W').add(s);")));
 ok('a sticky note placed round nodes is refused', /round nodes/.test(builds(t + "export default workflow('w', 'W').add(s).add(sticky('x', [s], { name: 'N' }));")));
 ok('an import of anything but the SDK is refused', /besides the SDK/.test(takes(() => buildSource("import { workflow } from '@n8n/workflow-sdk';\nimport fs from 'node:fs';\nexport default workflow('w', 'W');", 'b.js'))));
 ok('a source whose default export is not a workflow is refused', /not a workflow/.test(builds('export default 1;')));
-ok('a node with no connection and never added is left out of the graph', buildSource(`import { workflow, node, trigger } from '@n8n/workflow-sdk';\n${t}const lone = node({ type: 'x', version: 1, config: { name: 'Lone' } });\nexport default workflow('w', 'W').add(s);`, 'b.js').nodes.length === 1);
+ok('a node the source makes and never adds or connects is refused', /made and never added or connected: Orphan/.test(builds(t + "const lone = node({ type: 'x', version: 1, config: { name: 'Orphan' } });\nexport default workflow('w', 'W').add(s);")));
+ok('and so is a sticky note that is never added', /never added or connected: N/.test(builds(t + "const n = sticky('x', [], { name: 'N' });\nexport default workflow('w', 'W').add(s);")));
 
 end();

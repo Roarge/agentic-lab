@@ -147,7 +147,9 @@ ok('B1: and an answer without a policy hash, or none at all', weigh({ statusCode
 ok('B3: the rules are asked of the control service alone, with the issue as the whole gate gets it, and with no credential', (() => {
   const n = graphOf(F).node('Check the rules');
   return n !== undefined && n.parameters.url === '={{ $("Pick one issue").first().json.control }}/gate/rules' && n.parameters.jsonBody === '={{ JSON.stringify($json.issue) }}'
-    && !JSON.stringify(n).includes('authentication') && n.credentials === undefined && n.onError === 'continueRegularOutput';
+    && !JSON.stringify(n).includes('authentication') && n.onError === 'continueRegularOutput'
+    // A source never names a credential, so whether the node has none is read from the export.
+    && JSON.parse(readFileSync(new URL('../issue-to-pull-request.json', import.meta.url), 'utf8')).nodes.find((e) => e.name === 'Check the rules').credentials === undefined;
 })());
 
 // ---------------------------------------------------------------- 4. the row that reuses

@@ -149,6 +149,10 @@ export function buildSource(text, label = 'source') {
     for (const list of n.outputs.values()) list.forEach(visit);
   };
   registry.roots.forEach(visit);
+  // A node the source made and never added or connected is not part of the workflow, and a source is not meant to hold
+  // one, so it is refused rather than left out without a word.
+  const loose = registry.all.filter((n) => !seen.has(n)).map((n) => n.name);
+  if (loose.length) throw new Error(`${label}: made and never added or connected: ${loose.join(', ')}`);
   const nodes = [];
   const byName = new Map();
   for (const n of registry.all) {

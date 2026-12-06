@@ -45,8 +45,9 @@ export const IGNORED = {
   // A node's id is a UUID that n8n gives the node when it is created. The source names a node by its name only.
   node: ['id'],
   // Credentials are set by name after the workflow is created, with a separate operation, since n8n's MCP server
-  // leaves HTTP Request nodes without them, and a source never names one. The export still has to hold each by its
-  // name alone, which the rules for an export check.
+  // leaves HTTP Request nodes without them, and a source never names one. They are not filled in by n8n, and this
+  // check does not compare them: a wrong credential on a node, one added or one missing passes here. The rules for
+  // an export only hold each to its name alone. Comparing them needs the source to name them (GitHub issue 69).
   nodeAfterCreation: ['credentials'],
   // A node whose source gives no position is placed by n8n's layout when the workflow is created. A position the
   // source gives is compared.
@@ -55,7 +56,8 @@ export const IGNORED = {
   // writes it as an empty list. Both mean that nothing leaves that output.
   emptyOutputAsNull: true,
   // The description and the settings (the order of execution, the time-out and the time zone) are set on the
-  // workflow in n8n, and nodeGroups is n8n's own field. A source holds none of them. The allow list above still holds.
+  // workflow in n8n, and nodeGroups is n8n's own field. A source holds none of them, so any change to the settings
+  // passes here (GitHub issue 69). The allow list above still holds.
   top: ['description', 'settings', 'nodeGroups'],
 };
 
@@ -77,14 +79,26 @@ export function changedOnTheWay(code) {
 export function exportProblems(file, text) {
   const problems = [];
   const definition = JSON.parse(text);
-  for (const [pattern, what] of SUSPECT) if (pattern.test(text)) problems.push(`${file}: holds ${what}`);
+  // The file as it stands, the same with every JSON escape read, and that again with compatible characters such as a
+  // fullwidth @ folded to their plain form, so that an escape or a look-alike does not hide what a pattern looks for.
+  const read = JSON.stringify(definition);
+  const views = [text, read, read.normalize('NFKC')];
+  for (const [pattern, what] of SUSPECT) if (views.some((v) => pattern.test(v))) problems.push(`${file}: holds ${what}`);
   const extra = Object.keys(definition).filter((k) => !ALLOWED_TOP.includes(k)).sort();
   if (extra.length) problems.push(`${file}: fields outside the allow list: ${JSON.stringify(extra)}`);
+  if (!Array.isArray(definition.nodes)) problems.push(`${file}: nodes is not a list`);
   const nodes = Array.isArray(definition.nodes) ? definition.nodes : [];
+  const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   for (const n of nodes) {
-    for (const credential of Object.values(n.credentials || {})) {
-      const keys = Object.keys(credential || {});
+    if (!plain(n)) {
+      problems.push(`${file}: a node that is not an object`);
+      continue;
+    }
+    if (n.credentials !== undefined && !plain(n.credentials)) problems.push(`${file}: node '${n.name}' has credentials that are not an object of credential types`);
+    for (const credential of plain(n.credentials) ? Object.values(n.credentials) : []) {
+      const keys = plain(credential) ? Object.keys(credential) : [];
       if (keys.length !== 1 || keys[0] !== 'name') problems.push(`${file}: node '${n.name}' carries more than a credential's name`);
+      else if (typeof credential.name !== 'string' || credential.name === '') problems.push(`${file}: node '${n.name}' has a credential whose name is not a text`);
     }
     if (n.type === 'n8n-nodes-base.webhook' && (n.parameters || {}).path !== 'set-when-imported') {
       problems.push(`${file}: node '${n.name}' still has its webhook path`);
@@ -129,7 +143,7 @@ export function compare(source, graph, exportName, exported) {
   const problems = [];
   const where = `${source} against ${exportName}`;
   if (graph.name !== exported.name) problems.push(`${where}: the workflow is named ${shown(graph.name)} in the source and ${shown(exported.name)} in the export`);
-  const exportedNodes = new Map((exported.nodes || []).map((n) => [n.name, n]));
+  const exportedNodes = new Map((Array.isArray(exported.nodes) ? exported.nodes : []).filter((n) => n && typeof n === 'object').map((n) => [n.name, n]));
   for (const n of graph.nodes) {
     const e = exportedNodes.get(n.name);
     if (!e) {
