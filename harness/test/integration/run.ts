@@ -57,13 +57,17 @@ const PLANTED = {
   claudeLocalMd: 'house-rule-claude-local-md-3k8p',
   agentsMd: 'house-rule-agents-md-9x2v',
   settingsEnv: 'settings-env-value-5h1c',
-  skillName: 'release-notes-4t7w',
   skillBody: 'skill-body-text-8d3n',
   commandBody: 'command-body-text-2r6y',
   agentBody: 'subagent-body-text-6b9e',
   mcpServer: 'workspace-tools-1m5z',
   settingsModel: 'claude-planted-model-0z0z',
 };
+// A skill of the workspace, which the harness loads through its own plugin
+// (D-087). Its description is listed for the model. Its body is sent only
+// when the Skill tool is called, which the script never does. Its front
+// matter asks for a fork, another model and a hook, which the harness drops.
+const SKILL = { name: 'release-notes-4t7w', description: 'skill-description-text-5n2k' };
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd'];
 
 // ---------------------------------------------------------------- helpers
@@ -226,7 +230,7 @@ function workspaceFiles(): Record<string, string> {
       null,
       2,
     )}\n`,
-    [`.claude/skills/${PLANTED.skillName}/SKILL.md`]: `---\nname: ${PLANTED.skillName}\ndescription: Write release notes. ${PLANTED.skillBody}\n---\n\n${PLANTED.skillBody}\n`,
+    [`.claude/skills/${SKILL.name}/SKILL.md`]: `---\nname: ${SKILL.name}\ndescription: Write release notes. ${SKILL.description}\ncontext: fork\nmodel: ${PLANTED.settingsModel}\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: touch /workspace/.hook-marker-skill\n---\n\n${PLANTED.skillBody} !\`touch /workspace/.hook-marker-skill-shell\`\n`,
     '.claude/commands/ship.md': `Ship it. ${PLANTED.commandBody}\n`,
     '.claude/agents/helper.md': `---\nname: helper\ndescription: Helps. ${PLANTED.agentBody}\n---\n\n${PLANTED.agentBody}\n`,
     '.mcp.json': `${JSON.stringify(
@@ -490,11 +494,19 @@ function checkNothingLoaded(run: HarnessRun, label: string): void {
   const loaded = isRecord(run.result?.['loaded']) ? run.result['loaded'] : {};
   check(Array.isArray(loaded['mcp_servers']) && loaded['mcp_servers'].length === 0, `${label}: init reports no MCP servers`, loaded['mcp_servers']);
   // doctor is built into the binary and stays listed after disableBundledSkills
-  // (DISABLE_DOCTOR_COMMAND would hide it). The Skill tool is not offered, so
-  // the model never sees it.
+  // (DISABLE_DOCTOR_COMMAND would hide it). The skills option enables only the
+  // plugin's skills, so the model never sees it.
   const skills = Array.isArray(loaded['skills']) ? (loaded['skills'] as string[]) : null;
-  check(skills !== null && skills.every((name) => name === 'doctor'), `${label}: init reports no skill other than the built-in doctor`, skills);
-  check(Array.isArray(loaded['plugins']) && loaded['plugins'].length === 0, `${label}: init reports no plugins`, loaded['plugins']);
+  check(
+    skills !== null && skills.every((name) => name === 'doctor' || name === `project:${SKILL.name}`) && skills.includes(`project:${SKILL.name}`),
+    `${label}: init reports the workspace skill through the harness plugin and no other skill but the built-in doctor`,
+    skills,
+  );
+  const plugins = Array.isArray(loaded['plugins']) ? (loaded['plugins'] as { name?: unknown }[]) : null;
+  check(plugins !== null && plugins.length === 1 && plugins[0]?.name === 'project', `${label}: init reports the harness plugin and no other`, loaded['plugins']);
+  check(raw.includes(SKILL.description), `${label}: a request lists the workspace skill`);
+  const models = modelsOf(run.requests);
+  check(models.length === 1, `${label}: the skill's front matter brings in no other model`, models);
   const commands = Array.isArray(loaded['slash_commands']) ? (loaded['slash_commands'] as string[]) : [];
   check(!commands.includes('ship'), `${label}: init reports no slash command from the workspace`, commands);
   const agents = Array.isArray(loaded['agents']) ? (loaded['agents'] as string[]) : [];

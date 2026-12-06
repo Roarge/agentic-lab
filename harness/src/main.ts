@@ -3,7 +3,8 @@
 // It prints one line of JSON per event to stdout, and never the task text
 // or the content of a file.
 
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +23,7 @@ import {
   type ResultReport,
 } from './result.js';
 import { converse, type Step } from './session.js';
+import { PLUGIN_NAME, prepareSkills, type SkillsPrepared } from './skills.js';
 import { parseTask, type Task } from './task.js';
 
 export const TASK_DIR = '/task';
@@ -29,10 +31,11 @@ export const TASK_FILE = '/task/task.json';
 export const WORKSPACE = '/workspace';
 export const OUT_DIR = '/out';
 
-// The tools the agent has: read, edit, write, search and the shell.
-export const AGENT_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash'];
+// The tools the agent has: read, edit, write, search, the shell, and the
+// Skill tool for the skills of the workspace (see skills.ts).
+export const AGENT_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill'];
 // Named again as deny rules, so that no setting can bring them back.
-export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Skill', 'Workflow'];
+export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Workflow'];
 export const SETTING_SOURCES: [] = [];
 
 // Passed inline as flag settings. No settings file is read.
@@ -50,7 +53,13 @@ export const INLINE_SETTINGS = {
     'cc-plugin-verbs@builtin': false,
   },
   disableAllHooks: true,
+  // A skill's !`command` would otherwise run as the skill is loaded, with no
+  // tool call the agent made.
+  disableSkillShellExecution: true,
 } as const;
+
+/** No skills: the options a run gets when the workspace has none. */
+export const NO_SKILLS: SkillsPrepared = { pluginDir: null, names: [], refused: [], sha256: null };
 
 const STDERR_TAIL = 4000;
 
@@ -68,7 +77,14 @@ function sdkVersion(): string | null {
   }
 }
 
-export function agentOptions(task: Task, env: Record<string, string>, abort: AbortController, stderr: (s: string) => void, step?: Step): Options {
+export function agentOptions(
+  task: Task,
+  env: Record<string, string>,
+  abort: AbortController,
+  stderr: (s: string) => void,
+  step?: Step,
+  skills: SkillsPrepared = NO_SKILLS,
+): Options {
   const options: Options = {
     cwd: WORKSPACE,
     model: task.model,
@@ -80,8 +96,10 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
     settings: INLINE_SETTINGS,
     strictMcpConfig: true,
     mcpServers: {},
-    plugins: [],
-    skills: [],
+    // The one plugin is the harness's copy of the workspace's skills. Only the
+    // skills it holds are enabled, under the plugin's name.
+    plugins: skills.pluginDir === null ? [] : [{ type: 'local', path: skills.pluginDir, skipMcpDiscovery: true }],
+    skills: skills.names.map((name) => `${PLUGIN_NAME}:${name}`),
     tools: AGENT_TOOLS,
     allowedTools: AGENT_TOOLS,
     disallowedTools: DENIED_TOOLS,
@@ -100,7 +118,7 @@ export function agentOptions(task: Task, env: Record<string, string>, abort: Abo
   return options;
 }
 
-export function appliedFor(task: Task, env: Record<string, string>): Applied {
+export function appliedFor(task: Task, env: Record<string, string>, skills: SkillsPrepared = NO_SKILLS): Applied {
   return {
     model: task.model,
     effort: task.effort,
@@ -113,6 +131,7 @@ export function appliedFor(task: Task, env: Record<string, string>): Applied {
     denied_tools: [...DENIED_TOOLS],
     setting_sources: [...SETTING_SOURCES],
     inline_settings: INLINE_SETTINGS,
+    skills: { plugin: PLUGIN_NAME, names: [...skills.names], refused: skills.refused.map((r) => ({ ...r })), sha256: skills.sha256 },
     environment: recordedEnvironment(env),
   };
 }
@@ -159,13 +178,17 @@ export async function run(): Promise<number> {
     writeFileSync(transcript, '', { mode: 0o644 });
     task = parseTask(readFileSync(TASK_FILE, 'utf8'));
     const env = agentEnv(task, process.env);
-    applied = appliedFor(task, env);
+    // Copied before the agent starts, so the skills are those of the commit the run began at.
+    const skills = prepareSkills(WORKSPACE, `${mkdtempSync(path.join(tmpdir(), 'skills-'))}/plugin`);
+    applied = appliedFor(task, env, skills);
     progress('start', {
       model: task.model,
       max_turns: task.max_turns,
       effort: task.effort,
       max_output_tokens: task.max_output_tokens,
       disable_experimental_betas: task.disable_experimental_betas,
+      skills: skills.names,
+      skills_refused: skills.refused.length,
     });
 
     const stderr = (chunk: string): void => {
@@ -175,7 +198,7 @@ export async function run(): Promise<number> {
     let assistantMessages = 0;
     const session = await converse({
       task: current,
-      ask: (step) => query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step) }),
+      ask: (step) => query({ prompt: step.prompt, options: agentOptions(current, env, abort, stderr, step, skills) }),
       onMessage: (message) => {
         appendFileSync(transcript, `${JSON.stringify(message)}\n`);
         const seenInit = readInit(message);

@@ -53,6 +53,7 @@ import {
 } from './sandbox.js';
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
+import { skillSetAt } from './skills.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import type { MergeRequest, PushRequest, RunRequest, TagRequest, VerifyRequest, WorkspaceRequest } from './validate.js';
@@ -1237,6 +1238,21 @@ export class Runner {
     return id;
   }
 
+  /**
+   * Records the skill set of the commit the work copy was made at, from the
+   * clean clone (D-087). A failure to read it is recorded as null and does
+   * not stop the run.
+   */
+  async #recordSkills(run: RunRecord, ws: WorkspaceRecord): Promise<void> {
+    try {
+      run.skills = await skillSetAt(path.join(this.#abs(this.#rel(ws.id)), 'base'), run.start_sha);
+    } catch {
+      run.skills = null;
+      this.#log('skills_unread', { run_id: run.id, workspace_id: ws.id });
+    }
+    await this.#store.saveRun(run);
+  }
+
   async #setStatus(run: RunRecord, to: RunStatus): Promise<void> {
     run.status = move(run.status, to);
     run.timings[`${to}_at`] = now();
@@ -1255,6 +1271,7 @@ export class Runner {
       // The work copy may hold what a previous agent left. Start clean.
       run.start_sha = startOf(ws);
       await this.#withLock(ws.id, () => this.#recreateWork(ws));
+      await this.#recordSkills(run, ws);
       await this.#runAgent(run, ws, req, key, signal);
       key.forget();
       if (signal.aborted) throw new Error('stopped');
