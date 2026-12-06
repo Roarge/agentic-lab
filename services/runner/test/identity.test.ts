@@ -161,7 +161,7 @@ describe('identity term matcher', () => {
 describe('names written with escapes', () => {
   const matcher = compileTerms(['secretmodel', 'big lab']);
   it('are found through HTML references, percent-escapes and \\x escapes', () => {
-    for (const text of ['secr&#101;tmodel', 'secr&#x65;tmodel', 'secr&#X65;tmodel', 'secr%65tmodel', 'secr%C3%A9tmodel', 'secr\\x65tmodel', 'big&nbsp;lab', 'big%20lab', 'big lab', 'big&#160;lab']) {
+    for (const text of ['secr\\u0065tmodel', 'secr\\u{65}tmodel', 'secr&#101;tmodel', 'secr&#x65;tmodel', 'secr&#X65;tmodel', 'secr%65tmodel', 'secr%C3%A9tmodel', 'secr\\x65tmodel', 'big&nbsp;lab', 'big%20lab', 'big lab', 'big&#160;lab']) {
       assert.deepEqual(matcher.lineHits(`made by ${text}.`).length, 1, text);
     }
   });
@@ -176,5 +176,24 @@ describe('names written with escapes', () => {
   it('keep a name found as the text stands', () => {
     assert.deepEqual(matcher.lineHits('secretmodel%20'), [0]);
     assert.deepEqual(matcher.lineHits('plain text, 50% done'), []);
+  });
+});
+
+describe('letters written with escapes', () => {
+  // U+043E, a Cyrillic o, in each form an escape can take.
+  const forms = ['&#1086;', '&#x43e;', '&#X43E;', '%D0%BE', '\\xd0\\xbe', '\\u043e', '\\u{43e}'];
+  it('are found as the letter they stand for', () => {
+    for (const form of forms) {
+      const line = `nodes/MetNo/br${form}ken.ts`;
+      assert.equal(hasUnusualLetter(line), true, form);
+      assert.deepEqual(scanUnusualLetters(`plain\n${line}\nplain`), [2], form);
+    }
+    assert.equal(hasUnusualLetter('brоken'), true);
+  });
+
+  it('and an escape of an allowed letter or of no letter is not', () => {
+    for (const text of ['Troms&#248;', 'Troms%C3%B8', 'K&#xe1;r&#xe1;&#x161;johka', '100%25 done', 'a&amp;b', '\\x41BC']) {
+      assert.equal(hasUnusualLetter(text), false, text);
+    }
   });
 });

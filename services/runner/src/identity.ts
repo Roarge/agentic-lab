@@ -20,8 +20,9 @@
 // apart, without a term, since a look-alike spelling needs one. It catches
 // the configured names and their look-alikes, and not a paraphrase or an
 // encoding such as spaced letters. A line is matched as well after one pass of
-// decoding: HTML character references, percent-escapes and \x escapes are
-// replaced by the characters they stand for, and the non-breaking space by a
+// decoding: HTML character references, percent-escapes, \x escapes (a run of
+// them read as UTF-8, like percent-escapes) and \u escapes are replaced by the
+// characters they stand for, and the non-breaking space by a
 // space, so that cl&#97;ude, cl%61ude and cl\x61ude are found.
 //
 // A hit records where it is and the index of the term, never the matched
@@ -67,7 +68,8 @@ function decodePercent(run: string): string {
 
 /**
  * One pass of decoding, for matching only: HTML character references (decimal,
- * hexadecimal and the few named ones), percent-escapes and \x escapes become
+ * hexadecimal and the few named ones), percent-escapes, \x escapes and \u
+ * escapes become
  * the characters they stand for, and the non-breaking space a space. A text
  * encoded twice is decoded once.
  */
@@ -78,7 +80,8 @@ export function decodeEscapes(text: string): string {
       return charOf(hex !== undefined ? parseInt(hex, 16) : parseInt(dec ?? '', 10)) ?? m;
     })
     .replace(/(?:%[0-9a-f]{2})+/giu, decodePercent)
-    .replace(/\\x([0-9a-f]{2})/giu, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/(?:\\x[0-9a-f]{2})+/giu, (run: string) => decodePercent(run.replace(/\\x/giu, '%')))
+    .replace(/\\u(?:\{([0-9a-f]{1,6})\}|([0-9a-f]{4}))/giu, (m: string, braced?: string, four?: string) => charOf(parseInt(braced ?? four ?? '', 16)) ?? m)
     .replace(/\u00a0/gu, ' ');
 }
 
@@ -213,9 +216,15 @@ export const ALLOWED_EXTRA_LETTERS = '\u010c\u010d\u0110\u0111\u014a\u014b\u0160
 // normalisation, so that a combining mark (category M) is never a letter.
 const UNUSUAL_LETTER = new RegExp(`(?=\\p{L})[^\\u0000-\\u00ff${ALLOWED_EXTRA_LETTERS}]`, 'u');
 
-/** True when the text holds a letter outside the allow list. */
+/**
+ * True when the text holds a letter outside the allow list, as it stands or
+ * after the one pass of decoding the identity match makes, so that a letter
+ * written as an HTML reference, a percent-escape or a \x escape is found too.
+ * Every check of letters in the runner goes through here: the inspection of a
+ * change and its paths, the branch name, the summary, and the scans of a review.
+ */
 export function hasUnusualLetter(text: string): boolean {
-  return UNUSUAL_LETTER.test(text);
+  return UNUSUAL_LETTER.test(text) || UNUSUAL_LETTER.test(decodeEscapes(text));
 }
 
 /** One-based numbers of the lines that hold such a letter. The letter is never returned. */
