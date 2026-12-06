@@ -86,6 +86,10 @@ export function agentSpec(o: {
       NanoCpus: o.nanoCpus,
       Tmpfs: tmpfs,
       Mounts: mounts,
+      // Docker's init as PID 1, with the harness its one child. It reaps the
+      // processes the harness ends before each step, which Node as PID 1
+      // would leave as zombies under the limit on processes (D-087).
+      Init: true,
     },
   };
 }

@@ -289,7 +289,7 @@ async function runHarness(name: string, task: Record<string, unknown>, baseUrl: 
   clearFakeRecords();
   const args = [
     'run', '--rm', '--name', container,
-    '--network', NETWORK, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    '--network', NETWORK, '--init', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
     '--user', `${String(UID)}:${String(UID)}`, '--pids-limit', '512', '--memory', '2g',
     '--tmpfs', '/tmp:rw,noexec,nosuid,size=256m',
     '--tmpfs', `/home/agent:rw,nosuid,size=256m,uid=${String(UID)},gid=${String(UID)}`,

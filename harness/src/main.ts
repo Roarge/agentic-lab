@@ -22,7 +22,7 @@ import {
   type ResultReport,
 } from './result.js';
 import { converse, type Step } from './session.js';
-import { endLeftovers } from './processes.js';
+import { endLeftovers, initAtOne, listProcesses, standing } from './processes.js';
 import { PLUGIN_NAME, collectSkills, freshPlugin, pluginMatches, removePlugin, type SkillsCollected, type SkillsPrepared } from './skills.js';
 import { parseTask, type Task } from './task.js';
 
@@ -226,10 +226,10 @@ export async function run(): Promise<number> {
     const collected = collectSkills(WORKSPACE);
     const skills: SkillsPrepared = { pluginDir: null, names: collected.names, refused: collected.refused, sha256: collected.sha256 };
     let pluginDir: string | null = null;
-    // Only as PID 1 of its container does the harness receive every orphan the
-    // agent leaves and see every process it must end before a step.
-    if (collected.names.length > 0 && process.pid !== 1) {
-      throw new Error('the harness is not PID 1 of its container, so it cannot end what the agent leaves running, and the skills are not loaded');
+    // Only as PID 1 of its container, or as the one child of an init there, does
+    // the harness see every process the agent may leave and must end before a step.
+    if (collected.names.length > 0 && standing(listProcesses(), process.pid, initAtOne()) === 'none') {
+      throw new Error('the harness is neither PID 1 of its container nor the one child of an init there, so it cannot end what the agent leaves running, and the skills are not loaded');
     }
     applied = appliedFor(task, env, skills);
     progress('start', {
