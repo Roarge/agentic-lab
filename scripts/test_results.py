@@ -468,6 +468,22 @@ class Attempts(unittest.TestCase):
         self.assertIn("ROA-11 3 (rows 519, 520, 521, the last opened pull request 9)", text)
         self.assertIn("1 live row of the write stage ended before a writer ran", text)
 
+    def test_a_run_a_fault_in_the_test_set_up_stopped_is_shown_with_its_spend_and_marked_as_not_counted(self):
+        log = [self.write(519, 1, 0.05, 1, outcome="failed", cause="check_failed"),
+               self.write(520, 2, 0.1, 1, outcome="failed", cause="check_failed"),
+               self.write(521, 3, 0.04, 1, outcome="failed", cause="check_failed")]
+        stopped = [{"kind": "set_up_fault", "evidence": {"rows": [520]}}, {"kind": "not_passable", "evidence": {"rows": [521]}}]
+        out = []
+        results.attempts(out, log, stopped)
+        text = "\n".join(out)
+        # The run keeps its number and its cost in the table, as the loop gave it.
+        self.assertIn("| Live | 2 | 1 | 0 of 1 |", text)
+        self.assertIn("ROA-11 3 (rows 519, 520 not counted, 521, none passed the checks)", text)
+        self.assertIn("Row 520 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-085)", text)
+        out = []
+        results.attempts(out, log, [])
+        self.assertNotIn("not counted", "\n".join(out))
+
     def test_another_tag_starts_the_count_again(self):
         log = [self.write(1, 1, 0.05, 1), self.write(2, 1, 0.05, 0, tests_tag="tests/ROA-11/v2")]
         self.assertEqual(results.attempt_numbers(log), {1: 1, 2: 1})
@@ -543,6 +559,21 @@ class FindingsSchema(unittest.TestCase):
                 evidence = {"github_issues": [56]} if rows is None else {"rows": rows}
                 self.assertTrue(any("needs rows" in p for p in self.problems(finding(kind="set_up_fault", evidence=evidence))))
         self.assertEqual(self.problems(finding(kind="set_up_fault", evidence={"rows": [20, 21]})), [])
+
+    def test_a_fault_in_the_test_set_up_names_at_most_two_runs_of_its_set_and_each_once(self):
+        # Each run it names does not count against attempts.max (D-085), so the number is bounded here, where the results page,
+        # the routing record and the loop's configuration all read it.
+        self.assertEqual(results.NOT_COUNTED_PER_SET, 2)
+        log = FIGURES_LOG + [attempt(24, "ROA-1", False), attempt(25, "ROA-1", False)]
+        many = results.findings_problems({"findings": [finding(kind="set_up_fault", evidence={"rows": [20, 24, 25]})]}, log)
+        self.assertTrue(any("at most 2" in p for p in many), many)
+        twice = results.findings_problems({"findings": [finding(kind="set_up_fault", evidence={"rows": [20, 20]})]}, log)
+        self.assertTrue(any("once" in p for p in twice), twice)
+        self.assertEqual(results.findings_problems({"findings": [finding(kind="set_up_fault", evidence={"rows": [20, 24]})]}, log), [])
+        # Two findings on the same set cannot pass the bound between them.
+        both = results.findings_problems({"findings": [finding(kind="set_up_fault", evidence={"rows": [20, 24]}),
+                                                       finding(kind="set_up_fault", evidence={"rows": [25]}, date="2026-12-06")]}, log)
+        self.assertTrue(both, both)
 
     def test_a_file_without_a_list_of_findings_is_refused(self):
         for data in (None, [], {"findings": {}}, {"findings": [], "more": 1}):
