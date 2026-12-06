@@ -57,11 +57,14 @@ export function agentSpec(o: {
   memoryBytes: number;
   pidsLimit: number;
   nanoCpus: number;
+  /** Folders mounted read-only beside the workspace, by target: a reviewer's material and the skills of its base. */
+  readOnly?: Readonly<Record<string, string>>;
 }): ContainerSpec {
   const mounts: Mount[] = [
     o.volume.subpath(o.workRel, '/workspace', false),
     o.volume.subpath(o.taskRel, '/task', true),
     o.volume.subpath(o.outRel, '/out', false),
+    ...Object.entries(o.readOnly ?? {}).map(([target, rel]) => o.volume.subpath(rel, target, true)),
   ];
   const tmpfs: Record<string, string> = {
     '/tmp': 'rw,noexec,nosuid,size=256m',
