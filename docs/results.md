@@ -139,7 +139,7 @@ What is known about single sets beyond the rows, kept by hand in `records/agreed
 | Write | `glm-5p3` | 1 | 0.8187 | 0.8187 | 0.8187 | 0.8187 |
 | Write | `kimi-k3` | 1 | 1.1786 | 1.1786 | 1.1786 | 1.1786 |
 | Update | `claude-haiku-5-5` | 3 | 0.0124 | 0.0066 | 0.0205 | 0.0372 |
-| Review | `claude-opus-5-5` | 42 | 0.0875 | 0.0376 | 0.1913 | 3.6752 |
+| Review, one request | `claude-opus-5-5` | 42 | 0.0875 | 0.0376 | 0.1913 | 3.6752 |
 
 Counted from all 608 rows of the Run log, 2026-12-04 to 2026-12-06, live runs and replays together, at the effort each row records. The 16 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
 

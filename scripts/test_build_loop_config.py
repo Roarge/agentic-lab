@@ -564,13 +564,39 @@ class AnswerTries(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build.answer_tries({})
 
-    def test_the_prompt_that_asks_again_has_one_place_for_the_findings(self):
-        for text in ("No place.\n", "{{findings}} and {{findings}}\n"):
-            with self.subTest(text=text):
+    def test_the_prompts_that_ask_again_have_one_place_for_the_findings(self):
+        good = "Found:\n\n{{findings}}\n"
+        for name, file in (("planner_again", "prompts/planner.again.md"), ("reviewer_again", "prompts/reviewer.again.md")):
+            for text in ("No place.\n", "{{findings}} and {{findings}}\n", ""):
+                with self.subTest(name=name, text=text):
+                    prompts = {"planner_again": good, "reviewer_again": good, name: text}
+                    with self.assertRaises(SystemExit) as caught:
+                        build.again_prompt(prompts)
+                    self.assertIn(file, str(caught.exception.code))
+        build.again_prompt({"planner_again": good, "reviewer_again": good})
+
+
+class ReviewerRun(unittest.TestCase):
+    """The reviewer is an agent run with caps of its own and a check of its
+    verdict during the run (D-092)."""
+
+    CAPS = {"cost_usd": 1.0, "requests": 120, "max_in_flight": 4, "wall_clock_s": 900, "max_turns": 40}
+
+    def test_the_real_files_build(self):
+        config = build.build()
+        self.assertEqual(config["reviewer"]["caps"], self.CAPS)
+        self.assertEqual(config["reviewer"]["answer_tries"], 2)
+        self.assertIn("{{findings}}", config["prompts"]["reviewer_again"])
+
+    def test_takes_caps_within_a_quarter_hour(self):
+        build.reviewer_caps({"caps": dict(self.CAPS)})
+        for key, value in (("wall_clock_s", 901), ("max_turns", 0), ("cost_usd", 0), ("cost_usd", 11), ("requests", True), ("max_in_flight", 2.0)):
+            with self.subTest(key=key, value=value):
                 with self.assertRaises(SystemExit) as caught:
-                    build.again_prompt({"planner_again": text})
-                self.assertIn("prompts/planner.again.md", str(caught.exception.code))
-        self.assertEqual(build.again_prompt({"planner_again": "Found:\n\n{{findings}}\n"}), "Found:\n\n{{findings}}\n")
+                    build.reviewer_caps({"caps": {**self.CAPS, key: value}})
+                self.assertIn("reviewer.caps", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.reviewer_caps({"caps": {k: v for k, v in self.CAPS.items() if k != "max_turns"}})
 
 
 class GateReuse(unittest.TestCase):

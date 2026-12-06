@@ -59,6 +59,21 @@ def lines_of(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def run_log(path=None):
+    """The Run log. A row that handed the review of its change over to an execution of its own (D-092) is left out once
+    a later row took the review up, since that row holds the whole attempt. One that nothing took up stays."""
+    rows = lines_of(path or RECORDS / "run-log" / "rows.jsonl")
+    taken = {r.get("review_of") for r in rows if r.get("review_of")}
+    return [r for r in rows if not (r.get("outcome") in ("review_due", "reviewing") and r.get("id") in taken)]
+
+
+def review_kind(r):
+    """How the row's review was made: by an agent run since D-092, and by one request before it, when the row does not say."""
+    if r.get("review_kind"):
+        return r["review_kind"]
+    return "request" if r.get("review_outcome") or r.get("review_cost_usd") is not None else ""
+
+
 def when(text):
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
@@ -615,13 +630,14 @@ def stage_costs(out, log):
         for model in sorted(by, key=lambda m: statistics.mean(by[m])):
             v = by[model]
             rows.append([label, f"`{model}`", len(v), usd(statistics.mean(v)), usd(min(v)), usd(max(v)), usd(sum(v))])
+    # A review by one request and one by an agent run are not the same stage, so each kind has rows of its own (D-092).
     by = defaultdict(list)
     for r in log:
         if r["review_cost_usd"] is not None:
-            by[r["review_model"]].append(r["review_cost_usd"])
-    for model in sorted(by):
-        v = by[model]
-        rows.append(["Review", f"`{model}`", len(v), usd(statistics.mean(v)), usd(min(v)), usd(max(v)), usd(sum(v))])
+            by[(review_kind(r), r["review_model"])].append(r["review_cost_usd"])
+    for kind, model in sorted(by):
+        v = by[(kind, model)]
+        rows.append([f"Review, {'agent run' if kind == 'agent' else 'one request'}", f"`{model}`", len(v), usd(statistics.mean(v)), usd(min(v)), usd(max(v)), usd(sum(v))])
     out += table(["Stage", "Model", "Runs", "Mean, USD", "Lowest", "Highest", "In all, USD"], rows)
     probes = [r for r in log if r["stage"] == "probe"]
     out += ["", f"Counted from all {len(log)} rows of the Run log, {span(log)}, live runs and replays together, at the effort each row records. "
@@ -1039,7 +1055,7 @@ def closing(out, everything, log, misses, passes, in_use, ordinary, most=1):
 
 
 def build():
-    log = lines_of(RECORDS / "run-log" / "rows.jsonl")
+    log = run_log()
     sources = yaml.safe_load((RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
     snapshots = {s["repository"]: json.loads((RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources}
     out = [

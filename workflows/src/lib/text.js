@@ -25,6 +25,16 @@ export const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1
 
 export const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };
 
+// The output of a node in this execution, its last when it ran more than once. In an execution that took over a review
+// (D-092), a node that did not run here gives the output it had in the execution that handed the review over, which
+// Pick one issue carries, and null when that execution did not run it either.
+export const handed = (name) => {
+  if (ran(name)) return $(name).last().json;
+  const took = ran('Pick one issue') ? $('Pick one issue').first().json : null;
+  const kept = took && took.takeover && took.takeover.handover && typeof took.takeover.handover === 'object' ? took.takeover.handover : {};
+  return Object.prototype.hasOwnProperty.call(kept, name) ? kept[name] : null;
+};
+
 export const inert = (t) => String(t)
   .replace(/[<>]/g, ' ')
   .replace(/&(?=#?[A-Za-z0-9]+;)/g, '& ')
@@ -67,6 +77,7 @@ export const weakenedWays = {
 export const NEEDS = {
   cut: {},
   ran: {},
+  handed: { helpers: { ran: 'ran' } },
   inert: { node: ['team', 'pick'] },
   plainInert: { helpers: { cut: 'cut', inert: 'inert' } },
   shown: { node: ['tick'], helpers: { cut: 'cut', plain: 'plainInert' } },

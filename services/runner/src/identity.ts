@@ -4,7 +4,8 @@
 // implementation used by the inspection, the summary scan, the branch name
 // check and the /identity-scan route.
 //
-// Text and terms are compared after NFKD normalisation, with default-ignorable
+// Text and terms are compared after NFKD normalisation, once as the text stands
+// and once with the characters of HIDDEN taken out, with default-ignorable
 // code points (zero-width characters, the soft hyphen, the word joiner, bidi
 // controls, variation selectors) and combining marks removed, the Nordic and
 // Sami letters that NFKD leaves whole folded to plain ones (ø to o, đ and ð
@@ -49,6 +50,21 @@ const IGNORED = /[\p{Default_Ignorable_Code_Point}\p{M}]/gu;
 /** NFKD, with default-ignorable code points and combining marks removed. Case is kept. */
 export function cleanText(text: string): string {
   return text.normalize('NFKD').replace(IGNORED, '');
+}
+
+// Every character that clean() in workflows/src/lib/text.js takes out of a text before the workflow shows or scans it: the
+// controls but the tab and the line break, the line and paragraph separators, every default-ignorable and format character,
+// and the few that an older Unicode table does not name. A line is matched a second time with these taken out, so that a
+// name split by one of them is found, while the first match, which keeps them, still finds a name they stand next to.
+// The two lists are held equal by a test.
+const HIDDEN_SOURCE = String.raw`[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u{2028}\u{2029}\p{Default_Ignorable_Code_Point}\p{Cf}\u{00ad}\u{034f}\u{0600}-\u{0605}\u{061c}\u{06dd}\u{070f}\u{0890}\u{0891}\u{08e2}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}-\u{180f}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{206f}\u{3164}\u{fe00}-\u{fe0f}\u{feff}\u{ffa0}\u{fff0}-\u{fffb}\u{110bd}\u{110cd}\u{13430}-\u{1343f}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]`;
+// The class lists joining and variation characters one by one on purpose, which this rule takes for a mistake.
+// eslint-disable-next-line no-misleading-character-class
+export const HIDDEN = new RegExp(HIDDEN_SOURCE, 'gu');
+
+/** The text without the characters of HIDDEN. */
+export function stripHidden(text: string): string {
+  return text.replace(HIDDEN, '');
 }
 
 const NAMED_REFERENCES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -278,7 +294,10 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     size: patterns.length,
     lineHits(line) {
       if (patterns.length === 0) return [];
-      const forms = [...new Set([line, ...decodedForms(line)])].flatMap((text) => {
+      // The line as it stands and without the characters of HIDDEN, each decoded pass after pass, and each decoded form
+      // without those characters as well.
+      const bases = [...new Set([line, stripHidden(line)])];
+      const forms = [...new Set(bases.flatMap((b) => [b, ...decodedForms(b)]).flatMap((t) => [t, stripHidden(t)]))].flatMap((text) => {
         const clean = foldText(text);
         return [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
       });
@@ -324,21 +343,32 @@ export const ALLOWED_EXTRA_LETTERS = '\u010c\u010d\u0110\u0111\u014a\u014b\u0160
 // normalisation, so that a combining mark (category M) is never a letter.
 const UNUSUAL_LETTER = new RegExp(`(?=\\p{L})[^\\u0000-\\u00ff${ALLOWED_EXTRA_LETTERS}]`, 'u');
 
+// An HTML named reference, such as &ocy; or &Rscr;, which a Markdown renderer shows as the character it names. Only the six
+// that decodeEscapes reads are known, and any other counts as an unusual letter rather than being looked up in a table.
+const NAMED_REFERENCE = /&([A-Za-z][A-Za-z0-9]{1,31});/gu;
+
+/** True when the text holds a named reference other than the six that are decoded. */
+export function hasOtherNamedReference(text: string): boolean {
+  for (const m of text.matchAll(NAMED_REFERENCE)) if (!((m[1] ?? '').toLowerCase() in NAMED_REFERENCES)) return true;
+  return false;
+}
+
 /**
  * True when the text holds a letter outside the allow list, as it stands or
  * after the one pass of decoding the identity match makes, so that a letter
  * written as an HTML reference, a percent-escape or a \x escape is found too,
  * whichever way its bytes are read. An escape of a lone surrogate counts as
- * such a letter, since no reading of it is a character, and so does a line
+ * such a letter, since no reading of it is a character, and so does a named
+ * reference other than the six that are decoded, and a line
  * too long to decode or one still changing after the last pass of decoding:
  * such a line is reported, never skipped.
  * Every check of letters in the runner goes through here: the inspection of a
  * change and its paths, the branch name, the summary, and the scans of a review.
  */
 export function hasUnusualLetter(text: string): boolean {
-  if (UNUSUAL_LETTER.test(text)) return true;
+  if (UNUSUAL_LETTER.test(text) || hasOtherNamedReference(text)) return true;
   const decoded = decodeLine(text);
-  return decoded.undecided || decoded.lone || decoded.forms.some((form) => UNUSUAL_LETTER.test(form));
+  return decoded.undecided || decoded.lone || decoded.forms.some((form) => UNUSUAL_LETTER.test(form) || hasOtherNamedReference(form));
 }
 
 /** One-based numbers of the lines that hold such a letter. The letter is never returned. */
