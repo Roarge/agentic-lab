@@ -6,7 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
-- A bug report for the node, m11, not yet filed in Linear: Weather Alert Get Many must answer failing statuses, Continue On Fail, HTML pages, unreadable and empty bodies and 203 as the other resources do, which ROA-14 did not (D-081). It is graded medium, depends on ROA-14 alone and stays outside the set of thirty with the split `none`.
+- A bug report for the node, m11, filed in Linear as ROA-68 with ROA-14 blocking it: Weather Alert Get Many must answer failing statuses, Continue On Fail, HTML pages, unreadable and empty bodies and 203 as the other resources do, which ROA-14 did not (D-081). It is graded medium, depends on ROA-14 alone and stays outside the set of thirty with the split `none`.
 
 ### Changed
 
