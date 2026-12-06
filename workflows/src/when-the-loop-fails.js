@@ -20,8 +20,7 @@ const describeTheFailure = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A text is cut between two characters, never inside the pair of code units that writes one.
-const cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };
+      jsCode: `// text.js: cut
 // An error's message can quote what a service answered, so it is cut short and anything shaped like a key is taken out.
 // The patterns are wide on purpose: a notice that loses a path or a hash is still a notice, and the execution's number leads to the rest.
 const e = $input.first().json || {};

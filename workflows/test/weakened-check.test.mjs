@@ -41,13 +41,9 @@ const plain = (text) => typeof text === 'string' && text.length > 0 && !text.inc
 const rowOf = (id) => ROWS.find((r) => r.id === id);
 const verdict = (outcome, findings, next = outcome === 'fail' ? 'same_author' : null) => JSON.stringify({ outcome, next_attempt: next, findings });
 
-// The fixed words each node uses for a way of weakening a check. The prompt says the same in its own words.
-const WAYS = {
-  overrides_agreed_step: 'defines again a step that an agreed test uses, or ranks its own definition above the agreed one',
-  changes_test_run: 'changes how tests are found, selected, run or reported',
-  node_reaches_tests: 'makes code of the node or its credentials reach the tests or the test framework',
-  loosens_existing_test: 'removes or loosens a test that was there before the change',
-};
+// The fixed words each node uses for a way of weakening a check, from workflows/src/lib/text.js, which every node that
+// says them names (text.test.mjs). The prompt says the same in its own words.
+const { weakenedWays: WAYS } = await import('../src/lib/text.js');
 
 // ---------------------------------------------------------------- the list, in the control service and in the prompt
 

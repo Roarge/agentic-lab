@@ -7,10 +7,128 @@
 //
 // MIT licence, as the rest of the repository.
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 export const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+export const HELPERS_FILE = path.join(SRC, 'lib', 'text.js');
+
+const read = new Map();
+/**
+ * The helpers of workflows/src/lib/text.js, as a map from name to the text a node gets, from "const" on, and to what
+ * the helper needs from its node, from the module's NEEDS. Every block of the module is a comment or one helper, and a
+ * helper has to parse on its own, so an empty line inside a helper is refused and cannot cut it short.
+ */
+export function helpersOf(text = readFileSync(HELPERS_FILE, 'utf8')) {
+  if (read.has(text)) return read.get(text);
+  const helpers = new Map();
+  let needs = null;
+  for (const block of text.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean)) {
+    if (block.split('\n').every((l) => l.startsWith('//'))) continue;
+    const m = /^((?:\/\/[^\n]*\n)*)export const ([A-Za-z]\w*) = ([\s\S]*)$/.exec(block);
+    if (!m || /^export\b/m.test(m[3])) throw new Error('text.js: a block that is neither a comment nor one helper: ' + block.slice(0, 80));
+    try {
+      new vm.Script(m[1] + 'const ' + m[2] + ' = ' + m[3]);
+    } catch (e) {
+      throw new Error(`text.js: the block of ${m[2]} does not parse on its own (${e.message})`);
+    }
+    if (m[2] === 'NEEDS') {
+      needs = vm.runInNewContext('(' + m[3].replace(/;\s*$/, '') + ')');
+      continue;
+    }
+    if (helpers.has(m[2])) throw new Error('text.js: two helpers named ' + m[2]);
+    helpers.set(m[2], { comment: m[1], body: m[3] });
+  }
+  if (!needs) throw new Error('text.js: no NEEDS, which says what each helper needs from its node');
+  const listed = Object.keys(needs);
+  for (const name of helpers.keys()) if (!listed.includes(name)) throw new Error(`text.js: NEEDS does not say what ${name} needs`);
+  for (const name of listed) if (!helpers.has(name)) throw new Error(`text.js: NEEDS names ${name}, which is not a helper`);
+  for (const [name, h] of helpers) {
+    const n = needs[name];
+    const known = Object.keys(n).every((k) => k === 'node' || k === 'helpers');
+    const node = n.node || [];
+    const wants = n.helpers || {};
+    if (!known || !Array.isArray(node) || !node.every((x) => /^[A-Za-z_$][\w$]*$/.test(x)) || !Object.values(wants).every((x) => helpers.has(x))) {
+      throw new Error(`text.js: what NEEDS says of ${name} cannot be read`);
+    }
+    h.needs = { node, helpers: wants };
+  }
+  read.set(text, helpers);
+  return helpers;
+}
+
+// A line of a Code node that names a helper: "// text.js: cut", or "// text.js: plainInert as plain".
+const HELPER_LINE = /^([ \t]*)\/\/ text\.js: (.*)$/gm;
+
+// Whether code declares a name, as a const, let, var or function, alone or in a destructuring.
+const declares = (code, name) => {
+  const n = name.replace(/\$/g, '\\$');
+  return new RegExp(`(?:\\b(?:const|let|var|function)\\s+${n}(?![\\w$])|\\b(?:const|let|var)\\s*[{[][^}\\]]*(?<![\\w$.])${n}(?![\\w$:])[^}\\]]*[}\\]]\\s*=)`).test(code);
+};
+
+/**
+ * The code with every line that names a helper replaced by the helper, indented as the line was. With check set, a node
+ * that names a helper without what NEEDS says it needs is refused.
+ */
+export function inlineHelpers(code, helpers, { where = 'a Code node', record = null, check = false } = {}) {
+  const named = new Map();
+  const out = code.replace(HELPER_LINE, (line, indent, spec) => {
+    const m = /^([A-Za-z]\w*)(?: as ([A-Za-z]\w*))?$/.exec(spec.trim());
+    if (!m) throw new Error(`${where}: a helper line that names no helper: ${line.trim()}`);
+    const helper = helpers.get(m[1]);
+    if (!helper) throw new Error(`${where}: names the helper ${m[1]}, which text.js does not have`);
+    const local = m[2] || m[1];
+    if (named.has(local)) throw new Error(`${where}: names the helper ${local} twice`);
+    named.set(local, m[1]);
+    if (record) record.push({ helper: m[1], local, indent });
+    const text = helper.comment + 'const ' + local + ' = ' + helper.body;
+    return text.split('\n').map((l) => (l === '' ? l : indent + l)).join('\n');
+  });
+  if (check) {
+    const own = code.replace(HELPER_LINE, '');
+    for (const [local, name] of named) {
+      const { node, helpers: wants } = helpers.get(name).needs;
+      for (const x of node) if (!declares(own, x)) throw new Error(`${where}: names ${name}, which needs ${x} declared in the node`);
+      for (const [as, want] of Object.entries(wants)) {
+        if (named.get(as) !== want) throw new Error(`${where}: names ${name}, which needs the helper ${want} named as ${as}` + (named.has(as) ? `, and ${as} is ${named.get(as)}` : ''));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The source with every line that names a helper in the code of a Code node replaced by the helper, written as the
+ * text of that code's template literal, so that the source needs nothing from outside. This is the form of a source
+ * that goes to n8n's MCP server. Only the template literal after "jsCode:" is changed, as the build changes only
+ * jsCode, and a String.raw literal gets the helper's text as it is.
+ */
+export function inlineSource(text, helpers = helpersOf()) {
+  const cooked = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+  const raw = (s, name) => {
+    if (/`|\$\{/.test(s)) throw new Error(`the source: ${name} holds a backtick or \${, which a String.raw literal cannot hold`);
+    return s;
+  };
+  let out = '';
+  let at = 0;
+  const open = /\bjsCode\s*:\s*(String\.raw\s*)?`/g;
+  for (let m; (m = open.exec(text)); ) {
+    const start = m.index + m[0].length;
+    let i = start;
+    for (; i < text.length && text[i] !== '`'; i++) {
+      if (text[i] === '\\') i++;
+      else if (text[i] === '$' && text[i + 1] === '{') throw new Error('the source: a jsCode literal with ${ in it, which cannot be read as text');
+    }
+    if (i >= text.length) throw new Error('the source: a jsCode literal that does not end');
+    const form = m[1] ? raw : cooked;
+    const written = new Map([...helpers].map(([name, h]) => [name, { ...h, comment: form(h.comment, name), body: form(h.body, name) }]));
+    out += text.slice(at, start) + inlineHelpers(text.slice(start, i), written, { where: 'the source' });
+    at = i;
+    open.lastIndex = i + 1;
+  }
+  return out + text.slice(at);
+}
 
 const IF_TYPE = 'n8n-nodes-base.if';
 const STICKY_TYPE = 'n8n-nodes-base.stickyNote';
@@ -68,12 +186,18 @@ function chain(head, tail = head) {
   };
 }
 
-function definitionOf(kind, { type, version, config = {} }) {
+function definitionOf(kind, { type, version, config = {} }, used = new Map()) {
   if (typeof type !== 'string' || type === '') throw new Error(`a ${kind} without a type`);
   if (typeof version !== 'number') throw new Error(`${kind} ${config.name}: no version`);
   if (typeof config.name !== 'string' || config.name === '') throw new Error(`a ${kind} of type ${type} without a name`);
   for (const key of Object.keys(config)) if (!NODE_FIELDS.includes(key)) throw new Error(`${config.name}: the config field ${key} is not one this builder knows`);
-  const definition = { name: config.name, type, typeVersion: version, parameters: config.parameters === undefined ? {} : config.parameters };
+  let parameters = config.parameters === undefined ? {} : config.parameters;
+  let helpers = [];
+  if (typeof parameters.jsCode === 'string' && /^[ \t]*\/\/ text\.js: /m.test(parameters.jsCode)) {
+    parameters = { ...parameters, jsCode: inlineHelpers(parameters.jsCode, helpersOf(), { where: config.name, record: helpers, check: true }) };
+  }
+  used.set(config.name, helpers);
+  const definition = { name: config.name, type, typeVersion: version, parameters };
   for (const key of NODE_FIELDS) if (key !== 'name' && key !== 'parameters' && config[key] !== undefined) definition[key] = config[key];
   return definition;
 }
@@ -101,9 +225,9 @@ function workflowBuilder(id, name, registry) {
 
 /** Evaluates the source text of a workflow into its graph. `label` names it in errors. */
 export function buildSource(text, label = 'source') {
-  const registry = { roots: [], all: [] };
+  const registry = { roots: [], all: [], used: new Map() };
   const make = (kind) => (spec) => {
-    const n = new GraphNode(definitionOf(kind, spec));
+    const n = new GraphNode(definitionOf(kind, spec, registry.used));
     registry.all.push(n);
     return n;
   };
@@ -167,7 +291,9 @@ export function buildSource(text, label = 'source') {
     const width = Math.max(...n.outputs.keys()) + 1;
     connections[n.name] = { main: Array.from({ length: width }, (_, i) => (n.outputs.get(i) || []).map((t) => ({ node: t.name, type: 'main', index: 0 }))) };
   }
-  return { id: result.id, name: result.name, nodes, connections, node: (name) => byName.get(name) };
+  // The helpers each Code node names, by node name, which are not part of the graph n8n holds.
+  const helpers = (name) => registry.used.get(name) || [];
+  return { id: result.id, name: result.name, nodes, connections, node: (name) => byName.get(name), helpers };
 }
 
 /** The built graph of the source with this file name under workflows/src/. */
