@@ -17,6 +17,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- `scripts/check-identity.sh` accepts a merge commit made with GitHub's merge button by the repository's own account: two or more parents, the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer (D-088). Every other commit still needs the root commit's name and address as author and committer, and `scripts/test_check_identity.py` holds both.
 - The tests that matched the text of `workflows/src/issue-to-pull-request.js` to show its wiring, a node's parameters or an IF node's condition ask the built graph instead, each with the meaning it had (D-086). A `${` in the code of a Code node is no longer refused, since the code is now read as JavaScript reads it. U+2028 and U+2029 written as characters in that code are refused, as the four-digit escape of either already was.
 - `scripts/check-workflows.py` is gone, and CI runs the new check in the job that has Node.
 - D-085 is deployed since 16:36 UTC on 6 December 2026, with `Issue to pull request` at version `14a5253f` and the loop configuration `57d43af27c6c`. The workflow's export and its source agree, and the stored configuration carries `attempts.not_counted` as `[563]`.
