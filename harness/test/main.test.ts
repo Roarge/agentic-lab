@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { agentEnv } from '../src/env.js';
-import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS } from '../src/main.js';
+import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginSkillsDiffer } from '../src/main.js';
 import { validateTask } from '../src/task.js';
 
 const task = validateTask({
@@ -78,6 +78,14 @@ describe('agent options', () => {
     const options = agentOptions(task, env, new AbortController(), () => undefined);
     assert.deepEqual(options.plugins, []);
     assert.deepEqual(options.skills, []);
+  });
+
+  it('take an init message as differing when it reports other skills of the plugin than those copied, in any order', () => {
+    assert.equal(pluginSkillsDiffer(['project:tdd', 'project:code-review', 'doctor'], ['code-review', 'tdd']), false);
+    assert.equal(pluginSkillsDiffer(['project:tdd', 'project:code-review', 'project:beta'], ['code-review', 'tdd']), true);
+    assert.equal(pluginSkillsDiffer(['project:tdd'], ['code-review', 'tdd']), true);
+    assert.equal(pluginSkillsDiffer(null, []), false);
+    assert.equal(pluginSkillsDiffer(undefined, ['tdd']), true);
   });
 
   it('load only the harness\'s plugin of skills, without its MCP servers, and enable exactly its skills', () => {

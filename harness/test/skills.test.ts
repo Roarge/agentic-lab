@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
-import { LIMITS, prepareSkills, readSkillFile, writtenSkillFile } from '../src/skills.js';
+import { LIMITS, collectSkills, freshPlugin, pluginMatches, prepareSkills, readSkillFile, removePlugin, writtenSkillFile } from '../src/skills.js';
 
 const made: string[] = [];
 
@@ -149,12 +149,14 @@ describe('preparing the skills', () => {
       '.claude/skills/nofront/SKILL.md': '# nofront\n',
     });
     symlinkSync('/etc/hostname', path.join(ws, '.claude/skills/linked/host.md'));
+    symlinkSync(path.join(ws, '.claude/skills/good'), path.join(ws, '.claude/skills/alias'));
     const out = prepare(ws);
     assert.deepEqual(out.names, ['good']);
     assert.deepEqual(
       Object.fromEntries(out.refused.map((r) => [r.name, r.reason])),
       {
         '"Bad_Name"': 'the folder name is not accepted',
+        alias: 'it is a link',
         big: 'a file is too large',
         deep: 'the folders are too deep',
         linked: 'it holds something other than files and folders',
@@ -180,5 +182,55 @@ describe('preparing the skills', () => {
       .update(`tdd/tests.md\0${String(tests.length)}\0`).update(tests)
       .digest('hex');
     assert.equal(first, expected);
+  });
+
+  it('reads a written plugin back and finds any change: an edited, added or removed file, a new folder or a link', () => {
+    const ws = workspace({ '.claude/skills/tdd/SKILL.md': skill('tdd'), '.claude/skills/tdd/tests.md': 'One.\n' });
+    const collected = collectSkills(ws);
+    const fresh = (): string => {
+      const dir = freshPlugin(collected);
+      assert.ok(dir !== null);
+      made.push(path.dirname(dir));
+      chmodSync(dir, 0o755);
+      for (const rel of tree(dir)) if (lstatSync(path.join(dir, rel)).isDirectory()) chmodSync(path.join(dir, rel), 0o755);
+      return dir;
+    };
+    let dir = fresh();
+    assert.equal(pluginMatches(collected, dir), true);
+    chmodSync(path.join(dir, 'skills/tdd/SKILL.md'), 0o644);
+    writeFileSync(path.join(dir, 'skills/tdd/SKILL.md'), skill('tdd', 'context: fork\n'));
+    assert.equal(pluginMatches(collected, dir), false);
+    dir = fresh();
+    mkdirSync(path.join(dir, 'skills/beta'));
+    writeFileSync(path.join(dir, 'skills/beta/SKILL.md'), skill('beta'));
+    assert.equal(pluginMatches(collected, dir), false);
+    dir = fresh();
+    mkdirSync(path.join(dir, 'skills/empty'));
+    assert.equal(pluginMatches(collected, dir), false);
+    dir = fresh();
+    rmSync(path.join(dir, 'skills/tdd/tests.md'));
+    assert.equal(pluginMatches(collected, dir), false);
+    dir = fresh();
+    rmSync(path.join(dir, 'skills/tdd/tests.md'));
+    symlinkSync('/etc/hostname', path.join(dir, 'skills/tdd/tests.md'));
+    assert.equal(pluginMatches(collected, dir), false);
+    dir = fresh();
+    mkdirSync(path.join(dir, 'hooks'));
+    writeFileSync(path.join(dir, 'hooks/hooks.json'), '{}');
+    assert.equal(pluginMatches(collected, dir), false);
+  });
+
+  it('writes each fresh copy to a new folder, read-only, and removes one', () => {
+    const ws = workspace({ '.claude/skills/tdd/SKILL.md': skill('tdd') });
+    const collected = collectSkills(ws);
+    const a = freshPlugin(collected);
+    const b = freshPlugin(collected);
+    assert.ok(a !== null && b !== null && a !== b);
+    assert.equal(statSync(a).mode & 0o222, 0);
+    assert.equal(pluginMatches(collected, a), true);
+    removePlugin(path.dirname(a));
+    removePlugin(path.dirname(b));
+    assert.equal(existsSync(a) || existsSync(b), false);
+    assert.equal(freshPlugin(collectSkills(workspace({ 'README.md': 'x' }))), null);
   });
 });

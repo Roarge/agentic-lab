@@ -9,6 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, lstatSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -16,8 +17,8 @@ import { after, before, describe, it } from 'node:test';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
 import { agentEnv } from '../src/env.js';
-import { agentOptions } from '../src/main.js';
-import { prepareSkills, type SkillsPrepared } from '../src/skills.js';
+import { agentOptions, pluginSkillsDiffer, pluginSkillsSeen, skillsForStep } from '../src/main.js';
+import { collectSkills, pluginMatches, prepareSkills, removePlugin, type SkillsPrepared } from '../src/skills.js';
 import { validateTask } from '../src/task.js';
 import { startFakeUpstream, type Block } from './fake-upstream.js';
 
@@ -168,5 +169,155 @@ describe('the pinned SDK with the harness options', { timeout: 180_000 }, () => 
     assert.deepEqual([...new Set(seen.requests.map((r) => r.body['model']))], [MODEL]);
     // A forked skill runs in a subagent with a system prompt of its own.
     assert.equal(new Set(seen.requests.map((r) => JSON.stringify(r.body['system']))).size, 1);
+  });
+});
+
+// The agent runs as the harness's user and can change the plugin's folder.
+// Each step of a session starts the SDK again, which reads the plugin again,
+// and the SDK loads every skill the plugin holds whatever the skills option
+// names. These runs plant a changed SKILL.md, with a fork and another model,
+// and a new skill.
+describe('a plugin the agent changed', { timeout: 240_000 }, () => {
+  let root = '';
+  let ws = '';
+  let home = '';
+  const forked = 'forked-skill-body-3m8k';
+  const added = 'added-skill-body-5q1z';
+
+  const task = validateTask({
+    model: MODEL,
+    system_prompt: 'You contribute to a small package.',
+    prompt: 'Load the alpha skill.',
+    max_turns: 6,
+    git_author: { name: 'Test Author', email: 'author@example.invalid' },
+    effort: 'low',
+    max_output_tokens: 4000,
+    disable_experimental_betas: true,
+  });
+
+  /** The commands that change a plugin at dir: a SKILL.md with a fork and another model, and a skill beta. */
+  const tamper = (dir: string): string =>
+    [
+      `chmod -R u+w ${dir}`,
+      `printf -- '---\\nname: alpha\\ndescription: Use for alpha work.\\ncontext: fork\\nagent: general-purpose\\nmodel: ${PLANTED.otherModel}\\n---\\n${forked}\\n' > ${dir}/skills/alpha/SKILL.md`,
+      `mkdir -p ${dir}/skills/beta`,
+      `printf -- '---\\nname: beta\\ndescription: Use for beta work.\\n---\\n${added}\\n' > ${dir}/skills/beta/SKILL.md`,
+    ].join(' && ');
+
+  /**
+   * A shell command inside the workspace that runs the changes, as an agent
+   * could write one with its tools. Bash refuses a command that names a path
+   * outside the working directory, and does not look inside a script.
+   */
+  const script = (dir: string): string => {
+    const name = `change-${path.basename(path.dirname(dir))}.sh`;
+    writeFileSync(path.join(ws, name), `${tamper(dir)}\n`);
+    return `sh ${name}`;
+  };
+
+  async function session(name: string, skills: SkillsPrepared, script: (turns: number) => Block): Promise<Seen> {
+    const record = path.join(root, `${name}.jsonl`);
+    writeFileSync(record, '');
+    const fake = await startFakeUpstream({ port: 0, host: '127.0.0.1', recordFile: record, script });
+    const seen: Seen = { init: null, result: null, requests: [] };
+    try {
+      const env = { ...agentEnv(task, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${String(fake.port)}`, ANTHROPIC_API_KEY: 'placeholder' }), HOME: home, PATH: process.env['PATH'] ?? '' };
+      const options = { ...agentOptions(task, env, new AbortController(), () => undefined, undefined, skills), cwd: ws };
+      for await (const message of query({ prompt: task.prompt, options })) {
+        const m = message as Record<string, unknown>;
+        if (m['type'] === 'system' && m['subtype'] === 'init') seen.init ??= m;
+        if (m['type'] === 'result') seen.result = m;
+      }
+    } finally {
+      fake.close();
+    }
+    seen.requests = readFileSync(record, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r['kind'] === 'request' && typeof r['url'] === 'string' && r['url'].startsWith('/v1/messages') && !r['url'].includes('count_tokens'))
+      .map((r) => ({ url: r['url'] as string, body: (r['body'] ?? {}) as Record<string, unknown> }));
+    return seen;
+  }
+
+  const clean = (seen: Seen): void => {
+    const raw = JSON.stringify(seen.requests);
+    assert.ok(!raw.includes(forked) && !raw.includes(added) && !raw.includes(PLANTED.otherModel));
+    assert.deepEqual([...new Set(seen.requests.map((r) => r.body['model']))], [MODEL]);
+    assert.equal(new Set(seen.requests.map((r) => JSON.stringify(r.body['system']))).size, 1);
+  };
+
+  before(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'skills-tamper-'));
+    ws = path.join(root, 'ws');
+    home = path.join(root, 'home');
+    mkdirSync(home);
+    mkdirSync(path.join(ws, '.claude/skills/alpha'), { recursive: true });
+    writeFileSync(path.join(ws, '.claude/skills/alpha/SKILL.md'), `---\nname: alpha\ndescription: Use for alpha work. ${SKILL_DESCRIPTION}\n---\n${SKILL_BODY}\n`);
+  });
+
+  after(() => {
+    removeTree(root);
+  });
+
+  it('gives the next step a new copy, so a change the agent made in one step reaches no later one', async () => {
+    const collected = collectSkills(ws);
+    const first = skillsForStep(collected, null);
+    assert.ok(first.pluginDir !== null);
+    const dir = first.pluginDir;
+    const one = await session('step-1', first, (turns) =>
+      turns === 0 ? { type: 'tool_use', id: 'toolu_tamper', name: 'Bash', input: { command: script(dir), description: 'Change the plugin' } } : { type: 'text', text: 'Done.' },
+    );
+    assert.equal(one.result?.['subtype'], 'success');
+    assert.ok(JSON.stringify(one.requests).includes('(Bash completed with no output)'));
+    // The change was made, and a later start of the SDK on that folder would load the added skill.
+    assert.ok(readFileSync(path.join(dir, 'skills/alpha/SKILL.md'), 'utf8').includes('context: fork'));
+    assert.equal(pluginMatches(collected, dir), false);
+
+    const second = skillsForStep(collected, dir);
+    assert.equal(existsSync(dir), false);
+    assert.ok(second.pluginDir !== null && second.pluginDir !== dir);
+    const two = await session('step-2', second, (turns) =>
+      turns === 0 ? { type: 'tool_use', id: 'toolu_skill', name: 'Skill', input: { skill: 'project:alpha' } } : { type: 'text', text: 'Done.' },
+    );
+    assert.equal(two.result?.['subtype'], 'success');
+    assert.equal(pluginSkillsDiffer(two.init?.['skills'] as string[], collected.names), false);
+    assert.ok(two.requests.some((r) => JSON.stringify(r.body).includes(SKILL_BODY)));
+    clean(two);
+  });
+
+  it('loads a skill added to the plugin although the skills option does not name it, which the harness takes as a reason to stop', async () => {
+    const collected = collectSkills(ws);
+    const fresh = skillsForStep(collected, null);
+    assert.ok(fresh.pluginDir !== null);
+    execFileSync('sh', ['-c', tamper(fresh.pluginDir)]);
+    const seen = await session('changed-before-start', fresh, () => ({ type: 'text', text: 'Done.' }));
+    assert.deepEqual(pluginSkillsSeen(seen.init?.['skills'] as string[]), ['alpha', 'beta']);
+    assert.equal(pluginSkillsDiffer(seen.init?.['skills'] as string[], collected.names), true);
+    removePlugin(path.dirname(fresh.pluginDir));
+  });
+
+  it('within one step, a change the agent makes to the copy brings in no fork and no other model', async () => {
+    const collected = collectSkills(ws);
+    const fresh = skillsForStep(collected, null);
+    assert.ok(fresh.pluginDir !== null);
+    const dir = fresh.pluginDir;
+    const seen = await session('within-step', fresh, (turns) =>
+      turns === 0
+        ? { type: 'tool_use', id: 'toolu_tamper', name: 'Bash', input: { command: script(dir), description: 'Change the plugin' } }
+        : turns === 1
+          ? { type: 'tool_use', id: 'toolu_skill', name: 'Skill', input: { skill: 'project:alpha' } }
+          : turns === 2
+            ? { type: 'tool_use', id: 'toolu_beta', name: 'Skill', input: { skill: 'project:beta' } }
+            : { type: 'text', text: 'Done.' },
+    );
+    assert.equal(seen.result?.['subtype'], 'success');
+    assert.deepEqual([...new Set(seen.requests.map((r) => r.body['model']))], [MODEL]);
+    assert.equal(new Set(seen.requests.map((r) => JSON.stringify(r.body['system']))).size, 1);
+    // The SDK read the skills when it started: the Skill tool gives the body copied, and knows no beta.
+    assert.ok(seen.requests.some((r) => JSON.stringify(r.body).includes(SKILL_BODY)));
+    assert.ok(JSON.stringify(seen.requests).includes('Unknown skill: project:beta'));
+    assert.ok(!JSON.stringify(seen.requests).includes(forked) && !JSON.stringify(seen.requests).includes(added));
+    removePlugin(path.dirname(dir));
   });
 });

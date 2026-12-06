@@ -12,9 +12,18 @@
 // is refused, `model` sends requests under another model id, `allowed-tools`
 // grants tools, and `hooks` adds hooks. A run of SDK 0.3.335 against a scripted
 // upstream on 6 December 2026 showed the first two happen.
+//
+// The agent runs as the same user as the harness and can change the plugin's
+// folder. Each start of the SDK reads the folder again, and the SDK loads every
+// skill a plugin holds whatever the `skills` option names. So the harness keeps
+// what it copied in memory and writes it to a new folder before every step of
+// the session, reads that folder back and stops the run when it differs, and
+// the run stops as well when the SDK reports another set of the plugin's skills
+// than the one copied (main.ts).
 
 import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 /** The plugin's name. The agent sees each skill as `project:<name>`. */
@@ -110,6 +119,15 @@ interface Taken {
   content: Buffer;
 }
 
+/** The skills taken from the workspace, held in memory, and what a plugin written from them holds. */
+export interface SkillsCollected {
+  names: string[];
+  refused: { name: string; reason: string }[];
+  sha256: string | null;
+  /** Each file of the plugin, by its path inside the plugin, manifest included. Empty when nothing was taken. */
+  files: Taken[];
+}
+
 /** The regular files of a skill's folder, or a reason it is not taken. Links, devices and the like stop the skill. */
 function filesOf(dir: string, rel: string, depth: number, out: Taken[]): string | null {
   for (const entry of readdirSync(dir).sort()) {
@@ -132,16 +150,15 @@ function filesOf(dir: string, rel: string, depth: number, out: Taken[]): string 
 }
 
 /**
- * Copies the skills of workspace/.claude/skills into a plugin under target,
- * which must not exist yet. A skill is a folder whose name is accepted, that
- * holds a SKILL.md whose name matches the folder, and that holds regular files
- * and folders only. Anything else is listed as refused and not copied, and a
- * .claude/skills that is missing or is not a plain folder gives no skills.
- * The plugin is left read-only.
+ * Reads the skills of workspace/.claude/skills into memory. A skill is a
+ * folder whose name is accepted, that holds a SKILL.md whose name matches the
+ * folder, and that holds regular files and folders only. Anything else is
+ * listed as refused, and a .claude/skills that is missing or is not a plain
+ * folder gives no skills.
  */
-export function prepareSkills(workspace: string, target: string): SkillsPrepared {
-  const refused: SkillsPrepared['refused'] = [];
-  const none: SkillsPrepared = { pluginDir: null, names: [], refused, sha256: null };
+export function collectSkills(workspace: string): SkillsCollected {
+  const refused: SkillsCollected['refused'] = [];
+  const none: SkillsCollected = { names: [], refused, sha256: null, files: [] };
   // Each part of the path is checked, so that a link at .claude does not lead elsewhere.
   let dir = workspace;
   for (const part of SKILLS_DIR.split(path.sep)) {
@@ -158,8 +175,12 @@ export function prepareSkills(workspace: string, target: string): SkillsPrepared
   for (const entry of readdirSync(dir).sort()) {
     const full = path.join(dir, entry);
     const stat = lstatSync(full);
-    if (!stat.isDirectory()) continue;
     const label = NAME.test(entry) ? entry : JSON.stringify(entry).slice(0, 80);
+    if (stat.isSymbolicLink()) {
+      refused.push({ name: label, reason: 'it is a link' });
+      continue;
+    }
+    if (!stat.isDirectory()) continue;
     if (!NAME.test(entry)) {
       refused.push({ name: label, reason: 'the folder name is not accepted' });
       continue;
@@ -199,23 +220,97 @@ export function prepareSkills(workspace: string, target: string): SkillsPrepared
   }
   if (skills.length === 0) return none;
 
-  mkdirSync(target, { mode: 0o755 });
-  mkdirSync(path.join(target, '.claude-plugin'), { mode: 0o755 });
-  writeFileSync(path.join(target, '.claude-plugin', 'plugin.json'), `${JSON.stringify({ name: PLUGIN_NAME })}\n`, { flag: 'wx', mode: 0o444 });
   const hash = createHash('sha256');
-  const dirs = new Set<string>();
+  const files: Taken[] = [{ rel: '.claude-plugin/plugin.json', content: Buffer.from(`${JSON.stringify({ name: PLUGIN_NAME })}\n`) }];
   for (const skill of skills) {
     for (const file of skill.files) {
-      const out = path.join(target, 'skills', ...file.rel.split('/'));
-      mkdirSync(path.dirname(out), { recursive: true, mode: 0o755 });
-      dirs.add(path.dirname(out));
-      writeFileSync(out, file.content, { flag: 'wx', mode: 0o444 });
       hash.update(`${file.rel}\0${String(file.content.length)}\0`);
       hash.update(file.content);
+      files.push({ rel: `skills/${file.rel}`, content: file.content });
     }
   }
+  return { names: skills.map((s) => s.name), refused, sha256: hash.digest('hex'), files };
+}
+
+/** Writes the plugin into target, which must not exist yet, and leaves it read-only. */
+export function writePlugin(collected: SkillsCollected, target: string): void {
+  mkdirSync(target, { mode: 0o755 });
+  const dirs = new Set<string>([target]);
+  for (const file of collected.files) {
+    const out = path.join(target, ...file.rel.split('/'));
+    let d = path.dirname(out);
+    mkdirSync(d, { recursive: true, mode: 0o755 });
+    while (d.length > target.length) {
+      dirs.add(d);
+      d = path.dirname(d);
+    }
+    writeFileSync(out, file.content, { flag: 'wx', mode: 0o444 });
+  }
   // Read-only, from the deepest folder up. The agent has the same uid and could
-  // undo it, so this guards against a slip and is not a boundary.
-  for (const d of [...dirs, path.join(target, 'skills'), path.join(target, '.claude-plugin'), target].sort((a, b) => b.length - a.length)) chmodSync(d, 0o555);
-  return { pluginDir: target, names: skills.map((s) => s.name), refused, sha256: hash.digest('hex') };
+  // undo it, which is why every step gets a new copy that is read back.
+  for (const d of [...dirs].sort((a, b) => b.length - a.length)) chmodSync(d, 0o555);
+}
+
+/** Whether the folder holds exactly the plugin's files, with their content, and nothing else: no other file, folder or link. */
+export function pluginMatches(collected: SkillsCollected, target: string): boolean {
+  const want = new Map(collected.files.map((f) => [f.rel, f.content]));
+  const seen = new Set<string>();
+  const walk = (dir: string, rel: string): boolean => {
+    for (const entry of readdirSync(dir)) {
+      const full = path.join(dir, entry);
+      const relPath = rel === '' ? entry : `${rel}/${entry}`;
+      const stat = lstatSync(full);
+      if (stat.isDirectory()) {
+        if (![...want.keys()].some((k) => k.startsWith(`${relPath}/`))) return false;
+        if (!walk(full, relPath)) return false;
+        continue;
+      }
+      const content = want.get(relPath);
+      if (!stat.isFile() || content === undefined || !readFileSync(full).equals(content)) return false;
+      seen.add(relPath);
+    }
+    return true;
+  };
+  try {
+    return lstatSync(target).isDirectory() && walk(target, '') && seen.size === want.size;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes a plugin folder the harness wrote, opening its read-only folders first. Best effort. */
+export function removePlugin(target: string): void {
+  const open = (p: string): void => {
+    const stat = lstatSync(p);
+    if (!stat.isDirectory()) return;
+    chmodSync(p, 0o755);
+    for (const e of readdirSync(p)) open(path.join(p, e));
+  };
+  try {
+    open(target);
+  } catch {
+    // whatever is left is removed below as far as it can be
+  }
+  rmSync(target, { recursive: true, force: true });
+}
+
+/**
+ * A new copy of the plugin, in a new folder under the system's temporary
+ * directory, read back before it is handed over. Null when nothing was taken.
+ * Throws when the copy read back differs from what was written.
+ */
+export function freshPlugin(collected: SkillsCollected): string | null {
+  if (collected.files.length === 0) return null;
+  const target = path.join(mkdtempSync(path.join(tmpdir(), 'skills-')), 'plugin');
+  writePlugin(collected, target);
+  if (!pluginMatches(collected, target)) throw new Error('the copy of the skills differs from what was written');
+  return target;
+}
+
+/** Copies the skills of workspace/.claude/skills into a plugin under target, which must not exist yet (collectSkills and writePlugin). */
+export function prepareSkills(workspace: string, target: string): SkillsPrepared {
+  const collected = collectSkills(workspace);
+  if (collected.files.length === 0) return { pluginDir: null, names: [], refused: collected.refused, sha256: null };
+  writePlugin(collected, target);
+  return { pluginDir: target, names: collected.names, refused: collected.refused, sha256: collected.sha256 };
 }
