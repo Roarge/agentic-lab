@@ -257,6 +257,26 @@ describe('a table that is malformed or disagrees with the script', () => {
     }
   });
 
+  it('takes a variant with the same estimate as no step up, so a tie on the ladder passes the link on', () => {
+    // At hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung up. Given haiku's estimate it
+    // ties with it, still after it on the ladder, since haiku comes first among the variants. The rule's link from haiku
+    // then skips sonnet, which has no higher estimate, and goes to the reference. kimi-k3p1-pro's link to sonnet stays,
+    // since 0.597 is below the tie. The table's own ladders have one tie, claude-opus-5-5 at medium and at high, and no
+    // link rests on it.
+    const tie = (link: ModelEffort) => (d: Json): void => {
+      const hard = obj(obj(d['difficulties'])['hard']);
+      const steps = arr(hard['ladder']).map(obj);
+      const haiku = steps.find((x) => x['model'] === 'claude-haiku-5-5');
+      const sonnet = steps.find((x) => x['model'] === 'claude-sonnet-5-5');
+      assert.ok(haiku && sonnet && steps.indexOf(haiku) + 1 === steps.indexOf(sonnet));
+      sonnet['pass_estimate'] = haiku['pass_estimate'];
+      obj(hard['stronger'])['claude-haiku-5-5@medium'] = { ...link };
+    };
+    assert.throws(() => edited(tie({ model: 'claude-sonnet-5-5', effort: 'medium' })), /has a link that is not the first variant up the ladder/);
+    const t = edited(tie({ model: 'claude-opus-5-5', effort: 'medium' }));
+    assert.equal(tag(t.difficulties.hard.stronger.get('claude-haiku-5-5@medium') ?? NO_SUCH), 'claude-opus-5-5@medium');
+  });
+
   it('fails its check when an example answer is not the service answer, or an ask is answered by one side only', () => {
     const firstAnswer = (d: Json): Json => obj(arr(obj(d['examples'])['answers'])[0]);
     const cases: [string, (d: Json) => void][] = [
