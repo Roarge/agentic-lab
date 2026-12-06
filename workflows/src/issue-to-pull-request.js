@@ -67,7 +67,10 @@ const BANDS = [
     {
       title: 'Plan',
       text: 'A planner\'s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. Choosing the model by a routing rule is not built yet.',
-      rows: [['Validate the plan', 'Get the tests', 'Check the plan', 'Plan valid?', 'Tag the tests', 'Check the tag']]
+      rows: [
+        ['Validate the plan', 'Get the tests', 'Check the plan', 'Plan valid?', 'Tag the tests', 'Check the tag'],
+        ['Recheck the tests?', 'Check the tests', 'Assess the tests', 'Tests fit?', 'Tests for a plan?']
+      ]
     }
   ],
   [
@@ -3253,6 +3256,123 @@ return [{ json: {
   }
 });
 
+// The agreed tests are run before they are frozen, and again before a writer starts when the default branch has moved
+// since they were planned (D-097). The runner runs the suite on the default branch alone and on the workspace's head, and
+// says how each test of the set ended, from the test runner's report and not from the planner's words. A set with an
+// undefined or ambiguous step, a file that does not load for another reason than a module of the node that is missing, a
+// skipped test, no test at all, or a test outside it that it breaks, is not fit. A planned set that is not fit is not
+// tagged, and the issue goes to a person. A writer's set that the default branch has broken since it was planned ends the
+// attempt before any model is started, counted against neither, and the issue goes to a person as well.
+const recheckTheTests = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Recheck the tests?', position: at('Recheck the tests?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "write" && ($("Prepare run").first().json.merge || {}).outcome === "merged" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const checkTheTests = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Check the tests', position: at('Check the tests'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/tests-before'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ key: $("Pick one issue").first().json.issue.key, timeout_s: 900 }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 1860000 }
+    }
+  }
+});
+
+const assessTheTests = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the tests', position: at('Assess the tests'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const pick = $('Pick one issue').first().json;
+const res = $input.first().json;
+const b = res.body && typeof res.body === 'object' && !Array.isArray(res.body) ? res.body : {};
+const plan = pick.stage === 'plan';
+const int = (v) => (Number.isInteger(v) && v >= 0 ? v : 0);
+const KINDS = ['passed', 'assertion', 'missing_module', 'undefined_step', 'ambiguous_step', 'load', 'skipped', 'unclassified'];
+const kinds = {};
+for (const k of KINDS) kinds[k] = b.kinds && typeof b.kinds === 'object' ? int(b.kinds[k]) : 0;
+const sha = (v) => (typeof v === 'string' && new RegExp('^[0-9a-f]{40}$').test(v) ? v : '');
+const word = (v) => (typeof v === 'string' && new RegExp('^[a-z_]{1,40}$').test(v) ? v : '');
+// What the record keeps: the commits, the counts and the reasons, and no name a planner wrote.
+const summary = {
+  stage: pick.stage,
+  base_sha: sha(b.base_sha),
+  head_sha: sha(b.head_sha),
+  duration_ms: int(b.duration_ms),
+  tests: int(b.tests),
+  kinds,
+  outside_broken: int(b.outside_broken),
+  reasons: Array.isArray(b.reasons) ? b.reasons.map(word).filter((r) => r !== '').slice(0, 10) : [],
+  error: word(b.error),
+};
+// The tests behind a refusal, by file and name, for the Run log's detail alone.
+const named = (list) => (Array.isArray(list) ? list : []).slice(0, 20).map((t) => (t && typeof t === 'object' ? String(t.kind || '') + ' ' + String(t.file || '') + (t.name ? ' > ' + String(t.name) : '') : ''));
+let cause = '';
+let detail = '';
+if (res.statusCode !== 200 || typeof b.fit !== 'boolean' && summary.error === '') {
+  cause = 'tests_check_error';
+  detail = 'status ' + (res.statusCode || 'none') + ' ' + cut(typeof b.error === 'string' ? b.error : '', 200);
+} else if (summary.error !== '') {
+  cause = 'tests_check_error';
+  detail = 'the suite could not be read: ' + summary.error;
+} else if (b.fit !== true) {
+  cause = plan ? 'tests_unfit' : 'tests_broken_by_default';
+  detail = cut(summary.reasons.join(', ') + ': ' + named(b.refused).join('; '), 600);
+}
+return [{ json: { ok: cause === '', cause, detail, plan, tests_before: summary, unclassified: named(b.unclassified) } }];`
+    }
+  }
+});
+
+const testsFit = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Tests fit?', position: at('Tests fit?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const testsForAPlan = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Tests for a plan?', position: at('Tests for a plan?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage }}'), operator: { type: 'string', operation: 'equals' }, rightValue: 'plan' }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
 // The update (D-063). The branch of an open pull request is brought up to date with the default branch, after the gate has
 // read the issue as it is now. A merge without a conflict is checked and pushed and asks no model beyond the gate. A conflict is settled by one writer, under a hold made for it once
 // the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
@@ -4735,11 +4855,13 @@ const settleBudget = first('Assess the settling budget');
 const settling = first('Check the settling');
 const updateChecks = first('Assess the update');
 const updatePush = first('Check the update push');
+// The check of the agreed tests, before a tag or before a writer's start (D-097).
+const testsCheck = first('Assess the tests');
 const merge = prep && prep.merge ? prep.merge : null;
 
 let cause = '';
 let detail = '';
-for (const step of [budget, gated, marking, prep, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
+for (const step of [budget, gated, marking, prep, testsCheck, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
@@ -4822,6 +4944,9 @@ const reasons = {
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
   attempts_used: 'the loop has made as many attempts at it as it makes',
   workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
+  tests_unfit: 'the agreed tests did not fail only for want of the change when they were run before being tagged, so they were not tagged',
+  tests_broken_by_default: 'the agreed tests no longer fail only for want of the change since the default branch moved, so no work was started and this does not count as an attempt',
+  tests_check_error: 'the agreed tests could not be run to check how they fail',
   mark_not_taken: 'Linear did not confirm that the issue was marked In Progress',
   stopped_early: 'the attempt stopped early',
   merge_not_fast_forward: 'the branch is on GitHub already with commits the change does not have, and it is not pushed over',
@@ -5148,7 +5273,13 @@ const row = {
   lines_deleted: n(m.lines_deleted),
   agent_commits: n(m.agent_commits),
   findings: assess ? assess.findings : '',
-  harness: assess ? assess.harness : '',
+  // The run's harness record, with what the check of the agreed tests found when it ran (D-097).
+  harness: (() => {
+    if (!testsCheck) return assess ? assess.harness : '';
+    let h = {};
+    try { h = assess && assess.harness ? JSON.parse(assess.harness) || {} : {}; } catch (e) { h = {}; }
+    return JSON.stringify({ ...h, tests_before: testsCheck.tests_before });
+  })(),
   // The version of the acceptance tests a writer worked against, or the one planning made.
   tests_tag: planned ? (tagCheck && tagCheck.ok ? tagCheck.tag : '') : pick.tests_tag,
   plan: planCheck && planCheck.ok ? planCheck.plan : '',
@@ -5713,7 +5844,13 @@ const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
 );
 
 const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
-  planValid.onTrue(tagTheTests.to(checkTheTag).to(buildTheRecord)).onFalse(buildTheRecord)
+  planValid.onTrue(checkTheTests).onFalse(buildTheRecord)
+);
+// One check of the tests serves a plan before its tag and a writer before its start.
+const testsLane = checkTheTests.to(assessTheTests).to(
+  testsFit
+    .onTrue(testsForAPlan.onTrue(tagTheTests.to(checkTheTag).to(buildTheRecord)).onFalse(anthropicModel))
+    .onFalse(buildTheRecord)
 );
 
 const afterRun = runUsable
@@ -5773,9 +5910,10 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
-    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(anthropicModel))
+    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(recheckTheTests.onTrue(checkTheTests).onFalse(anthropicModel)))
     .onFalse(buildTheRecord))
   .add(startTheRun)
+  .add(testsLane)
   .add(updateChecks)
   .add(updatePush)
   .add(runNow)

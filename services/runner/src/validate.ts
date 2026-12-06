@@ -522,6 +522,18 @@ export function parseVerifyRequest(input: unknown): VerifyRequest {
   return { command: command as string[], timeout_s: int(obj, 'timeout_s', 'body', 1, 7200) };
 }
 
+export interface TestsBeforeRequest {
+  /** The issue whose agreed tests are under test/acceptance/<key>/. */
+  key: string;
+  /** The time allowed for each of the two runs of the suite. */
+  timeout_s: number;
+}
+
+export function parseTestsBeforeRequest(input: unknown): TestsBeforeRequest {
+  const obj = fields(input, 'body', ['key', 'timeout_s']);
+  return { key: str(obj, 'key', 'body', /^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$/, 20), timeout_s: int(obj, 'timeout_s', 'body', 30, 3600) };
+}
+
 export interface PushRequest {
   branch: string;
   force: boolean;

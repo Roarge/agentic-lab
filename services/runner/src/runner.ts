@@ -57,7 +57,8 @@ import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { classify, readReport, ReportError, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -252,6 +253,14 @@ export async function alignLockfileTime(copy: string, depsDir: string, key: stri
 }
 
 const STOP_WAIT_MS = 6_000;
+
+/** The suite as the runner runs it to judge a set of agreed tests (D-097). Vitest's JSON reporter writes the report into the copy. */
+const TESTS_REPORT = '.runner-tests-report.json';
+const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', '--reporter=json', `--outputFile=/workspace/${TESTS_REPORT}`] as const;
+/** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
+const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
+
+export type TestsBeforeResult = { base_sha: string; head_sha: string; duration_ms: number } & ({ error: string } | TestsBeforeAnswer);
 
 export interface VerifyResult {
   exit_code: number | null;
@@ -938,11 +947,61 @@ export class Runner {
     }
   }
 
-  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest): Promise<VerifyResult> {
+  /**
+   * Whether the agreed tests of an issue fail on the workspace's head only for want of the implementation (D-097). The
+   * suite runs on the default branch alone and on the head, each in a verify container of its own with Vitest's JSON
+   * reporter, and testsbefore.ts compares the two reports. Nothing is cached between calls. The command is the runner's
+   * own, so the caller names only the issue and the time allowed.
+   */
+  async testsBefore(id: string, req: TestsBeforeRequest): Promise<TestsBeforeResult> {
+    const ws = this.workspace(id);
+    if (ws.active_run !== null) throw new RunnerError(409, 'a run is in progress on this workspace');
+    if (ws.merge?.status === 'conflict') throw new RunnerError(409, MERGE_UNSETTLED, 'merge_unsettled');
+    const base = ws.merge !== undefined ? ws.merge.default_sha : ws.base_sha;
+    const head = ws.head_sha;
+    if (base === head) throw new RunnerError(409, 'the workspace has no commit beyond the default branch', 'nothing_to_check');
+    const started = Date.now();
+    const suite = async (commit: string): Promise<{ files: ReportFile[] } | { error: string }> => {
+      const vid = newId('v');
+      await this.#verifySlots.acquire(vid);
+      try {
+        const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, report: TESTS_REPORT });
+        if (r.timed_out) return { error: 'timed_out' };
+        if (r.cause === 'disk_limit') return { error: 'disk_limit' };
+        if (typeof r.report !== 'string') return { error: 'no_report' };
+        try {
+          return { files: readReport(r.report) };
+        } catch (err) {
+          if (!(err instanceof ReportError)) throw err;
+          return { error: 'report_unreadable' };
+        }
+      } finally {
+        this.#verifySlots.release();
+      }
+    };
+    const before = await suite(base);
+    const after = 'files' in before ? await suite(head) : null;
+    const duration_ms = Date.now() - started;
+    const common = { base_sha: base, head_sha: head, duration_ms };
+    if (!('files' in before)) {
+      this.#log('tests_before_done', { workspace_id: id, error: 'base_' + before.error, duration_ms });
+      return { ...common, error: 'base_' + before.error };
+    }
+    if (after === null || !('files' in after)) {
+      const error = 'head_' + (after === null ? 'not_run' : after.error);
+      this.#log('tests_before_done', { workspace_id: id, error, duration_ms });
+      return { ...common, error };
+    }
+    const answer = classify(before.files, after.files, req.key);
+    this.#log('tests_before_done', { workspace_id: id, fit: answer.fit, tests: answer.tests, duration_ms });
+    return { ...common, ...answer };
+  }
+
+  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest, at?: { commit: string; report: string }): Promise<VerifyResult & { report?: string | null }> {
     const id = ws.id;
     const copyRel = this.#rel(id, 'verify', vid);
     const copy = this.#abs(copyRel);
-    const head = ws.head_sha;
+    const head = at === undefined ? ws.head_sha : at.commit;
     await this.#withLock(id, async () => {
       await fs.mkdir(path.dirname(copy), { recursive: true });
       await cloneReachable(this.#abs(this.#rel(id, 'base')), copy);
@@ -999,7 +1058,10 @@ export class Runner {
       const raw = await containerOutput(this.#docker, containerId, limit + 1);
       const duration = Date.now() - started;
       this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: duration });
+      // The report a run of the suite wrote into its copy, read as any file a container wrote.
+      const report = at === undefined ? undefined : await readUntrusted(path.join(copy, at.report), TESTS_REPORT_MAX_BYTES).then((b) => (b === null ? null : b.toString('utf8'))).catch(() => null);
       return {
+        ...(report === undefined ? {} : { report }),
         exit_code: code,
         timed_out: timedOut,
         ...(disk.exceeded ? { cause: 'disk_limit' as const } : {}),
