@@ -392,6 +392,19 @@ class TheTable(unittest.TestCase):
             for v in ("hy4-flash@medium", "minimax-m3@medium", "qwen4-max@medium"):
                 self.assertEqual(links[d][v], ref, (d, v))
 
+    def test_the_two_frozen_copies_give_the_same_ladders_and_links(self):
+        # The control service's suite edits its own copy of the table at row 566, which its image's test stage holds
+        # without this directory. A hand edit to either copy that moves a ladder, a link, a variant or the reference
+        # fails here, the frozen rows and findings included.
+        written = json.loads((HERE.parent / "services" / "control" / "test" / "fixtures" / "routing-table-566.json").read_text())
+        made = json.loads(json.dumps(frozen_table()))
+        self.assertEqual(written["last_row"], 566)
+        for d in rt.DIFFICULTIES:
+            self.assertEqual(made["difficulties"][d]["ladder"], written["difficulties"][d]["ladder"], d)
+            self.assertEqual(made["difficulties"][d]["stronger"], written["difficulties"][d]["stronger"], d)
+        self.assertEqual(made["variants"], written["variants"])
+        self.assertEqual(made["reference"], written["reference"])
+
     def test_above_is_the_published_figure_or_the_effort_of_one_model_and_the_reference_over_a_model_without_a_seed(self):
         t = real_table()
         self.assertEqual({v["model"]: v["figure"] for v in t["variants"]}["claude-haiku-5-5"], 0.4)
