@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+import { compileTerms, DECODE_ROUNDS, decodeEscapes, decodedForms, decodeLine, hasLoneSurrogateEscape, hasUnusualLetter, MAX_DECODED_LINE, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -155,5 +155,122 @@ describe('identity term matcher', () => {
     assert.throws(() => compileTerms(['ok', 'b[']), IdentityTermError);
     assert.throws(() => compileTerms(Array.from({ length: 201 }, (_, i) => `t${String(i)}x`)), IdentityTermError);
     assert.equal(termProblem('claude-opus 5.5/x_y'), undefined);
+  });
+});
+
+describe('names written with escapes', () => {
+  const matcher = compileTerms(['secretmodel', 'big lab']);
+  it('are found through HTML references, percent-escapes and \\x escapes', () => {
+    for (const text of ['secr\\u0065tmodel', 'secr\\u{65}tmodel', 'secr&#101;tmodel', 'secr&#x65;tmodel', 'secr&#X65;tmodel', 'secr%65tmodel', 'secr%C3%A9tmodel', 'secr\\x65tmodel', 'big&nbsp;lab', 'big%20lab', 'big lab', 'big&#160;lab']) {
+      assert.deepEqual(matcher.lineHits(`made by ${text}.`).length, 1, text);
+    }
+  });
+
+  it('decode once, and leave what is not an escape as it is', () => {
+    assert.equal(decodeEscapes('a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos;'), 'a&b <c> "d" \'e\'');
+    assert.equal(decodeEscapes('100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ'), '100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ');
+    assert.equal(decodeEscapes('%E9t%C3%A9'), '\ufffdt\u00e9');
+    assert.equal(decodeEscapes('%E9t%C3%A9', 'latin1'), '\u00e9t\u00c3\u00a9');
+    assert.equal(decodeEscapes('&amp;#101;'), '&#101;');
+  });
+
+  it('keep a name found as the text stands', () => {
+    assert.deepEqual(matcher.lineHits('secretmodel%20'), [0]);
+    assert.deepEqual(matcher.lineHits('plain text, 50% done'), []);
+  });
+});
+
+describe('letters written with escapes', () => {
+  // U+043E, a Cyrillic o, in each form an escape can take.
+  const forms = ['&#1086;', '&#x43e;', '&#X43E;', '%D0%BE', '\\xd0\\xbe', '\\u043e', '\\u{43e}'];
+  it('are found as the letter they stand for', () => {
+    for (const form of forms) {
+      const line = `nodes/MetNo/br${form}ken.ts`;
+      assert.equal(hasUnusualLetter(line), true, form);
+      assert.deepEqual(scanUnusualLetters(`plain\n${line}\nplain`), [2], form);
+    }
+    assert.equal(hasUnusualLetter('brоken'), true);
+  });
+
+  it('and an escape of an allowed letter or of no letter is not', () => {
+    for (const text of ['Troms&#248;', 'Troms%C3%B8', 'K&#xe1;r&#xe1;&#x161;johka', '100%25 done', 'a&amp;b', '\\x41BC']) {
+      assert.equal(hasUnusualLetter(text), false, text);
+    }
+  });
+});
+
+describe('surrogates and bytes that are not UTF-8', () => {
+  // U+1D41C, a mathematical bold small o, outside the Basic Multilingual Plane.
+  const astral = String.fromCodePoint(0x1d41c);
+  it('join an escaped surrogate pair into the one character it stands for', () => {
+    for (const form of ['\\ud835\\udc1c', '\\uD835\\uDC1C', '&#xd835;&#xdc1c;', '&#55349;&#56348;', '\\ud835&#xdc1c;']) {
+      assert.equal(decodeEscapes(`br${form}ken`), `br${astral}ken`, form);
+      assert.equal(hasUnusualLetter(`br${form}ken`), true, form);
+    }
+    assert.equal(decodeEscapes('\\u{1d41c}'), astral);
+  });
+
+  it('report an escape of a lone surrogate as an unusual letter, and leave it as it is', () => {
+    for (const form of ['\\ud835', '\\udc1c', '&#xd835;', '&#56348;', '\\ud835x\\udc1c', '\\udc1c\\ud835']) {
+      assert.equal(hasLoneSurrogateEscape(form), true, form);
+      assert.equal(hasUnusualLetter(`a${form}b`), true, form);
+    }
+    assert.equal(decodeEscapes('\\ud835x'), '\\ud835x');
+    assert.equal(hasLoneSurrogateEscape('\\ud835\\udc1c'), false);
+  });
+
+  it('keep the valid sequences of a run of bytes that is not all UTF-8', () => {
+    assert.equal(decodeEscapes('\\xff\\xd0\\xbe\\xff'), '�о�');
+    assert.equal(decodeEscapes('%ff%D0%BE'), '�о');
+    assert.equal(hasUnusualLetter('br\\xff\\xd0\\xbeken'), true);
+    assert.equal(hasUnusualLetter('br%ff%d0%beken'), true);
+  });
+
+  it('read the bytes as Latin-1 as well', () => {
+    assert.deepEqual(decodedForms('secr\\xe9tmodel'), ['secr�tmodel', 'secrétmodel']);
+    assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr\\xe9tmodel.'), [0]);
+    assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr%E9tmodel.'), [0]);
+  });
+});
+
+describe('escapes inside escapes, long lines and the bound on decoding', () => {
+  const matcher = compileTerms(['secretmodel']);
+  it('find a name or a letter behind an escape written inside another, in any order of the decoders', () => {
+    for (const nested of ['%5Cu0065', '\\x5cu0065', '%5cx65', '&#x25;65', '%26%23101%3B', '\\x26#x65;', '&#92;u0065']) {
+      assert.deepEqual(matcher.lineHits(`made by secr${nested}tmodel.`), [0], nested);
+    }
+    for (const nested of ['%5Cu043e', '\\x5cu043e', '%26%231086%3B', '&#92;u043e']) {
+      assert.equal(hasUnusualLetter(`br${nested}ken`), true, nested);
+    }
+    assert.equal(hasUnusualLetter('Troms%5Cu00f8'), false);
+  });
+
+  it('decode a run of 100,000 bytes either way without failing', () => {
+    const run = '%41'.repeat(100_000);
+    const decoded = decodeLine(run);
+    assert.equal(decoded.undecided, false);
+    assert.ok(decoded.forms.includes('A'.repeat(100_000)));
+    assert.equal(hasUnusualLetter('\\xd0\\xbe'.repeat(50_000)), true);
+    assert.equal(hasUnusualLetter('\\xe9'.repeat(100_000)), false);
+    assert.deepEqual(matcher.lineHits('%73%65%63%72%65%74%6d%6f%64%65%6c ' + '%41'.repeat(100_000)), [0]);
+  });
+
+  it('report a line too long to decode, never skip it', () => {
+    const long = 'a'.repeat(MAX_DECODED_LINE + 1);
+    assert.equal(decodeLine(long).undecided, true);
+    assert.equal(hasUnusualLetter(long), true);
+    assert.deepEqual(scanUnusualLetters(`short\n${long}`), [2]);
+    assert.deepEqual(matcher.lineHits(`secretmodel ${long}`), [0]);
+  });
+
+  it('decode at most DECODE_ROUNDS times, and report a line that still changes after that', () => {
+    // %41 with n more levels of %25: each pass of percent-decoding takes one off, and the last gives A.
+    const deep = (n: number): string => '%' + '25'.repeat(n) + '41';
+    const within = deep(DECODE_ROUNDS - 1);
+    assert.equal(decodeLine(within).undecided, false, within);
+    assert.equal(hasUnusualLetter(within), false);
+    const beyond = deep(DECODE_ROUNDS + 1);
+    assert.equal(decodeLine(beyond).undecided, true, beyond);
+    assert.equal(hasUnusualLetter(beyond), true);
   });
 });

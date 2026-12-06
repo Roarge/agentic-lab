@@ -19,7 +19,12 @@
 // short allow list (ASCII, Latin-1 Supplement and the Sami letters) is reported
 // apart, without a term, since a look-alike spelling needs one. It catches
 // the configured names and their look-alikes, and not a paraphrase or an
-// encoding such as spaced letters or an HTML entity.
+// encoding such as spaced letters. A line is matched as well on each form that
+// decoding gives it, pass after pass until it stops changing, at most
+// DECODE_ROUNDS passes: HTML character references, \u escapes, percent-escapes
+// and \x escapes are replaced by the characters they stand for, and the
+// non-breaking space by a space, so that cl&#97;ude, cl%61ude, cl\x61ude and
+// cl%5Cu0061ude are found.
 //
 // A hit records where it is and the index of the term, never the matched
 // text or the term, so that it can be shown to a reviewer.
@@ -44,6 +49,148 @@ const IGNORED = /[\p{Default_Ignorable_Code_Point}\p{M}]/gu;
 /** NFKD, with default-ignorable code points and combining marks removed. Case is kept. */
 export function cleanText(text: string): string {
   return text.normalize('NFKD').replace(IGNORED, '');
+}
+
+const NAMED_REFERENCES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** How a run of escaped bytes is read: as UTF-8, or one byte to a character as Latin-1. */
+export type ByteReading = 'utf-8' | 'latin1';
+
+const UTF8 = new TextDecoder('utf-8', { fatal: false });
+
+/**
+ * A run of escaped bytes. As UTF-8 each sequence that is not valid becomes
+ * U+FFFD and the valid ones around it are kept. As Latin-1 each byte is the
+ * character of the same number.
+ */
+function decodeBytes(hex: readonly string[], reading: ByteReading): string {
+  const bytes = Uint8Array.from(hex.map((h) => parseInt(h, 16)));
+  if (reading === 'utf-8') return UTF8.decode(bytes);
+  // In chunks, since a spread of a long run would pass more arguments than a call takes.
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) out += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return out;
+}
+
+// One escape that names a character: an HTML character reference in hexadecimal
+// or decimal or by one of the few names, or a \u escape with four digits or in
+// braces. All are found in one pass, so a text encoded twice is decoded once.
+const CODE_POINT_ESCAPE = /&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})|&(amp|lt|gt|quot|apos|nbsp);/giu;
+
+interface CodePointEscape {
+  start: number;
+  end: number;
+  cp: number;
+  named?: string;
+}
+
+function codePointEscapes(text: string): CodePointEscape[] {
+  return [...text.matchAll(CODE_POINT_ESCAPE)].map((m) => {
+    if (m[5] !== undefined) return { start: m.index, end: m.index + m[0].length, cp: -1, named: NAMED_REFERENCES[m[5].toLowerCase()] ?? m[0] };
+    const digits = m[1] ?? m[3] ?? m[4];
+    return { start: m.index, end: m.index + m[0].length, cp: digits !== undefined ? parseInt(digits, 16) : parseInt(m[2] ?? '', 10) };
+  });
+}
+
+const isHigh = (cp: number): boolean => cp >= 0xd800 && cp <= 0xdbff;
+const isLow = (cp: number): boolean => cp >= 0xdc00 && cp <= 0xdfff;
+
+/**
+ * The code point escapes of a text, each replaced by its character. A high
+ * surrogate escape followed at once by a low one, such as 😀, is
+ * joined into the one code point the pair stands for. An escape of a lone
+ * surrogate, or of no code point, is left as it is and counted.
+ */
+function decodeCodePoints(text: string): { text: string; lone: number } {
+  let out = '';
+  let at = 0;
+  let lone = 0;
+  const found = codePointEscapes(text);
+  for (let i = 0; i < found.length; i++) {
+    const e = found[i] as CodePointEscape;
+    out += text.slice(at, e.start);
+    at = e.end;
+    const next = found[i + 1];
+    if (e.named !== undefined) {
+      out += e.named;
+    } else if (isHigh(e.cp) && next !== undefined && next.start === e.end && isLow(next.cp)) {
+      out += String.fromCodePoint(0x10000 + ((e.cp - 0xd800) << 10) + (next.cp - 0xdc00));
+      at = next.end;
+      i++;
+    } else if (e.cp <= 0x10ffff && !isHigh(e.cp) && !isLow(e.cp)) {
+      out += String.fromCodePoint(e.cp);
+    } else {
+      if (isHigh(e.cp) || isLow(e.cp)) lone++;
+      out += text.slice(e.start, e.end);
+    }
+  }
+  return { text: out + text.slice(at), lone };
+}
+
+/**
+ * One pass of every decoder, for matching only: HTML character references
+ * (decimal, hexadecimal and the few named ones) and \u escapes, then
+ * percent-escapes and \x escapes, whose runs are read as the bytes they name,
+ * as UTF-8 or as Latin-1, and the non-breaking space becomes a space.
+ */
+export function decodeEscapes(text: string, reading: ByteReading = 'utf-8'): string {
+  return decodeCodePoints(text)
+    .text.replace(/(?:%[0-9a-f]{2})+/giu, (run: string) => decodeBytes(run.slice(1).split('%'), reading))
+    .replace(/(?:\\x[0-9a-f]{2})+/giu, (run: string) => decodeBytes(run.slice(2).split(/\\x/iu), reading))
+    .replace(/\u00a0/gu, ' ');
+}
+
+/** The most passes of decoding a line is given, and the longest line that is decoded at all, in UTF-16 code units. */
+export const DECODE_ROUNDS = 4;
+export const MAX_DECODED_LINE = 1_048_576;
+
+export interface Decoded {
+  /** Every form the passes gave, for each reading of escaped bytes, the line itself not among them. */
+  forms: string[];
+  /** The line was too long to decode, or still changed after the last pass, so what it hides is not known. */
+  undecided: boolean;
+  /** A form holds an escape of a surrogate that no other half joins. */
+  lone: boolean;
+}
+
+/**
+ * The line decoded again and again until it stops changing, at most
+ * DECODE_ROUNDS times for each reading, so that an escape inside another, such
+ * as %5Cu0435 or \x5cu0435, is read whatever order the decoders run in. The
+ * terms and the letters are matched on every form on the way.
+ */
+export function decodeLine(line: string): Decoded {
+  if (line.length > MAX_DECODED_LINE) return { forms: [], undecided: true, lone: false };
+  const forms = new Set<string>();
+  let undecided = false;
+  let lone = decodeCodePoints(line).lone > 0;
+  for (const reading of ['utf-8', 'latin1'] as const) {
+    let current = line;
+    let settled = false;
+    for (let round = 0; round < DECODE_ROUNDS; round++) {
+      const next = decodeEscapes(current, reading);
+      if (next === current) {
+        settled = true;
+        break;
+      }
+      forms.add(next);
+      if (decodeCodePoints(next).lone > 0) lone = true;
+      current = next;
+    }
+    if (!settled && decodeEscapes(current, reading) !== current) undecided = true;
+  }
+  forms.delete(line);
+  return { forms: [...forms], undecided, lone };
+}
+
+/** The forms of a line, as decodeLine gives them. */
+export function decodedForms(text: string): string[] {
+  return decodeLine(text).forms;
+}
+
+/** True when the text, or a form of it, holds an escape of a surrogate that no other half joins. */
+export function hasLoneSurrogateEscape(text: string): boolean {
+  return decodeLine(text).lone;
 }
 
 /** A space at every camel-case and letter-to-digit boundary. */
@@ -131,8 +278,10 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     size: patterns.length,
     lineHits(line) {
       if (patterns.length === 0) return [];
-      const clean = foldText(line);
-      const forms = [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
+      const forms = [...new Set([line, ...decodedForms(line)])].flatMap((text) => {
+        const clean = foldText(text);
+        return [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
+      });
       const hits: number[] = [];
       patterns.forEach((re, i) => {
         if (forms.some((form) => re.test(form))) hits.push(i);
@@ -175,9 +324,21 @@ export const ALLOWED_EXTRA_LETTERS = '\u010c\u010d\u0110\u0111\u014a\u014b\u0160
 // normalisation, so that a combining mark (category M) is never a letter.
 const UNUSUAL_LETTER = new RegExp(`(?=\\p{L})[^\\u0000-\\u00ff${ALLOWED_EXTRA_LETTERS}]`, 'u');
 
-/** True when the text holds a letter outside the allow list. */
+/**
+ * True when the text holds a letter outside the allow list, as it stands or
+ * after the one pass of decoding the identity match makes, so that a letter
+ * written as an HTML reference, a percent-escape or a \x escape is found too,
+ * whichever way its bytes are read. An escape of a lone surrogate counts as
+ * such a letter, since no reading of it is a character, and so does a line
+ * too long to decode or one still changing after the last pass of decoding:
+ * such a line is reported, never skipped.
+ * Every check of letters in the runner goes through here: the inspection of a
+ * change and its paths, the branch name, the summary, and the scans of a review.
+ */
 export function hasUnusualLetter(text: string): boolean {
-  return UNUSUAL_LETTER.test(text);
+  if (UNUSUAL_LETTER.test(text)) return true;
+  const decoded = decodeLine(text);
+  return decoded.undecided || decoded.lone || decoded.forms.some((form) => UNUSUAL_LETTER.test(form));
 }
 
 /** One-based numbers of the lines that hold such a letter. The letter is never returned. */

@@ -85,9 +85,9 @@ describe('the policy over the backlog', () => {
 
   // 34 since the bug report s11 was filed beside the set of thirty (D-071),
   // 35 since m11 (D-081), 36 since s12 (D-083), 37 since s13 (D-084), 38 since m12 (D-090),
-  // 39 since m13 (D-093) and 40 since m14 (D-097).
-  it('reads all 40 issue texts', () => {
-    assert.equal(files.length, 40);
+  // 39 since m13 (D-093), 40 since m14 (D-097) and 41 since m15 (D-098).
+  it('reads all 41 issue texts', () => {
+    assert.equal(files.length, 41);
   });
 
   for (const f of files) {
