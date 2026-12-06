@@ -241,4 +241,4 @@ for t in tasks:
 print(f"{len(files)} files checked ({len(front_tasks)} tasks, {len(front) - len(front_tasks)} gate cases), {len(errors)} problems")
 for e in errors:
     print(" ", e)
-sys.exit(1 if errors or len(front_tasks) != 41 else 0)
+sys.exit(1 if errors or len(front_tasks) != 42 else 0)

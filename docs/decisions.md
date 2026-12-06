@@ -1980,3 +1980,20 @@ That does not make a forged report impossible. The head run executes the planner
 The Run log keeps the commits, the counts of each kind and the reasons in the row's harness field, under `tests_before`, and the files and names of the tests behind a refusal only in its detail. A comment in Linear gives the reason and no name a planner wrote.
 
 **Not done.** A set that fails at planning does not go back to the planner in the same run. Whether that is worth a second planning run is left until the Run log shows how often a set is refused.
+
+## D-101 Operation values and labels that differ from section 2 are filed as a bug outside the set of thirty
+
+*2026-12-06. The requirements read against the node once ROA-74 was merged, with the queue empty.*
+
+**What happened.** ROA-74 was merged as pull request 38 in the node's repository at 22:13 UTC on 6 December 2026, leaving no issue in Todo. Each of the 134 requirements was then read against the node at that commit, `c33a9e7d`. 45 belong to issues still open: 40 to ROA-16, ROA-27 and ROA-32, which are held, and to the five issues behind them, ROA-28, ROA-33, ROA-34, ROA-35 and ROA-36, and 5 to ROA-37. The other 89 belong to issues that are Done, and the code meets them in every part whose operation exists, with one exception. R-UI-01 lists the operation values `getAll`, `getSunEvents` and `getMoonEvents`, and the node has `getMany`, `sun` and `moon`. Section 2 gives Ocean Forecast Get the action label "Get an ocean forecast for a point at sea" and Text Forecast Get "Get a text forecast for Norwegian areas", and the node has "Get an ocean forecast for a location" and "Get a text forecast for an area". m03 asked each later operation to take the values and labels of R-UI-01 and section 2, and the issues of those operations did not repeat it. The node's own records of ROA-20 and ROA-23 give the labels it chose. The package is not on npm, which `npm view n8n-nodes-metno` answered with a 404 on 6 December 2026.
+
+**Decision.** It is filed as m16 in `subjects/met-norway/`, a bug from a maintainer, graded simple, since the change lies in the description of one node and in the way its Sun and Moon requests take their path from the operation. The values come first in the issue, because a saved workflow keeps them and a change after the first release would break it. The package has not been published, so no saved workflow depends on them yet, and the issue says so. Three scenarios read each operation's value, label and default, the parameters each renamed operation shows, and a request with its items for Get Many and for each Sun and Moon operation from the recorded answers. Only the first fails before the change. m16 depends on m06, m07, m08 and x01, the issues that brought the four operations. It verifies R-UI-01 through m06 to m03, and R-AL-01 and R-SM-01 directly, so the backlog check needs no new exception. It is given no priority, as m12 to m14 were.
+
+**Left out.** These parts were found and not filed. Each waits on a held issue or cannot be met before a release:
+
+- the values `get` and `getExamples` of R-UI-01, the 10-minute minimum of Get Examples in R-CA-05, and the CAP parts of R-ER-09 and R-OUT-02, which come with h04 (ROA-27) and h07 (ROA-34)
+- a 204, which the node now reports as "MET Norway answered with status 204", where R-ER-07 leaves it out and R-OUT-10 of h09 (ROA-32) says what it gives
+- a Contact refused under R-ID-07, and the inland answer of Ocean Forecast under R-OC-02, which leave `execute` as raised under Continue On Fail, so the input items after them are not run, where R-ER-11 of h09 asks for an error item
+- the package scan of R-REL-03, which fetches the package from npm, as the node's notes on ROA-11 record, and so has nothing to read until the package is published
+
+**Applied.** The backlog check and the policy's test of the backlog expect 42 tasks, and the router's table is built again from the changed grading file (D-082).
