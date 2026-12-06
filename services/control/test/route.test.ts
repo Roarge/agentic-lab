@@ -556,6 +556,27 @@ describe('an ask', () => {
     }
   });
 
+  it('carries the number an attempt counts as, so the last counted attempt goes to the reference (D-083)', () => {
+    const t = routingTable();
+    assert.equal(t.attemptsMax, 5, 'the case below is written for attempts.max 5');
+    const earlier = { ...t.fixedWriter, cause: 'check_failed', review_next_attempt: '' as const };
+    const ruleAt = (attempt: number): string => {
+      try {
+        return route(t, parseAsk(t, { ...ask(), attempt, earlier }), PLENTY(t)).rule;
+      } catch (err) {
+        if (err instanceof ValidationError) return 'refused';
+        throw err;
+      }
+    };
+    // Attempts 4 to 7 of a set of agreed tests with one earlier attempt not counted, which `Pick one issue` gives as
+    // attempt_counted 3 to 6 (workflows/test/set-up-fault.test.mjs). The sixth is the last counted attempt, and no writer
+    // starts the seventh.
+    const numbers = [4, 5, 6, 7];
+    assert.deepEqual(numbers.map((n) => ruleAt(n - 1)), ['same_variant', 'same_variant', 'reference_last', 'refused']);
+    // Asked with the numbers on the rows, the fifth would go to the reference and the sixth, which a writer starts, be refused.
+    assert.deepEqual(numbers.map((n) => ruleAt(n)), ['same_variant', 'reference_last', 'refused', 'refused']);
+  });
+
   it('is taken with a difficulty or none, in either mode, and keeps nothing else', () => {
     const t = routingTable();
     for (const mode of MODES) {

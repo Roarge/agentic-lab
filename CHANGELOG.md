@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- `attempt_counted` from `Pick one issue` in `Issue to pull request`: the number an attempt counts as against `attempts.max`, which an ask to the router carries, so that the last counted attempt goes to the reference (D-082, D-083). `config/routing.yaml` and the control service's README say the last counted attempt.
 - A bug report for the node, m11, filed in Linear as ROA-68 with ROA-14 blocking it: Weather Alert Get Many must answer failing statuses, Continue On Fail, HTML pages, unreadable and empty bodies and 203 as the other resources do, which ROA-14 did not (D-081). It is graded medium, depends on ROA-14 alone and stays outside the set of thirty with the split `none`.
 
 ### Changed

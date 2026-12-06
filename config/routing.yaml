@@ -72,8 +72,8 @@ admission:
     # neither chosen nor trained on until that is.
     - { model: qwen4-max, decision: D-028 }
 
-# The variant every other one is measured against, and the last attempt at an
-# issue under attempts.max.
+# The variant every other one is measured against, and the last counted
+# attempt at an issue under attempts.max.
 reference: { model: claude-opus-5-5, effort: medium }
 
 seeds:
@@ -175,9 +175,12 @@ training:
 # without knowing who the author is (D-022). A fail that the control service
 # worked out again from the findings carries neither and is read as
 # same_author. A weakened check goes to a person (D-077), and so does every
-# cause that the runbook does not send round. The last attempt under
+# cause that the runbook does not send round. The last counted attempt under
 # attempts.max goes to the reference variant, unless the cause sends the issue
-# to a person or the failed attempt was on a variant above the reference.
+# to a person or the failed attempt was on a variant above the reference. An
+# attempt that a fault in the test set-up stopped keeps its number and does
+# not count (D-083), so the router is asked with the number an attempt counts
+# as, which may be lower than the one on its row and branch.
 escalation:
   check_failed: same_variant
   check_timed_out: same_variant

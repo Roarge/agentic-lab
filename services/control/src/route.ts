@@ -149,6 +149,8 @@ export interface Ask {
   readonly mode: Mode;
   readonly stage: Stage;
   readonly difficulty: Difficulty | null;
+  /** The number the attempt counts as against attempts.max (D-083): its number less the earlier attempts at the same tests
+   *  that a fault in the test set-up stopped, as `attempt_counted` of `Pick one issue` gives it. */
   readonly attempt: number;
   readonly earlier: Earlier | null;
   readonly pull_request_writer: ModelEffort | null;
@@ -638,7 +640,7 @@ export function route(t: RoutingTable, input: Ask, headroomNano: ReadonlyMap<str
     // person's to decide, and the router names no variant.
     const named = stepAfter(t.escalation, earlier.cause, earlier.review_next_attempt);
     if ((named !== 'same_variant' && named !== 'stronger_variant') || earlier.cause === 'review_weakened_check') return answer('person');
-    // The last attempt goes to the reference, unless the attempt before it was on a variant above the reference.
+    // The last counted attempt goes to the reference, unless the attempt before it was on a variant above the reference.
     if (ask.attempt === t.attemptsMax && !above(t, tag(earlier), ref)) {
       start = ref;
       rule = 'reference_last';
