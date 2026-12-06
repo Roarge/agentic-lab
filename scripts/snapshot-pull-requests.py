@@ -60,6 +60,10 @@ def when(text):
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
 def reverted_ids(message):
     return re.findall(r"This reverts commit ([0-9a-f]{7,40})", message)
 
@@ -116,6 +120,9 @@ def patched(clone, merged):
 
 
 def snapshot(source, clone):
+    # The time is taken before the first read, so that whatever GitHub held at that time is in what is read after it.
+    # Taken at the end, it named a moment later than the list of pull requests, and a merge in between was missing.
+    taken_at = now().strftime("%Y-%m-%dT%H:%M:%SZ")
     name = source["repository"]
     repo = gh(f"repos/{name}")
     key = re.compile(source.get("issue_key_pattern") or r"$^")
@@ -165,7 +172,7 @@ def snapshot(source, clone):
         "repository": name,
         "default_branch": branch,
         "required_check": source["required_check"],
-        "taken_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "taken_at": taken_at,
         "pull_requests": pulls,
         "default_branch_commits": history,
         "patched_looked_for": bool(clone),

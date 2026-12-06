@@ -3257,7 +3257,7 @@ return [{ json: {
 });
 
 // The agreed tests are run before they are frozen, and again before a writer starts when the default branch has moved
-// since they were planned (D-097). The runner runs the suite on the default branch alone and on the workspace's head, and
+// since they were planned (D-098). The runner runs the suite on the default branch alone and on the workspace's head, and
 // says how each test of the set ended, from the test runner's report and not from the planner's words. A set with an
 // undefined or ambiguous step, a file that does not load for another reason than a module of the node that is missing, a
 // skipped test, no test at all, or a test outside it that it breaks, is not fit. A planned set that is not fit is not
@@ -4855,7 +4855,7 @@ const settleBudget = first('Assess the settling budget');
 const settling = first('Check the settling');
 const updateChecks = first('Assess the update');
 const updatePush = first('Check the update push');
-// The check of the agreed tests, before a tag or before a writer's start (D-097).
+// The check of the agreed tests, before a tag or before a writer's start (D-098).
 const testsCheck = first('Assess the tests');
 const merge = prep && prep.merge ? prep.merge : null;
 
@@ -5273,7 +5273,7 @@ const row = {
   lines_deleted: n(m.lines_deleted),
   agent_commits: n(m.agent_commits),
   findings: assess ? assess.findings : '',
-  // The run's harness record, with what the check of the agreed tests found when it ran (D-097).
+  // The run's harness record, with what the check of the agreed tests found when it ran (D-098).
   harness: (() => {
     if (!testsCheck) return assess ? assess.harness : '';
     let h = {};

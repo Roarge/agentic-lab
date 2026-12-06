@@ -1921,7 +1921,17 @@ For the three shapes, a workflow `Connection shapes` was made in n8n through its
 
 **Not done.** The builder still has no merge input other than the first and no error output, as no workflow here uses them. A source that needs one needs the builder to write it first, and this fixture is then the form to build to.
 
-## D-097 The agreed tests are run before they are tagged, and again before a writer starts on a default branch that moved
+## D-097 An error raised while a parameter is read is filed as a bug outside the set of thirty
+
+*2026-12-06. A fault left in the node after the merge of ROA-71, filed in the form of m12 and m13.*
+
+**What happened.** ROA-71 was merged as pull request 35 in the node's repository at 20:55 UTC on 6 December 2026. Since then every parameter of every resource is read inside the part of `execute` that turns a refused value into an error item, and with Continue On Fail off that part throws what `refusalOf` returns. For an error that is not a `NodeOperationError`, that is a new `NodeOperationError` with the message alone. n8n's `ExpressionError`, which `getNodeParameter` throws for an expression it cannot resolve, extends `ExecutionBaseError` in `n8n-workflow` 3.4.1, the version the node's lock file holds, so its class, description, context, cause and stack no longer reach n8n. Its level is `warning` in that version already and does not change. Before ROA-71 such an error left `execute` as it was raised.
+
+**Decision.** It is filed as m14 in `subjects/met-norway/`, a bug from a maintainer, graded simple. One scenario makes reading Latitude throw an `ExpressionError` with a description and a context while Continue On Fail is off, and expects the node to stop with that very object. The other runs the same error under Continue On Fail and expects the error item with its message and the next item answered. The first test fails before the change and the second passes before and after it. m14 depends on m12 alone. Like m12 it verifies R-ER-11 without a path to h09, which covers answers from MET, and the backlog check accepts that.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 40 tasks, and the router's table is built again from the changed grading file (D-082). `scripts/build-loop-config.py` reads the Linear keys only for the gate cases of the weekly checks, so the new key changes nothing in the generated configuration but `inputs_sha256`. m14 was filed as ROA-73 on 6 December 2026, with ROA-71 blocking it, and given the ready label in Todo, since ROA-71 is Done.
+
+## D-098 The agreed tests are run before they are tagged, and again before a writer starts on a default branch that moved
 
 *2026-12-06. GitHub issue 63.*
 

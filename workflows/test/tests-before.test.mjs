@@ -1,4 +1,4 @@
-// The check of the agreed tests before they are tagged and before a writer starts on a default branch that moved (D-097).
+// The check of the agreed tests before they are tagged and before a writer starts on a default branch that moved (D-098).
 // The runner's answer is read in "Assess the tests", which decides whether the path goes on and what the Run log keeps.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';

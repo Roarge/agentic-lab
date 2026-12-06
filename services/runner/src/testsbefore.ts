@@ -1,4 +1,4 @@
-// Whether a set of agreed tests fails only for want of the implementation (GitHub issue 63, D-097).
+// Whether a set of agreed tests fails only for want of the implementation (GitHub issue 63, D-098).
 //
 // The runner runs the node's test suite twice in a verify container with a reporter of its own: once on the
 // default branch alone and once on the workspace's head, which holds the set merged into the default branch. This
