@@ -52,37 +52,98 @@ export function cleanText(text: string): string {
 
 const NAMED_REFERENCES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-/** The character of a code point, or undefined for one that is not a scalar value. */
-function charOf(cp: number): string | undefined {
-  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : undefined;
+/** How a run of escaped bytes is read: as UTF-8, or one byte to a character as Latin-1. */
+export type ByteReading = 'utf-8' | 'latin1';
+
+const UTF8 = new TextDecoder('utf-8', { fatal: false });
+
+/**
+ * A run of escaped bytes. As UTF-8 each sequence that is not valid becomes
+ * U+FFFD and the valid ones around it are kept. As Latin-1 each byte is the
+ * character of the same number.
+ */
+function decodeBytes(hex: readonly string[], reading: ByteReading): string {
+  const bytes = Uint8Array.from(hex.map((h) => parseInt(h, 16)));
+  return reading === 'utf-8' ? UTF8.decode(bytes) : String.fromCharCode(...bytes);
 }
 
-/** A run of percent-escapes as UTF-8, or byte by byte as Latin-1 when it is not UTF-8. */
-function decodePercent(run: string): string {
-  try {
-    return decodeURIComponent(run);
-  } catch {
-    return run.replace(/%([0-9a-f]{2})/giu, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+// One escape that names a character: an HTML character reference in hexadecimal
+// or decimal or by one of the few names, or a \u escape with four digits or in
+// braces. All are found in one pass, so a text encoded twice is decoded once.
+const CODE_POINT_ESCAPE = /&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})|&(amp|lt|gt|quot|apos|nbsp);/giu;
+
+interface CodePointEscape {
+  start: number;
+  end: number;
+  cp: number;
+  named?: string;
+}
+
+function codePointEscapes(text: string): CodePointEscape[] {
+  return [...text.matchAll(CODE_POINT_ESCAPE)].map((m) => {
+    if (m[5] !== undefined) return { start: m.index, end: m.index + m[0].length, cp: -1, named: NAMED_REFERENCES[m[5].toLowerCase()] ?? m[0] };
+    const digits = m[1] ?? m[3] ?? m[4];
+    return { start: m.index, end: m.index + m[0].length, cp: digits !== undefined ? parseInt(digits, 16) : parseInt(m[2] ?? '', 10) };
+  });
+}
+
+const isHigh = (cp: number): boolean => cp >= 0xd800 && cp <= 0xdbff;
+const isLow = (cp: number): boolean => cp >= 0xdc00 && cp <= 0xdfff;
+
+/**
+ * The code point escapes of a text, each replaced by its character. A high
+ * surrogate escape followed at once by a low one, such as 😀, is
+ * joined into the one code point the pair stands for. An escape of a lone
+ * surrogate, or of no code point, is left as it is and counted.
+ */
+function decodeCodePoints(text: string): { text: string; lone: number } {
+  let out = '';
+  let at = 0;
+  let lone = 0;
+  const found = codePointEscapes(text);
+  for (let i = 0; i < found.length; i++) {
+    const e = found[i] as CodePointEscape;
+    out += text.slice(at, e.start);
+    at = e.end;
+    const next = found[i + 1];
+    if (e.named !== undefined) {
+      out += e.named;
+    } else if (isHigh(e.cp) && next !== undefined && next.start === e.end && isLow(next.cp)) {
+      out += String.fromCodePoint(0x10000 + ((e.cp - 0xd800) << 10) + (next.cp - 0xdc00));
+      at = next.end;
+      i++;
+    } else if (e.cp <= 0x10ffff && !isHigh(e.cp) && !isLow(e.cp)) {
+      out += String.fromCodePoint(e.cp);
+    } else {
+      if (isHigh(e.cp) || isLow(e.cp)) lone++;
+      out += text.slice(e.start, e.end);
+    }
   }
+  return { text: out + text.slice(at), lone };
 }
 
 /**
  * One pass of decoding, for matching only: HTML character references (decimal,
- * hexadecimal and the few named ones), percent-escapes, \x escapes and \u
- * escapes become
- * the characters they stand for, and the non-breaking space a space. A text
- * encoded twice is decoded once.
+ * hexadecimal and the few named ones), \u escapes, percent-escapes and \x
+ * escapes become the characters they stand for, and the non-breaking space a
+ * space. A run of percent-escapes or of \x escapes is read as the bytes it
+ * names, as UTF-8 or as Latin-1. A text encoded twice is decoded once.
  */
-export function decodeEscapes(text: string): string {
-  return text
-    .replace(/&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));/giu, (m: string, hex?: string, dec?: string, name?: string) => {
-      if (name !== undefined) return NAMED_REFERENCES[name.toLowerCase()] ?? m;
-      return charOf(hex !== undefined ? parseInt(hex, 16) : parseInt(dec ?? '', 10)) ?? m;
-    })
-    .replace(/(?:%[0-9a-f]{2})+/giu, decodePercent)
-    .replace(/(?:\\x[0-9a-f]{2})+/giu, (run: string) => decodePercent(run.replace(/\\x/giu, '%')))
-    .replace(/\\u(?:\{([0-9a-f]{1,6})\}|([0-9a-f]{4}))/giu, (m: string, braced?: string, four?: string) => charOf(parseInt(braced ?? four ?? '', 16)) ?? m)
+export function decodeEscapes(text: string, reading: ByteReading = 'utf-8'): string {
+  return decodeCodePoints(text)
+    .text.replace(/(?:%[0-9a-f]{2})+/giu, (run: string) => decodeBytes(run.slice(1).split('%'), reading))
+    .replace(/(?:\\x[0-9a-f]{2})+/giu, (run: string) => decodeBytes(run.slice(2).split(/\\x/iu), reading))
     .replace(/\u00a0/gu, ' ');
+}
+
+/** The text decoded as each reading of escaped bytes gives it. */
+export function decodedForms(text: string): string[] {
+  return [decodeEscapes(text, 'utf-8'), decodeEscapes(text, 'latin1')];
+}
+
+/** True when the text holds an escape of a surrogate that no other half joins. */
+export function hasLoneSurrogateEscape(text: string): boolean {
+  return decodeCodePoints(text).lone > 0;
 }
 
 /** A space at every camel-case and letter-to-digit boundary. */
@@ -170,7 +231,7 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     size: patterns.length,
     lineHits(line) {
       if (patterns.length === 0) return [];
-      const forms = [...new Set([line, decodeEscapes(line)])].flatMap((text) => {
+      const forms = [...new Set([line, ...decodedForms(line)])].flatMap((text) => {
         const clean = foldText(text);
         return [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
       });
@@ -219,12 +280,14 @@ const UNUSUAL_LETTER = new RegExp(`(?=\\p{L})[^\\u0000-\\u00ff${ALLOWED_EXTRA_LE
 /**
  * True when the text holds a letter outside the allow list, as it stands or
  * after the one pass of decoding the identity match makes, so that a letter
- * written as an HTML reference, a percent-escape or a \x escape is found too.
+ * written as an HTML reference, a percent-escape or a \x escape is found too,
+ * whichever way its bytes are read. An escape of a lone surrogate counts as
+ * such a letter, since no reading of it is a character.
  * Every check of letters in the runner goes through here: the inspection of a
  * change and its paths, the branch name, the summary, and the scans of a review.
  */
 export function hasUnusualLetter(text: string): boolean {
-  return UNUSUAL_LETTER.test(text) || UNUSUAL_LETTER.test(decodeEscapes(text));
+  return UNUSUAL_LETTER.test(text) || decodedForms(text).some((form) => UNUSUAL_LETTER.test(form)) || hasLoneSurrogateEscape(text);
 }
 
 /** One-based numbers of the lines that hold such a letter. The letter is never returned. */

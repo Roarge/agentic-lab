@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, decodeEscapes, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+import { compileTerms, decodeEscapes, decodedForms, hasLoneSurrogateEscape, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -169,7 +169,8 @@ describe('names written with escapes', () => {
   it('decode once, and leave what is not an escape as it is', () => {
     assert.equal(decodeEscapes('a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos;'), 'a&b <c> "d" \'e\'');
     assert.equal(decodeEscapes('100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ'), '100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ');
-    assert.equal(decodeEscapes('%E9t%C3%A9'), 'été');
+    assert.equal(decodeEscapes('%E9t%C3%A9'), '\ufffdt\u00e9');
+    assert.equal(decodeEscapes('%E9t%C3%A9', 'latin1'), '\u00e9t\u00c3\u00a9');
     assert.equal(decodeEscapes('&amp;#101;'), '&#101;');
   });
 
@@ -195,5 +196,39 @@ describe('letters written with escapes', () => {
     for (const text of ['Troms&#248;', 'Troms%C3%B8', 'K&#xe1;r&#xe1;&#x161;johka', '100%25 done', 'a&amp;b', '\\x41BC']) {
       assert.equal(hasUnusualLetter(text), false, text);
     }
+  });
+});
+
+describe('surrogates and bytes that are not UTF-8', () => {
+  // U+1D41C, a mathematical bold small o, outside the Basic Multilingual Plane.
+  const astral = String.fromCodePoint(0x1d41c);
+  it('join an escaped surrogate pair into the one character it stands for', () => {
+    for (const form of ['\\ud835\\udc1c', '\\uD835\\uDC1C', '&#xd835;&#xdc1c;', '&#55349;&#56348;', '\\ud835&#xdc1c;']) {
+      assert.equal(decodeEscapes(`br${form}ken`), `br${astral}ken`, form);
+      assert.equal(hasUnusualLetter(`br${form}ken`), true, form);
+    }
+    assert.equal(decodeEscapes('\\u{1d41c}'), astral);
+  });
+
+  it('report an escape of a lone surrogate as an unusual letter, and leave it as it is', () => {
+    for (const form of ['\\ud835', '\\udc1c', '&#xd835;', '&#56348;', '\\ud835x\\udc1c', '\\udc1c\\ud835']) {
+      assert.equal(hasLoneSurrogateEscape(form), true, form);
+      assert.equal(hasUnusualLetter(`a${form}b`), true, form);
+    }
+    assert.equal(decodeEscapes('\\ud835x'), '\\ud835x');
+    assert.equal(hasLoneSurrogateEscape('\\ud835\\udc1c'), false);
+  });
+
+  it('keep the valid sequences of a run of bytes that is not all UTF-8', () => {
+    assert.equal(decodeEscapes('\\xff\\xd0\\xbe\\xff'), '�о�');
+    assert.equal(decodeEscapes('%ff%D0%BE'), '�о');
+    assert.equal(hasUnusualLetter('br\\xff\\xd0\\xbeken'), true);
+    assert.equal(hasUnusualLetter('br%ff%d0%beken'), true);
+  });
+
+  it('read the bytes as Latin-1 as well', () => {
+    assert.deepEqual(decodedForms('secr\\xe9tmodel'), ['secr�tmodel', 'secrétmodel']);
+    assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr\\xe9tmodel.'), [0]);
+    assert.deepEqual(compileTerms(['secretmodel']).lineHits('made by secr%E9tmodel.'), [0]);
   });
 });
