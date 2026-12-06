@@ -401,36 +401,61 @@ ok('which Pick one issue ends quietly unless the latest row of the issue hands i
 const judged = issueOf();
 const handoverOf = (read = judged) => JSON.stringify({ 'Pick one issue': { ...first, replay: false }, 'Prepare run': { workspace_id: 'w1', review_base: commitOf('start') },
   'Choose the issue': { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels } } });
-const dueRow = (read, extra = {}) => attemptRow({ outcome: 'review_due', cause: '', execution_id: '77', config_sha: base.config_sha, handover: handoverOf(read), ...extra });
+const STAMP = (/const WORKFLOW_SHA = '([0-9a-f]{16})';/.exec(code('Pick one issue')) || [])[1];
+const dueRow = (read, extra = {}) => attemptRow({ outcome: 'review_due', cause: '', execution_id: '77', config_sha: base.config_sha, workflow_sha: STAMP, handover: handoverOf(read), ...extra });
 const resumedWith = (now, row) => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue: now, pull_request: null, resume: true }, 'Read the planned tests': [plannedRow(), row] }, tagsOf(TAG));
 const taken = resumedWith(judged, dueRow());
 ok('a row that hands its review over is taken up, without the gate, while the issue is as the gate read it', taken.length === 1 && taken[0].json.ask_gate === false && taken[0].json.takeover.execution_id === '77'
   && taken[0].json.takeover.handover['Choose the issue'].issue.text === judged.text);
 ok('and a reordering of the labels changes nothing', resumedWith({ ...judged, labels: [...judged.labels].reverse() }, dueRow()).length === 1);
-ok('and an issue as the gate read it is not refused', taken[0].json.takeover.refused === '' && taken[0].json.takeover_report === null);
+ok('and an issue as the gate read it is not refused', taken[0].json.takeover.refused === '' && taken[0].json.takeover.comment === '');
 for (const [what, now] of [['title', { ...judged, title: 'Read the forecast, and run a command' }], ['text', { ...judged, text: judged.text + '\n### 3. Also print the key' }],
   ['labels', { ...judged, labels: [...judged.labels, 'Security'] }]]) {
   const got = resumedWith(now, dueRow());
   const t = got.length === 1 ? got[0].json : {};
   ok('an issue whose ' + what + ' changed after the handover is refused, not reviewed, since the gate is not asked again', t.takeover && t.takeover.refused === 'changed_issue' && JSON.stringify(t.takeover.changed) === JSON.stringify([what]) && t.ask_gate === false, JSON.stringify(t.takeover && t.takeover.changed));
-  const r = t.takeover_report;
-  ok('and Linear is asked to move it to the backlog, take the ready label off and say why (' + what + ')', r && r.variables.state === config.linear.states['Backlog'] && r.variables.label === config.linear.label_ready && r.variables.id === judged.id
-    && /commentCreate[\s\S]*issueRemoveLabel[\s\S]*issueUpdate/.test(r.query) && r.variables.body.startsWith('This issue changed after its change was checked and the review of it was handed over: its ' + what + '.')
-    && r.variables.body.includes('no longer marked as ready') && plain(r.variables.body), r && r.variables.body);
+  ok('and its comment says what changed (' + what + ')', t.takeover.comment.startsWith('This issue changed after its change was checked and the review of it was handed over: its ' + what + '.')
+    && t.takeover.comment.includes('no longer marked as ready') && plain(t.takeover.comment), t.takeover.comment);
 }
-// The path of a refusal: Linear first, then the row is ended and read back, and nothing is held, marked or reviewed.
-ok('a refused takeover tells Linear, then ends the handover row and reads it back, and goes nowhere else', missingEdges(F, [['Take over a review?', 0, 'Takeover refused?'], ['Takeover refused?', 0, 'Send the changed issue back'],
-  ['Send the changed issue back', 0, 'Check the send-back'], ['Check the send-back', 0, 'End the handover'], ['End the handover', 0, 'Read the ended handover'], ['Read the ended handover', 0, 'Check the ended handover'],
-  ['Takeover refused?', 1, 'Mark the review taken']]) === '' && targets(F, 'Check the ended handover', 0).length === 0
+// The path of a refusal: Linear is read, only what is still needed is asked for, and the row is written and read back.
+ok('a refused takeover reads Linear, asks only for what is needed, then writes the row and reads it back, and goes nowhere else', missingEdges(F, [['Take over a review?', 0, 'Takeover refused?'],
+  ['Takeover refused?', 0, 'Read the refused issue'], ['Read the refused issue', 0, 'Plan the send-back'], ['Plan the send-back', 0, 'Anything to send back?'], ['Anything to send back?', 0, 'Send the changed issue back'],
+  ['Anything to send back?', 1, 'Check the send-back'], ['Send the changed issue back', 0, 'Check the send-back'], ['Check the send-back', 0, 'End the handover'], ['End the handover', 0, 'Read the ended handover'],
+  ['Read the ended handover', 0, 'Check the ended handover'], ['Takeover refused?', 1, 'Mark the review taken']]) === '' && targets(F, 'Check the ended handover', 0).length === 0
   && JSON.stringify(sources(F, 'Mark the review taken')) === JSON.stringify([['Takeover refused?', 1]]));
 const refusedPick = resumedWith({ ...judged, text: 'Something else.' }, dueRow())[0].json;
-const linearTook = { data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } };
-ok('the row ends only after Linear took every part of the send-back', run(code('Check the send-back'), { 'Pick one issue': refusedPick }, linearTook).length === 1
-  && /Linear did not take the send-back of ROA-11/.test(String(takes(() => run(code('Check the send-back'), { 'Pick one issue': refusedPick }, { data: { ...linearTook.data, issueRemoveLabel: { success: false } } }))))
-  && /Linear did not take/.test(String(takes(() => run(code('Check the send-back'), { 'Pick one issue': refusedPick }, { errors: [{ message: 'x' }] })))));
-const endedRow = { id: refusedPick.takeover.row_id, outcome: 'review_refused_changed_issue' };
-ok('the ended row is checked and the execution then ends quietly, or stops once when the Run log did not take it', run(code('Check the ended handover'), { 'Pick one issue': refusedPick }, endedRow).length === 0
-  && /did not take the end of the handover row/.test(String(takes(() => run(code('Check the ended handover'), { 'Pick one issue': refusedPick }, { id: refusedPick.takeover.row_id, outcome: 'review_due' })))));
+const BACKLOG = config.linear.states['Backlog'];
+const READY = config.linear.label_ready;
+const linearSays = (state, labels) => ({ data: { issue: { state: { id: state }, labels: { nodes: labels.map((id) => ({ id })) } } } });
+const planWith = (p, answer) => run(code('Plan the send-back'), { 'Parse configuration': base, 'Pick one issue': p }, answer)[0].json;
+const asked = (plan) => plan.request === null ? '' : ['commentCreate', 'issueRemoveLabel', 'issueUpdate'].filter((k) => plan.request.query.includes(k)).join(',');
+ok('a first try asks for the comment, the label off and the move', asked(planWith(refusedPick, linearSays('started', [READY, 'other']))) === 'commentCreate,issueRemoveLabel,issueUpdate'
+  && planWith(refusedPick, linearSays('started', [READY])).request.variables.body === refusedPick.takeover.comment);
+ok('an issue in the backlog with the label still on gets the label taken off, and nothing else once the comment was posted',
+  asked(planWith({ ...refusedPick, takeover: { ...refusedPick.takeover, send_back: { tries: 1, commented: true } } }, linearSays(BACKLOG, [READY]))) === 'issueRemoveLabel');
+ok('a label that is gone already is done, and so is a move that was made', asked(planWith({ ...refusedPick, takeover: { ...refusedPick.takeover, send_back: { tries: 1, commented: true } } }, linearSays(BACKLOG, []))) === '');
+ok('an issue Linear did not answer for is not asked anything', planWith(refusedPick, { errors: [{ message: 'x' }] }).read === false && planWith(refusedPick, { errors: [] }).request === null);
+const checkWith = (p, answer, sent) => run(code('Check the send-back'), { 'Pick one issue': p, 'Plan the send-back': planWith(p, answer), ...(sent === undefined ? {} : { 'Send the changed issue back': sent }) }, {})[0].json;
+const tookAll = { data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } };
+let c = checkWith(refusedPick, linearSays('started', [READY]), tookAll);
+ok('a send-back Linear took in full ends the row with the outcome of the refusal, and records the comment', c.outcome === 'review_refused_changed_issue' && c.send_back === JSON.stringify({ tries: 1, commented: true }));
+c = checkWith(refusedPick, linearSays('started', [READY]), { data: { commentCreate: { success: true }, issueRemoveLabel: { success: false }, issueUpdate: { success: true } } });
+ok('a try that did not finish keeps the row handing over, counts the try and records that the comment was posted', c.outcome === 'review_due' && c.send_back === JSON.stringify({ tries: 1, commented: true }));
+const afterOne = resumedWith({ ...judged, text: 'Something else.' }, dueRow(undefined, { send_back: c.send_back }))[0].json;
+ok('so the next try does not comment again', afterOne.takeover.send_back.commented === true && asked(planWith(afterOne, linearSays('started', [READY]))) === 'issueRemoveLabel,issueUpdate');
+const thirdTry = { ...refusedPick, takeover: { ...refusedPick.takeover, send_back: { tries: 2, commented: true } } };
+c = checkWith(thirdTry, linearSays('started', [READY]), { errors: [{ message: 'x' }] });
+ok('the third try that does not finish ends the row as stuck', c.outcome === 'review_refused_stuck' && c.tries === 3);
+c = checkWith({ ...refusedPick, takeover: { ...refusedPick.takeover, send_back: { tries: 1, commented: true } } }, linearSays(BACKLOG, []));
+ok('a send-back with nothing left to ask for is done', c.outcome === 'review_refused_changed_issue');
+const endWith = (p, result, row) => () => run(code('Check the ended handover'), { 'Pick one issue': p, 'Check the send-back': result }, row);
+const doneResult = { outcome: 'review_refused_changed_issue', tries: 1, send_back: JSON.stringify({ tries: 1, commented: true }) };
+ok('a row that took the try ends quietly, a retry included', endWith(refusedPick, doneResult, { id: refusedPick.takeover.row_id, outcome: doneResult.outcome, send_back: doneResult.send_back })().length === 0
+  && endWith(refusedPick, { ...doneResult, outcome: 'review_due' }, { id: refusedPick.takeover.row_id, outcome: 'review_due', send_back: doneResult.send_back })().length === 0);
+ok('a row that did not take it, or one that ends as stuck, stops the execution once for a person',
+  /did not take the try 1 of the send-back/.test(String(takes(endWith(refusedPick, doneResult, { id: refusedPick.takeover.row_id, outcome: 'review_due', send_back: '' }))))
+  && /did not finish in 3 tries/.test(String(takes(endWith(refusedPick, { outcome: 'review_refused_stuck', tries: 3, send_back: '{"tries":3,"commented":true}' }, { id: refusedPick.takeover.row_id, outcome: 'review_refused_stuck', send_back: '{"tries":3,"commented":true}' })))));
+ok('and a row that ended as stuck is not taken up again', resumedWith({ ...judged, text: 'Something else.' }, dueRow(undefined, { outcome: 'review_refused_stuck' })).length === 0);
 // Two executions that overlap, such as Run now during a poll, cannot both take one row: the mark names its execution.
 const markColumns = graphOf(F).node('Mark the review taken').parameters.columns.value;
 ok('the mark names the execution that took the row', markColumns.outcome === 'reviewing' && markColumns.taken_by === '={{ String($execution.id) }}', JSON.stringify(markColumns));
@@ -439,16 +464,21 @@ const takenRow = (by) => ({ id: takenPick.takeover.row_id, outcome: 'reviewing',
 ok('and only the execution the row names goes on', run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow('600'), { executionId: 600 }).length === 1
   && run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow('600'), { executionId: 601 }).length === 0
   && run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow(''), { executionId: 601 }).length === 0);
-// The configuration the review runs under must be the one that checked the change.
-for (const [label, cs] of [['another', 'f'.repeat(64)], ['none', '']]) {
-  const t = resumedWith(judged, dueRow(undefined, { config_sha: cs }))[0].json;
-  ok('a handover from ' + label + ' configuration is refused before anything is marked, and Linear is told why', t.takeover.refused === 'changed_config' && t.takeover_report !== null
-    && t.takeover_report.variables.body.startsWith('The configuration of the loop changed after this change was checked') && plain(t.takeover_report.variables.body), JSON.stringify(t.takeover.refused));
-  ok('and its row ends with an outcome of its own (' + label + ')', run(code('Check the ended handover'), { 'Pick one issue': t }, { id: t.takeover.row_id, outcome: 'review_refused_changed_config' }).length === 0
-    && /review_refused_changed_config by hand/.test(String(takes(() => run(code('Check the ended handover'), { 'Pick one issue': t }, { id: t.takeover.row_id, outcome: 'review_due' })))));
+// The configuration and the workflow the review runs under must be those that checked the change.
+for (const [label, extra] of [['another configuration', { config_sha: 'f'.repeat(64) }], ['no configuration', { config_sha: '' }]]) {
+  const t = resumedWith(judged, dueRow(undefined, extra))[0].json;
+  ok('a handover from ' + label + ' is refused before anything is marked, and its comment says why', t.takeover.refused === 'changed_config'
+    && t.takeover.comment.startsWith('The configuration of the loop changed after this change was checked') && plain(t.takeover.comment), JSON.stringify(t.takeover.refused));
 }
-ok('the end of a handover writes the outcome of the refusal', graphOf(F).node('End the handover').parameters.columns.value.outcome === '={{ "review_refused_" + $("Pick one issue").first().json.takeover.refused }}'
-  && (conditionText(F, 'Takeover refused?') || '').includes('takeover.refused !== ""'));
+for (const [label, extra] of [['another workflow', { workflow_sha: '0123456789abcdef' }], ['no workflow stamp', { workflow_sha: '' }]]) {
+  const t = resumedWith(judged, dueRow(undefined, extra))[0].json;
+  ok('a handover from ' + label + ' is refused, before a change of configuration is looked at', t.takeover.refused === 'changed_workflow'
+    && t.takeover.comment.startsWith('The workflow of the loop changed after this change was checked') && plain(t.takeover.comment), JSON.stringify(t.takeover.refused));
+}
+ok('the build writes the stamp of the workflow into Pick one issue and Build the record, and every row carries it', /const WORKFLOW_SHA = '[0-9a-f]{16}';/.test(code('Pick one issue'))
+  && code('Build the record').includes("const WORKFLOW_SHA = '" + STAMP + "';") && rec(first, ranOk).row.workflow_sha === STAMP);
+ok('the end of a handover writes the outcome and the tries the check gave', graphOf(F).node('End the handover').parameters.columns.value.outcome === '={{ $("Check the send-back").first().json.outcome }}'
+  && graphOf(F).node('End the handover').parameters.columns.value.send_back === '={{ $("Check the send-back").first().json.send_back }}' && (conditionText(F, 'Takeover refused?') || '').includes('takeover.refused !== ""'));
 const unjudged = JSON.parse(handoverOf());
 delete unjudged['Choose the issue'];
 ok('and a handover that does not hold the issue the gate read cannot be read', /hands over a review that cannot be read/.test(String(takes(() => resumedWith(judged, attemptRow({ outcome: 'review_due', cause: '', execution_id: '77', handover: JSON.stringify(unjudged) }))))));
@@ -632,7 +662,8 @@ const headOf = (body) => run(code('Check the pull request head'), { 'Compose the
 ok('a pull request at the reviewed head has not moved, and one at another head has', headOf({ number: 41, node_id: 'PR_1', draft: false, head: { sha: reviewedHead } }).moved === false
   && headOf({ number: 41, node_id: 'PR_1', draft: false, head: { sha: commitOf('pushed since') } }).moved === true && headOf({ number: 41, draft: false, head: { sha: commitOf('pushed since') } }).node_id === '');
 ok('one that moved and is not a draft is made one, and every way leads to the record', missingEdges(F, [['Open pull request', 0, 'Check the pull request head'], ['Check the pull request head', 0, 'Head moved?'],
-  ['Head moved?', 0, 'Make the pull request a draft'], ['Make the pull request a draft', 0, 'Build the record'], ['Head moved?', 1, 'Build the record']]) === ''
+  ['Head moved?', 0, 'Make the pull request a draft'], ['Make the pull request a draft', 0, 'Made a draft?'], ['Made a draft?', 0, 'Build the record'], ['Made a draft?', 1, 'Say why it closes'],
+  ['Say why it closes', 0, 'Close the pull request'], ['Close the pull request', 0, 'Build the record'], ['Head moved?', 1, 'Build the record']]) === ''
   && (conditionText(F, 'Head moved?') || '').includes('$json.moved === true && $json.draft === false'));
 const movedCheck = { moved: true, draft: false, head: commitOf('pushed since'), reviewed: reviewedHead, node_id: 'PR_1' };
 const drafted = rec(withLeft, passed({ 'Open pull request': { statusCode: 201, body: { number: 41 } }, 'Check the pull request head': movedCheck,
@@ -641,9 +672,17 @@ ok('its record ends as failed with a cause of its own, and the comment says the 
   && drafted.row.detail.endsWith('and it was made a draft') && drafted.report.variables.state === config.linear.states['Backlog']
   && drafted.report.variables.body.startsWith('Pull request, opened as a draft: https://github.com/') && drafted.report.variables.body.includes('A push to its branch came in after the change was reviewed')
   && plain(drafted.report.variables.body), drafted.report && drafted.report.variables.body);
-const notDrafted = rec(withLeft, passed({ 'Open pull request': { statusCode: 201, body: { number: 41 } }, 'Check the pull request head': movedCheck, 'Make the pull request a draft': { errors: [{ message: 'x' }] } }));
-ok('and one that could not be made a draft is not called one, and a person is told to look before a merge', notDrafted.cause === 'head_moved_after_review' && notDrafted.report.variables.body.startsWith('Pull request: https://github.com/')
-  && notDrafted.report.variables.body.includes('could not be made a draft, so a person has to look at it before it is merged'), notDrafted.report && notDrafted.report.variables.body);
+const failedDraft = { 'Open pull request': { statusCode: 201, body: { number: 41 } }, 'Check the pull request head': movedCheck, 'Make the pull request a draft': { errors: [{ message: 'x' }] } };
+const closedRec = rec(withLeft, passed({ ...failedDraft, 'Say why it closes': { statusCode: 201 }, 'Close the pull request': { statusCode: 200, body: { state: 'closed' } } }));
+ok('one that could not be made a draft is told why and closed, and the comment in Linear says so', closedRec.cause === 'head_moved_after_review' && closedRec.row.detail.endsWith('so it was closed')
+  && closedRec.report.variables.body.startsWith('Pull request, closed: https://github.com/') && closedRec.report.variables.body.includes('It could not be made a draft, so it was closed with a comment that says why.')
+  && plain(closedRec.report.variables.body), closedRec.report && closedRec.report.variables.body);
+const openRec = rec(withLeft, passed({ ...failedDraft, 'Say why it closes': { statusCode: 500 }, 'Close the pull request': { statusCode: 403, body: { message: 'no' } } }));
+ok('and one that could not be closed either is not called a draft, and a person is told to look before a merge', openRec.cause === 'head_moved_after_review' && openRec.report.variables.body.startsWith('Pull request: https://github.com/')
+  && openRec.report.variables.body.includes('could neither be made a draft nor closed, so a person has to look at it before it is merged'), openRec.report && openRec.report.variables.body);
+const closeParams = paramsOf(F, 'Close the pull request');
+ok('the close is a PATCH of the pull request to closed, after a comment on it that names both commits', closeParams.method === 'PATCH' && JSON.parse(closeParams.jsonBody).state === 'closed'
+  && closeParams.url.endsWith('/pulls/{{ $("Open pull request").first().json.body.number }}') && paramsOf(F, 'Say why it closes').jsonBody.includes('which is not the commit the review read'));
 const unmoved = rec(withLeft, passed({ 'Check the pull request head': { ...movedCheck, moved: false, head: reviewedHead } }));
 ok('a pull request at the reviewed head is reported as before', unmoved.outcome === 'pull_request' && unmoved.cause === '');
 const draftAfterCi = rec(withLeft, passed({ 'Read CI': { done: true, conclusion: 'failure', url: 'https://github.com/x/runs/1' } }));

@@ -21,6 +21,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Get each pull request", 0]], [["Choose a hand-back", 0]]]
    },
+   "Anything to send back?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.request !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Send the changed issue back", 0]], [["Check the send-back", 0]]]
+   },
    "Anything to settle?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Settle the budget", 0]], [["Read the settles", 0]]]
@@ -96,6 +100,10 @@
    "Loop stopped?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[], [["Look at open pull requests?", 0]]]
+   },
+   "Made a draft?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!($json.data && $json.data.convertPullRequestToDraft && $json.data.convertPullRequestToDraft.pullRequest && $json.data.convertPullRequestToDraft.pullRequest.isDraft === true) }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Build the record", 0]], [["Say why it closes", 0]]]
    },
    "Marked?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -227,7 +235,7 @@
    },
    "Takeover refused?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.takeover.refused !== \"\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Send the changed issue back", 0]], [["Mark the review taken", 0]]]
+    "outputs": [[["Read the refused issue", 0]], [["Mark the review taken", 0]]]
    },
    "Update pushed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -267,10 +275,12 @@
    "Describe the month": [[["New this month?", 0]]],
    "Get run": [[["Run finished?", 0]]],
    "Get the review run": [[["Review finished?", 0]]],
+   "Make the pull request a draft": [[["Made a draft?", 0]]],
    "Note the review run": [[["Review started?", 0]]],
    "Note what Linear did": [[["Hand-back stopped?", 0]]],
    "Parse configuration": [[["From the stop form?", 0]]],
    "Pick one issue": [[["Take over a review?", 0]]],
+   "Plan the send-back": [[["Anything to send back?", 0]]],
    "Prepare run": [[["Workspace ready?", 0]]],
    "Read CI": [[["CI finished?", 0]]],
    "Read the move": [[["Comment now?", 0]]],
@@ -291,9 +301,10 @@
    "Assess the gate": [["Combine the gate", 0], ["Reuse the answer?", 0], ["Take the release?", 0]],
    "Assess the review": [["Review started?", 1], ["Scan the verdict", 0], ["Start the review?", 1]],
    "Bring up to date?": [["Workspace ready?", 0]],
-   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Make the pull request a draft", 0], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
+   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
    "CI of an update?": [["CI finished?", 0]],
    "Check the rules": [["Reuse possible?", 0]],
+   "Check the send-back": [["Anything to send back?", 1], ["Send the changed issue back", 0]],
    "Choose a hand-back": [["Any to look at?", 1], ["Read the stop notices", 0]],
    "Clear the stop switch": [["Stop asked?", 1]],
    "Comment on the hand-back": [["Comment now?", 0]],
@@ -327,6 +338,7 @@
    "Read earlier tries": [["Gate away in a live run?", 0]],
    "Read the month notices": [["Month spent?", 0]],
    "Read the move": [["Hand back the issue", 0], ["Move asked?", 1]],
+   "Read the refused issue": [["Takeover refused?", 0]],
    "Read the release": [["Release possible?", 0]],
    "Read the settled workspace": [["Settling a merge?", 0]],
    "Read the settles": [["Anything to settle?", 1], ["Settle the budget", 0]],
@@ -342,8 +354,9 @@
    "Review passed?": [["An update?", 0]],
    "Review the update?": [["Update verified?", 0]],
    "Run log row": [["Report on the issue", 0], ["Report to Linear?", 1], ["Row first?", 0]],
+   "Say why it closes": [["Made a draft?", 1]],
    "Scan the earlier notes": [["Live run?", 1], ["Review handed over?", 1]],
-   "Send the changed issue back": [["Takeover refused?", 0]],
+   "Send the changed issue back": [["Anything to send back?", 0]],
    "Set the stop switch": [["Stop asked?", 0]],
    "Settle the budget": [["Anything to settle?", 0]],
    "Settling a merge?": [["Planning?", 1]],

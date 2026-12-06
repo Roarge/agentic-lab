@@ -19,7 +19,7 @@ const BANDS = [
         ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
         ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
         ['Replay request', null, null, null, null, null, null, null, null, null, 'Take over a review?', 'Takeover refused?', 'Mark the review taken', 'Read the taken row', 'Check the takeover'],
-        ['Replay set', null, null, null, null, null, null, null, null, null, null, 'Send the changed issue back', 'Check the send-back', 'End the handover', 'Read the ended handover', 'Check the ended handover']
+        ['Replay set', null, null, null, null, null, null, null, null, null, null, 'Read the refused issue', 'Plan the send-back', 'Anything to send back?', 'Send the changed issue back', 'Check the send-back', 'End the handover', 'Read the ended handover', 'Check the ended handover']
       ]
     },
     {
@@ -102,7 +102,7 @@ const BANDS = [
     {
       title: 'Pull request',
       text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.',
-      rows: [['Compose pull request', 'Open pull request', 'Check the pull request head', 'Head moved?', 'Make the pull request a draft']]
+      rows: [['Compose pull request', 'Open pull request', 'Check the pull request head', 'Head moved?', 'Make the pull request a draft', 'Made a draft?', 'Say why it closes', 'Close the pull request']]
     }
   ],
   [
@@ -1378,6 +1378,8 @@ const pickOneIssue = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
+// The stamp of this workflow, which the build writes from the hash of its source (D-092).
+const WORKFLOW_SHA = '__WORKFLOW_SHA__';
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
@@ -1408,37 +1410,36 @@ if ($('Choose the issue').first().json.resume === true) {
     || !new RegExp('^[0-9]{1,20}$').test(String(latest.execution_id || ''))) {
     throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
   }
-  // The gate is not asked again, so the issue must be as the gate read it in the execution that handed over. An issue whose
-  // title, text or labels changed since stops here, before anything is held, for a person to look at (D-092).
+  // The gate is not asked again, so the issue must be as the gate read it in the execution that handed over (D-092).
   const judged = handover['Choose the issue'] && handover['Choose the issue'].issue;
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   if (!judged || judged.key !== issue.key || typeof judged.title !== 'string' || typeof judged.text !== 'string' || !Array.isArray(judged.labels)) {
     throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
   }
-  // An issue changed since is not reviewed. The handover row is ended with an outcome of its own and the issue goes to the
-  // backlog without the ready label, so that the loop goes on with other work, and the gate reads it as it is now in any
-  // new attempt.
-  // The configuration that checked the change must be the one the review runs under. The row keeps the hash of the
-  // configuration its execution read, and a row from another configuration is ended the same way.
+  // A review runs under the workflow and the configuration that checked its change. The row keeps the stamp of the
+  // workflow and the hash of the configuration its execution ran with, and a row from another of either is not taken up,
+  // nor one of an issue whose title, text or labels changed since. Such a takeover is refused: the issue goes to the
+  // backlog without the ready label, the row ends with an outcome of its own, and the loop goes on with other work.
+  const otherWorkflow = typeof latest.workflow_sha !== 'string' || latest.workflow_sha === '' || latest.workflow_sha !== WORKFLOW_SHA;
   const otherConfig = typeof latest.config_sha !== 'string' || latest.config_sha === '' || latest.config_sha !== base.config_sha;
   const changed = [judged.title !== issue.title ? 'title' : '', judged.text !== issue.text ? 'text' : '', !same(judged.labels.map(String).sort(), issue.labels.map(String).sort()) ? 'labels' : ''].filter(Boolean);
   const bt = String.fromCharCode(96);
-  const refused = otherConfig ? 'changed_config' : (changed.length > 0 ? 'changed_issue' : '');
-  const takeoverReport = refused === '' ? null : {
-    query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
-    variables: {
-      id: issue.id,
-      state: config.linear.states['Backlog'],
-      label: config.linear.label_ready,
-      body: (refused === 'changed_config'
-        ? 'The configuration of the loop changed after this change was checked and the review of it was handed over, so the review was not made under another configuration than the one that checked it. '
-        : 'This issue changed after its change was checked and the review of it was handed over: its ' + changed.join(', ') + '. The review was not made, since the check that every issue passes first read the issue as it was. ')
-        + (was.stage === 'update' ? 'The pull request was not brought up to date. ' : 'Its branch ' + bt + String(was.branch || '') + bt + ' stays on GitHub without a pull request. ')
-        + 'The issue is back in the backlog and is no longer marked as ready. With the ready label back, a new attempt starts, and the check reads the issue as it is now.',
-    },
-  };
+  const refused = otherWorkflow ? 'changed_workflow' : (otherConfig ? 'changed_config' : (changed.length > 0 ? 'changed_issue' : ''));
+  // What earlier tries of a send-back did: how many there were and whether the comment was posted.
+  let sendBack = { tries: 0, commented: false };
+  try {
+    const s = JSON.parse(String(latest.send_back || '{}'));
+    if (s && Number.isSafeInteger(s.tries) && s.tries >= 0) sendBack = { tries: s.tries, commented: s.commented === true };
+  } catch (e) { sendBack = { tries: 0, commented: false }; }
+  const comment = refused === '' ? '' : ({
+    changed_workflow: 'The workflow of the loop changed after this change was checked and the review of it was handed over, so the review was not made under another workflow than the one that checked it. ',
+    changed_config: 'The configuration of the loop changed after this change was checked and the review of it was handed over, so the review was not made under another configuration than the one that checked it. ',
+    changed_issue: 'This issue changed after its change was checked and the review of it was handed over: its ' + changed.join(', ') + '. The review was not made, since the check that every issue passes first read the issue as it was. ',
+  })[refused]
+    + (was.stage === 'update' ? 'The pull request was not brought up to date. ' : 'Its branch ' + bt + String(was.branch || '') + bt + ' stays on GitHub without a pull request. ')
+    + 'The issue is back in the backlog and is no longer marked as ready. With the ready label back, a new attempt starts, and the check reads the issue as it is now.';
   return [{ json: { ...was, ask_gate: false, takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover,
-    refused, changed }, takeover_report: takeoverReport } }];
+    refused, changed, comment, send_back: sendBack } } }];
 }
 // The newest agreed version of the issue's acceptance tests, if there is one.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
@@ -4159,9 +4160,10 @@ return [{ json: pick }];`
   }
 });
 
-// A takeover of an issue that changed in Linear since its review was handed over (D-092). Linear is told first, so that the
-// issue leaves the queue before the row ends. Should Linear not take it, the row still hands the review over, and the next
-// execution tries again.
+// A takeover that is refused (D-092). The issue leaves the queue before the handover row ends: Linear is read first, and
+// only what is still needed is asked for, so that a try may be repeated. The comment is posted once, and the row records
+// that it was. After three tries that did not finish, the row ends as review_refused_stuck for a person, and no execution
+// tries again.
 const takeoverRefused = ifElse({
   version: 2.2,
   config: {
@@ -4170,6 +4172,82 @@ const takeoverRefused = ifElse({
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
         conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.takeover.refused !== "" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheRefusedIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the refused issue',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Read the refused issue'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ query: "query Refused($id: String!) { issue(id: $id) { state { id } labels { nodes { id } } } }", variables: { id: $("Pick one issue").first().json.issue.id } }) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const planTheSendBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the send-back', position: at('Plan the send-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// What is still needed: the comment unless an earlier try posted it, the label off while it is on, and the move to the
+// backlog while the issue is elsewhere. A label that is gone already is done. An issue Linear did not answer for is a try
+// that did not finish.
+const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const got = $input.first().json || {};
+const now = got.data && got.data.issue && got.data.issue.state && got.data.issue.labels && Array.isArray(got.data.issue.labels.nodes) ? got.data.issue : null;
+const prior = pick.takeover.send_back;
+const backlog = config.linear.states['Backlog'];
+const label = config.linear.label_ready;
+const need = {
+  comment: now !== null && prior.commented !== true,
+  label: now !== null && now.labels.nodes.some((l) => l && l.id === label),
+  move: now !== null && now.state.id !== backlog,
+};
+const parts = [];
+const args = ['$id: String!'];
+const variables = { id: pick.issue.id };
+if (need.comment) { parts.push('commentCreate(input: { issueId: $id, body: $body }) { success }'); args.push('$body: String!'); variables.body = pick.takeover.comment; }
+if (need.label) { parts.push('issueRemoveLabel(id: $id, labelId: $label) { success }'); args.push('$label: String!'); variables.label = label; }
+if (need.move) { parts.push('issueUpdate(id: $id, input: { stateId: $state }) { success }'); args.push('$state: String!'); variables.state = backlog; }
+return [{ json: {
+  read: now !== null,
+  tries: prior.tries + 1,
+  commented: prior.commented === true,
+  need,
+  request: parts.length > 0 ? { query: 'mutation SendBack(' + args.join(', ') + ') { ' + parts.join(' ') + ' }', variables } : null,
+} }];`
+    }
+  }
+});
+
+const anythingToSendBack = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anything to send back?', position: at('Anything to send back?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.request !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -4192,7 +4270,7 @@ const sendTheChangedIssueBack = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Pick one issue").first().json.takeover_report) }}'),
+      jsonBody: expr('{{ JSON.stringify($("Plan the send-back").first().json.request) }}'),
       options: { response: { response: { neverError: true } }, timeout: 30000 }
     }
   }
@@ -4206,15 +4284,20 @@ const checkTheSendBack = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// text.js: cut
-// Every part of the report must have been taken before the row ends. Otherwise the execution stops here, the row still hands
-// the review over, and the next execution refuses the takeover again and asks Linear again.
-const got = $input.first().json || {};
-const d = got.data || {};
-const done = !got.errors && d.commentCreate && d.commentCreate.success === true && d.issueRemoveLabel && d.issueRemoveLabel.success === true && d.issueUpdate && d.issueUpdate.success === true;
+      jsCode: `// text.js: ran
+// The send-back is done when Linear was read and took every part that was asked for. Then the row ends with the outcome
+// of the refusal. Otherwise it keeps handing the review over, with the try counted and the comment marked as posted when
+// it was, and the next execution tries again, up to the third try, after which the row ends as review_refused_stuck.
+const MOST_TRIES = 3;
 const pick = $('Pick one issue').first().json;
-if (!done) throw new Error('Linear did not take the send-back of ' + pick.issue.key + ', whose review was handed over and refused (' + pick.takeover.refused + '): ' + cut(JSON.stringify(got.errors || got.error || Object.keys(got)), 300));
-return [{ json: pick }];`
+const plan = $('Plan the send-back').first().json;
+const sent = ran('Send the changed issue back') ? $('Send the changed issue back').first().json : null;
+const d = sent && sent.data && typeof sent.data === 'object' ? sent.data : {};
+const took = (k) => !!(d[k] && d[k].success === true);
+const commented = plan.commented || (plan.need.comment && took('commentCreate'));
+const done = plan.read && (!plan.need.comment || took('commentCreate')) && (!plan.need.label || took('issueRemoveLabel')) && (!plan.need.move || took('issueUpdate'));
+const outcome = done ? 'review_refused_' + pick.takeover.refused : (plan.tries >= MOST_TRIES ? 'review_refused_stuck' : 'review_due');
+return [{ json: { outcome, done, tries: plan.tries, send_back: JSON.stringify({ tries: plan.tries, commented }) } }];`
     }
   }
 });
@@ -4233,7 +4316,7 @@ const endTheHandover = node({
       dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
       matchType: 'allConditions',
       filters: handedOverRow('review_due'),
-      columns: { mappingMode: 'defineBelow', value: { outcome: expr('{{ "review_refused_" + $("Pick one issue").first().json.takeover.refused }}') }, matchingColumns: [], schema: [{ id: 'outcome', displayName: 'outcome', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }] }
+      columns: { mappingMode: 'defineBelow', value: { outcome: expr('{{ $("Check the send-back").first().json.outcome }}'), send_back: expr('{{ $("Check the send-back").first().json.send_back }}') }, matchingColumns: [], schema: [{ id: 'outcome', displayName: 'outcome', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }, { id: 'send_back', displayName: 'send_back', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }] }
     }
   }
 });
@@ -4250,7 +4333,7 @@ const readTheEndedHandover = node({
       operation: 'get',
       dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
       matchType: 'allConditions',
-      filters: handedOverRow(expr('{{ "review_refused_" + $("Pick one issue").first().json.takeover.refused }}')),
+      filters: handedOverRow(expr('{{ $("Check the send-back").first().json.outcome }}')),
       returnAll: true
     }
   }
@@ -4264,12 +4347,13 @@ const checkTheEndedHandover = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// The issue is in the backlog without the ready label by now, so no later execution takes it up. A row that did not take
-// the outcome stops the execution once, for a person to set it by hand.
+      jsCode: `// A try that did not finish ends quietly, and the next execution tries again. A row that did not take what this try
+// wrote, or a row that ends as stuck, stops the execution once, for a person.
 const pick = $('Pick one issue').first().json;
-const ended = 'review_refused_' + pick.takeover.refused;
-const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === ended);
-if (rows.length !== 1) throw new Error('the Run log did not take the end of the handover row ' + pick.takeover.row_id + ' of ' + pick.issue.key + '. Set its outcome to ' + ended + ' by hand. Linear was told.');
+const result = $('Check the send-back').first().json;
+const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === result.outcome && r.send_back === result.send_back);
+if (rows.length !== 1) throw new Error('the Run log did not take the try ' + result.tries + ' of the send-back of the handover row ' + pick.takeover.row_id + ' of ' + pick.issue.key + ': set its outcome to ' + result.outcome + ' and its send_back to ' + result.send_back + ' by hand.');
+if (result.outcome === 'review_refused_stuck') throw new Error('the send-back of ' + pick.issue.key + ', whose review was handed over and refused (' + pick.takeover.refused + '), did not finish in ' + result.tries + ' tries. The handover row ' + pick.takeover.row_id + ' ends as review_refused_stuck, and a person moves the issue.');
 return [];`
     }
   }
@@ -5155,6 +5239,72 @@ const makeThePullRequestADraft = node({
   }
 });
 
+// A pull request at a head that was not reviewed must not stay open as ready. When it could not be made a draft, it is told
+// why and closed.
+const madeADraft = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Made a draft?', position: at('Made a draft?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ !!($json.data && $json.data.convertPullRequestToDraft && $json.data.convertPullRequestToDraft.pullRequest && $json.data.convertPullRequestToDraft.pullRequest.isDraft === true) }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const sayWhyItCloses = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Say why it closes',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Say why it closes'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/issues/{{ $("Open pull request").first().json.body.number }}/comments'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ body: "This pull request was opened at " + $("Check the pull request head").first().json.head + ", which is not the commit the review read, " + $("Check the pull request head").first().json.reviewed + ". A push to its branch came in after the review. It could not be made a draft, so it is closed for a person to look at." }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const closeThePullRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Close the pull request',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Close the pull request'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'PATCH',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/pulls/{{ $("Open pull request").first().json.body.number }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: '{ "state": "closed" }',
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
 const buildTheRecord = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -5165,6 +5315,8 @@ const buildTheRecord = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
+// The stamp of this workflow, which the build writes from the hash of its source. A handover row keeps it (D-092).
+const WORKFLOW_SHA = '__WORKFLOW_SHA__';
 // An execution that took a review over reads what the one that handed it over did, for each node it did not run (D-092).
 // text.js: handed
 const first = handed;
@@ -5195,6 +5347,8 @@ const headCheck = first('Check the pull request head');
 const drafting = first('Make the pull request a draft');
 const madeDraft = !!(drafting && drafting.data && drafting.data.convertPullRequestToDraft && drafting.data.convertPullRequestToDraft.pullRequest && drafting.data.convertPullRequestToDraft.pullRequest.isDraft === true);
 const headMoved = pr !== null && headCheck !== null && headCheck.moved === true;
+const closing = first('Close the pull request');
+const prClosed = !!(closing && closing.statusCode === 200 && closing.body && closing.body.state === 'closed');
 // An update: the branch of an open pull request brought up to date with the default branch.
 const update = pick.stage === 'update';
 const pull = pick.pull_request || null;
@@ -5232,7 +5386,7 @@ if (!cause && prRes && !pr) {
 if (!cause && headMoved) {
   cause = 'head_moved_after_review';
   detail = 'the pull request was opened at ' + String(headCheck.head).slice(0, 12) + ', not at the reviewed ' + String(headCheck.reviewed).slice(0, 12)
-    + (headCheck.draft ? ', as a draft' : (madeDraft ? ', and it was made a draft' : ', and it could not be made a draft'));
+    + (headCheck.draft ? ', as a draft' : (madeDraft ? ', and it was made a draft' : (prClosed ? ', and it could not be made a draft, so it was closed' : ', and it could neither be made a draft nor closed')));
 }
 // The gate allowed it, and there is still nothing to agree tests from.
 if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
@@ -5490,9 +5644,10 @@ if (handing) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: (cause === 'head_moved_after_review' && !(headCheck.draft || madeDraft) ? 'Pull request: ' : 'Pull request, opened as a draft: ') + pr.url + '\\n\\n'
+      body: (cause === 'head_moved_after_review' && !(headCheck.draft || madeDraft) ? (prClosed ? 'Pull request, closed: ' : 'Pull request: ') : 'Pull request, opened as a draft: ') + pr.url + '\\n\\n'
         + (cause === 'head_moved_after_review' ? 'A push to its branch came in after the change was reviewed, so the pull request is not at the commit the review read. '
-          + (headCheck.draft || madeDraft ? 'It is a draft for a person to look at. ' : 'It could not be made a draft, so a person has to look at it before it is merged. ') : '')
+          + (headCheck.draft || madeDraft ? 'It is a draft for a person to look at. ' : (prClosed ? 'It could not be made a draft, so it was closed with a comment that says why. '
+            : 'It could neither be made a draft nor closed, so a person has to look at it before it is merged. ')) : '')
         + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
@@ -5677,6 +5832,7 @@ const row = {
   // What an execution that hands its review over keeps for the one that takes it up.
   handover: handing ? JSON.stringify(handing) : '',
   config_sha: base.config_sha,
+  workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),
 };
 return [{ json: { outcome, cause, report, returned, row } }];`
@@ -6143,16 +6299,17 @@ const followTheReview = waitForTheReviewer.to(getTheReviewRun).to(
 );
 // Where a review is handed over to an execution of its own (D-092), and where such an execution takes it up.
 const handOver = reviewElsewhere.onTrue(handOverTheReview.to(buildTheRecord)).onFalse(reviewLane);
+const endTheRefusal = checkTheSendBack.to(endTheHandover).to(readTheEndedHandover).to(checkTheEndedHandover);
 const takeOver = takeOverAReview
   .onTrue(takeoverRefused
-    .onTrue(sendTheChangedIssueBack.to(checkTheSendBack).to(endTheHandover).to(readTheEndedHandover).to(checkTheEndedHandover))
+    .onTrue(readTheRefusedIssue.to(planTheSendBack).to(anythingToSendBack.onTrue(sendTheChangedIssueBack.to(checkTheSendBack)).onFalse(checkTheSendBack)))
     .onFalse(markTheReviewTaken.to(readTheTakenRow).to(checkTheTakeover).to(mayStart)))
   .onFalse(mayStart);
 // An update that settled a conflict is pushed after its review, and only on a pass. Nothing of it opens a pull request.
 const afterReview = assessTheReview.to(
   anUpdate
     .onTrue(reviewPassed.onTrue(pushTheUpdate).onFalse(buildTheRecord))
-    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(checkThePullRequestHead).to(headMoved.onTrue(makeThePullRequestADraft.to(buildTheRecord)).onFalse(buildTheRecord))).onFalse(buildTheRecord))
+    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(checkThePullRequestHead).to(headMoved.onTrue(makeThePullRequestADraft.to(madeADraft.onTrue(buildTheRecord).onFalse(sayWhyItCloses.to(closeThePullRequest).to(buildTheRecord)))).onFalse(buildTheRecord))).onFalse(buildTheRecord))
 );
 
 // The look at the loop's open pull requests, in a live run, before an issue is taken.
@@ -6294,6 +6451,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(afterReview)
   .add(handOver)
   .add(followTheReview)
+  .add(endTheRefusal)
   .add(record)
   .add(settle)
   .add(report)
