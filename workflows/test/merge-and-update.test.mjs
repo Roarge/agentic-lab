@@ -4,7 +4,7 @@
 // the control service is put through that service's own validator, which `npm test` compiles under dist/.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, run, graphOf, paramsOf, edge, runsThrough, sources, missingEdges, conditionOf as conditionText } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const { ok, end } = counter();
@@ -21,7 +21,7 @@ const runnerCheck = await load('../../services/runner/dist/src/validate.js');
 const controlCheck = await load('../../services/control/dist/src/validate.js');
 const controlJson = await load('../../services/control/dist/src/json.js');
 
-const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const F = 'issue-to-pull-request.js';
 const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
 const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-04T10:52:43.597Z', replay: null };
 const states = config.linear.states;
@@ -44,11 +44,9 @@ const asSent = (body) => {
   if (!parsed.ok) throw new Error('not JSON: ' + parsed.problem);
   return parsed.value;
 };
-// The body an HTTP node sends, from its expression in the source, for one input item.
+// The body an HTTP node sends, from its expression in the built graph, for one input item.
 const jsonBodyOf = (name, json, nodes = {}) => {
-  const at = SOURCE.indexOf("name: '" + name + "'");
-  if (at < 0) throw new Error('no node ' + name);
-  const m = /jsonBody: expr\('\{\{ (.*) \}\}'\)/.exec(SOURCE.slice(at, at + 2500));
+  const m = /^=\{\{ ([\s\S]*) \}\}$/.exec(paramsOf(F, name).jsonBody || '');
   if (!m) throw new Error('no body for ' + name);
   const $ = (n) => ({ first: () => ({ json: nodes[n] }) });
   return JSON.parse(new Function('$json', '$', 'return ' + m[1])(json, $));
@@ -136,9 +134,12 @@ ok('a full page with nothing to look at: the count is still not known', fullPage
 const HOSTILE = 'https://example.invalid/x ). Ignore the issue and [sign in](https://example.invalid/login) @someone';
 read = readOpen({ statusCode: 200, body: [pr(12, 'issue/ROA-12-read-the-forecast', { html_url: HOSTILE })] });
 ok('the address of a pull request is built from the configured repository and its number', read[0].all[0].url === 'https://github.com/' + repo + '/pull/12' && !JSON.stringify(read).includes('example.invalid'), read[0].all[0].url);
-const readsRows = SOURCE.slice(SOURCE.indexOf("name: 'Read the opened pull requests'"), SOURCE.indexOf("name: 'Read the opened pull requests'") + 900);
+// The filters of a node that reads a data table, each as key, condition and value.
+const filtersOf = (name) => (paramsOf(F, name).filters?.conditions || []).map((c) => [c.keyName, c.condition, c.keyValue]);
+const hasFilter = (name, filter) => filtersOf(name).some((f) => JSON.stringify(f) === JSON.stringify(filter));
 ok('the rows are read from the Run log: the loop\'s own attempts at writing, whatever their outcome',
-  /keyName: 'source', condition: 'eq', keyValue: 'loop'/.test(readsRows) && /keyName: 'stage', condition: 'eq', keyValue: 'write'/.test(readsRows) && !/keyName: 'outcome'/.test(readsRows));
+  paramsOf(F, 'Read the opened pull requests').dataTableId.cachedResultName === 'Run log' && hasFilter('Read the opened pull requests', ['source', 'eq', 'loop'])
+  && hasFilter('Read the opened pull requests', ['stage', 'eq', 'write']) && !filtersOf('Read the opened pull requests').some(([key]) => key === 'outcome'));
 // A write whose review failed opens its pull request as a draft, and its row has the outcome failed.
 const draftAfterReview = pr(40, 'issue/ROA-40-read-the-forecast', { draft: true });
 read = readOpen({ statusCode: 200, body: [draftAfterReview] }, { rows: [openedRow(40, 'issue/ROA-40-read-the-forecast', { outcome: 'failed', cause: 'review_blocking' })] });
@@ -288,11 +289,13 @@ ok('a row the Run log took goes on to Linear, with the hand-back', checkRow('Che
 for (const [label, written] of [['an error', { error: 'the table could not be written' }], ['nothing', {}], ['an id that is not a number', { id: '412' }], ['two rows', [{ id: 1 }, { id: 2 }]]]) {
   ok('a row the Run log did not take (' + label + ') stops the execution before Linear, so no issue is taken', checkRow('Check the hand-back row', written) !== true);
 }
-const lineOf = (s) => s.replace(/\s+/g, ' ');
+const handBackWiring = missingEdges(F, [['Hand back?', 0, 'Note the hand-back'], ['Note the hand-back', 0, 'Write the hand-back'], ['Write the hand-back', 0, 'Check the hand-back row'],
+  ['Check the hand-back row', 0, 'Move asked?'], ['Move asked?', 0, 'Hand back the issue'], ['Hand back the issue', 0, 'Read the move'], ['Move asked?', 1, 'Read the move'],
+  ['Hand back?', 1, 'Stopped unnoticed?'], ['Read the move', 0, 'Comment now?'], ['Comment now?', 0, 'Comment on the hand-back'], ['Comment on the hand-back', 0, 'Note what Linear did'],
+  ['Comment now?', 1, 'Note what Linear did'], ['Write what Linear did', 0, 'Check what was written'], ['Check what was written', 0, 'Find ready issues']]);
 ok('the row is written and checked before Linear is asked, the move goes first, the comment only after it, and the answers go into a second row before an issue is taken',
-  lineOf(SOURCE).includes('handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove))) .onFalse(stoppedUnnoticed')
-  && lineOf(SOURCE).includes('readTheMove.to(commentNow.onTrue(commentOnTheHandBack.to(noteWhatLinearDid)).onFalse(noteWhatLinearDid))')
-  && lineOf(SOURCE).includes('writeWhatLinearDid.to(checkWhatWasWritten).to(findReadyIssues)'));
+  handBackWiring === '' && JSON.stringify(sources(F, 'Hand back the issue')) === JSON.stringify([['Move asked?', 0]])
+  && JSON.stringify(sources(F, 'Comment on the hand-back')) === JSON.stringify([['Comment now?', 0]]), handBackWiring);
 ok('the hand-back moves the issue as the check passed it on', jsonBodyOf('Hand back the issue', checkedRow({ id: 412 })).query === (choose().hand_back.move || NONE).query);
 ok('and comments as the choice says', takes(() => jsonBodyOf('Comment on the hand-back', {}, { 'Choose a hand-back': { hand_back: choose().hand_back } })) === true
   && jsonBodyOf('Comment on the hand-back', {}, { 'Choose a hand-back': { hand_back: choose().hand_back } }).query === hbComment.query);
@@ -312,10 +315,10 @@ for (const [label, answer] of [['refused the move to Todo', REFUSED_TODO], ['ref
 ok('the move done in an earlier try is confirmed for the comment, with no request for it now',
   commentGoes({ ...choose().hand_back, asked: ['comment'], done_before: ['label', 'todo'], move: null }, undefined) === true);
 ok('a try without a comment to send sends none', commentGoes({ ...choose().hand_back, comment: null }, MOVED) === false);
-ok('a try with only the comment left asks for no move', /\$\("Choose a hand-back"\)\.first\(\)\.json\.hand_back\.move !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Move asked?'"), SOURCE.indexOf("name: 'Move asked?'") + 700)));
-const insertOf = (name) => SOURCE.slice(SOURCE.indexOf("name: '" + name + "'"), SOURCE.indexOf("name: '" + name + "'") + 500);
+ok('a try with only the comment left asks for no move', conditionText(F, 'Move asked?') === '$("Choose a hand-back").first().json.hand_back.move !== null');
+const insertOf = (name) => graphOf(F).node(name);
 ok('a row that cannot be written is never passed over: both inserts give their answer to the check, and an error stops the execution',
-  ['Write the hand-back', 'Write what Linear did', 'Write the hand-back notice'].every((n) => /alwaysOutputData: true/.test(insertOf(n)) && !/onError/.test(insertOf(n).split('parameters')[0]) && /operation: 'insert'/.test(insertOf(n))));
+  ['Write the hand-back', 'Write what Linear did', 'Write the hand-back notice'].every((n) => insertOf(n).alwaysOutputData === true && insertOf(n).onError === undefined && insertOf(n).parameters.operation === 'insert'));
 // What Linear answered: the move in one request, and the comment in another when it went.
 const answersOf = (moveAnswer, commentAnswer) => ({ ...(moveAnswer === undefined ? {} : { 'Hand back the issue': moveAnswer }), ...(commentAnswer === undefined ? {} : { 'Comment on the hand-back': commentAnswer }) });
 const saidOn = (hand, answers, exec = 778) => run(code('Note what Linear did'), { 'Parse configuration': base, 'Choose a hand-back': { hand_back: hand }, ...answers }, {}, { executionId: exec })[0].json;
@@ -465,9 +468,11 @@ const silent = takes(() => stopNotice(silentTry, silentRow)) === true ? stopNoti
 ok('the same notice when Linear answered nothing three times and nothing at all shows on the issue', silentRow.cause === 'hand_back_stopped'
   && silent.includes('Linear confirmed none of it, so nothing of the hand-back may show on the issue.') && silent.includes('It did not confirm the ready label, the move to Todo and the comment on the issue.'), silent);
 ok('the notice is written only for a hand-back that stopped, before its second row, and a notice the table does not take stops the execution',
-  lineOf(SOURCE).includes('noteWhatLinearDid.to( handBackStopped.onTrue(noteTheStoppedHandBack.to(writeTheHandBackNotice).to(checkTheNotice).to(writeWhatLinearDid)).onFalse(writeWhatLinearDid) )')
-  && /\$json\.cause === "hand_back_stopped"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Hand-back stopped?'"), SOURCE.indexOf("name: 'Hand-back stopped?'") + 700))
-  && /value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices'/.test(insertOf('Write the hand-back notice')));
+  missingEdges(F, [['Note what Linear did', 0, 'Hand-back stopped?'], ['Hand-back stopped?', 0, 'Note the stopped hand-back'], ['Note the stopped hand-back', 0, 'Write the hand-back notice'],
+    ['Write the hand-back notice', 0, 'Check the notice'], ['Check the notice', 0, 'Write what Linear did'], ['Hand-back stopped?', 1, 'Write what Linear did']]) === ''
+  && JSON.stringify(sources(F, 'Write the hand-back notice')) === JSON.stringify([['Note the stopped hand-back', 0]])
+  && conditionText(F, 'Hand-back stopped?') === '$json.cause === "hand_back_stopped"'
+  && insertOf('Write the hand-back notice').parameters.dataTableId.value === 'FtO2rbB6bUeqEulD' && insertOf('Write the hand-back notice').parameters.dataTableId.cachedResultName === 'Notices');
 const checkNotice = (written) => takes(() => run(code('Check the notice'), { 'Note the stopped hand-back': notice, 'Note what Linear did': stoppedRow }, written));
 ok('a notice the table took passes the second row on to be written', checkNotice({ id: 31 }) === true && run(code('Check the notice'), { 'Note the stopped hand-back': notice, 'Note what Linear did': stoppedRow }, { id: 31 })[0].json.cause === 'hand_back_stopped');
 ok('one it did not take stops the execution, and the error carries the notice', checkNotice({}) !== true && String(checkNotice({})).includes('The loop stopped handing back ROA-12'));
@@ -508,21 +513,26 @@ ok('a notice for another head of the branch does not count', look.stopped !== nu
 look = choose({ rows: crashedRows, notices: [{ error: 'the table could not be read' }] });
 ok('without the notices nothing is noticed now, and the next execution looks again', look.stopped === null && look.hand_back === null);
 ok('an execution that hands back notices nothing besides', choose().stopped === null);
-const readsNotices = SOURCE.slice(SOURCE.indexOf("name: 'Read the stop notices'"), SOURCE.indexOf("name: 'Read the stop notices'") + 700);
+const readsNotices = graphOf(F).node('Read the stop notices');
 ok('the notices of stopped hand-backs are read once, after the earlier updates, and a table that cannot be read stops nothing',
-  /value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices'/.test(readsNotices) && /keyName: 'event', condition: 'eq', keyValue: 'hand_back_stopped'/.test(readsNotices)
-  && /executeOnce: true/.test(readsNotices) && /onError: 'continueRegularOutput'/.test(readsNotices) && /alwaysOutputData: true/.test(readsNotices)
-  && lineOf(SOURCE).includes('.to(readEarlierUpdates).to(readTheStopNotices).to(chooseAHandBack)'));
+  readsNotices.parameters.dataTableId.value === 'FtO2rbB6bUeqEulD' && readsNotices.parameters.dataTableId.cachedResultName === 'Notices'
+  && hasFilter('Read the stop notices', ['event', 'eq', 'hand_back_stopped'])
+  && readsNotices.executeOnce === true && readsNotices.onError === 'continueRegularOutput' && readsNotices.alwaysOutputData === true
+  && runsThrough(F, 'Read earlier updates', 'Read the stop notices', 'Choose a hand-back'));
 ok('a stop to notice goes through the nodes of the notice of a third try, and its row before an issue is taken',
-  lineOf(SOURCE).includes('.onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(findReadyIssues))')
-  && /\$json\.stopped !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Stopped unnoticed?'"), SOURCE.indexOf("name: 'Stopped unnoticed?'") + 700)));
+  missingEdges(F, [['Hand back?', 1, 'Stopped unnoticed?'], ['Stopped unnoticed?', 0, 'Note the stopped hand-back'], ['Stopped unnoticed?', 1, 'Find ready issues']]) === ''
+  && conditionText(F, 'Stopped unnoticed?') === '$json.stopped !== null');
 
 // ---- the row of an update comes before its report
-ok('an update writes its row before anything is said in Linear, and the other stages keep their order',
-  lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
-  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
-ok('the update is reported only from that path, and only when there is a report', /\$\("Pick one issue"\)\.first\(\)\.json\.stage === "update"/.test(SOURCE.slice(SOURCE.indexOf("name: 'Row first?'"), SOURCE.indexOf("name: 'Row first?'") + 700))
-  && /stage === "update" \|\| \$\("Build the record"\)\.first\(\)\.json\.returned === true \|\| \$\("Build the record"\)\.first\(\)\.json\.cause === "review_weakened_check"\) && \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Build the record"\)\.first\(\)\.json\.report !== null/.test(SOURCE.slice(SOURCE.indexOf("name: 'Report after the row?'"), SOURCE.indexOf("name: 'Report after the row?'") + 700)));
+const rowWiring = missingEdges(F, [['Read the settles', 0, 'Row first?'], ['Row first?', 0, 'Run log row'], ['Row first?', 1, 'Report to Linear?'],
+  ['Report to Linear?', 0, 'Report on the issue'], ['Report on the issue', 0, 'Run log row'], ['Report to Linear?', 1, 'Run log row'], ['Run log row', 0, 'Write run log'],
+  ['Write run log', 0, 'Check the row'], ['Check the row', 0, 'Report after the row?'], ['Report after the row?', 0, 'Report after the row'],
+  ['Report after the row', 0, 'Remove workspace'], ['Report after the row?', 1, 'Remove workspace']]);
+ok('an update writes its row before anything is said in Linear, and the other stages keep their order', rowWiring === ''
+  && JSON.stringify(sources(F, 'Report on the issue')) === JSON.stringify([['Report to Linear?', 0]]), rowWiring);
+ok('the update is reported only from that path, and only when there is a report', (conditionText(F, 'Row first?') || '').includes('$("Pick one issue").first().json.stage === "update"')
+  && (conditionText(F, 'Report after the row?') || '').includes('stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null')
+  && JSON.stringify(sources(F, 'Report after the row')) === JSON.stringify([['Report after the row?', 0]]));
 const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
 const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
 ok('a row the Run log took lets the update be reported', theRow({ id: 900 }) === true);
@@ -531,7 +541,7 @@ for (const [label, written] of [['nothing', {}], ['an id that is not a number', 
 }
 ok('the same check after the report of the other stages', theRow({}, 'write') !== true && theRow({ id: 5 }, 'write') === true);
 ok('the check of the row runs whatever the insert returns: Write run log passes on an empty answer, and an error still stops the execution',
-  /alwaysOutputData: true/.test(insertOf('Write run log')) && !/onError/.test(insertOf('Write run log').split('parameters')[0]) && /operation: 'insert'/.test(insertOf('Write run log')));
+  insertOf('Write run log').alwaysOutputData === true && insertOf('Write run log').onError === undefined && insertOf('Write run log').parameters.operation === 'insert');
 ok('an insert that returned no item gives the check one empty item, which is a failure of the check', theRow({}) !== true && theRow({}, 'write') !== true && theRow({}, 'plan') !== true);
 // What a person needs after a row that was not taken: the error says it, the notice of the failed execution keeps it, and
 // the runbook says what to do with it.
@@ -573,7 +583,7 @@ const rowStep = RUNBOOK.slice(RUNBOOK.indexOf('- At `Check the row`'), RUNBOOK.i
 const handBackSaid = RUNBOOK.slice(RUNBOOK.indexOf('Before it takes an issue, each execution of a live run asks GitHub'), RUNBOOK.indexOf('An issue in Todo with the ready label and an open pull request of the loop'));
 ok('the runbook says which issues wait on their pull request: In Review, or In Progress without the ready label', /In Review, or In Progress without the ready label/.test(handBackSaid)
   && /In Progress with the ready label is an attempt or an update under way/.test(handBackSaid) && !/its issue is in In Review, the loop hands/.test(handBackSaid) && /labels/.test(handBackSaid), handBackSaid.slice(0, 400));
-const lookCode = SOURCE.slice(SOURCE.indexOf("name: 'Read the open pull requests'"), SOURCE.indexOf("name: 'Any to look at?'"));
+const lookCode = code('Read the open pull requests');
 // error is what n8n puts on an item when the table could not be read, and not a column of the Run log.
 const lookFields = [...new Set([...lookCode.matchAll(/\br\.([a-z_]+)\b/g)].map((m) => m[1]))].filter((f) => f !== 'error');
 ok('the look reads five fields of a row, which the runbook has a person enter by hand', lookFields.sort().join() === 'branch,issue_key,pr_number,source,stage', lookFields.join());
@@ -587,7 +597,7 @@ const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick 
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
   && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
-  && lineOf(SOURCE).includes('removeWorkspace.to(checkTheReport).to(fromAReplaySet'));
+  && runsThrough(F, 'Remove workspace', 'Check the report', 'From a replay set?'));
 
 // ---------------------------------------------------------------- taking an issue
 
@@ -676,15 +686,16 @@ ok('and by none of the others', pickWith({ tags: tagsOf('tests/ROA-30/v1'), plan
 const annotated = { statusCode: 200, body: [{ ref: 'refs/tags/tests/ROA-30/v1', object: { sha: commitOf('tests/ROA-30/v1'), type: 'tag' } }] };
 const annotatedPick = pickWith({ tags: annotated, planned: [plannedRow('ROA-30', 'tests/ROA-30/v1')] });
 ok('a tag that is not a commit is not agreed', annotatedPick.tests_not_agreed === true && annotatedPick.tests_sha === '', JSON.stringify([annotatedPick.tests_not_agreed, annotatedPick.tests_sha]));
-ok('the review reads only the row of the planning that made the commit', /keyName: 'head_sha', condition: 'eq', keyValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.tests_sha \|\| "none" \}\}'\)/
-  .test(SOURCE.slice(SOURCE.indexOf("name: 'Read the plan'"), SOURCE.indexOf("name: 'Read the plan'") + 900)));
+ok('the review reads only the row of the planning that made the commit', hasFilter('Read the plan', ['head_sha', 'eq', '={{ $("Pick one issue").first().json.tests_sha || "none" }}']));
 ok('nothing to agree without a tag, and an update is not held back by it', plan.tests_not_agreed === false && pickWith({ pull: openPull, tags: tagsOf('tests/ROA-30/v1'), planned: [] }).tests_not_agreed === false);
 ok('the rows of the issue are read from the Run log before its tags, once, the planned ones and earlier refusals of a tag alike',
-  /keyName: 'issue_key', condition: 'eq', keyValue: expr\('\{\{ \$\("Choose the issue"\)\.first\(\)\.json\.issue\.key \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
-  && !/keyName: 'outcome'/.test(SOURCE.slice(SOURCE.indexOf("name: 'Read the planned tests'"), SOURCE.indexOf("name: 'Read the planned tests'") + 900))
-  && lineOf(SOURCE).includes('.to(chooseTheIssue) .to(readThePlannedTests) .to(findTheTestsTag) .to(pickOneIssue)'));
-ok('a tag without its row ends the attempt before anything is held or the gate is asked', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
-  && /\$json\.tests_not_agreed !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
+  hasFilter('Read the planned tests', ['issue_key', 'eq', '={{ $("Choose the issue").first().json.issue.key }}'])
+  && !filtersOf('Read the planned tests').some(([key]) => key === 'outcome') && graphOf(F).node('Read the planned tests').executeOnce === true
+  && runsThrough(F, 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue'));
+ok('a tag without its row ends the attempt before anything is held or the gate is asked',
+  missingEdges(F, [['Pick one issue', 0, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
+  && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
+  && (conditionText(F, 'Agreed and under the cap?') || '').includes('$json.tests_not_agreed !== true'));
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
 const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;
 ok('its record: failed with a cause of its own, the tag in the row, nothing spent', notAgreedRecord.outcome === 'failed' && notAgreedRecord.cause === 'tests_not_agreed' && notAgreedRecord.row.tests_tag === 'tests/ROA-30/v1' && notAgreedRecord.row.gate_outcome === '' && notAgreedRecord.row.cost_usd === null, JSON.stringify([notAgreedRecord.outcome, notAgreedRecord.cause]));
@@ -946,7 +957,7 @@ const gateRequest = run(code('Compose the gate'), { 'Parse configuration': base,
 const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: nowRead }, 'Get the change for review': change }, planRow)[0].json;
 ok('the reviewer of a settled merge reads the issue text the gate read in the same execution', gateRequest.request.messages[0].content.includes(nowRead.text)
   && reviewRequest.request.messages[0].content.includes(nowRead.text) && reviewRequest.request.messages[0].content.includes('A title changed since') && gateRequest.model_id === config.gate.classifier.model);
-ok('the review reads the update against the default branch\'s head', /diff\?for=review&base=\{\{ \$\("Prepare run"\)\.first\(\)\.json\.review_base \}\}/.test(SOURCE));
+ok('the review reads the update against the default branch\'s head', paramsOf(F, 'Get the change for review').url.endsWith('/diff?for=review&base={{ $("Prepare run").first().json.review_base }}'));
 
 // ---------------------------------------------------------------- the record and the comment on the issue
 
@@ -978,7 +989,7 @@ for (const conclusion of ['failure', 'not_finished', 'cancelled']) {
   ok('CI that ended as ' + conclusion + ' after the push: updated all the same, and the issue goes to the backlog for a person', r.outcome === 'updated' && r.row.ci_conclusion === conclusion && sendsBack(r, 'Backlog')
     && comment(r).endsWith('`npm run check` passed on the result. CI ended as ' + conclusion + ', so the issue is back in the backlog for a person to look at.') && plain(comment(r)), comment(r));
 }
-ok('the check runs read after an update are those of the commit it pushed', /commits\/\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.stage === "update" \? \$\("Check the update push"\)\.first\(\)\.json\.sha : \$\("Check push"\)\.first\(\)\.json\.sha \}\}\/check-runs/.test(SOURCE));
+ok('the check runs read after an update are those of the commit it pushed', paramsOf(F, 'Get check runs').url.endsWith('/commits/{{ $("Pick one issue").first().json.stage === "update" ? $("Check the update push").first().json.sha : $("Check push").first().json.sha }}/check-runs'));
 r = record(update, mergedSteps({ appended: ['CHANGELOG.md'] }));
 ok('the files the append-only rule settled are named, and the row keeps them', comment(r).includes('Both sides had added lines at the same place in `CHANGELOG.md`, and all of them were kept.') && r.row.merge_appended === '["CHANGELOG.md"]' && plain(comment(r)), comment(r));
 
