@@ -58,7 +58,7 @@ describe('the API', () => {
     assert.deepEqual([plan.status, plan.body['valid'], plan.body['errors']], [200, true, []]);
     assert.deepEqual(plan.body['value'], VALID.plan);
 
-    // The route is the router's answer, given by POST /route (D-081).
+    // The route is the router's answer, given by POST /route (D-082).
     const route = await call(`${c.url}/validate/route`, 'POST', { output: VALID.route });
     assert.deepEqual([route.status, route.body], [404, { error: 'no such route' }]);
 

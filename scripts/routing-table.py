@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check config/routing.yaml and write records/routing/table.md, the numbers that come with it, and
-config/generated/routing-table.json, the table the router in the control service reads (D-081).
+config/generated/routing-table.json, the table the router in the control service reads (D-082).
 
   scripts/routing-table.py           check the rules and write the record and the table
   scripts/routing-table.py --check   fail when the rules break their schema or the record or the table on disk is not what would be written
@@ -53,7 +53,7 @@ RECORD = ROOT / "records" / "routing" / "table.md"
 GENERATED = ROOT / "config" / "generated" / "routing-table.json"
 
 DIFFICULTIES = ("simple", "medium", "hard")
-# In order: a higher effort of the same model is above a lower one (D-081).
+# In order: a higher effort of the same model is above a lower one (D-082).
 EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 EFFORTS = set(EFFORT_ORDER)
 NEXT = {"same_variant", "stronger_variant", "person"}
@@ -388,7 +388,7 @@ def rate(x):
     return "none" if x is None else f"{x:.3f}"
 
 
-# ---------------------------------------------------------------- the table the router reads (D-081)
+# ---------------------------------------------------------------- the table the router reads (D-082)
 
 # The rules a route can follow, in the words the Run log keeps.
 CAUSES_WITH_A_STEP = ("check_failed", "check_timed_out", "review_blocking", "review_weakened_check")
@@ -413,7 +413,7 @@ def plain(v):
 
 def above(t, w, v):
     """True when variant w is above variant v, both tags of variants of the table t: a reader would call w the stronger
-    (D-081). It is the same model at a higher effort, or a model whose published figure is higher, or the reference over a
+    (D-082). It is the same model at a higher effort, or a model whose published figure is higher, or the reference over a
     variant whose model has no seed, whose figure says too little to place it. Nothing else is above anything."""
     by = {tag(x): x for x in t["variants"]}
     if w == v or w not in by or v not in by:
@@ -866,7 +866,7 @@ def router_section(t, loop):
     mode = ((loop.get("router") or {}).get("mode")) or "off"
     out = ["## The table the router reads", "",
            f"`config/generated/routing-table.json` is written with this record from the same files, as version `{t['version']}`: the last row "
-           f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-081). "
+           f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). "
            f"`router.mode` in `config/loop.yaml` is `{mode}`" + (", so no execution asks the router." if mode == "off" else "."), ""]
     rows = []
     for d in DIFFICULTIES:

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:schema:route:2",
   "title": "Route",
-  "description": "The router's answer to one ask of a live run (D-081): the rule it followed, the variant it names with its provider and cost cap, the variants it passed over with the reason for each, and the version of the routing table it read. The model, effort, provider and cost cap are null exactly when the rule is person or budget.",
+  "description": "The router's answer to one ask of a live run (D-082): the rule it followed, the variant it names with its provider and cost cap, the variants it passed over with the reason for each, and the version of the routing table it read. The model, effort, provider and cost cap are null exactly when the rule is person or budget.",
   "type": "object",
   "additionalProperties": false,
   "required": ["rule", "model", "effort", "provider", "cost_cap_usd", "passed_over", "table"],

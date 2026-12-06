@@ -443,7 +443,7 @@ class AppLogin(unittest.TestCase):
 
 class RouterSection(unittest.TestCase):
     """Whether an execution asks the router, and whether it applies the answer
-    (D-081). Off asks nothing, shadow asks and records, on applies."""
+    (D-082). Off asks nothing, shadow asks and records, on applies."""
 
     def refused(self, section):
         with self.assertRaises(SystemExit) as caught:

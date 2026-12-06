@@ -102,7 +102,7 @@ describe('every schema follows the house rules', () => {
   });
 
   it('names no model or vendor field in a model decision, and no free-form object', () => {
-    // The route is the router's own answer, not a model's, and names the model and its provider on purpose (D-081). It
+    // The route is the router's own answer, not a model's, and names the model and its provider on purpose (D-082). It
     // is no input to a review.
     for (const f of Object.values(SCHEMA_FILES).filter((file) => file !== SCHEMA_FILES.route)) {
       const text = readFileSync(path.join(SCHEMA_DIR, f), 'utf8');

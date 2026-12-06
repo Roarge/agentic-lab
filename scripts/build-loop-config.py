@@ -126,7 +126,7 @@ def app_login(target):
 
 def router_section(section):
     """Whether an execution asks the router in the control service, and
-    whether it applies the answer (D-081). The router is built and nothing
+    whether it applies the answer (D-082). The router is built and nothing
     asks it while the mode is off. YAML 1.1, which PyYAML reads, takes a bare
     off or on for a boolean, so the mode is written in quotes."""
     if not isinstance(section, dict) or set(section) != {"mode"}:

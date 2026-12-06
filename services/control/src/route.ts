@@ -1,4 +1,4 @@
-// The router (D-081). It answers which writer, or planner, a live run is to
+// The router (D-082). It answers which writer, or planner, a live run is to
 // use, by applying fixed rules to a table that scripts/routing-table.py
 // computes and that is baked into the image. route() in that script is the
 // same function in Python, and the table carries examples of its answers and
@@ -432,7 +432,7 @@ export function parseRoutingTable(data: unknown): RoutingTable {
 
 /**
  * True when the variant tagged w is above the one tagged v, both variants of
- * the table: a reader would call w the stronger (D-081). It is the same model
+ * the table: a reader would call w the stronger (D-082). It is the same model
  * at a higher effort, or a model whose published figure is higher, or the
  * reference over a variant whose model has no seed. above in the script.
  */
