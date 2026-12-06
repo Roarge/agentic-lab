@@ -296,8 +296,16 @@ def cost_per_merged(out, everything, log):
             + (" A run that lacked a stage cost less than a run through every stage will." if short else ""), ""]
 
 
+# Causes whose rows are never an attempt, whatever else they record. A writer whose agreed tests the default branch broke
+# since planning ends before any model is started, and counts against neither the writer nor the planner (D-099).
+NEVER_COUNTED = frozenset({"tests_broken_by_default"})
+
+
 def ran(r):
-    """Whether a writer ran for the row. A row that ended before the run, at the gate, the budget or the workspace, is no attempt."""
+    """Whether a writer ran for the row. A row that ended before the run, at the gate, the budget, the workspace or the check
+    of the agreed tests, is no attempt."""
+    if r.get("cause") in NEVER_COUNTED:
+        return False
     return r["cost_usd"] is not None or bool(r.get("run_id"))
 
 
