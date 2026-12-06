@@ -1728,7 +1728,7 @@ The script builds the links so, and its tests check every ask on the records and
 
 **Decision.** It is filed as s13 in `subjects/met-norway/`, a bug from a maintainer in the form of s12: one criterion for each field of R-OUT-04 on both operations in Simplified and Raw output, one for the whole block, and a test for each that fails before the change. `product` is `sunrise/3.0` for both operations, named by the path and version of the requests `/sunrise/3.0/sun` and `/sunrise/3.0/moon` in section 2 of the specification, as the other products are. Simplified items keep `derived` and `derivedNote` (R-OUT-06), and raw items carry neither. Its tier is simple, its split `none` (D-071). It depends on ROA-18, which added both operations, and ROA-19, which gave their items `timeUtc` and the derived marking. ROA-19 depends on m10, the owner of R-OUT-04 to R-OUT-06, so the backlog check needs no exception for it.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 37 tasks, and the router's table is built again from the changed grading file (D-082).
+**Applied.** The backlog check and the policy's test of the backlog expect 37 tasks, and the router's table is built again from the changed grading file (D-082). s13 was filed as ROA-70 on 6 December 2026 and given the ready label in Todo.
 
 ## D-086 A workflow's source is built into its graph, and its export is compared with that graph in full
 
@@ -1746,7 +1746,7 @@ The script builds the links so, and its tests check every ask on the records and
 - an unused output ahead of a used one, which n8n stores as `null` and the graph as an empty list. It occurs once, the true output of `Loop stopped?`.
 - the workflow's `description`, `settings` and `nodeGroups`, which a source does not hold
 
-Nothing else differed. All 261 nodes, with every parameter, and every connection agreed with their sources, so no export and no source was changed.
+Nothing else differed. All 261 nodes, with every parameter, and every connection agreed with their sources, so no export was changed. In the source only a comment that named the old check was changed.
 
 Every refusal of the old check stays, and `workflows/test/check-workflows.test.mjs` has a case that fails when any of them is taken out: the allow list of fields, a credential by name alone, no webhook path but `set-when-imported`, nothing shaped like an email address, a key, a private key, a bearer token or a webhook path, no two nodes on one place of the canvas, one sticky note for each lane, and the four-digit `\u` escape at U+00A0 or above. The refusal of `${` goes, and a case shows a template with `${` built and compared as JavaScript reads it. The escape rule is now applied to the code as it is built, so a `\u2028` written once in a source's template becomes the character itself before the check sees it. The check therefore also refuses U+2028 and U+2029 as characters in a Code node, which keeps the protection the old check gave against that form.
 
