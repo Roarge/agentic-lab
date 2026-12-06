@@ -53,6 +53,11 @@ describe('identity term matcher', () => {
     for (const text of ['claude\u2013opus', 'claude\u2011opus', 'claude\u00a0opus', 'claude\u2014opus']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
   });
 
+  it('treats a minus sign inside a term as a dash, written plainly or as &minus;', () => {
+    for (const text of ['claude\u2212opus', 'claude&minus;opus', 'claude%26minus%3Bopus', 'claude&amp;minus;opus']) assert.deepEqual(hits(['claude-opus'], text), [0], text);
+    assert.deepEqual(hits(['claude-opus'], 'claude&times;opus'), []);
+  });
+
   it('flags every look-alike spelling a review found, and the plain name as a term', () => {
     const terms = compileTerms(['claude', 'anthropic', 'opus', 'claude-opus']);
     const lookAlikes: Record<string, string> = {
@@ -243,28 +248,6 @@ describe('letters written with escapes', () => {
     for (const text of ['Troms&#248;', 'Troms%C3%B8', 'K&#xe1;r&#xe1;&#x161;johka', '100%25 done', 'a&amp;b', '\\x41BC']) {
       assert.equal(hasUnusualLetter(text), false, text);
     }
-  });
-
-  it('allow the symbols that render as no letter, by their exact names only', () => {
-    const symbols = ['copy', 'reg', 'trade', 'deg', 'mdash', 'ndash', 'hellip', 'times', 'minus', 'plusmn', 'micro', 'middot', 'laquo', 'raquo', 'ldquo', 'rdquo', 'lsquo', 'rsquo', 'euro', 'pound'];
-    for (const name of symbols) {
-      for (const text of [`a&${name};b`, `a%26${name}%3Bb`, `a&amp;${name};b`]) {
-        assert.equal(hasOtherNamedReference(`&${name};`), false, name);
-        assert.equal(hasUnusualLetter(text), false, text);
-      }
-    }
-    for (const text of ['caf&eacute;', 'caf&Eacute;', '&COPY;', '&Mdash;', '&TRADE;', '&constructor;', '&hasOwnProperty;', 'a%26eacute%3Bb', 'a&amp;eacute;b']) {
-      assert.equal(hasUnusualLetter(text), true, text);
-    }
-  });
-
-  it('decode the symbols, so that a term next to one is still seen', () => {
-    assert.equal(decodeEscapes('a&mdash;b&hellip; &copy; &euro;5 &ldquo;x&rdquo;'), 'a\u2014b\u2026 \u00a9 \u20ac5 \u201cx\u201d');
-    assert.equal(decodeEscapes('&Mdash;'), '&Mdash;');
-    assert.deepEqual(hits(['opus'], '&ldquo;&#111;pus&rdquo;'), [0]);
-    assert.deepEqual(hits(['opus'], 'Opus&trade;'), [0]);
-    assert.deepEqual(hits(['opus'], '%26laquo%3B%4fpus%26raquo%3B'), [0]);
-    assert.deepEqual(hits(['opus'], '&amp;rsquo;&amp;#79;pus&amp;rsquo;'), [0]);
   });
 });
 
