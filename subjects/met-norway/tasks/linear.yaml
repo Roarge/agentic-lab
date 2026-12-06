@@ -218,6 +218,9 @@ issues:
   s13:
     key: ROA-70
     uuid: 2039f0e7-d986-4dfc-8292-eb38ae5a6246
+  m12:
+    key: ROA-71
+    uuid: 8043b910-0cd6-4b60-93a2-88f45f8b52e7
 relations:
 - - h01
   - h02
@@ -320,9 +323,13 @@ relations:
 - - m10
   - s08
 - - m11
+  - m12
+- - m11
   - s12
 - - s01
   - m03
+- - s01
+  - m12
 - - s01
   - s02
 - - s02
@@ -339,6 +346,8 @@ relations:
   - m07
 - - s06
   - h06
+- - s06
+  - m12
 - - s07
   - h06
 - - s08
