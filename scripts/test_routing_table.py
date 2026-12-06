@@ -260,9 +260,14 @@ class TheTable(unittest.TestCase):
 
     def test_a_cap_is_the_run_cap_unless_the_rules_give_one(self):
         t = real_table()
-        self.assertTrue(all(v["cost_cap_usd"] == LOOP["run"]["caps"]["cost_usd"] for v in t["variants"]))
+        own = {(v["model"], v["effort"]): v["cost_cap_usd"] for v in ROUTING["variants"] if "cost_cap_usd" in v}
+        self.assertEqual(own, {("claude-opus-5-5", "medium"): 2.5, ("claude-opus-5-5", "high"): 2.5, ("kimi-k3", "medium"): 2.5,
+                               ("glm-5p3", "medium"): 2.0, ("kimi-k3p1-pro", "medium"): 1.5, ("minimax-m3", "medium"): 1.5})
+        self.assertTrue(all(v["cost_cap_usd"] == own.get((v["model"], v["effort"]), LOOP["run"]["caps"]["cost_usd"]) for v in t["variants"]))
         self.assertEqual(t["planner"]["cost_cap_usd"], LOOP["planner"]["caps"]["cost_usd"])
         routing = copy.deepcopy(ROUTING)
+        for v in routing["variants"]:
+            v.pop("cost_cap_usd", None)
         routing["variants"][2]["cost_cap_usd"] = 2.5
         self.assertEqual(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), [])
         log = [plan(1)]
@@ -271,6 +276,23 @@ class TheTable(unittest.TestCase):
         for bad in (0, -1, "1", 99, True):
             routing["variants"][2]["cost_cap_usd"] = bad
             self.assertTrue(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), bad)
+
+    def test_each_cap_is_the_most_for_the_reference_and_else_twice_the_one_run_on_record(self):
+        # The harness probe on ROA-5 wrote one change with each model, rows 14 to 23. A variant's cap is at least twice that
+        # run, rounded up to the next USD 0.50 and at most replay.max_cost_usd, and the reference has the most at both efforts.
+        log = {r["id"]: r for r in rt.results.lines_of(rt.results.RECORDS / "run-log" / "rows.jsonl")}
+        most, run_cap = LOOP["replay"]["max_cost_usd"], LOOP["run"]["caps"]["cost_usd"]
+        caps = {(v["model"], v["effort"]): v.get("cost_cap_usd", run_cap) for v in ROUTING["variants"]}
+        reference = ROUTING["reference"]["model"]
+        probed = set()
+        for i in range(14, 24):
+            r = log[i]
+            self.assertEqual((r["issue_key"], r["stage"], r["source"]), ("ROA-5", "write", "replay"), i)
+            want = most if r["model"] == reference else max(run_cap, min(most, math.ceil(2 * r["cost_usd"] / 0.5) * 0.5))
+            self.assertEqual(caps[(r["model"], r["effort"])], want, i)
+            probed.add(r["model"])
+        self.assertEqual(caps[(reference, "high")], most)
+        self.assertEqual(probed | {"claude-haiku-5-5"}, {v["model"] for v in ROUTING["variants"]})
 
     def test_with_counted_runs_of_the_reference_the_lowest_expected_cost_becomes_the_default(self):
         t = synthetic(ref_runs=2, ref_passes=2)

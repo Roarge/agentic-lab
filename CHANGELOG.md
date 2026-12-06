@@ -10,6 +10,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- In `config/routing.yaml`, caps of USD 2.50 for `claude-opus-5-5` at both efforts and for `kimi-k3`, USD 2.00 for `glm-5p3` and USD 1.50 for `kimi-k3p1-pro` and `minimax-m3`, each the most `replay.max_cost_usd` allows for the reference and otherwise at least twice the model's one writer run on ROA-5, with a test that holds them to it. `override.allowed` is `false`, and the comment on the stronger step and the last attempt says what D-082 says. Proposed in a pull request of its own and merged by hand.
 - `scripts/check-backlog.py` and the policy's test of the backlog expect 35 tasks, and the backlog check accepts m11's requirements without a dependency on their owners. `scripts/results.py` leaves out a task that has no Linear key yet (D-081).
 
 ## 2026-12-05

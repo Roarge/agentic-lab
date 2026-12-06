@@ -41,8 +41,10 @@
 # run.caps.cost_usd in config/loop.yaml otherwise, at most
 # replay.max_cost_usd. A run stopped at its cap fails on the cap and not on
 # its work, and a dearer variant reaches it sooner. The reference has the
-# higher cap at both efforts, and kimi-k3, whose one writer run on record
-# cost USD 1.18 (row 22, the harness probe on ROA-5), has it too.
+# most allowed at both efforts. Another variant has at least twice its one
+# writer run on record, the harness probe on ROA-5 (rows 14 to 23), rounded
+# up to the next USD 0.50: kimi-k3 USD 1.18, glm-5p3 USD 0.82, kimi-k3p1-pro
+# USD 0.68 and minimax-m3 USD 0.54. The numbers are in pull request 64.
 variants:
   - { model: claude-haiku-5-5, effort: medium }
   - { model: claude-sonnet-5-5, effort: medium }
@@ -51,10 +53,10 @@ variants:
   - { model: glm-5p3-flash, effort: medium }
   - { model: deepseek-v4p1-flash-1017, effort: medium }
   - { model: hy4-flash, effort: medium }
-  - { model: minimax-m3, effort: medium }
-  - { model: glm-5p3, effort: medium }
+  - { model: minimax-m3, effort: medium, cost_cap_usd: 1.5 }
+  - { model: glm-5p3, effort: medium, cost_cap_usd: 2.0 }
   - { model: qwen4-max, effort: medium }
-  - { model: kimi-k3p1-pro, effort: medium }
+  - { model: kimi-k3p1-pro, effort: medium, cost_cap_usd: 1.5 }
   - { model: kimi-k3, effort: medium, cost_cap_usd: 2.5 }
 
 # The router chooses only a variant whose model is admitted and not held out
@@ -137,11 +139,6 @@ rule:
   confidence: 0.95        # one-sided, exact binomial bound on counted runs
   margin: 0.10
   minimum_runs: 5
-  # A stronger attempt goes to the admitted variant with the next higher pass
-  # estimate in the cell. A variant without a seed stands on its counted
-  # runs alone, and is such a step only once it has this many at the
-  # difficulty, as many as a challenger needs.
-  ladder_minimum_runs: 5
 
 training:
   # A cell is open while the rule could still go either way: the challenger
@@ -167,8 +164,11 @@ training:
 # every attempt starts again from the agreed tests, told how the earlier one
 # ended (D-069). No attempt builds on an earlier attempt's branch.
 #   same_variant      the variant of the failed attempt writes again
-#   stronger_variant  the next admitted variant with a higher pass estimate in
-#                     the cell, or the reference when there is none
+#   stronger_variant  the first admitted variant up the cell's ladder that is
+#                     above the failed one, by its model's published figure or
+#                     a higher effort of the same model, and has a higher pass
+#                     estimate, else the reference, and the failed variant
+#                     again when it is above the reference (D-082)
 #   person            no further attempt by itself, a person decides
 # A failed check carries no judgement of the author, so it goes to the same
 # variant. A review that fails the change says same_author or stronger_author
@@ -177,7 +177,7 @@ training:
 # same_author. A weakened check goes to a person (D-077), and so does every
 # cause that the runbook does not send round. The last attempt under
 # attempts.max goes to the reference variant, unless the cause sends the issue
-# to a person.
+# to a person or the failed attempt was on a variant above the reference.
 escalation:
   check_failed: same_variant
   check_timed_out: same_variant
@@ -190,7 +190,7 @@ escalation:
 
 override:
   # The planner is told nothing of models, routes or the table, so it does
-  # not route against the default (D-081, which narrows D-022). Showing it
+  # not route against the default (D-082, which narrows D-022). Showing it
   # the default and the models would be needed to let it.
   allowed: false
 

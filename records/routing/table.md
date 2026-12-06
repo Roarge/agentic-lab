@@ -82,7 +82,7 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The table the router reads
 
-`config/generated/routing-table.json` is written with this record from the same files, as version `566-fbe130fc368e`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
+`config/generated/routing-table.json` is written with this record from the same files, as version `566-cf58ec7c7fbf`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
 
 | Difficulty | Default | Rule | E(reference) | A stronger attempt after `claude-haiku-5-5` medium |
 |---|---|---|---|---|
@@ -103,20 +103,20 @@ What it answers, on this table. The control service gives the same answer to eac
 | write | hard | 2 | `claude-haiku-5-5` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-haiku-5-5` medium by `same_variant`, cap USD 1 |
 | write | hard | 2 | `claude-haiku-5-5` medium, `check_timed_out` | anthropic 100, fireworks 100 | `claude-haiku-5-5` medium by `same_variant`, cap USD 1 |
 | write | hard | 2 | `claude-haiku-5-5` medium, `review_blocking`, `same_author` | anthropic 100, fireworks 100 | `claude-haiku-5-5` medium by `same_variant`, cap USD 1 |
-| write | simple | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `stronger_variant`, cap USD 1 |
-| write | medium | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `stronger_variant`, cap USD 1 |
+| write | simple | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `stronger_variant`, cap USD 2.5 |
+| write | medium | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `stronger_variant`, cap USD 2.5 |
 | write | hard | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 100, fireworks 100 | `claude-sonnet-5-5` medium by `stronger_variant`, cap USD 1 |
 | write | hard | 2 | `claude-haiku-5-5` medium, `review_blocking` | anthropic 100, fireworks 100 | `claude-haiku-5-5` medium by `same_variant`, cap USD 1 |
 | write | hard | 2 | `claude-haiku-5-5` medium, `review_weakened_check` | anthropic 100, fireworks 100 | `person` |
 | write | hard | 2 | `claude-haiku-5-5` medium, `identity_leak` | anthropic 100, fireworks 100 | `person` |
-| write | hard | 5 | `claude-haiku-5-5` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `reference_last`, cap USD 1 |
+| write | hard | 5 | `claude-haiku-5-5` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `reference_last`, cap USD 2.5 |
 | write | medium | 5 | `claude-haiku-5-5` medium, `review_weakened_check` | anthropic 100, fireworks 100 | `person` |
 | update | simple | 1 | pull request by `claude-haiku-5-5` medium | anthropic 100, fireworks 100 | `claude-haiku-5-5` medium by `pull_request_writer`, cap USD 1 |
-| update | simple | 1 | pull request by `qwen4-max` medium | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `pull_request_writer`, cap USD 1, passed over `qwen4-max` medium (held_out) |
-| write | hard | 2 | `qwen4-max` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `same_variant`, cap USD 1, passed over `qwen4-max` medium (held_out) |
-| update | simple | 1 | pull request by `no-such-model` medium | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `pull_request_writer`, cap USD 1, passed over `no-such-model` medium (not_configured) |
-| write | hard | 2 | `no-such-model` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `same_variant`, cap USD 1, passed over `no-such-model` medium (not_configured) |
-| write | medium | 5 | `claude-opus-5-5` high, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` high by `same_variant`, cap USD 1 |
+| update | simple | 1 | pull request by `qwen4-max` medium | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `pull_request_writer`, cap USD 2.5, passed over `qwen4-max` medium (held_out) |
+| write | hard | 2 | `qwen4-max` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `same_variant`, cap USD 2.5, passed over `qwen4-max` medium (held_out) |
+| update | simple | 1 | pull request by `no-such-model` medium | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `pull_request_writer`, cap USD 2.5, passed over `no-such-model` medium (not_configured) |
+| write | hard | 2 | `no-such-model` medium, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` medium by `same_variant`, cap USD 2.5, passed over `no-such-model` medium (not_configured) |
+| write | medium | 5 | `claude-opus-5-5` high, `check_failed` | anthropic 100, fireworks 100 | `claude-opus-5-5` high by `same_variant`, cap USD 2.5 |
 | write | simple | 2 | `claude-opus-5-5` high, `review_blocking`, `stronger_author` | anthropic 0.5, fireworks 100 | `budget`, passed over `claude-opus-5-5` high (budget) |
 | plan | none | 1 | first | anthropic 100, fireworks 100 | `claude-opus-5-5` high by `planner_reference`, cap USD 3 |
 | plan | none | 1 | first | anthropic 1, fireworks 100 | `budget`, passed over `claude-opus-5-5` high (budget) |
