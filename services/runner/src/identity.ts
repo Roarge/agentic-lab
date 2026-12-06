@@ -19,7 +19,10 @@
 // short allow list (ASCII, Latin-1 Supplement and the Sami letters) is reported
 // apart, without a term, since a look-alike spelling needs one. It catches
 // the configured names and their look-alikes, and not a paraphrase or an
-// encoding such as spaced letters or an HTML entity.
+// encoding such as spaced letters. A line is matched as well after one pass of
+// decoding: HTML character references, percent-escapes and \x escapes are
+// replaced by the characters they stand for, and the non-breaking space by a
+// space, so that cl&#97;ude, cl%61ude and cl\x61ude are found.
 //
 // A hit records where it is and the index of the term, never the matched
 // text or the term, so that it can be shown to a reviewer.
@@ -44,6 +47,39 @@ const IGNORED = /[\p{Default_Ignorable_Code_Point}\p{M}]/gu;
 /** NFKD, with default-ignorable code points and combining marks removed. Case is kept. */
 export function cleanText(text: string): string {
   return text.normalize('NFKD').replace(IGNORED, '');
+}
+
+const NAMED_REFERENCES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+
+/** The character of a code point, or undefined for one that is not a scalar value. */
+function charOf(cp: number): string | undefined {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff && (cp < 0xd800 || cp > 0xdfff) ? String.fromCodePoint(cp) : undefined;
+}
+
+/** A run of percent-escapes as UTF-8, or byte by byte as Latin-1 when it is not UTF-8. */
+function decodePercent(run: string): string {
+  try {
+    return decodeURIComponent(run);
+  } catch {
+    return run.replace(/%([0-9a-f]{2})/giu, (_m, h: string) => String.fromCharCode(parseInt(h, 16)));
+  }
+}
+
+/**
+ * One pass of decoding, for matching only: HTML character references (decimal,
+ * hexadecimal and the few named ones), percent-escapes and \x escapes become
+ * the characters they stand for, and the non-breaking space a space. A text
+ * encoded twice is decoded once.
+ */
+export function decodeEscapes(text: string): string {
+  return text
+    .replace(/&(?:#x([0-9a-f]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));/giu, (m: string, hex?: string, dec?: string, name?: string) => {
+      if (name !== undefined) return NAMED_REFERENCES[name.toLowerCase()] ?? m;
+      return charOf(hex !== undefined ? parseInt(hex, 16) : parseInt(dec ?? '', 10)) ?? m;
+    })
+    .replace(/(?:%[0-9a-f]{2})+/giu, decodePercent)
+    .replace(/\\x([0-9a-f]{2})/giu, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\u00a0/gu, ' ');
 }
 
 /** A space at every camel-case and letter-to-digit boundary. */
@@ -131,8 +167,10 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     size: patterns.length,
     lineHits(line) {
       if (patterns.length === 0) return [];
-      const clean = foldText(line);
-      const forms = [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
+      const forms = [...new Set([line, decodeEscapes(line)])].flatMap((text) => {
+        const clean = foldText(text);
+        return [clean.toLowerCase(), splitTokens(clean).toLowerCase()];
+      });
       const hits: number[] = [];
       patterns.forEach((re, i) => {
         if (forms.some((form) => re.test(form))) hits.push(i);

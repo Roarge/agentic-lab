@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { compileTerms, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
+import { compileTerms, decodeEscapes, hasUnusualLetter, IdentityTermError, scanText, scanUnusualLetters, termProblem } from '../src/identity.js';
 
 function hits(terms: string[], text: string): number[] {
   return compileTerms(terms).lineHits(text);
@@ -155,5 +155,26 @@ describe('identity term matcher', () => {
     assert.throws(() => compileTerms(['ok', 'b[']), IdentityTermError);
     assert.throws(() => compileTerms(Array.from({ length: 201 }, (_, i) => `t${String(i)}x`)), IdentityTermError);
     assert.equal(termProblem('claude-opus 5.5/x_y'), undefined);
+  });
+});
+
+describe('names written with escapes', () => {
+  const matcher = compileTerms(['secretmodel', 'big lab']);
+  it('are found through HTML references, percent-escapes and \\x escapes', () => {
+    for (const text of ['secr&#101;tmodel', 'secr&#x65;tmodel', 'secr&#X65;tmodel', 'secr%65tmodel', 'secr%C3%A9tmodel', 'secr\\x65tmodel', 'big&nbsp;lab', 'big%20lab', 'big lab', 'big&#160;lab']) {
+      assert.deepEqual(matcher.lineHits(`made by ${text}.`).length, 1, text);
+    }
+  });
+
+  it('decode once, and leave what is not an escape as it is', () => {
+    assert.equal(decodeEscapes('a&amp;b &lt;c&gt; &quot;d&quot; &apos;e&apos;'), 'a&b <c> "d" \'e\'');
+    assert.equal(decodeEscapes('100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ'), '100% sure, %zz, &#xD800; &#99999999; &bogus; \\xZZ');
+    assert.equal(decodeEscapes('%E9t%C3%A9'), 'été');
+    assert.equal(decodeEscapes('&amp;#101;'), '&#101;');
+  });
+
+  it('keep a name found as the text stands', () => {
+    assert.deepEqual(matcher.lineHits('secretmodel%20'), [0]);
+    assert.deepEqual(matcher.lineHits('plain text, 50% done'), []);
   });
 });
