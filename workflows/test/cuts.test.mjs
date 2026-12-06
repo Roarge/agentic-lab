@@ -19,6 +19,8 @@ const ALLOWED = {
   'list.slice(0, -1)': 'a list of words, all but the last',
   'what.slice(0, -1)': 'a list of words, all but the last',
   'head.slice(0, 12)': 'a commit hash from GitHub',
+  'String(headCheck.head).slice(0, 12)': 'a commit hash from GitHub',
+  'String(headCheck.reviewed).slice(0, 12)': 'a commit hash the runner checked',
   'defaultSha.slice(0, 12)': 'a commit hash from GitHub',
   'h.head_sha.slice(0, 12)': 'a commit hash from GitHub',
   'h.default_sha.slice(0, 12)': 'a commit hash from GitHub',
