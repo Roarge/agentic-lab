@@ -24,7 +24,7 @@ import {
 import { converse, type Step } from './session.js';
 import { endLeftovers, initAtOne, listProcesses, standing } from './processes.js';
 import { PLUGIN_NAME, collectSkills, freshPlugin, pluginMatches, removePlugin, type SkillsCollected, type SkillsPrepared } from './skills.js';
-import { parseTask, type Task } from './task.js';
+import { parseTask, TASK_TOOLS, type Task } from './task.js';
 
 export const TASK_DIR = '/task';
 export const TASK_FILE = '/task/task.json';
@@ -33,10 +33,20 @@ export const OUT_DIR = '/out';
 
 // The tools the agent has: read, edit, write, search, the shell, and the
 // Skill tool for the skills of the workspace (see skills.ts).
-export const AGENT_TOOLS = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', 'Skill'];
+export const AGENT_TOOLS: string[] = [...TASK_TOOLS];
 // Named again as deny rules, so that no setting can bring them back.
 export const DENIED_TOOLS = ['WebFetch', 'WebSearch', 'Agent', 'NotebookEdit', 'Workflow'];
 export const SETTING_SOURCES: [] = [];
+
+/** The tools refused to a task: the deny list, and each tool of AGENT_TOOLS the task does not give. */
+export function deniedFor(task: Task): string[] {
+  return [...DENIED_TOOLS, ...AGENT_TOOLS.filter((t) => !task.tools.includes(t))];
+}
+
+/** Whether an init message reports a tool of AGENT_TOOLS that the task does not give. */
+export function toolsWider(reported: readonly string[] | null | undefined, task: Task): boolean {
+  return (reported ?? []).some((t) => AGENT_TOOLS.includes(t) && !task.tools.includes(t));
+}
 
 // Passed inline as flag settings. No settings file is read.
 export const INLINE_SETTINGS = {
@@ -102,9 +112,9 @@ export function agentOptions(
     // run stops when the init message reports others (pluginSkillsDiffer).
     plugins: skills.pluginDir === null ? [] : [{ type: 'local', path: skills.pluginDir, skipMcpDiscovery: true }],
     skills: skills.names.map((name) => `${PLUGIN_NAME}:${name}`),
-    tools: AGENT_TOOLS,
-    allowedTools: AGENT_TOOLS,
-    disallowedTools: DENIED_TOOLS,
+    tools: [...task.tools],
+    allowedTools: [...task.tools],
+    disallowedTools: deniedFor(task),
     permissionMode: 'dontAsk',
     // The prompt is delivered as written: no @path expansion and no slash commands.
     verbatimPrompts: true,
@@ -169,9 +179,9 @@ export function appliedFor(task: Task, env: Record<string, string>, skills: Skil
     max_turns: task.max_turns,
     disable_experimental_betas: task.disable_experimental_betas,
     permission_mode: 'dontAsk',
-    tools: [...AGENT_TOOLS],
-    allowed_tools: [...AGENT_TOOLS],
-    denied_tools: [...DENIED_TOOLS],
+    tools: [...task.tools],
+    allowed_tools: [...task.tools],
+    denied_tools: deniedFor(task),
     setting_sources: [...SETTING_SOURCES],
     inline_settings: INLINE_SETTINGS,
     skills: { plugin: PLUGIN_NAME, names: [...skills.names], refused: skills.refused.map((r) => ({ ...r })), sha256: skills.sha256 },
@@ -223,7 +233,7 @@ export async function run(): Promise<number> {
     const env = agentEnv(task, process.env);
     // Read before the agent starts, so the skills are those of the commit the
     // run began at. Each step gets its own copy of them (skillsForStep).
-    const collected = collectSkills(WORKSPACE);
+    const collected = collectSkills(task.skills_root);
     const skills: SkillsPrepared = { pluginDir: null, names: collected.names, refused: collected.refused, sha256: collected.sha256 };
     let pluginDir: string | null = null;
     // Only as PID 1 of its container, or as the one child of an init there, does
@@ -288,6 +298,11 @@ export async function run(): Promise<number> {
           if (pluginDir !== null && !pluginMatches(collected, pluginDir)) {
             error ??= 'the copy of the skills changed while the agent started';
             progress('skills_changed', {});
+            abort.abort();
+          }
+          if (toolsWider(seenInit.tools, current)) {
+            error ??= 'the agent was offered a tool the task does not give';
+            progress('tools_differ', { seen: (seenInit.tools ?? []).slice(0, 40) });
             abort.abort();
           }
           if (pluginSkillsDiffer(seenInit.skills, collected.names)) {
