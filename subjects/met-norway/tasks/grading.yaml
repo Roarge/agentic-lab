@@ -58,6 +58,7 @@ tasks:
   - {id: s12, tier: simple, split: none, kind: Bug, requester: Maintainer, depends_on: [m06, m11, s09], requirements: [], also_verifies: [R-OUT-04, R-OUT-05], scope: "Weather Alert and Nowcast items carry the full source block with their product, as the items of the other resources already do"}
   - {id: s13, tier: simple, split: none, kind: Bug, requester: Maintainer, depends_on: [m07, s08], requirements: [], also_verifies: [R-OUT-04, R-OUT-05, R-OUT-06], scope: "Sun and Moon items carry the full source block with their product, as the items of the other resources already do"}
   - {id: m12, tier: medium, split: none, kind: Bug, requester: Maintainer, depends_on: [s01, s06, m11], requirements: [], also_verifies: [R-ER-11, R-AL-01, R-AL-02, R-AL-03, R-AL-11], scope: "A value refused before a request gives an error item under Continue On Fail on every operation, a Weather Alert filter that resolves to null counts as empty, and the County description says one or two digits"}
+  - {id: m13, tier: medium, split: none, kind: Bug, requester: Maintainer, depends_on: [h02, h08, x01], requirements: [], also_verifies: [R-REQ-02, R-CA-07, R-CA-08], scope: "A 304 or an empty body that MET sends with a content-encoding is passed on as empty and never decoded, so revalidation works against MET's real headers"}
 
   # Not graded. Part of the package, not of the task set.
   - {id: x01, tier: none, split: none, kind: Feature, requester: User, depends_on: [m03], requirements: [R-TX-01, R-TX-02], also_verifies: [R-OUT-11], scope: "Text Forecast operation"}
