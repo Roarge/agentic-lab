@@ -9,7 +9,7 @@
 // The second part holds what the builder does with the three shapes no export of this repository has, fan-out from
 // one output, a merge input other than the first and an error output, against the form n8n stored them in on
 // 6 December 2026 (fixtures/connection-shapes.json, read through n8n's MCP server from a workflow made for it).
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { cases as counter, graphOf, paramsOf, targets, sources, conditionOf } from './lib.mjs';
 import { buildSource } from '../build/graph.mjs';
 import { compare } from '../../scripts/check-workflows.mjs';
@@ -100,6 +100,51 @@ for (const [choice, anthropic, fireworks, next] of [
   ok(`${fireworks}: sends the Fireworks key`, same(f.credentials, { httpBearerAuth: { name: 'Bearer Auth account' } })
     && f.parameters.authentication === 'genericCredentialType' && f.parameters.genericAuthType === 'httpBearerAuth', shown(f.credentials));
   ok(`${choice}: both keys lead on to ${next}`, same(targets(F, anthropic), [next]) && same(targets(F, fireworks), [next]));
+}
+
+// ------------------------------------------------------------------ every guard of every workflow, by rule
+
+// Each IF and Switch node of every workflow source is a guard. Its condition and the nodes each output leads to are
+// pinned in fixtures/guards.json, and so are the outputs of every node that leads into a guard, and the sources of every
+// node a guard's output leads to. A guard without a pin fails, as does a pin without its guard, so the list cannot fall
+// behind the sources. A change to a guard is made in the source, in n8n and in the pins together, and the pins are what
+// a review of the change reads. GUARD_PINS=write writes the file from the sources as they are.
+const GUARD_TYPES = ['n8n-nodes-base.if', 'n8n-nodes-base.switch'];
+const SOURCES = readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js')).sort();
+const pinsOf = (file) => {
+  const g = graphOf(file);
+  const guards = g.nodes.filter((n) => GUARD_TYPES.includes(n.type)).map((n) => n.name);
+  const outs = (name) => (g.connections[name] ? g.connections[name].main.map((list) => (list || []).map((t) => [t.node, t.index])) : []);
+  const into = (name) => {
+    const found = [];
+    for (const [from, c] of Object.entries(g.connections)) c.main.forEach((list, output) => { if ((list || []).some((t) => t.node === name)) found.push([from, output]); });
+    return found.sort((x, y) => (x[0] + x[1] < y[0] + y[1] ? -1 : 1));
+  };
+  const pins = { guards: {}, before: {}, after: {} };
+  for (const name of guards) {
+    const n = g.node(name);
+    pins.guards[name] = { decides: n.type === 'n8n-nodes-base.if' ? n.parameters.conditions : n.parameters.rules, outputs: outs(name) };
+    for (const [from] of into(name)) if (!guards.includes(from)) pins.before[from] = outs(from);
+    for (const list of outs(name)) for (const [to] of list) pins.after[to] = into(to);
+  }
+  for (const part of Object.values(pins)) for (const k of Object.keys(part).sort()) { const v = part[k]; delete part[k]; part[k] = v; }
+  return pins;
+};
+const GUARDS_FILE = new URL('./fixtures/guards.json', import.meta.url);
+if (process.env.GUARD_PINS === 'write') writeFileSync(GUARDS_FILE, JSON.stringify(Object.fromEntries(SOURCES.map((f) => [f, pinsOf(f)])), null, 1) + '\n');
+const PINNED = JSON.parse(readFileSync(GUARDS_FILE, 'utf8'));
+ok('every workflow source has its pins, and no pins are left for a source that is gone', same(Object.keys(PINNED).sort(), SOURCES), shown(Object.keys(PINNED)));
+for (const file of SOURCES) {
+  const now = pinsOf(file);
+  const held = PINNED[file] || { guards: {}, before: {}, after: {} };
+  for (const [part, what] of [['guards', 'guard'], ['before', 'node before a guard'], ['after', 'node after a guard']]) {
+    const names = [...new Set([...Object.keys(now[part]), ...Object.keys(held[part] || {})])].sort();
+    for (const name of names) {
+      if (!(name in (held[part] || {}))) { ok(`${file}: the ${what} ${name} is pinned`, false, 'no pin'); continue; }
+      if (!(name in now[part])) { ok(`${file}: the pin of the ${what} ${name} has its node`, false, 'no such node in the source'); continue; }
+      ok(`${file}: the ${what} ${name} is as pinned`, same(now[part][name], held[part][name]), shown(now[part][name]).slice(0, 300));
+    }
+  }
 }
 
 // ------------------------------------------------------------------ fan-out, merge inputs and error outputs
