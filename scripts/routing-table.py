@@ -426,6 +426,21 @@ def above(t, w, v):
     return w == tag(t["reference"]) and b["figure"] is None
 
 
+def rule_link(t, ladder, v):
+    """The variant a stronger attempt after v goes to, a tag, on a difficulty's ladder: the first variant up the ladder that
+    is above v, with a higher estimate when v has one, else the reference, and v itself when v is above the reference."""
+    ref = tag(t["reference"])
+    est = next((x["pass_estimate"] for x in ladder if tag(x) == v), None)
+    up = next((x for x in ladder if above(t, tag(x), v) and (est is None or x["pass_estimate"] > est)), None)
+    return tag(up) if up else v if above(t, v, ref) else ref
+
+
+def wrong_links(t):
+    """Each difficulty and variant whose link in the table t is not the one the rule gives."""
+    return [(d, v) for d in DIFFICULTIES for v, w in t["difficulties"][d]["stronger"].items()
+            if tag(w) != rule_link(t, t["difficulties"][d]["ladder"], v)]
+
+
 def estimated_cost(models, model, ref_runs):
     """What one attempt of the model would cost at the reference's mean token counts in the cell, at the model's own list
     prices, with the reference's mean review. The Run log keeps one count of cache writes, the two lifetimes together, so
@@ -476,11 +491,9 @@ def table(routing, seeds, models, loop, log, split, findings, inputs_sha):
         # above. Every variant but the reference has a link, the ones that are not admitted too.
         stronger = {}
         for v in order:
-            if v == ref:
-                continue
-            est = next((x["pass_estimate"] for x in ladder if key(x) == v), None)
-            up = next((x for x in ladder if above(known, tag(x), tag(v)) and (est is None or x["pass_estimate"] > est)), None)
-            stronger[tag(v)] = plain(key(up)) if up else plain(v) if above(known, tag(v), tag(ref)) else plain(ref)
+            if v != ref:
+                model, _, effort = rule_link(known, ladder, tag(v)).partition("@")
+                stronger[tag(v)] = {"model": model, "effort": effort}
 
         ref_runs, ref_passes, ref_est, _ = stats(ref)
         default, word, e_ref = writer, "no_choice", None
@@ -1010,6 +1023,8 @@ def main():
             sys.exit("records/routing/table.md is not what scripts/routing-table.py would write. Run npm run results.")
         if not GENERATED.exists() or GENERATED.read_text() != text:
             sys.exit("config/generated/routing-table.json is not what scripts/routing-table.py would write. Run npm run results.")
+        if wrong_links(the_table):
+            sys.exit("config/generated/routing-table.json has a stronger link that is not the one the rule gives.")
         print("config/routing.yaml holds, and records/routing/table.md and config/generated/routing-table.json are up to date")
         return
     if sys.argv[1:]:

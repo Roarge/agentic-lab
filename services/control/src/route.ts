@@ -450,7 +450,7 @@ export function above(t: Pick<RoutingTable, 'variants' | 'reference'>, w: string
  * reference is a variant of the table, each model has one provider and one
  * figure, the planner's model is on its provider, each ladder holds admitted
  * variants once in the script's order, and each variant but the reference
- * has a link that goes up its ladder to a variant above it, to the
+ * has the link the rule gives: the first variant up its ladder above it, the
  * reference, or nowhere when it is itself above the reference.
  */
 function consistent(t: RoutingTable): void {
@@ -483,11 +483,12 @@ function consistent(t: RoutingTable): void {
     for (const [v, link] of row.stronger) {
       const w = tag(link);
       if (!t.variants.has(v) || !t.variants.has(w)) bad(`${where}.stronger`, 'has a link from or to a variant the table lacks');
+      // The rule's link: the first variant up the ladder that is above v, with a higher estimate when v has one, else the
+      // reference, and v itself when v is above the reference. rule_link in the script.
       const fromEstimate = estimate.get(v);
-      const toEstimate = estimate.get(w);
-      const up = toEstimate !== undefined && above(t, w, v) && (fromEstimate === undefined || toEstimate > fromEstimate);
-      const ok = w === v ? above(t, v, ref) : w === ref ? !above(t, v, ref) : up;
-      if (!ok) bad(`${where}.stronger`, 'has a link that does not go up the ladder to a variant above, or to the reference');
+      const first = row.ladder.find((x) => above(t, x.tag, v) && (fromEstimate === undefined || x.estimate > fromEstimate));
+      const want = first !== undefined ? first.tag : above(t, v, ref) ? v : ref;
+      if (w !== want) bad(`${where}.stronger`, 'has a link that is not the first variant up the ladder above it, or the reference, as the rule gives');
     }
   }
 }

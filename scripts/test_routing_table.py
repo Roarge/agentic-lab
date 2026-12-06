@@ -313,6 +313,16 @@ class TheTable(unittest.TestCase):
                     elif w != ref:
                         self.assertTrue(rt.above(t, w, v) and w in est and (v not in est or est[w] > est[v]), (d, v, w))
 
+    def test_a_link_past_the_first_rung_that_qualifies_is_found(self):
+        t = real_table()
+        self.assertEqual(rt.wrong_links(t), [])
+        for d, v, w in (("simple", "glm-5p3-flash@medium", "glm-5p3@medium"), ("hard", "claude-haiku-5-5@medium", "claude-opus-5-5@medium"),
+                        ("medium", "kimi-k3@medium", "kimi-k3p1-pro@medium")):
+            made = copy.deepcopy(t)
+            model, _, effort = w.partition("@")
+            made["difficulties"][d]["stronger"][v] = {"model": model, "effort": effort}
+            self.assertEqual(rt.wrong_links(made), [(d, v)])
+
     def test_the_links_on_the_records(self):
         t = real_table()
         ref = t["reference"]
