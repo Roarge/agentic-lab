@@ -1,8 +1,9 @@
 // Source of the n8n workflow "Issue to pull request". It is created and
 // changed through n8n's MCP server from this file, and exported to
-// workflows/ with credentials stripped. Credentials are set by name after
-// creation and never appear here.
-import { workflow, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+// workflows/ with each credential by its name alone. A node names its
+// credential here by type and name, and the third argument of workflow()
+// holds the workflow's settings, so that the check compares both (D-094).
+import { workflow, newCredential, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
 
 // The canvas. Every stage has a lane: a sticky note that says what the stage decides and what it never does, with the
 // stage's nodes inside it. A lane lists its nodes in rows from left to right, and null leaves a place empty. The lanes
@@ -444,7 +445,8 @@ const listOpenPullRequests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'List open pull requests', position: at('List open pull requests'),
+    name: 'List open pull requests',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('List open pull requests'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -570,7 +572,8 @@ const getEachPullRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get each pull request', position: at('Get each pull request'),
+    name: 'Get each pull request',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Get each pull request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -589,7 +592,8 @@ const getTheDefaultBranchHead = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get the default branch head', position: at('Get the default branch head'),
+    name: 'Get the default branch head',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Get the default branch head'),
     onError: 'continueRegularOutput',
     executeOnce: true,
     parameters: {
@@ -609,7 +613,8 @@ const findTheirIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find their issues', position: at('Find their issues'),
+    name: 'Find their issues',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Find their issues'),
     onError: 'continueRegularOutput',
     executeOnce: true,
     parameters: {
@@ -874,7 +879,8 @@ const handBackTheIssue = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Hand back the issue', position: at('Hand back the issue'),
+    name: 'Hand back the issue',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Hand back the issue'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1016,7 +1022,8 @@ const commentOnTheHandBack = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Comment on the hand-back', position: at('Comment on the hand-back'),
+    name: 'Comment on the hand-back',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Comment on the hand-back'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -1242,7 +1249,8 @@ const findReadyIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find ready issues', position: at('Find ready issues'),
+    name: 'Find ready issues',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Find ready issues'),
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -1335,7 +1343,8 @@ const findTheTestsTag = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find the tests tag', position: at('Find the tests tag'),
+    name: 'Find the tests tag',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Find the tests tag'),
     executeOnce: true,
     parameters: {
       method: 'GET',
@@ -2204,7 +2213,8 @@ const readTheRelease = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Read the release', position: at('Read the release'),
+    name: 'Read the release',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Read the release'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2308,7 +2318,8 @@ const askClassifierAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Anthropic key', position: at('Ask the classifier with the Anthropic key'),
+    name: 'Ask the classifier with the Anthropic key',
+    credentials: { anthropicApi: newCredential('Anthropic account') }, position: at('Ask the classifier with the Anthropic key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2330,7 +2341,8 @@ const askClassifierFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the classifier with the Fireworks key', position: at('Ask the classifier with the Fireworks key'),
+    name: 'Ask the classifier with the Fireworks key',
+    credentials: { httpBearerAuth: newCredential('Bearer Auth account') }, position: at('Ask the classifier with the Fireworks key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2623,7 +2635,8 @@ const markInProgress = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Mark in progress', position: at('Mark in progress'),
+    name: 'Mark in progress',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Mark in progress'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2714,7 +2727,8 @@ const createWorkspace = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Create workspace', position: at('Create workspace'),
+    name: 'Create workspace',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Create workspace'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2858,7 +2872,8 @@ const startWriterAnthropic = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Anthropic key', position: at('Start writer with the Anthropic key'),
+    name: 'Start writer with the Anthropic key',
+    credentials: { anthropicApi: newCredential('Anthropic account') }, position: at('Start writer with the Anthropic key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -2879,7 +2894,8 @@ const startWriterFireworks = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Start writer with the Fireworks key', position: at('Start writer with the Fireworks key'),
+    name: 'Start writer with the Fireworks key',
+    credentials: { httpBearerAuth: newCredential('Bearer Auth account') }, position: at('Start writer with the Fireworks key'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -3192,7 +3208,8 @@ const tagTheTests = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Tag the tests', position: at('Tag the tests'),
+    name: 'Tag the tests',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Tag the tests'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -3597,7 +3614,8 @@ const pushTheUpdate = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Push the update', position: at('Push the update'),
+    name: 'Push the update',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Push the update'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -3820,7 +3838,8 @@ const pushBranch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Push branch', position: at('Push branch'),
+    name: 'Push branch',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Push branch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -3892,7 +3911,8 @@ const getCheckRuns = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Get check runs', position: at('Get check runs'),
+    name: 'Get check runs',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Get check runs'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -4163,7 +4183,8 @@ const askTheReviewer = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the reviewer', position: at('Ask the reviewer'),
+    name: 'Ask the reviewer',
+    credentials: { anthropicApi: newCredential('Anthropic account') }, position: at('Ask the reviewer'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -4654,7 +4675,8 @@ const openPullRequest = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Open pull request', position: at('Open pull request'),
+    name: 'Open pull request',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Open pull request'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -5177,7 +5199,8 @@ const reportOnIssue = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report on the issue', position: at('Report on the issue'),
+    name: 'Report on the issue',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Report on the issue'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -5230,7 +5253,8 @@ const reportAfterRow = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Report after the row', position: at('Report after the row'),
+    name: 'Report after the row',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Report after the row'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
@@ -5713,7 +5737,7 @@ const startTheRun = anthropicModel
   .onTrue(startWriterAnthropic.to(follow))
   .onFalse(startWriterFireworks.to(follow));
 
-const flow = workflow('issue-to-pull-request', 'Issue to pull request')
+const flow = workflow('issue-to-pull-request', 'Issue to pull request', { executionOrder: 'v1', executionTimeout: 3600, timezone: 'Europe/Oslo' })
   .add(everyFiveMinutes)
   .to(readConfiguration)
   .to(parseConfiguration)

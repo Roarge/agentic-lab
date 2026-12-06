@@ -5,7 +5,8 @@
 //
 // For every file in workflows/src/ there has to be an export of the same name in workflows/. The source is built
 // into its graph by workflows/build/graph.mjs, and the export has to be that graph: the same workflow name, the same
-// nodes by name, each with the same type, typeVersion, parameters, settings and position, and the same connections
+// nodes by name, each with the same type, typeVersion, parameters, credentials, settings and position, the same
+// settings of the workflow, and the same connections
 // from each output of each node, in the same order. Only the fields in IGNORED below may differ, each for the reason
 // given there. A difference means the file and the workflow in n8n were not changed together, or the export is old.
 //
@@ -44,21 +45,17 @@ const CODE = 'n8n-nodes-base.code';
 export const IGNORED = {
   // A node's id is a UUID that n8n gives the node when it is created. The source names a node by its name only.
   node: ['id'],
-  // Credentials are set by name after the workflow is created, with a separate operation, since n8n's MCP server
-  // leaves HTTP Request nodes without them, and a source never names one. They are not filled in by n8n, and this
-  // check does not compare them: a wrong credential on a node, one added or one missing passes here. The rules for
-  // an export only hold each to its name alone. Comparing them needs the source to name them (GitHub issue 69).
-  nodeAfterCreation: ['credentials'],
   // A node whose source gives no position is placed by n8n's layout when the workflow is created. A position the
   // source gives is compared.
   positionWhenSourceGivesNone: true,
   // An output with nothing connected to it, ahead of one with a connection, is stored by n8n as null. The graph
   // writes it as an empty list. Both mean that nothing leaves that output.
   emptyOutputAsNull: true,
-  // The description and the settings (the order of execution, the time-out and the time zone) are set on the
-  // workflow in n8n, and nodeGroups is n8n's own field. A source holds none of them, so any change to the settings
-  // passes here (GitHub issue 69). The allow list above still holds.
-  top: ['description', 'settings', 'nodeGroups'],
+  // The description is set on the workflow in n8n, and nodeGroups is n8n's own field. A source holds neither. The
+  // allow list above still holds. A node's credentials and the workflow's settings are compared like the rest
+  // (D-092): a source names each credential with newCredential('<name>') and gives the settings as the third argument
+  // of workflow().
+  top: ['description', 'nodeGroups'],
 };
 
 // A run of backslashes before u and four hex digits. An odd run is an escape, an even one a backslash and then text.
@@ -143,6 +140,7 @@ export function compare(source, graph, exportName, exported) {
   const problems = [];
   const where = `${source} against ${exportName}`;
   if (graph.name !== exported.name) problems.push(`${where}: the workflow is named ${shown(graph.name)} in the source and ${shown(exported.name)} in the export`);
+  for (const line of differences(graph.settings, exported.settings, 'settings', [])) problems.push(`${where}: ${line}`);
   const exportedNodes = new Map((Array.isArray(exported.nodes) ? exported.nodes : []).filter((n) => n && typeof n === 'object').map((n) => [n.name, n]));
   for (const n of graph.nodes) {
     const e = exportedNodes.get(n.name);
@@ -152,7 +150,6 @@ export function compare(source, graph, exportName, exported) {
     }
     const kept = { ...e };
     for (const k of IGNORED.node) delete kept[k];
-    for (const k of IGNORED.nodeAfterCreation) delete kept[k];
     if (IGNORED.positionWhenSourceGivesNone && n.position === undefined) delete kept.position;
     for (const line of differences(n, kept, `node '${n.name}'`, [])) problems.push(`${where}: ${line}`);
   }
