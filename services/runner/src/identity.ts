@@ -69,6 +69,39 @@ export function stripHidden(text: string): string {
 
 const NAMED_REFERENCES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
+// Named references to a symbol that no renderer shows as a letter. They are decoded like the six above, so a term
+// written next to one is still read, and only by these exact names: &COPY; or &Mdash; counts as an unusual letter.
+const SYMBOL_REFERENCES: Readonly<Record<string, string>> = {
+  copy: '©',
+  reg: '®',
+  trade: '™',
+  deg: '°',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  times: '×',
+  minus: '−',
+  plusmn: '±',
+  micro: 'µ',
+  middot: '·',
+  laquo: '«',
+  raquo: '»',
+  ldquo: '“',
+  rdquo: '”',
+  lsquo: '‘',
+  rsquo: '’',
+  euro: '€',
+  pound: '£',
+};
+
+/** The character a known named reference stands for, or undefined for any other name. */
+function namedReference(name: string): string | undefined {
+  // Own keys only, so that a name such as &constructor; is not taken for one through the prototype.
+  if (Object.hasOwn(SYMBOL_REFERENCES, name)) return SYMBOL_REFERENCES[name];
+  const lower = name.toLowerCase();
+  return Object.hasOwn(NAMED_REFERENCES, lower) ? NAMED_REFERENCES[lower] : undefined;
+}
+
 /** How a run of escaped bytes is read: as UTF-8, or one byte to a character as Latin-1. */
 export type ByteReading = 'utf-8' | 'latin1';
 
@@ -89,9 +122,9 @@ function decodeBytes(hex: readonly string[], reading: ByteReading): string {
 }
 
 // One escape that names a character: an HTML character reference in hexadecimal
-// or decimal or by one of the few names, or a \u escape with four digits or in
+// or decimal or by one of the known names, or a \u escape with four digits or in
 // braces. All are found in one pass, so a text encoded twice is decoded once.
-const CODE_POINT_ESCAPE = /&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})|&(amp|lt|gt|quot|apos|nbsp);/giu;
+const CODE_POINT_ESCAPE = /&#x([0-9a-f]{1,6});|&#([0-9]{1,7});|\\u\{([0-9a-f]{1,6})\}|\\u([0-9a-f]{4})|&(amp|lt|gt|quot|apos|nbsp|copy|reg|trade|deg|mdash|ndash|hellip|times|minus|plusmn|micro|middot|laquo|raquo|ldquo|rdquo|lsquo|rsquo|euro|pound);/giu;
 
 interface CodePointEscape {
   start: number;
@@ -102,7 +135,7 @@ interface CodePointEscape {
 
 function codePointEscapes(text: string): CodePointEscape[] {
   return [...text.matchAll(CODE_POINT_ESCAPE)].map((m) => {
-    if (m[5] !== undefined) return { start: m.index, end: m.index + m[0].length, cp: -1, named: NAMED_REFERENCES[m[5].toLowerCase()] ?? m[0] };
+    if (m[5] !== undefined) return { start: m.index, end: m.index + m[0].length, cp: -1, named: namedReference(m[5]) ?? m[0] };
     const digits = m[1] ?? m[3] ?? m[4];
     return { start: m.index, end: m.index + m[0].length, cp: digits !== undefined ? parseInt(digits, 16) : parseInt(m[2] ?? '', 10) };
   });
@@ -344,12 +377,13 @@ export const ALLOWED_EXTRA_LETTERS = '\u010c\u010d\u0110\u0111\u014a\u014b\u0160
 const UNUSUAL_LETTER = new RegExp(`(?=\\p{L})[^\\u0000-\\u00ff${ALLOWED_EXTRA_LETTERS}]`, 'u');
 
 // An HTML named reference, such as &ocy; or &Rscr;, which a Markdown renderer shows as the character it names. Only the six
-// that decodeEscapes reads are known, and any other counts as an unusual letter rather than being looked up in a table.
+// and the symbols that decodeEscapes reads are known, and any other, &eacute; among them, counts as an unusual letter
+// rather than being looked up in a table.
 const NAMED_REFERENCE = /&([A-Za-z][A-Za-z0-9]{1,31});/gu;
 
-/** True when the text holds a named reference other than the six that are decoded. */
+/** True when the text holds a named reference other than those that are decoded. */
 export function hasOtherNamedReference(text: string): boolean {
-  for (const m of text.matchAll(NAMED_REFERENCE)) if (!((m[1] ?? '').toLowerCase() in NAMED_REFERENCES)) return true;
+  for (const m of text.matchAll(NAMED_REFERENCE)) if (namedReference(m[1] ?? '') === undefined) return true;
   return false;
 }
 
@@ -359,7 +393,7 @@ export function hasOtherNamedReference(text: string): boolean {
  * written as an HTML reference, a percent-escape or a \x escape is found too,
  * whichever way its bytes are read. An escape of a lone surrogate counts as
  * such a letter, since no reading of it is a character, and so does a named
- * reference other than the six that are decoded, and a line
+ * reference other than those that are decoded, and a line
  * too long to decode or one still changing after the last pass of decoding:
  * such a line is reported, never skipped.
  * Every check of letters in the runner goes through here: the inspection of a
