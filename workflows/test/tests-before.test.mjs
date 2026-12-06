@@ -92,6 +92,12 @@ const counted = run(code('Pick one issue'), { 'Parse configuration': base, 'Choo
   'Read the planned tests': [plannedRow, { id: 2, source: 'loop', stage: 'write', outcome: 'failed', cause: writeBroken.cause, issue_key: 'ROA-11', tests_tag: TAG, base_sha: commitOf(TAG), run_id: writeBroken.row.run_id, started_at: '2026-12-06T08:00:00.000Z' }] },
   { statusCode: 200, body: [{ ref: 'refs/tags/' + TAG, object: { sha: commitOf(TAG), type: 'commit' } }] })[0].json;
 ok('the next pick of the issue makes its first attempt again', counted.attempt === 1, String(counted.attempt));
+// The cause alone keeps such a row out of the count, even with a run recorded, as a row written by mistake might have.
+const withRun = run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue, pull_request: null },
+  'Read the planned tests': [plannedRow, { id: 2, source: 'loop', stage: 'write', outcome: 'failed', cause: 'tests_broken_by_default', issue_key: 'ROA-11', tests_tag: TAG, base_sha: commitOf(TAG), run_id: 'r-mistaken', started_at: '2026-12-06T08:00:00.000Z' },
+    { id: 3, source: 'loop', stage: 'write', outcome: 'failed', cause: 'check_failed', issue_key: 'ROA-11', tests_tag: TAG, base_sha: commitOf(TAG), run_id: 'r3', started_at: '2026-12-06T09:00:00.000Z' }] },
+  { statusCode: 200, body: [{ ref: 'refs/tags/' + TAG, object: { sha: commitOf(TAG), type: 'commit' } }] })[0].json;
+ok('a row of tests_broken_by_default is never an attempt, even with a run, while a failed check beside it is', withRun.attempt === 2, String(withRun.attempt));
 
 // ---------------------------------------------------------------- the time each check is given
 

@@ -1479,8 +1479,11 @@ const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_s
 // The row that handed a review over and the row of the execution that took it up are one attempt, and the later row is
 // the one that counts (D-092). A handover that nothing took up counts on its own.
 const takenUp = new Set(planned.map((r) => Number(r.review_of)).filter((n) => Number.isSafeInteger(n) && n > 0));
+// Causes whose rows are never an attempt, whatever else they record: a writer whose agreed tests the default branch broke
+// since planning ends before any model, and counts against neither the writer nor the planner (D-099).
+const NEVER_COUNTED = ['tests_broken_by_default'];
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
-  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id))) : [];
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id)) && !NEVER_COUNTED.includes(r.cause)) : [];
 const attempt = earlier.length + 1;
 // The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
 // cap stops here, before anything is held.
