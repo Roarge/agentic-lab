@@ -1,4 +1,4 @@
-// The router (D-081). It answers which writer, or planner, a live run is to
+// The router (D-082). It answers which writer, or planner, a live run is to
 // use, by applying fixed rules to a table that scripts/routing-table.py
 // computes and that is baked into the image. route() in that script is the
 // same function in Python, and the table carries examples of its answers and
@@ -8,7 +8,14 @@
 // Nothing here works out a pass rate or a cost. The table holds the default
 // of each difficulty and the variant a stronger attempt goes to, and this
 // module applies the steps after a failed attempt, the admission and the
-// budget. Money is compared in nano-dollars, as the ledger compares it, and
+// budget. At start it also checks that the table agrees with itself where
+// no example reaches: each link goes up its ladder or to the reference and
+// never to a variant the one it leaves is above, each ladder is in order,
+// and each model has one provider and one figure. Whether the table is the
+// one the records give now is not something the service can tell: a table
+// the script wrote on fewer rows passes every check here.
+// scripts/routing-table.py --check, run before the image is built, is what
+// guards that. Money is compared in nano-dollars, as the ledger compares it, and
 // the headroom it is compared with is the ledger's, read at the moment of the
 // ask. Nothing here writes anything.
 //
@@ -82,6 +89,8 @@ export interface Variant extends ModelEffort {
   readonly costCapUsd: number;
   /** The same cap in whole nano-dollars, as the ledger would hold it. */
   readonly costCapNano: bigint;
+  /** The model's published figure, as a fraction, by which one variant is above another, and null for a model without a seed. */
+  readonly figure: number | null;
 }
 
 export interface Escalation {
@@ -97,6 +106,8 @@ export interface DifficultyRow {
   readonly rule: 'default' | 'no_choice';
   /** From the tag of a variant, model@effort, to the variant a stronger attempt after it goes to. */
   readonly stronger: ReadonlyMap<string, ModelEffort>;
+  /** The admitted variants with a pass estimate, by tag, lowest first: what the links are checked against. */
+  readonly ladder: readonly { readonly tag: string; readonly estimate: number }[];
 }
 
 export interface Planner {
@@ -296,7 +307,7 @@ function variants(v: unknown): Map<string, Variant> {
   const out = new Map<string, Variant>();
   list(v, 'variants', 1, MAX_VARIANTS).forEach((item, i) => {
     const where = `variants[${String(i)}]`;
-    const me = modelEffort(item, where, ['provider', 'admitted', 'why', 'cost_cap_usd']);
+    const me = modelEffort(item, where, ['provider', 'admitted', 'why', 'cost_cap_usd', 'figure']);
     const why = me['why'];
     if (!oneOf(WHYS, why)) bad(`${where}.why`, 'is not a reason the script gives');
     if (typeof me['admitted'] !== 'boolean') bad(`${where}.admitted`, 'is not true or false');
@@ -306,7 +317,8 @@ function variants(v: unknown): Map<string, Variant> {
     if (why !== 'not_configured') name = provider(me['provider'], `${where}.provider`);
     else if (me['provider'] !== '') bad(`${where}.provider`, 'is given for a model that is not configured');
     const c = cap(me['cost_cap_usd'], `${where}.cost_cap_usd`);
-    const variant: Variant = { model: me.model, effort: me.effort, provider: name, admitted: me['admitted'], why, costCapUsd: c.usd, costCapNano: c.nano };
+    const figure = me['figure'] === null ? null : finite(me['figure'], `${where}.figure`, 0, 1);
+    const variant: Variant = { model: me.model, effort: me.effort, provider: name, admitted: me['admitted'], why, costCapUsd: c.usd, costCapNano: c.nano, figure };
     if (out.has(tag(variant))) bad(where, 'names a model and an effort another variant names');
     out.set(tag(variant), variant);
   });
@@ -330,13 +342,13 @@ function difficultyRow(v: unknown, where: string): DifficultyRow {
     if (at < 0 || !MODEL_ID.test(key.slice(0, at)) || !oneOf(EFFORTS, key.slice(at + 1))) bad(`${where}.stronger`, 'has a key that is not a model and an effort');
     stronger.set(key, plainModelEffort(links[key], `${where}.stronger`));
   }
-  list(d['ladder'], `${where}.ladder`, 0, MAX_VARIANTS).forEach((step, i) => {
+  const ladder = list(d['ladder'], `${where}.ladder`, 0, MAX_VARIANTS).map((step, i) => {
     const at = `${where}.ladder[${String(i)}]`;
     const s = modelEffort(step, at, ['pass_estimate', 'counted_runs']);
-    finite(s['pass_estimate'], `${at}.pass_estimate`, 0, 1);
     whole(s['counted_runs'], `${at}.counted_runs`, 0, Number.MAX_SAFE_INTEGER);
+    return { tag: tag(s), estimate: finite(s['pass_estimate'], `${at}.pass_estimate`, 0, 1) };
   });
-  return { default: plainModelEffort(d['default'], `${where}.default`), rule, stronger };
+  return { default: plainModelEffort(d['default'], `${where}.default`), rule, stronger, ladder };
 }
 
 function planner(v: unknown): Planner {
@@ -399,7 +411,7 @@ export function parseRoutingTable(data: unknown): RoutingTable {
   // The script's version is the last row it read and the start of the hash of its inputs.
   if (typeof version !== 'string' || !VERSION.test(version) || version !== `${String(lastRow)}-${sha.slice(0, 12)}`) bad('version', 'is not the last row and the start of inputs_sha256');
   const rows = record(t['difficulties'], 'difficulties', DIFFICULTIES);
-  return {
+  const table: RoutingTable = {
     version,
     attemptsMax: whole(t['attempts_max'], 'attempts_max', 1, MAX_ATTEMPTS),
     reference: plainModelEffort(t['reference'], 'reference'),
@@ -414,6 +426,70 @@ export function parseRoutingTable(data: unknown): RoutingTable {
     planner: planner(t['planner']),
     examples: examples(t['examples']),
   };
+  consistent(table);
+  return table;
+}
+
+/**
+ * True when the variant tagged w is above the one tagged v, both variants of
+ * the table: a reader would call w the stronger (D-082). It is the same model
+ * at a higher effort, or a model whose published figure is higher, or the
+ * reference over a variant whose model has no seed. above in the script.
+ */
+export function above(t: Pick<RoutingTable, 'variants' | 'reference'>, w: string, v: string): boolean {
+  const a = t.variants.get(w);
+  const b = t.variants.get(v);
+  if (a === undefined || b === undefined || w === v) return false;
+  if (a.model === b.model) return EFFORTS.indexOf(a.effort) > EFFORTS.indexOf(b.effort);
+  if (a.figure !== null && b.figure !== null) return a.figure > b.figure;
+  return w === tag(t.reference) && b.figure === null;
+}
+
+/**
+ * What the script's table always meets and no example need reach: the
+ * reference is a variant of the table, each model has one provider and one
+ * figure, the planner's model is on its provider, each ladder holds admitted
+ * variants once in the script's order, and each variant but the reference
+ * has a link that goes up its ladder to a variant above it, to the
+ * reference, or nowhere when it is itself above the reference.
+ */
+function consistent(t: RoutingTable): void {
+  const ref = tag(t.reference);
+  if (!t.variants.has(ref)) bad('reference', 'is not a variant of the table');
+  const byModel = new Map<string, Variant>();
+  for (const v of t.variants.values()) {
+    const first = byModel.get(v.model) ?? v;
+    if (first.provider !== v.provider) bad('variants', 'give one model two providers');
+    if (first.figure !== v.figure) bad('variants', 'give one model two figures');
+    byModel.set(v.model, first);
+  }
+  const planned = byModel.get(t.planner.default.model);
+  if (planned !== undefined && planned.provider !== t.planner.provider) bad('planner.provider', 'is not the provider of its model');
+  const order = [...t.variants.keys()];
+  for (const d of DIFFICULTIES) {
+    const where = `difficulties.${d}`;
+    const row = t.difficulties[d];
+    const estimate = new Map<string, number>();
+    row.ladder.forEach((step, i) => {
+      if (t.variants.get(step.tag)?.admitted !== true) bad(`${where}.ladder`, 'holds a variant that is not an admitted one of the table');
+      if (estimate.has(step.tag)) bad(`${where}.ladder`, 'holds a variant twice');
+      const before = row.ladder[i - 1];
+      if (before !== undefined && (before.estimate > step.estimate || (before.estimate === step.estimate && order.indexOf(before.tag) > order.indexOf(step.tag)))) {
+        bad(`${where}.ladder`, 'is not in order of pass estimate, ties in the order of the variants');
+      }
+      estimate.set(step.tag, step.estimate);
+    });
+    if (row.stronger.size !== t.variants.size - 1 || row.stronger.has(ref)) bad(`${where}.stronger`, 'is not one link for each variant but the reference');
+    for (const [v, link] of row.stronger) {
+      const w = tag(link);
+      if (!t.variants.has(v) || !t.variants.has(w)) bad(`${where}.stronger`, 'has a link from or to a variant the table lacks');
+      const fromEstimate = estimate.get(v);
+      const toEstimate = estimate.get(w);
+      const up = toEstimate !== undefined && above(t, w, v) && (fromEstimate === undefined || toEstimate > fromEstimate);
+      const ok = w === v ? above(t, v, ref) : w === ref ? !above(t, v, ref) : up;
+      if (!ok) bad(`${where}.stronger`, 'has a link that does not go up the ladder to a variant above, or to the reference');
+    }
+  }
 }
 
 // ------------------------------------------------------------------ an ask
@@ -531,10 +607,12 @@ export function route(t: RoutingTable, input: Ask, headroomNano: ReadonlyMap<str
 
   const d = ask.difficulty;
   const ref = tag(t.reference);
-  // The variant a stronger attempt after `at` goes to, or the reference when the difficulty names none or is not known.
+  // The variant a stronger attempt after `at` goes to: the table's link, and for a variant it has no link for, or without a
+  // difficulty, the reference, unless the variant is above it.
   const next = (at: string): string => {
     const link = d === null ? undefined : t.difficulties[d].stronger.get(at);
-    return link === undefined ? ref : tag(link);
+    if (link !== undefined) return tag(link);
+    return above(t, at, ref) ? at : ref;
   };
   // From the start up the stronger links, each variant once.
   const chain = (start: string): string[] => {
@@ -559,7 +637,8 @@ export function route(t: RoutingTable, input: Ask, headroomNano: ReadonlyMap<str
     // person's to decide, and the router names no variant.
     const named = stepAfter(t.escalation, earlier.cause, earlier.review_next_attempt);
     if ((named !== 'same_variant' && named !== 'stronger_variant') || earlier.cause === 'review_weakened_check') return answer('person');
-    if (ask.attempt === t.attemptsMax) {
+    // The last attempt goes to the reference, unless the attempt before it was on a variant above the reference.
+    if (ask.attempt === t.attemptsMax && !above(t, tag(earlier), ref)) {
       start = ref;
       rule = 'reference_last';
     } else if (named === 'same_variant') {

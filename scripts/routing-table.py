@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check config/routing.yaml and write records/routing/table.md, the numbers that come with it, and
-config/generated/routing-table.json, the table the router in the control service reads (D-081).
+config/generated/routing-table.json, the table the router in the control service reads (D-082).
 
   scripts/routing-table.py           check the rules and write the record and the table
   scripts/routing-table.py --check   fail when the rules break their schema or the record or the table on disk is not what would be written
@@ -19,8 +19,8 @@ Neither file is ever edited by hand. They read:
 Which runs count in a cell, and what a pass is, are in the header of
 config/routing.yaml (D-078). Seeds are shown in a table of their own and
 never as results. The arithmetic of the rules is done here and nowhere else:
-the table holds each difficulty's default and, for each admitted variant, the
-one a stronger attempt goes to, and the control service applies the steps
+the table holds each difficulty's default and, for each variant, the one a
+stronger attempt goes to, never one it is above, and the control service applies the steps
 after a failed attempt, the admission and the budget to it (POST /route).
 route() below is the same function written in Python, and the table carries
 examples of its answers that the control service must give as well, or it
@@ -53,7 +53,9 @@ RECORD = ROOT / "records" / "routing" / "table.md"
 GENERATED = ROOT / "config" / "generated" / "routing-table.json"
 
 DIFFICULTIES = ("simple", "medium", "hard")
-EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+# In order: a higher effort of the same model is above a lower one (D-082).
+EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
+EFFORTS = set(EFFORT_ORDER)
 NEXT = {"same_variant", "stronger_variant", "person"}
 DECISION = re.compile(r"D-[0-9]{3}\Z")
 PERCENT = re.compile(r"\s*([0-9]+(?:\.[0-9]+)?)\s*%")
@@ -205,11 +207,9 @@ def problems(routing, models, loop, seeds):
 
     r = routing["rule"]
     minimum = None
-    if not isinstance(r, dict) or not {"confidence", "margin", "minimum_runs"} <= set(r) or set(r) - {"confidence", "margin", "minimum_runs", "ladder_minimum_runs"}:
-        out.append("rule: confidence, margin and minimum_runs, with ladder_minimum_runs or without it, and nothing else")
+    if not isinstance(r, dict) or set(r) != {"confidence", "margin", "minimum_runs"}:
+        out.append("rule: confidence, margin and minimum_runs, and nothing else")
     else:
-        if "ladder_minimum_runs" in r and (not is_int(r["ladder_minimum_runs"]) or r["ladder_minimum_runs"] < 0):
-            out.append("rule.ladder_minimum_runs: a whole number of runs, 0 or more")
         if not is_number(r["confidence"]) or not 0 < r["confidence"] < 1:
             out.append("rule.confidence: above 0 and below 1")
         if not is_number(r["margin"]) or not 0 <= r["margin"] < 1:
@@ -388,7 +388,7 @@ def rate(x):
     return "none" if x is None else f"{x:.3f}"
 
 
-# ---------------------------------------------------------------- the table the router reads (D-081)
+# ---------------------------------------------------------------- the table the router reads (D-082)
 
 # The rules a route can follow, in the words the Run log keeps.
 CAUSES_WITH_A_STEP = ("check_failed", "check_timed_out", "review_blocking", "review_weakened_check")
@@ -409,6 +409,21 @@ def tag(v):
 
 def plain(v):
     return {"model": v[0], "effort": v[1]}
+
+
+def above(t, w, v):
+    """True when variant w is above variant v, both tags of variants of the table t: a reader would call w the stronger
+    (D-082). It is the same model at a higher effort, or a model whose published figure is higher, or the reference over a
+    variant whose model has no seed, whose figure says too little to place it. Nothing else is above anything."""
+    by = {tag(x): x for x in t["variants"]}
+    if w == v or w not in by or v not in by:
+        return False
+    a, b = by[w], by[v]
+    if a["model"] == b["model"]:
+        return EFFORT_ORDER.index(a["effort"]) > EFFORT_ORDER.index(b["effort"])
+    if a["figure"] is not None and b["figure"] is not None:
+        return a["figure"] > b["figure"]
+    return w == tag(t["reference"]) and b["figure"] is None
 
 
 def estimated_cost(models, model, ref_runs):
@@ -434,10 +449,12 @@ def table(routing, seeds, models, loop, log, split, findings, inputs_sha):
     for v in routing["variants"]:
         m = models.get(v["model"])
         why = "not_configured" if m is None else "held_out" if v["model"] in held else "candidate" if m.get("status") != "in_use" else ""
+        figure = None if v["model"] in s["without_seed"] else benchmark_figure(seeds, v["model"], s["benchmark"])[0]
         variants.append({"model": v["model"], "effort": v["effort"], "provider": m["provider"] if m else "", "admitted": why == "",
-                         "why": why, "cost_cap_usd": v.get("cost_cap_usd", run_cap)})
+                         "why": why, "cost_cap_usd": v.get("cost_cap_usd", run_cap), "figure": None if figure is None else round(figure, 6)})
     admitted = [key(v) for v in variants if v["admitted"]]
     ref = key(routing["reference"])
+    known = {"variants": variants, "reference": plain(ref)}
     writer = key(routing["fixed_period"]["writer"])
     by_cell = cells(sort_runs(log, split, set(order), findings))
 
@@ -448,21 +465,22 @@ def table(routing, seeds, models, loop, log, split, findings, inputs_sha):
             passes = sum(1 for run in mine if run["passed"])
             seed = seed_pass(routing, seeds, v[0], d)
             return mine, passes, estimate(seed, weight, passes, len(mine)), seed
-        # A variant without a seed stands on its counted runs alone, and the rules may ask for this many before it is a step.
-        needs = rule.get("ladder_minimum_runs", 0)
         ladder = []
         for v in admitted:
             mine, passes, est, seed = stats(v)
-            if est is not None and (seed is not None or len(mine) >= needs):
+            if est is not None:
                 ladder.append({"model": v[0], "effort": v[1], "pass_estimate": round(est, 6), "counted_runs": len(mine)})
         ladder.sort(key=lambda x: (x["pass_estimate"], order.index((x["model"], x["effort"]))))
+        # A stronger attempt after v goes to the first variant up the ladder that is above v, with a higher estimate when v
+        # has one, else to the reference, and stays on v when v is above the reference. So it never goes to a variant v is
+        # above. Every variant but the reference has a link, the ones that are not admitted too.
         stronger = {}
-        for v in admitted:
+        for v in order:
             if v == ref:
                 continue
-            est = next((x["pass_estimate"] for x in ladder if (x["model"], x["effort"]) == v), None)
-            up = next((x for x in ladder if est is not None and x["pass_estimate"] > est), None)
-            stronger[tag(v)] = {"model": up["model"], "effort": up["effort"]} if up else plain(ref)
+            est = next((x["pass_estimate"] for x in ladder if key(x) == v), None)
+            up = next((x for x in ladder if above(known, tag(x), tag(v)) and (est is None or x["pass_estimate"] > est)), None)
+            stronger[tag(v)] = plain(key(up)) if up else plain(v) if above(known, tag(v), tag(ref)) else plain(ref)
 
         ref_runs, ref_passes, ref_est, _ = stats(ref)
         default, word, e_ref = writer, "no_choice", None
@@ -574,12 +592,17 @@ def route(t, ask, headroom):
     links = t["difficulties"][d]["stronger"] if d else {}
     ref = tag(t["reference"])
 
+    def stronger(at):
+        # The table's link, and for a variant it has no link for, or without a difficulty, the reference, unless the variant
+        # is above it.
+        link = links.get(at)
+        return tag(link) if link else at if above(t, at, ref) else ref
+
     def chain(start):
         seen, at = [], start
         while at not in seen:
             seen.append(at)
-            nxt = links.get(at) if d else None
-            at = tag(nxt) if nxt else ref
+            at = stronger(at)
         return seen
 
     if stage == "update":
@@ -596,13 +619,13 @@ def route(t, ask, headroom):
         if step not in ("same_variant", "stronger_variant") or cause == "review_weakened_check":
             out["rule"] = "person"
             return out
-        if attempt == t["attempts_max"]:
+        # The last attempt goes to the reference, unless the attempt before it was on a variant above the reference.
+        if attempt == t["attempts_max"] and not above(t, tag(earlier), ref):
             start, word = ref, "reference_last"
         elif step == "same_variant":
             start, word = tag(earlier), "same_variant"
         else:
-            nxt = links.get(tag(earlier)) if d else None
-            start, word = (tag(nxt) if nxt else ref), "stronger_variant"
+            start, word = stronger(tag(earlier)), "stronger_variant"
     for at in chain(start):
         v = by_tag.get(at)
         if v is None or not v["admitted"]:
@@ -620,7 +643,7 @@ def examples(t):
     """Asks of every kind, with this module's answers. The control service checks its own answers against them."""
     plenty = {"anthropic": 100.0, "fireworks": 100.0}
     writer = dict(t["fixed_writer"])
-    held = next((v for v in t["variants"] if not v["admitted"]), None)
+    ref = tag(t["reference"])
     asks = []
     for d in DIFFICULTIES + (None,):
         asks.append(({"stage": "write", "difficulty": d, "attempt": 1}, plenty))
@@ -632,9 +655,18 @@ def examples(t):
     asks.append(({"stage": "write", "difficulty": "hard", "attempt": t["attempts_max"], "earlier": dict(writer, cause="check_failed", review_next_attempt="")}, plenty))
     asks.append(({"stage": "write", "difficulty": "medium", "attempt": t["attempts_max"], "earlier": dict(writer, cause="review_weakened_check", review_next_attempt="")}, plenty))
     asks.append(({"stage": "update", "difficulty": "simple", "attempt": 1, "pull_request_writer": writer}, plenty))
-    if held:
-        asks.append(({"stage": "update", "difficulty": "simple", "attempt": 1, "pull_request_writer": {"model": held["model"], "effort": held["effort"]}}, plenty))
-        asks.append(({"stage": "write", "difficulty": "hard", "attempt": 2, "earlier": {"model": held["model"], "effort": held["effort"], "cause": "check_failed", "review_next_attempt": ""}}, plenty))
+    # Each variant that is not admitted, whatever its reason, and one the table lacks, is met by an update and a later write.
+    for v in [v for v in t["variants"] if not v["admitted"]] + [{"model": "no-such-model", "effort": "medium"}]:
+        me = {"model": v["model"], "effort": v["effort"]}
+        asks.append(({"stage": "update", "difficulty": "simple", "attempt": 1, "pull_request_writer": me}, plenty))
+        asks.append(({"stage": "write", "difficulty": "hard", "attempt": 2, "earlier": dict(me, cause="check_failed", review_next_attempt="")}, plenty))
+    # Each admitted variant above the reference stays on itself, on the last attempt too, and is passed over alone.
+    for v in t["variants"]:
+        if v["admitted"] and above(t, tag(v), ref):
+            me = {"model": v["model"], "effort": v["effort"]}
+            asks.append(({"stage": "write", "difficulty": "medium", "attempt": t["attempts_max"], "earlier": dict(me, cause="check_failed", review_next_attempt="")}, plenty))
+            asks.append(({"stage": "write", "difficulty": "simple", "attempt": 2, "earlier": dict(me, cause="review_blocking", review_next_attempt="stronger_author")},
+                         {p: (0.5 if p == v["provider"] else 100.0) for p in plenty}))
     asks.append(({"stage": "plan", "difficulty": None, "attempt": 1}, plenty))
     asks.append(({"stage": "plan", "difficulty": None, "attempt": 1}, {"anthropic": 1.0, "fireworks": 100.0}))
     asks.append(({"stage": "write", "difficulty": "simple", "attempt": 1}, {"anthropic": 0.5, "fireworks": 100.0}))
@@ -834,7 +866,7 @@ def router_section(t, loop):
     mode = ((loop.get("router") or {}).get("mode")) or "off"
     out = ["## The table the router reads", "",
            f"`config/generated/routing-table.json` is written with this record from the same files, as version `{t['version']}`: the last row "
-           f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-081). "
+           f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). "
            f"`router.mode` in `config/loop.yaml` is `{mode}`" + (", so no execution asks the router." if mode == "off" else "."), ""]
     rows = []
     for d in DIFFICULTIES:
@@ -844,15 +876,18 @@ def router_section(t, loop):
                      name((x["stronger"][tag(t["fixed_writer"])]["model"], x["stronger"][tag(t["fixed_writer"])]["effort"]))])
     out += results.table(["Difficulty", "Default", "Rule", "E(reference)", f"A stronger attempt after {name((t['fixed_writer']['model'], t['fixed_writer']['effort']))}"], rows) + [""]
     shut = [v for v in t["variants"] if not v["admitted"]]
-    out += ["A stronger attempt goes to the admitted variant with the next higher pass estimate in the cell, the seed and the counted runs "
-            "together, or to the reference when none is higher. "
+    out += ["A stronger attempt goes to the first admitted variant up the ladder of the cell that is above the one before it and has a "
+            "higher pass estimate, the seed and the counted runs together, else to the reference, and stays on a variant above the reference. "
+            "One variant is above another when it is the same model at a higher effort or its model's published figure is higher, and the "
+            "reference is above every variant without a seed, so a stronger attempt never goes to a variant that the one before it is above. "
             + ("The router never chooses " + and_list(f"`{v['model']}` {v['effort']} ({v['why'].replace('_', ' ')})" for v in shut) + ". " if shut else "")
             + f"The planner is {name((t['planner']['default']['model'], t['planner']['default']['effort']))} by `planner_reference`"
             + (", the only planner that has made a set." if len(t["planner"]["sets"]) == 1 else ".") , ""]
     rows = []
     for e in t["examples"]["answers"]:
         a = e["ask"]
-        earlier = "" if not a.get("earlier") else f"`{a['earlier']['cause']}`" + (f", `{a['earlier']['review_next_attempt']}`" if a["earlier"].get("review_next_attempt") else "")
+        earlier = "" if not a.get("earlier") else (name((a["earlier"]["model"], a["earlier"]["effort"])) + f", `{a['earlier']['cause']}`"
+                                                   + (f", `{a['earlier']['review_next_attempt']}`" if a["earlier"].get("review_next_attempt") else ""))
         if a.get("pull_request_writer"):
             earlier = "pull request by " + name((a["pull_request_writer"]["model"], a["pull_request_writer"]["effort"]))
         room = ", ".join(f"{p} {u:g}" for p, u in sorted(e["headroom"].items()))

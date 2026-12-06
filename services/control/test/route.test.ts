@@ -1,4 +1,4 @@
-// The router (D-081) against the script that computes its table. It gives
+// The router (D-082) against the script that computes its table. It gives
 // the answers scripts/routing-table.py gives on the examples the table
 // carries and refuses the asks the script refuses, and some things hold for
 // every ask: no variant that is not admitted is named, an answer's variant
@@ -14,6 +14,7 @@ import { describe, it } from 'node:test';
 import { JsonNumber, parseJsonText } from '../src/json.js';
 import { Ledger, LEDGER_FILE, LEDGER_TEXT, loadBudget, MAX_LINE_BYTES, usdToNano, type Budget } from '../src/ledger.js';
 import {
+  above,
   checkExamples,
   DIFFICULTIES,
   loadRoutingTable,
@@ -145,7 +146,7 @@ describe('the routing table in the repository', () => {
   });
 
   it('gives an answer the route schema accepts to every ask', () => {
-    for (const t of [routingTable(), pointedAtHeldOut()]) {
+    for (const t of [routingTable(), pointedAt('held_out'), pointedAt('candidate')]) {
       const asks = everyAsk(t);
       for (const room of rooms(t)) {
         for (const a of asks) assert.deepEqual(schemas.validate('route', route(t, a, room)), [], JSON.stringify(a));
@@ -215,6 +216,43 @@ describe('a table that is malformed or disagrees with the script', () => {
     assert.doesNotThrow(() => parseRoutingTable(data()));
   });
 
+  it('is refused when it contradicts itself where no example reaches', () => {
+    const row = (d: Json, level: string): Json => obj(obj(d['difficulties'])[level]);
+    const links = (d: Json, level: string): Json => obj(row(d, level)['stronger']);
+    const ladder = (d: Json, level: string): unknown[] => arr(row(d, level)['ladder']);
+    const variant = (d: Json, model: string, effort: string): Json => {
+      const v = arr(d['variants']).map(obj).find((x) => x['model'] === model && x['effort'] === effort);
+      assert.ok(v, `${model}@${effort}`);
+      return v;
+    };
+    const cases: [string, (d: Json) => void][] = [
+      ['a link down the ladder', (d) => (links(d, 'simple')['glm-5p3@medium'] = { model: 'kimi-k3', effort: 'medium' })],
+      ['a link up the ladder to a variant with a lower figure', (d) => (links(d, 'medium')['claude-sonnet-5-5@medium'] = { model: 'claude-haiku-5-5', effort: 'medium' })],
+      ['a link to itself from a variant below the reference', (d) => (links(d, 'simple')['claude-sonnet-5-5@medium'] = { model: 'claude-sonnet-5-5', effort: 'medium' })],
+      ['a link to the reference from a variant above it', (d) => (links(d, 'hard')['claude-opus-5-5@high'] = { model: 'claude-opus-5-5', effort: 'medium' })],
+      ['a link to a variant the table lacks', (d) => (links(d, 'hard')['claude-haiku-5-5@medium'] = { ...NO_SUCH })],
+      ['a link from a variant the table lacks', (d) => (links(d, 'medium')['no-such-model@medium'] = { model: 'claude-opus-5-5', effort: 'medium' })],
+      ['a link from the reference', (d) => (links(d, 'medium')['claude-opus-5-5@medium'] = { model: 'claude-opus-5-5', effort: 'high' })],
+      ['a variant without a link', (d) => delete links(d, 'medium')['kimi-k3@medium']],
+      ['every ladder reversed', (d) => DIFFICULTIES.forEach((l) => ladder(d, l).reverse())],
+      ['two steps of a ladder swapped', (d) => ladder(d, 'hard').splice(0, 2, ladder(d, 'hard')[1], ladder(d, 'hard')[0])],
+      ['a ladder step twice', (d) => ladder(d, 'simple').push({ ...obj(ladder(d, 'simple').at(-1)) })],
+      ['a ladder step the table lacks', (d) => ladder(d, 'simple').push({ ...NO_SUCH, pass_estimate: 1, counted_runs: 0 })],
+      ['a ladder step that is not admitted', (d) => ladder(d, 'simple').push({ model: 'qwen4-max', effort: 'medium', pass_estimate: 1, counted_runs: 0 })],
+      ['one model on two providers', (d) => (variant(d, 'claude-opus-5-5', 'high')['provider'] = 'fireworks')],
+      ['one model with two figures', (d) => (variant(d, 'claude-opus-5-5', 'high')['figure'] = 0.7)],
+      ['a figure above 1', (d) => (variant(d, 'kimi-k3', 'medium')['figure'] = 23)],
+      ['a figure given as text', (d) => (variant(d, 'kimi-k3', 'medium')['figure'] = '0.23')],
+      ['a reference the table lacks', (d) => (d['reference'] = { ...NO_SUCH })],
+      ['the planner on another provider than its model', (d) => (obj(d['planner'])['provider'] = 'fireworks')],
+    ];
+    for (const [label, change] of cases) {
+      const d = data();
+      change(d);
+      assert.throws(() => parseRoutingTable(d), RoutingTableError, label);
+    }
+  });
+
   it('fails its check when an example answer is not the service answer, or an ask is answered by one side only', () => {
     const firstAnswer = (d: Json): Json => obj(arr(obj(d['examples'])['answers'])[0]);
     const cases: [string, (d: Json) => void][] = [
@@ -264,19 +302,19 @@ describe('a table that is malformed or disagrees with the script', () => {
 // ------------------------------------------------------------ every ask
 
 /** The real table with every default, every stronger link and the fixed writer pointed at a variant that is not admitted, and that variant's own link at a model the table lacks. */
-function pointedAtHeldOut(): RoutingTable {
+/**
+ * The table with the first variant that is not admitted as the first writer of every difficulty and as the fixed
+ * writer, so that every first write meets it, with the reason it is not admitted. No variant of the real table is a
+ * candidate: qwen4-max is one in config/models.yaml, and the rules hold it out, which comes first.
+ */
+function pointedAt(why: 'held_out' | 'candidate'): RoutingTable {
   return edited((d) => {
     const shut = arr(d['variants']).map(obj).find((v) => v['admitted'] === false);
     assert.ok(shut, 'the table has a variant that is not admitted');
+    shut['why'] = why;
     const held = { model: shut['model'], effort: shut['effort'] };
     d['fixed_writer'] = { ...held };
-    for (const level of DIFFICULTIES) {
-      const row = obj(obj(d['difficulties'])[level]);
-      row['default'] = { ...held };
-      const stronger = obj(row['stronger']);
-      for (const k of Object.keys(stronger)) stronger[k] = { ...held };
-      stronger[`${String(held.model)}@${String(held.effort)}`] = { ...NO_SUCH };
-    }
+    for (const level of DIFFICULTIES) obj(obj(d['difficulties'])[level])['default'] = { ...held };
   });
 }
 
@@ -284,7 +322,8 @@ describe('every ask', () => {
   it('never names a variant that is not admitted, nor a model the table lacks', () => {
     const tables: [string, RoutingTable][] = [
       ['the real table', routingTable()],
-      ['a table pointed at a variant that is not admitted', pointedAtHeldOut()],
+      ['a table pointed at a variant held out', pointedAt('held_out')],
+      ['a table pointed at a candidate', pointedAt('candidate')],
     ];
     for (const [label, t] of tables) {
       const shut = new Set([...t.variants.values()].filter((v) => !v.admitted).map(tag));
@@ -306,21 +345,27 @@ describe('every ask', () => {
     }
   });
 
-  it('passes over the variant that is not admitted with its reason, and a model the table lacks as not configured', () => {
-    const t = pointedAtHeldOut();
-    const shut = [...t.variants.values()].find((v) => !v.admitted);
-    assert.ok(shut);
-    const a = route(t, ask(), PLENTY(t));
-    assert.deepEqual(a.passed_over.slice(0, 2), [
-      { model: shut.model, effort: shut.effort, why: shut.why },
-      { model: NO_SUCH.model, effort: NO_SUCH.effort, why: 'not_configured' },
-    ]);
-    // After them the walk reaches the reference.
-    assert.deepEqual([a.rule, a.model, a.effort], ['no_choice', t.reference.model, t.reference.effort]);
+  it('passes over a variant that is not admitted with its reason, held out or a candidate, and a model the table lacks as not configured', () => {
+    for (const why of ['held_out', 'candidate'] as const) {
+      const t = pointedAt(why);
+      const shut = [...t.variants.values()].find((v) => !v.admitted);
+      assert.ok(shut);
+      const me = { model: shut.model, effort: shut.effort };
+      const first = route(t, ask(), PLENTY(t));
+      assert.deepEqual(first.passed_over, [{ ...me, why }], why);
+      // It has no seed, so its link is the reference, which is above every variant without one.
+      assert.deepEqual([first.rule, first.model, first.effort], ['no_choice', t.reference.model, t.reference.effort], why);
+      const update = route(t, ask({ stage: 'update', pull_request_writer: me }), PLENTY(t));
+      assert.deepEqual([update.rule, update.model, update.passed_over], ['pull_request_writer', t.reference.model, [{ ...me, why }]], why);
+    }
+    const t = routingTable();
+    const a = route(t, ask({ stage: 'update', pull_request_writer: NO_SUCH }), PLENTY(t));
+    assert.deepEqual([a.rule, a.model, a.effort, a.passed_over], ['pull_request_writer', t.reference.model, t.reference.effort, [{ ...NO_SUCH, why: 'not_configured' }]]);
   });
 
+
   it('takes the model, effort, provider and cap from the table and never from the ask', () => {
-    for (const t of [routingTable(), pointedAtHeldOut()]) {
+    for (const t of [routingTable(), pointedAt('held_out'), pointedAt('candidate')]) {
       for (const room of rooms(t)) {
         for (const a of everyAsk(t)) {
           const answer = route(t, a, room);
@@ -401,21 +446,46 @@ describe('every ask', () => {
     assert.deepEqual([plan.rule, plan.model, plan.effort, plan.provider, plan.cost_cap_usd], ['planner_reference', t.planner.default.model, t.planner.default.effort, t.planner.provider, t.planner.costCapUsd]);
   });
 
-  it('walks the stronger links without naming a variant twice', () => {
-    const t0 = routingTable();
-    const a = tag(t0.difficulties.simple.default);
-    const b = [...t0.variants.values()].find((v) => v.admitted && tag(v) !== a && tag(v) !== tag(t0.reference));
-    assert.ok(b);
-    const t = edited((d) => {
-      const stronger = obj(obj(obj(d['difficulties'])['simple'])['stronger']);
-      const [am, ae] = a.split('@');
-      stronger[a] = { model: b.model, effort: b.effort };
-      stronger[tag(b)] = { model: am, effort: ae };
-    });
-    const answer = route(t, ask(), new Map());
-    assert.equal(answer.rule, 'budget');
-    assert.deepEqual(answer.passed_over.map((p) => `${p.model}@${p.effort}`), [a, tag(b)]);
+  it('never goes to a variant that the one it starts from is above, whatever the headroom', () => {
+    for (const t of [routingTable(), pointedAt('held_out'), pointedAt('candidate')]) {
+      let steps = 0;
+      for (const room of rooms(t)) {
+        for (const a of everyAsk(t)) {
+          if (a.stage === 'plan') continue;
+          const answer = route(t, a, room);
+          if (answer.model === null || answer.effort === null) continue;
+          const from = tag(a.earlier ?? a.pull_request_writer ?? (a.difficulty === null ? t.fixedWriter : t.difficulties[a.difficulty].default));
+          const to = `${answer.model}@${answer.effort}`;
+          assert.ok(!above(t, from, to), `${from} to ${to}`);
+          if (above(t, to, from)) steps++;
+        }
+      }
+      // Some answers do step up.
+      assert.ok(steps > 0);
+    }
   });
+
+  it('keeps an attempt after a variant above the reference on that variant, the last one too, and passes it over once', () => {
+    const t = routingTable();
+    const top = [...t.variants.values()].find((v) => v.admitted && above(t, tag(v), tag(t.reference)));
+    assert.ok(top, 'the table has an admitted variant above the reference');
+    const me = { model: top.model, effort: top.effort };
+    const short = new Map([...PLENTY(t)].map(([p, nano]) => [p, p === top.provider ? 0n : nano]));
+    for (const difficulty of [...DIFFICULTIES, null]) {
+      for (const attempt of [2, t.attemptsMax]) {
+        for (const [cause, word, rule] of [['check_failed', '', 'same_variant'], ['review_blocking', 'stronger_author', 'stronger_variant']] as const) {
+          const a = ask({ difficulty, attempt, earlier: { ...me, cause, review_next_attempt: word } });
+          const label = `${String(difficulty)} ${String(attempt)} ${cause}`;
+          assert.deepEqual(route(t, a, PLENTY(t)), { rule, model: top.model, effort: top.effort, provider: top.provider, cost_cap_usd: top.costCapUsd, passed_over: [], table: t.version }, label);
+          assert.deepEqual(route(t, a, short), { rule: 'budget', model: null, effort: null, provider: null, cost_cap_usd: null, passed_over: [{ ...me, why: 'budget' }], table: t.version }, label);
+        }
+      }
+    }
+    // Below the reference, the last attempt goes to it.
+    const below = route(t, ask({ attempt: t.attemptsMax, earlier: { ...t.fixedWriter, cause: 'check_failed', review_next_attempt: '' } }), PLENTY(t));
+    assert.deepEqual([below.rule, below.model, below.effort], ['reference_last', t.reference.model, t.reference.effort]);
+  });
+
 
   it('passes a provider over exactly when its headroom is below the cap, to the nano-dollar', () => {
     const t = routingTable();
