@@ -25,6 +25,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The runner's start of the agent's container with Docker's init (D-087) is deployed since 18:40 UTC on 6 December 2026, from `5aa0258`, and the runner was built again from `39d6f1b` with the loop configuration `24756dd25880` at 19:01 UTC. A writer's run and a probe ran under the init and recorded the eight skills of the node's repository.
 - The 35 hand copies of `cut`, 27 of `ran`, three of the words for a weakened check and the copies of `inert`, both `plain` helpers and `shown` in the five workflow sources are helper lines (D-089). The built code of every Code node is what n8n holds today, character for character, so nothing changes in n8n. `cuts.test.mjs` and `weakened-check.test.mjs` take the helper's text and words from the module.
 - `scripts/check-identity.sh` accepts a merge commit made with GitHub's merge button by the repository's own account: two or more parents, the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer (D-088). Every other commit still needs the root commit's name and address as author and committer, and `scripts/test_check_identity.py` holds both.
 - `scripts/check-identity.sh` splits a commit's fields on the unit separator, so a tab in a name cannot move them, and refuses an indented co-author, sign-off or generated-by line (D-088).
