@@ -444,7 +444,7 @@ class AppLogin(unittest.TestCase):
 class NotCounted(unittest.TestCase):
     """The rows of the Run log whose attempts do not count against
     attempts.max: those a fault in the test set-up stopped, as a finding in
-    records/agreed-tests/findings.yaml names them (D-080, D-082)."""
+    records/agreed-tests/findings.yaml names them (D-080, D-083)."""
 
     def test_only_the_rows_of_a_fault_in_the_test_set_up_are_taken(self):
         findings = [{"kind": "set_up_fault", "evidence": {"rows": [563, 12]}}, {"kind": "not_passable", "evidence": {"rows": [547, 548]}},

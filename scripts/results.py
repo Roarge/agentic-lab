@@ -42,7 +42,7 @@ LEFT_OUT = {"x03"}
 MODELS = ROOT / "config" / "models.yaml"
 FINDINGS = RECORDS / "agreed-tests" / "findings.yaml"
 # The most runs of one set of agreed tests that a fault in the test set-up may name. Each does not count against
-# attempts.max (D-082), so this bounds the attempts a mistake in the findings could add to a set. The workflow keeps the
+# attempts.max (D-083), so this bounds the attempts a mistake in the findings could add to a set. The workflow keeps the
 # same bound as MOST_NOT_COUNTED in `Pick one issue`, and scripts/build-loop-config.py carries the rows into the loop.
 NOT_COUNTED_PER_SET = 2
 # From this time a plan is checked during its planning run and the run is asked for it again while the check finds a
@@ -339,7 +339,7 @@ def attempts(out, log, findings=()):
     left = sorted(r["id"] for r in live if r["id"] in stopped)
     if left:
         out += [f"Row{'s' if len(left) > 1 else ''} {', '.join(str(x) for x in left)} {'were' if len(left) > 1 else 'was'} stopped by a fault in the test set-up, "
-                f"so {'they do' if len(left) > 1 else 'it does'} not count against `attempts.max` (D-082). "
+                f"so {'they do' if len(left) > 1 else 'it does'} not count against `attempts.max` (D-083). "
                 f"{'They are' if len(left) > 1 else 'It is'} in the figures above with {'their' if len(left) > 1 else 'its'} number and {'their' if len(left) > 1 else 'its'} spend, "
                 f"and a later attempt at the same set takes the next number. At most {NOT_COUNTED_PER_SET} runs of one set can be left out this way.", ""]
     before = [r for r in every if r["source"] == "loop" and not ran(r)]

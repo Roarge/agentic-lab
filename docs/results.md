@@ -76,7 +76,7 @@ Of the 65 live rows that record an attempt, 58 went through the gate, 21 of them
 
 Live issues written more than once: ROA-11 3 (rows 519, 520, 521, the last opened pull request 9), ROA-20 4 (rows 530, 531, 532, 563 not counted, the last ended as `check_failed`), ROA-30 5 (rows 547, 548, 549, 550, 551, none passed the checks). The live attempts are numbered as the loop numbers them since D-069, by issue, agreed tests and base commit. Rows written before that version carry 1 for every run, so the numbers here are counted from the rows and not read from them.
 
-Row 563 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-082). It is in the figures above with its number and its spend, and a later attempt at the same set takes the next number. At most 2 runs of one set can be left out this way.
+Row 563 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-083). It is in the figures above with its number and its spend, and a later attempt at the same set takes the next number. At most 2 runs of one set can be left out this way.
 
 5 live rows of the write stage ended before a writer ran, at the gate or in making the workspace, and are not counted as attempts: rows 1, 326, 331, 332, 566.
 

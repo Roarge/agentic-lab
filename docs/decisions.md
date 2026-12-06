@@ -1644,11 +1644,11 @@ A finding on the set-up says nothing of whether the set can be passed. Should an
 
 **On the records.** ROA-20's set keeps its figures: tried, passed by its third attempt and not by its first. The routing record does not move, since ROA-20's task is outside the set of thirty and row 563 is left out for that reason first. Row 563 stays among the failed checks and among the attempts by number on the results page, which count what the loop did and spent and not whose fault a failure was.
 
-**Left as it is.** Row 563 was ROA-20's fourth attempt on its set, and `attempts.max` is 5 (D-069), so one attempt is left on that set. Nothing gives back an attempt that a fault in the set-up took, and whether something should is open. *Settled by D-082 on 5 December 2026: such an attempt does not count against `attempts.max`. ROA-20 did not need it in the end. Its fifth attempt, made under the count as it stood, opened pull request 25 of the node's repository at 13:55 UTC on 5 December 2026, from the branch with `-5`.* Its cause is `check_failed`, as the loop wrote it, and no row is changed.
+**Left as it is.** Row 563 was ROA-20's fourth attempt on its set, and `attempts.max` is 5 (D-069), so one attempt is left on that set. Nothing gives back an attempt that a fault in the set-up took, and whether something should is open. *Settled by D-083 on 5 December 2026: such an attempt does not count against `attempts.max`. ROA-20 did not need it in the end. Its fifth attempt, made under the count as it stood, opened pull request 25 of the node's repository at 13:55 UTC on 5 December 2026, from the branch with `-5`.* Its cause is `check_failed`, as the loop wrote it, and no row is changed.
 
 **Not verified.** ROA-20's set has not been run by the loop against a set-up with pull request 24's rule. The figures with that rule are the builder's, as the pull request's description gives them.
 
-## D-082 An attempt that a fault in the test set-up stopped does not count against attempts.max
+## D-083 An attempt that a fault in the test set-up stopped does not count against attempts.max
 
 *2026-12-05. Settles the question D-080 left open (GitHub issue 65). Built and tried in tests, drafted in n8n and not published, and not deployed.*
 

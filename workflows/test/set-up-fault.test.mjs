@@ -1,7 +1,7 @@
-// An attempt that a fault in the repository's test set-up stopped does not count against attempts.max (D-080, D-082). The
+// An attempt that a fault in the repository's test set-up stopped does not count against attempts.max (D-080, D-083). The
 // rows are named by findings in records/agreed-tests/findings.yaml, which the loop cannot read, and reach it as row ids in
 // attempts.not_counted of the generated configuration. These cases hold the count, the bound, the number and the branch of
-// the next attempt, and the comments, to what D-082 says.
+// the next attempt, and the comments, to what D-083 says.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodeMap, codeNodes, run } from './lib.mjs';
@@ -118,6 +118,6 @@ ok('the attempt that does not count is held, capped and settled as every other: 
 
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says which attempts do not count, where the rows come from and the bound', section.includes('`set_up_fault`') && section.includes('`attempts.not_counted`')
-  && section.includes('D-082') && /at most 2/.test(section));
+  && section.includes('D-083') && /at most 2/.test(section));
 
 end();

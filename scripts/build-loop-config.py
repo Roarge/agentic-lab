@@ -34,7 +34,7 @@ the one place that answers what is spent.
 attempts.not_counted lists the Run log rows whose attempts do not count
 against attempts.max: the writer runs that a fault in the test set-up
 stopped, as the findings in records/agreed-tests/findings.yaml name them
-(D-082). Only row ids are carried. scripts/results.py checks the findings
+(D-083). Only row ids are carried. scripts/results.py checks the findings
 first, each such row a live writer run against the set its finding names and
 at most results.NOT_COUNTED_PER_SET of them for one set.
 """
