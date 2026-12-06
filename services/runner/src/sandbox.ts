@@ -57,7 +57,7 @@ export function agentSpec(o: {
   memoryBytes: number;
   pidsLimit: number;
   nanoCpus: number;
-  /** Folders mounted read-only beside the workspace, by target: a reviewer's material and the skills of its base. */
+  /** Folders mounted read-only beside the workspace, by target: a reviewer's material and the skills of the default branch. */
   readOnly?: Readonly<Record<string, string>>;
 }): ContainerSpec {
   const mounts: Mount[] = [

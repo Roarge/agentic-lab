@@ -410,7 +410,7 @@ export function harnessTask(req: RunRequest): {
     disable_experimental_betas: req.disable_experimental_betas,
     // A planning run's answer is checked during the run, and the session asked again with what was found (D-074).
     ...(req.answer_check === undefined ? {} : { answer_tries: req.answer_check.tries }),
-    // A reviewer reads and does not change: the tools that read and the Skill tool, with the skills of the base.
+    // A reviewer reads and does not change: the tools that read and the Skill tool, with the skills of the default branch.
     ...(req.role === REVIEWER_ROLE ? { tools: [...REVIEWER_TOOLS], skills_root: SKILLS_MOUNT } : {}),
   };
 }
@@ -1360,7 +1360,7 @@ export class Runner {
   }
 
   /**
-   * Makes the review's copy, its material and the skills of its base, and
+   * Makes the review's copy, its material and the skills of the default branch, and
    * scans what the reviewer will read. A hit ends the run with its findings
    * and nothing sent, as a refusal of the ledger does. Run under the
    * workspace's lock, since it reads the clean clone.

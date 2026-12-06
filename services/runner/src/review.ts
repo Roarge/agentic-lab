@@ -31,7 +31,7 @@ import type { Policy, ReviewRequest } from './validate.js';
 export const BASE_BRANCH = 'base';
 export const CHANGE_BRANCH = 'change';
 
-/** Where the container sees the material and the skills of the base. */
+/** Where the container sees the material and the skills of the default branch. */
 export const MATERIAL_MOUNT = '/material';
 export const SKILLS_MOUNT = '/skills';
 
