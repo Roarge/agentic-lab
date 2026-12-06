@@ -1,8 +1,8 @@
 // Source of the n8n workflow "Probe a writer". It runs one short task through
 // the runner on one configured model and pushes nothing. scripts/probe-writer.py
 // calls it on a local address, and it is published only while that script
-// runs. Credentials are set by name after creation and never appear here.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+// runs. A node names its credential by type and name, never by id (D-094).
+import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 
 const receiveRequest = trigger({
   type: 'n8n-nodes-base.webhook',
@@ -187,6 +187,7 @@ const createWorkspace = node({
   version: 4.5,
   config: {
     name: 'Create workspace',
+    credentials: { githubAppApi: newCredential('GitHub App account') },
     parameters: {
       method: 'POST',
       url: expr('{{ $("Prepare probe").first().json.runner }}/workspaces'),
@@ -259,6 +260,7 @@ const startWriterAnthropic = node({
   version: 4.5,
   config: {
     name: 'Start writer with the Anthropic key',
+    credentials: { anthropicApi: newCredential('Anthropic account') },
     parameters: {
       method: 'POST',
       url: expr('{{ $("Prepare probe").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -278,6 +280,7 @@ const startWriterFireworks = node({
   version: 4.5,
   config: {
     name: 'Start writer with the Fireworks key',
+    credentials: { httpBearerAuth: newCredential('Bearer Auth account') },
     parameters: {
       method: 'POST',
       url: expr('{{ $("Prepare probe").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
@@ -622,7 +625,7 @@ const follow = noteTheRun.to(waitForWriter).to(getRun).to(
   runFinished.onTrue(getDiff.to(buildTheRecord)).onFalse(waitForWriter)
 );
 
-export default workflow('probe-a-writer', 'Probe a writer')
+export default workflow('probe-a-writer', 'Probe a writer', { executionOrder: 'v1' })
   .add(receiveRequest)
   .to(readConfiguration)
   .to(prepareProbe)

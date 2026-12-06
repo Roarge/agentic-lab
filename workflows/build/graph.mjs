@@ -2,7 +2,7 @@
 // evaluates it when the workflow is created or changed through its MCP server. This file evaluates the same source
 // with small stand-ins for the parts of the SDK the sources use (workflow, node, trigger, ifElse, expr, sticky) and
 // gives the graph that results: every node with its type, typeVersion, parameters, credentials by name, settings and
-// position, and every connection from a node's given output to a node. Nothing here comes from the SDK package, and
+// position, every connection from a node's given output to a node, and the workflow's own settings. Nothing here comes from the SDK package, and
 // nothing here reaches n8n. A part of the SDK the sources do not use is refused rather than guessed at.
 //
 // MIT licence, as the rest of the repository.
@@ -186,6 +186,16 @@ function chain(head, tail = head) {
   };
 }
 
+// A credential named in a source with newCredential('<name>'), as n8n's workflow SDK names one. A source names a stored
+// credential by its name alone, as an export holds it, and never by an id.
+class CredentialRef {
+  constructor(name) {
+    if (typeof name !== 'string' || name === '') throw new Error('newCredential without a name');
+    this.name = name;
+    Object.freeze(this);
+  }
+}
+
 function definitionOf(kind, { type, version, config = {} }, used = new Map()) {
   if (typeof type !== 'string' || type === '') throw new Error(`a ${kind} without a type`);
   if (typeof version !== 'number') throw new Error(`${kind} ${config.name}: no version`);
@@ -198,16 +208,27 @@ function definitionOf(kind, { type, version, config = {} }, used = new Map()) {
   }
   used.set(config.name, helpers);
   const definition = { name: config.name, type, typeVersion: version, parameters };
+  if (config.credentials !== undefined) {
+    const c = config.credentials;
+    if (!c || typeof c !== 'object' || Array.isArray(c) || Object.keys(c).length === 0) throw new Error(`${config.name}: credentials that are not an object of credential types`);
+    const named = {};
+    for (const [kind, ref] of Object.entries(c)) {
+      if (!(ref instanceof CredentialRef)) throw new Error(`${config.name}: the credential ${kind} is not given by newCredential('<name>')`);
+      named[kind] = { name: ref.name };
+    }
+    config = { ...config, credentials: named };
+  }
   for (const key of NODE_FIELDS) if (key !== 'name' && key !== 'parameters' && config[key] !== undefined) definition[key] = config[key];
   return definition;
 }
 
-function workflowBuilder(id, name, registry) {
+function workflowBuilder(id, name, settings, registry) {
   let tail = null;
   const builder = {
     isWorkflow: true,
     id,
     name,
+    settings,
     add(value) {
       const fragment = value && value.isSticky ? null : asFragment(value);
       registry.roots.push(value && value.isSticky ? value.node : fragment.head);
@@ -232,7 +253,22 @@ export function buildSource(text, label = 'source') {
     return n;
   };
   const sdk = {
-    workflow: (id, name) => workflowBuilder(id, name, registry),
+    // The third argument of the SDK's workflow() is the workflow's settings, which n8n stores with it. A source gives
+    // them as a plain object of plain values, and the options form of the SDK, with settings or registry as keys, is
+    // refused rather than read.
+    workflow: (id, name, settings, ...rest) => {
+      if (rest.length > 0) throw new Error(`workflow ${name}: more than three arguments`);
+      const plainValue = (v) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+      if (settings !== undefined && (!settings || typeof settings !== 'object' || Array.isArray(settings)
+        || 'settings' in settings || 'registry' in settings || !Object.values(settings).every(plainValue))) {
+        throw new Error(`workflow ${name}: settings that are not an object of plain values`);
+      }
+      return workflowBuilder(id, name, settings === undefined ? undefined : { ...settings }, registry);
+    },
+    newCredential: (credentialName, ...rest) => {
+      if (rest.length > 0) throw new Error(`newCredential('${String(credentialName)}'): an id is never given in a source`);
+      return new CredentialRef(credentialName);
+    },
     node: make('node'),
     trigger: make('trigger'),
     ifElse: (spec) => {
@@ -293,7 +329,7 @@ export function buildSource(text, label = 'source') {
   }
   // The helpers each Code node names, by node name, which are not part of the graph n8n holds.
   const helpers = (name) => registry.used.get(name) || [];
-  return { id: result.id, name: result.name, nodes, connections, node: (name) => byName.get(name), helpers };
+  return { id: result.id, name: result.name, settings: result.settings, nodes, connections, node: (name) => byName.get(name), helpers };
 }
 
 /** The built graph of the source with this file name under workflows/src/. */
