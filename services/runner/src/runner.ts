@@ -61,7 +61,7 @@ import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFU
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
-import { classify, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
+import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -986,6 +986,14 @@ export class Runner {
         this.#verifySlots.release();
       }
     };
+    // Only the set may differ from the default branch, so that nothing of it can run before the reporter takes the nonce
+    // (D-100). A head that changes anything else is refused before any suite runs.
+    const changed = (await git(['diff', '--name-only', '-z', '--no-renames', base, head, '--'], { cwd: this.#abs(this.#rel(id, 'base')) })).split('\0').filter((p) => p !== '');
+    const outside = changesOutsideTheSet(changed, req.key);
+    if (outside.length > 0) {
+      this.#log('tests_before_done', { workspace_id: id, fit: false, outside_set: outside.length, duration_ms: Date.now() - started });
+      return { base_sha: base, head_sha: head, duration_ms: Date.now() - started, ...outsideTheSetAnswer(outside) };
+    }
     const before = await suite(base);
     const after = 'files' in before ? await suite(head) : null;
     const duration_ms = Date.now() - started;

@@ -28,7 +28,7 @@ export const MOST_NAMED = 20;
 export interface NamedTest {
   file: string;
   name: string;
-  kind: TestKind | 'outside_broken';
+  kind: TestKind | 'outside_broken' | 'outside_set';
 }
 
 export interface TestsBeforeAnswer {
@@ -253,6 +253,34 @@ function testKind(t: ReportTest): TestKind {
 }
 
 const key = (t: { file: string; name: string }): string => t.file + '\u0000' + t.name;
+
+const ISSUE_KEY = /^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$/;
+
+/**
+ * The paths a head changes beside the set of `issueKey`, from the list of paths that differ between the default branch and
+ * the head (D-100). Only files under the set's own directory may differ. The node's Vitest configuration loads files of
+ * that directory only as the setup and test files of its projects, which run in Vitest's child processes after the reporter
+ * has taken the nonce. Any other path, such as the configuration, a global setup file or a file of test/support/, could
+ * run in Vitest's main process before the reporter, so a head that changes one is refused before its suite runs.
+ */
+export function changesOutsideTheSet(paths: readonly string[], issueKey: string): string[] {
+  if (!ISSUE_KEY.test(issueKey)) throw new ReportError('not an issue key');
+  const own = `test/acceptance/${issueKey}/`;
+  return paths.filter((p) => !p.startsWith(own) || p.split('/').some((part) => part === '..' || part === '.' || part === ''));
+}
+
+/** The answer for a head that changes paths beside the set: not fit, with the first of those paths named. */
+export function outsideTheSetAnswer(outside: readonly string[]): TestsBeforeAnswer {
+  return {
+    fit: false,
+    reasons: ['outside_set'],
+    tests: 0,
+    kinds: { passed: 0, assertion: 0, missing_module: 0, undefined_step: 0, ambiguous_step: 0, load: 0, skipped: 0, unclassified: 0 },
+    outside_broken: 0,
+    refused: outside.slice(0, MOST_NAMED).map((file) => ({ file, name: '', kind: 'outside_set' as const })),
+    unclassified: [],
+  };
+}
 
 /** The answer for the set of `issueKey`, from the report of the default branch and that of the head. */
 export function classify(base: ReportFile[], head: ReportFile[], issueKey: string): TestsBeforeAnswer {

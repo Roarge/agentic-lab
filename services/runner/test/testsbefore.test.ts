@@ -12,7 +12,7 @@ import { watchDisk } from '../src/disk.js';
 import { containerStdout, httpDocker } from '../src/docker.js';
 import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
 import { dataVolume, NONCE_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
-import { classify, failureKind, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
+import { changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
 
 // A report the runner's reporter wrote for the node's suite with Vitest 5.1.2 and QuickPickle, with a set of tests under
@@ -328,6 +328,26 @@ describe('the standard output is read whole or not at all', () => {
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
     }
+  });
+});
+
+describe('changesOutsideTheSet', () => {
+  it('lets through the set\'s own directory and nothing else', () => {
+    assert.deepEqual(changesOutsideTheSet(['test/acceptance/ROA-7/a.feature', 'test/acceptance/ROA-7/x/a.steps.mts'], 'ROA-7'), []);
+    assert.deepEqual(
+      changesOutsideTheSet(['vitest.config.mts', 'test/support/step-scope.mts', 'test/acceptance/ROA-70/a.feature', 'test/acceptance/ROA-7', 'package.json', 'test/acceptance/ROA-7/a.feature'], 'ROA-7'),
+      ['vitest.config.mts', 'test/support/step-scope.mts', 'test/acceptance/ROA-70/a.feature', 'test/acceptance/ROA-7', 'package.json'],
+    );
+  });
+
+  it('refuses a path with an empty or dot segment, and a key that is not an issue key', () => {
+    assert.deepEqual(changesOutsideTheSet(['test/acceptance/ROA-7/../../vitest.config.mts', 'test/acceptance/ROA-7//a'], 'ROA-7').length, 2);
+    assert.throws(() => changesOutsideTheSet([], '../x'), ReportError);
+  });
+
+  it('answers a head that changes such a path as not fit, naming the paths', () => {
+    const a = outsideTheSetAnswer(['vitest.config.mts']);
+    assert.deepEqual([a.fit, a.reasons, a.refused], [false, ['outside_set'], [{ file: 'vitest.config.mts', name: '', kind: 'outside_set' }]]);
   });
 });
 

@@ -18,7 +18,8 @@ import type { Docker } from '../src/docker.js';
 import { CONFLICT_REF, markLines, MERGED_REF } from '../src/merge.js';
 import type { ReservationAnswer, Reservations } from '../src/reservation.js';
 import { MERGE_UNSETTLED, Runner, RunnerError } from '../src/runner.js';
-import { EXPORT_SCRIPT } from '../src/sandbox.js';
+import { EXPORT_SCRIPT, NONCE_MOUNT } from '../src/sandbox.js';
+import { REPORT_MARK } from '../src/testsbefore.js';
 import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
@@ -70,6 +71,10 @@ class RunDocker implements Docker {
   readonly codes = new Map<string, number>();
   readonly specs = new Map<string, { Env?: string[]; HostConfig?: { Mounts?: { Target: string; VolumeOptions?: { Subpath?: string } }[] } }>();
   writer: WriterAction = () => undefined;
+  /** Stands for the suite in a verify container that runs it for a report: given the copy and the nonce file, its output. */
+  suite: ((copy: string, nonceFile: string) => { stdout: string; code: number }) | null = null;
+  readonly suites: string[] = [];
+  readonly stdouts = new Map<string, string>();
   constructor(readonly data: string) {}
 
   #mount(name: string, target: string): string {
@@ -92,6 +97,15 @@ class RunDocker implements Docker {
       return answer(201, { Id: 'c' });
     }
     if (method === 'POST' && p.endsWith('/start')) {
+      const nonceRel = this.specs.get(name)?.HostConfig?.Mounts?.find((m) => m.Target === NONCE_MOUNT)?.VolumeOptions?.Subpath;
+      if (nonceRel !== undefined) {
+        assert.ok(this.suite !== null, 'a suite was run in a test that gave none');
+        const r = this.suite(this.#mount(name, '/workspace'), path.join(this.data, nonceRel, 'nonce'));
+        this.suites.push(name);
+        this.stdouts.set(name, r.stdout);
+        this.codes.set(name, r.code);
+        return answer(204);
+      }
       if (name.endsWith('-agent')) {
         this.writer(this.#mount(name, '/workspace'));
         this.codes.set(name, 0);
@@ -107,7 +121,7 @@ class RunDocker implements Docker {
     }
     if (method === 'POST' && p.includes('/wait')) return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
     if (method === 'GET' && p.endsWith('/json')) return answer(200, { State: { Running: false, ExitCode: this.codes.get(name) ?? 0, OOMKilled: false } });
-    if (method === 'GET' && p.includes('/logs')) return answer(200, '');
+    if (method === 'GET' && p.includes('/logs')) return answer(200, p.includes('stderr=0') ? (this.stdouts.get(name) ?? '') : '');
     if (method === 'POST' && p.includes('/stop')) return answer(204);
     if (method === 'DELETE') return answer(204);
     return answer(500, { message: `not in this test: ${method} ${p}` });
@@ -874,3 +888,84 @@ describe('a run on a workspace whose merge is in conflict', () => {
   });
 });
 
+
+// ------------------------------------------------------------- the check of the agreed tests
+
+describe('the check of the agreed tests reads only a report that code of the set could not have written (D-100)', () => {
+  const KEY = 'ROA-7';
+  const NODE: Files = {
+    'package.json': '{"name":"node"}\n',
+    'vitest.config.mts': "export default { test: { include: ['test/**/*.test.mts'] } };\n",
+    'test/support/helper.mts': 'export const help = 1;\n',
+  };
+  // A planted global setup that, once loaded in Vitest's main process, would read the nonce before the reporter and
+  // print a block with it.
+  const PLANTED = "import { readFileSync } from 'node:fs';\nexport default () => { const n = readFileSync('/runner-nonce/nonce', 'utf8'); process.stdout.write(n); };\n";
+  const block = (nonce: string, results: unknown[]): string =>
+    `\n${REPORT_MARK}BEGIN ${nonce}>>>\n${Buffer.from(JSON.stringify({ testResults: results })).toString('base64')}\n${REPORT_MARK}END ${nonce}>>>\n`;
+  const failing = { name: `/workspace/test/acceptance/${KEY}/a.test.mts`, status: 'failed', message: '', assertionResults: [{ fullName: 'a', title: 'a', status: 'failed', failureMessages: ['AssertionError: expected 1 to be 2'] }] };
+  // The suite as the node's configuration runs it: the reporter takes the nonce and removes it, and writes its block.
+  const reporterOnly = (extra = '') => (copy: string, nonceFile: string): { stdout: string; code: number } => {
+    const nonce = readFileSync(nonceFile, 'utf8').trim();
+    rmSync(nonceFile);
+    const own = existsSync(path.join(copy, 'test', 'acceptance', KEY, 'a.test.mts'));
+    return { stdout: extra + block(nonce, own ? [failing] : []), code: own ? 1 : 0 };
+  };
+
+  async function workspaceWith(set: Files): Promise<{ s: Setup; id: string }> {
+    const s = await setup();
+    const r = remoteWith(NODE, { ...NODE, ...set }, NODE);
+    const ws = await s.runner.createWorkspace(request(r), token());
+    return { s, id: ws.workspace_id };
+  }
+
+  it('refuses a set that adds a global setup to the configuration, before any suite runs', async () => {
+    const { s, id } = await workspaceWith({
+      'vitest.config.mts': `export default { test: { include: ['test/**/*.test.mts'], globalSetup: ['./test/acceptance/${KEY}/global-setup.mts'] } };\n`,
+      [`test/acceptance/${KEY}/global-setup.mts`]: PLANTED,
+      [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n',
+    });
+    s.docker.suite = reporterOnly();
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.equal('fit' in answer && answer.fit, false, JSON.stringify(answer));
+    assert.ok('reasons' in answer);
+    assert.deepEqual(answer.reasons, ['outside_set']);
+    assert.deepEqual(answer.refused, [{ file: 'vitest.config.mts', name: '', kind: 'outside_set' }]);
+    assert.deepEqual(s.docker.suites, [], 'no suite ran');
+  });
+
+  it('refuses a set that changes a file of test/support/, which the configuration loads in the main process', async () => {
+    const { s, id } = await workspaceWith({ 'test/support/helper.mts': PLANTED, [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+    s.docker.suite = reporterOnly();
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('reasons' in answer && answer.reasons[0] === 'outside_set', JSON.stringify(answer));
+    assert.deepEqual(s.docker.suites, []);
+  });
+
+  it('runs a set that keeps to its directory, a planted global setup there included, and takes the reporter\'s block', async () => {
+    const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/global-setup.mts`]: PLANTED, [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+    s.docker.suite = reporterOnly('what the tests printed\n');
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    assert.equal(s.docker.suites.length, 2);
+    // Each run of the suite had a nonce of its own, gone once the reporter took it.
+    for (const name of s.docker.suites) assert.ok(!(s.docker.specs.get(name)?.Env ?? []).some((e) => /[0-9a-f]{64}/.test(e)));
+  });
+
+  it('refuses the run when code of the set prints a block with a guessed nonce beside the reporter\'s', async () => {
+    const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/global-setup.mts`]: PLANTED, [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+    s.docker.suite = reporterOnly(block('0'.repeat(64), []));
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.deepEqual('error' in answer ? answer.error : answer, 'base_report_forged');
+  });
+
+  it('refuses the run when code of the set prints a second block, even one that carries the nonce', async () => {
+    const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+    s.docker.suite = (copy, nonceFile) => {
+      const first = reporterOnly()(copy, nonceFile);
+      return { stdout: first.stdout + first.stdout, code: first.code };
+    };
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.deepEqual('error' in answer ? answer.error : answer, 'base_report_forged');
+  });
+});
