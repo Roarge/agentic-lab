@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { endLeftovers, leftovers, listProcesses, type ProcessInfo } from '../src/processes.js';
+import { endLeftovers, leftovers, listProcesses, standing, type ProcessInfo } from '../src/processes.js';
 
 const p = (pid: number, ppid: number, state = 'S'): ProcessInfo => ({ pid, ppid, state });
 
@@ -16,6 +16,21 @@ describe('the processes the agent left behind', () => {
     assert.deepEqual(leftovers(all, 1), [7, 8, 12]);
     const host = [p(1, 0), p(50, 1), p(60, 50), p(61, 60), p(62, 61), p(70, 1), p(63, 60, 'Z')];
     assert.deepEqual(leftovers(host, 60), [61, 62]);
+  });
+
+  it('under a known init at PID 1, are every process but the init and the harness, orphans included', () => {
+    const all = [p(1, 0), p(7, 1), p(20, 7), p(21, 1), p(22, 21), p(23, 1, 'Z')];
+    assert.deepEqual(leftovers(all, 7, true), [20, 21, 22]);
+    // An unknown process at PID 1 is not taken as an init: only descendants then.
+    assert.deepEqual(leftovers(all, 7, false), [20]);
+  });
+
+  it('let the harness load skills only as PID 1 or as the one child of a known init', () => {
+    assert.equal(standing([p(1, 0)], 1, false), 'pid1');
+    assert.equal(standing([p(1, 0), p(7, 1)], 7, true), 'under-init');
+    assert.equal(standing([p(1, 0), p(7, 1)], 7, false), 'none');
+    assert.equal(standing([p(1, 0), p(7, 1), p(8, 1)], 7, true), 'none');
+    assert.equal(standing([p(1, 0), p(5, 1), p(7, 5)], 7, true), 'none');
   });
 
   it('reads its own process from /proc', () => {
