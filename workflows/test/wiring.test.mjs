@@ -55,7 +55,7 @@ outputs('Assess checks', ['Checks passed?']);
 
 // Once CI has finished, an update ends with what CI said in its record, and a written change goes to its review.
 decides('CI of an update?', '$("Pick one issue").first().json.stage', 'equals', 'update');
-outputs('CI of an update?', ['Build the record'], ['Get the change for review']);
+outputs('CI of an update?', ['Build the record'], ['Review in an execution of its own?']);
 reachedFrom('CI of an update?', ['CI finished?', 0]);
 
 // ------------------------------------------------------------------ the gate's answer (M7)

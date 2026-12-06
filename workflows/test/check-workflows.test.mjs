@@ -1,7 +1,7 @@
 // The export check, scripts/check-workflows.mjs, and the builder it compares with, workflows/build/graph.mjs. Each refusal
 // of the check is shown here on an export or a source that breaks it, so that a refusal that is taken out fails a case.
 import { readFileSync } from 'node:fs';
-import { buildSource } from '../build/graph.mjs';
+import { buildSource, inlineSource, stampSource, workflowStamp, WORKFLOW_SHA_MARK } from '../build/graph.mjs';
 import { check, compare, exportProblems, codeProblems, changedOnTheWay, IGNORED } from '../../scripts/check-workflows.mjs';
 import { cases as counter } from './lib.mjs';
 
@@ -226,5 +226,17 @@ ok('an import of anything but the SDK is refused', /besides the SDK/.test(takes(
 ok('a source whose default export is not a workflow is refused', /not a workflow/.test(builds('export default 1;')));
 ok('a node the source makes and never adds or connects is refused', /made and never added or connected: Orphan/.test(builds(t + "const lone = node({ type: 'x', version: 1, config: { name: 'Orphan' } });\nexport default workflow('w', 'W').add(s);")));
 ok('and so is a sticky note that is never added', /never added or connected: N/.test(builds(t + "const n = sticky('x', [], { name: 'N' });\nexport default workflow('w', 'W').add(s);")));
+
+// The stamp of a workflow (D-092): the build writes the hash of the source and the helper module where the source leaves
+// a place for it, in the built graph and in the source that goes to n8n alike, so that a deploy of the workflow alone
+// gives its rows another stamp.
+const pullSource = read('../src/issue-to-pull-request.js');
+const stamp = workflowStamp(pullSource);
+const stampedCode = graph.nodes.filter((n) => typeof n.parameters.jsCode === 'string' && n.parameters.jsCode.includes('const WORKFLOW_SHA = '));
+ok('the build writes the stamp of the source into each place it leaves for it, and leaves no place empty', /^[0-9a-f]{16}$/.test(stamp) && pullSource.includes(WORKFLOW_SHA_MARK)
+  && stampedCode.length === 2 && stampedCode.every((n) => n.parameters.jsCode.includes("const WORKFLOW_SHA = '" + stamp + "';")) && !JSON.stringify(graph.nodes).includes('__WORKFLOW_SHA__'));
+ok('the source that goes to n8n holds the same stamp', inlineSource(pullSource).includes("const WORKFLOW_SHA = '" + stamp + "';") && !inlineSource(pullSource).includes(WORKFLOW_SHA_MARK));
+ok('a change to the source, a comment included, or to the helpers gives another stamp, and a source without a place is left as it is',
+  workflowStamp(pullSource + '// x\n') !== stamp && workflowStamp(pullSource, 'other helpers') !== stamp && stampSource('const a = 1;\n') === 'const a = 1;\n');
 
 end();

@@ -21,6 +21,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Get each pull request", 0]], [["Choose a hand-back", 0]]]
    },
+   "Anything to send back?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.request !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Send the changed issue back", 0]], [["Check the send-back", 0]]]
+   },
    "Anything to settle?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Settle the budget", 0]], [["Read the settles", 0]]]
@@ -43,7 +47,7 @@
    },
    "CI of an update?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "update"}], "combinator": "and"},
-    "outputs": [[["Build the record", 0]], [["Get the change for review", 0]]]
+    "outputs": [[["Build the record", 0]], [["Review in an execution of its own?", 0]]]
    },
    "Checks passed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -77,6 +81,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.cause === \"hand_back_stopped\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Note the stopped hand-back", 0]], [["Write what Linear did", 0]]]
    },
+   "Head moved?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.moved === true && $json.draft === false && $json.node_id !== \"\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Make the pull request a draft", 0]], [["Build the record", 0]]]
+   },
    "In conflict?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Prepare run\").first().json.merge !== null && $(\"Prepare run\").first().json.merge.outcome === \"conflict\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Plan the settling spend", 0]], [["Build the record", 0]]]
@@ -93,9 +101,13 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[], [["Look at open pull requests?", 0]]]
    },
+   "Made a draft?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!($json.data && $json.data.convertPullRequestToDraft && $json.data.convertPullRequestToDraft.pullRequest && $json.data.convertPullRequestToDraft.pullRequest.isDraft === true) }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Build the record", 0]], [["Say why it closes", 0]]]
+   },
    "Marked?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Scan the earlier notes", 0]], [["Build the record", 0]]]
+    "outputs": [[["Review handed over?", 0]], [["Build the record", 0]]]
    },
    "Merged?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Prepare run\").first().json.merge !== null && $(\"Prepare run\").first().json.merge.outcome === \"merged\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -157,13 +169,29 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.reuse === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Assess the gate", 0]], [["Release possible?", 0]]]
    },
+   "Review finished?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.statusCode !== 200 || [\"done\", \"failed\"].includes($json.body.status) }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Validate the verdict", 0]], [["Wait for the reviewer", 0]]]
+   },
+   "Review handed over?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!$(\"Pick one issue\").first().json.takeover }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Get the change for review", 0]], [["Scan the earlier notes", 0]]]
+   },
+   "Review in an execution of its own?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.replay === false && !$(\"Pick one issue\").first().json.takeover && ($(\"Pick one issue\").first().json.stage === \"update\" || $(\"Read CI\").last().json.conclusion === \"success\") }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Hand over the review", 0]], [["Get the change for review", 0]]]
+   },
    "Review passed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true && $json.review.made === true && $json.review.outcome === \"pass\" && $json.review.overruled !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Push the update", 0]], [["Build the record", 0]]]
    },
+   "Review started?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.started === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Wait for the reviewer", 0]], [["Assess the review", 0]]]
+   },
    "Review the update?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.settled === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Get the change for review", 0]], [["Push the update", 0]]]
+    "outputs": [[["Review in an execution of its own?", 0]], [["Push the update", 0]]]
    },
    "Row first?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -177,10 +205,6 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Planning?", 0]], [["Build the record", 0]]]
    },
-   "Send the review?": {
-    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Compose the review\").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Ask the reviewer", 0]], [["Assess the review", 0]]]
-   },
    "Settled?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Verify the update", 0]], [["Build the record", 0]]]
@@ -193,6 +217,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Anthropic model?", 0]], [["Build the record", 0]]]
    },
+   "Start the review?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.wanted === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Start the reviewer", 0]], [["Assess the review", 0]]]
+   },
    "Stop asked?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.stop_form.stop === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Set the stop switch", 0]], [["Clear the stop switch", 0]]]
@@ -201,9 +229,17 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.stopped !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Note the stopped hand-back", 0]], [["Find ready issues", 0]]]
    },
+   "Take over a review?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!$json.takeover }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Takeover refused?", 0]], [["Agreed and under the cap?", 0]]]
+   },
    "Take the release?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.release === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Assess the gate", 0]], [["Anthropic classifier?", 0]]]
+   },
+   "Takeover refused?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.takeover.refused !== \"\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the refused issue", 0]], [["Mark the review taken", 0]]]
    },
    "Tests fit?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -239,42 +275,49 @@
    "Check the hand-back row": [[["Move asked?", 0]]],
    "Check the mark": [[["Marked?", 0]]],
    "Check the plan": [[["Plan valid?", 0]]],
+   "Check the pull request head": [[["Head moved?", 0]]],
    "Check the report": [[["From a replay set?", 0]]],
    "Check the row": [[["Report after the row?", 0]]],
    "Check the settling": [[["Settled?", 0]]],
+   "Check the takeover": [[["Agreed and under the cap?", 0]]],
    "Check the update push": [[["Update pushed?", 0]]],
    "Choose a hand-back": [[["Hand back?", 0]]],
    "Close the budget": [[["Anything to settle?", 0]]],
    "Compose the gate": [[["Reuse possible?", 0]]],
+   "Compose the review": [[["Start the review?", 0]]],
    "Describe the month": [[["New this month?", 0]]],
    "Get run": [[["Run finished?", 0]]],
+   "Get the review run": [[["Review finished?", 0]]],
+   "Make the pull request a draft": [[["Made a draft?", 0]]],
+   "Note the review run": [[["Review started?", 0]]],
    "Note what Linear did": [[["Hand-back stopped?", 0]]],
    "Parse configuration": [[["From the stop form?", 0]]],
-   "Pick one issue": [[["Agreed and under the cap?", 0]]],
+   "Pick one issue": [[["Take over a review?", 0]]],
+   "Plan the send-back": [[["Anything to send back?", 0]]],
    "Prepare run": [[["Workspace ready?", 0]]],
    "Read CI": [[["CI finished?", 0]]],
    "Read the move": [[["Comment now?", 0]]],
    "Read the open pull requests": [[["Any to look at?", 0]]],
    "Read the settles": [[["Row first?", 0]]],
    "Read the stop switch": [[["Loop stopped?", 0]]],
-   "Scan the review request": [[["Send the review?", 0]]],
    "Weigh the earlier answer": [[["Reuse the answer?", 0]]],
    "Weigh the release": [[["Take the release?", 0]]]
   },
   "after": {
+   "Agreed and under the cap?": [["Check the takeover", 0], ["Take over a review?", 1]],
    "Anthropic classifier?": [["Release possible?", 1], ["Reuse possible?", 1], ["Take the release?", 1]],
    "Anthropic model?": [["Recheck the tests?", 1], ["Settling budget held?", 0], ["Tests for a plan?", 1]],
    "Ask the classifier with the Anthropic key": [["Anthropic classifier?", 0]],
    "Ask the classifier with the Fireworks key": [["Anthropic classifier?", 1]],
    "Ask the gate?": [["Budget held?", 0]],
-   "Ask the reviewer": [["Send the review?", 0]],
    "Assess run": [["Run finished?", 0]],
    "Assess the gate": [["Combine the gate", 0], ["Reuse the answer?", 0], ["Take the release?", 0]],
-   "Assess the review": [["Scan the verdict", 0], ["Send the review?", 1]],
+   "Assess the review": [["Review started?", 1], ["Scan the verdict", 0], ["Start the review?", 1]],
    "Bring up to date?": [["Workspace ready?", 0]],
-   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Count the tries", 0], ["Go on?", 1], ["In conflict?", 1], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Open pull request", 0], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Tests fit?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
+   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["New this month?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Settling budget held?", 1], ["Tests fit?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
    "CI of an update?": [["CI finished?", 0]],
    "Check the rules": [["Reuse possible?", 0]],
+   "Check the send-back": [["Anything to send back?", 1], ["Send the changed issue back", 0]],
    "Check the tests": [["Plan valid?", 0], ["Recheck the tests?", 0]],
    "Choose a hand-back": [["Any to look at?", 1], ["Read the stop notices", 0]],
    "Clear the stop switch": [["Stop asked?", 1]],
@@ -283,14 +326,17 @@
    "Compose the gate": [["Ask the gate?", 0]],
    "Find ready issues": [["Check what was written", 0], ["Look at open pull requests?", 1], ["Stopped unnoticed?", 1]],
    "Get each pull request": [["Any to look at?", 0]],
-   "Get the change for review": [["CI of an update?", 1], ["Publish the change?", 1], ["Review the update?", 0]],
+   "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
    "Go on?": [["Gate away in a live run?", 1]],
    "Hand back the issue": [["Move asked?", 0]],
+   "Hand over the review": [["Review in an execution of its own?", 0]],
    "In conflict?": [["Merged?", 1]],
    "List open pull requests": [["Look at open pull requests?", 0]],
    "Live run?": [["Ask the gate?", 1], ["Go on?", 0]],
    "Look at open pull requests?": [["Loop stopped?", 1]],
+   "Make the pull request a draft": [["Head moved?", 0]],
    "Mark in progress": [["Live run?", 0]],
+   "Mark the review taken": [["Takeover refused?", 1]],
    "Merged?": [["Bring up to date?", 0]],
    "Month spent?": [["Budget held?", 1]],
    "Note the hand-back": [["Hand back?", 0]],
@@ -306,6 +352,7 @@
    "Read earlier tries": [["Gate away in a live run?", 0]],
    "Read the month notices": [["Month spent?", 0]],
    "Read the move": [["Hand back the issue", 0], ["Move asked?", 1]],
+   "Read the refused issue": [["Takeover refused?", 0]],
    "Read the release": [["Release possible?", 0]],
    "Read the settled workspace": [["Settling a merge?", 0]],
    "Read the settles": [["Anything to settle?", 1], ["Settle the budget", 0]],
@@ -317,23 +364,31 @@
    "Report after the row": [["Report after the row?", 0]],
    "Report on the issue": [["Report to Linear?", 0]],
    "Report to Linear?": [["Row first?", 1]],
+   "Review handed over?": [["Marked?", 0]],
+   "Review in an execution of its own?": [["CI of an update?", 1], ["Review the update?", 0]],
    "Review passed?": [["An update?", 0]],
    "Review the update?": [["Update verified?", 0]],
    "Run log row": [["Report on the issue", 0], ["Report to Linear?", 1], ["Row first?", 0]],
-   "Scan the earlier notes": [["Live run?", 1], ["Marked?", 0]],
+   "Say why it closes": [["Made a draft?", 1]],
+   "Scan the earlier notes": [["Live run?", 1], ["Review handed over?", 1]],
+   "Send the changed issue back": [["Anything to send back?", 0]],
    "Set the stop switch": [["Stop asked?", 0]],
    "Settle the budget": [["Anything to settle?", 0]],
    "Settling a merge?": [["Planning?", 1]],
+   "Start the reviewer": [["Start the review?", 0]],
    "Start writer with the Anthropic key": [["Anthropic model?", 0]],
    "Start writer with the Fireworks key": [["Anthropic model?", 1]],
    "Stop asked?": [["From the stop form?", 0]],
    "Stopped unnoticed?": [["Hand back?", 1]],
    "Tag the tests": [["Tests for a plan?", 0]],
+   "Takeover refused?": [["Take over a review?", 0]],
    "Tests for a plan?": [["Tests fit?", 0]],
    "Validate the plan": [["Planning?", 0]],
+   "Validate the verdict": [["Review finished?", 0]],
    "Verify change": [["Settling a merge?", 1]],
    "Verify the update": [["Merged?", 0], ["Settled?", 0]],
    "Wait for CI": [["CI finished?", 1], ["Pushed?", 0], ["Update pushed?", 0]],
+   "Wait for the reviewer": [["Review finished?", 1], ["Review started?", 0]],
    "Wait for the writer": [["Note the run", 0], ["Run finished?", 1]],
    "Write the month notice": [["New this month?", 0]],
    "Write what Linear did": [["Check the notice", 0], ["Hand-back stopped?", 1]]

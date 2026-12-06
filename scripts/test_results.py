@@ -58,6 +58,32 @@ def snapshot(merged_at=None):
 SOURCES = [{"repository": REPO}]
 
 
+class HandedOverReviews(unittest.TestCase):
+    """A write whose review runs in an execution of its own leaves two rows, and the later one holds the attempt (D-092)."""
+
+    def write(self, path, rows):
+        import json
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_a_handover_that_was_taken_up_is_left_out_and_one_that_was_not_stays(self):
+        import tempfile
+        rows = [
+            {"id": 1, "outcome": "reviewing", "cost_usd": 0.4},
+            {"id": 2, "outcome": "pull_request", "review_of": 1, "cost_usd": 0.4, "review_kind": "agent"},
+            {"id": 3, "outcome": "review_due", "cost_usd": 0.3},
+            {"id": 4, "outcome": "failed", "cost_usd": 0.2},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "rows.jsonl"
+            self.write(path, rows)
+            self.assertEqual([r["id"] for r in results.run_log(path)], [2, 3, 4])
+
+    def test_a_review_says_its_kind_and_one_from_before_was_one_request(self):
+        self.assertEqual(results.review_kind({"review_kind": "agent", "review_outcome": "pass"}), "agent")
+        self.assertEqual(results.review_kind({"review_outcome": "fail", "review_cost_usd": 0.1}), "request")
+        self.assertEqual(results.review_kind({"review_outcome": "", "review_cost_usd": None}), "")
+
+
 class UpdateRows(unittest.TestCase):
     def test_an_update_counts_towards_its_issue(self):
         self.assertAlmostEqual(results.own_cost(LOG), 0.001 + 1.2 + 0.001 + 0.4 + 0.1 + 0.001 + 0.001 + 0.25 + 0.09)

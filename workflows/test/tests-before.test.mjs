@@ -100,6 +100,6 @@ const evalExpr = (text, stage) => new Function('$', 'return ' + text.replace(/^=
 ok('a plan\'s check asks for the longer time for each run of the suite', JSON.parse(evalExpr(p.jsonBody, 'plan')).timeout_s === config.tests_before.timeout_s && evalExpr(p.options.timeout, 'plan') === config.tests_before.request_timeout_ms.plan, p.jsonBody);
 ok('a writer\'s recheck asks for its own short time, and waits no longer than two runs and the clones', JSON.parse(evalExpr(p.jsonBody, 'write')).timeout_s === 300
   && evalExpr(p.options.timeout, 'write') === (2 * 300 + 60) * 1000, String(evalExpr(p.options.timeout, 'write')));
-ok('the writer\'s attempt with its recheck, the check, CI and the review leaves two minutes of the hour', config.run.caps.wall_clock_s + config.tests_before.request_timeout_ms.write / 1000 + 900 + 600 + config.reviewer.timeout_s + 120 <= 3600);
+ok('the writer\'s attempt with its recheck, the check and CI leaves two minutes of the hour', config.run.caps.wall_clock_s + config.tests_before.request_timeout_ms.write / 1000 + 900 + 600 + 120 <= 3600);
 
 end();

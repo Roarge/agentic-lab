@@ -19,6 +19,8 @@ const ALLOWED = {
   'list.slice(0, -1)': 'a list of words, all but the last',
   'what.slice(0, -1)': 'a list of words, all but the last',
   'head.slice(0, 12)': 'a commit hash from GitHub',
+  'String(headCheck.head).slice(0, 12)': 'a commit hash from GitHub',
+  'String(headCheck.reviewed).slice(0, 12)': 'a commit hash the runner checked',
   'defaultSha.slice(0, 12)': 'a commit hash from GitHub',
   'h.head_sha.slice(0, 12)': 'a commit hash from GitHub',
   'h.default_sha.slice(0, 12)': 'a commit hash from GitHub',
@@ -43,8 +45,9 @@ const ALLOWED = {
   "String(pick.tests_sha || 'no commit').slice(0, 12)": 'a commit hash from GitHub',
   'run.answer_checks.slice(0, 3)': 'a list of checks',
   '.test(r)).slice(0, 20)': 'a list of rule names',
-  'scan.body.findings.slice(0, 20)': 'a list of findings',
-  'scan.body.mixed_script.slice(0, 20)': 'a list of findings',
+  '(Array.isArray(run.findings) ? run.findings : []).slice(0, 20)': 'a list of findings',
+  'diff.slice(0, n)': 'a diff measured in bytes, cut at a line below',
+  "diff.slice(0, diff.lastIndexOf('\\n', n) + 1)": 'a diff cut at the end of a line',
   'byFile.slice(0, 5)': 'a list of files',
   '(a < b ? -1 : 1)).slice(0, 6)': 'a list of folders',
   '(a.path < b.path ? -1 : 1)).slice(0, 5)': 'a list of files',
@@ -79,11 +82,11 @@ const emoji = String.fromCodePoint(0x1f600);
 
 // A few of the cuts through the nodes that write to GitHub, Linear, the Run log or a notice.
 const main = codeNodeMap('issue-to-pull-request.js');
-const said = 'x'.repeat(188) + emoji + 'y'.repeat(50);
-const reviewError = run(main.get('Assess the review'), { 'Parse configuration': { config: { models: { m: { prices: { input: 1, cache_read: 1, cache_write_5m: 1, cache_write_1h: 1, output: 1 } } } } },
+const failedRun = 'x'.repeat(299) + emoji + 'y'.repeat(50);
+const reviewError = run(main.get('Assess the review'), { 'Parse configuration': { config: {} },
   'Pick one issue': { issue: { key: 'ROA-11' } }, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'm', effort: 'high' }, started_ms: Date.now() },
-  'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { error: said } }, {})[0].json;
-ok('the detail of a review that got no answer is cut between two characters', reviewError.cause === 'review_error' && reviewError.detail.isWellFormed() && reviewError.detail.length === 199, reviewError.detail.length + '');
+  'Note the review run': { started: true, run_id: 'r1' }, 'Get the review run': { statusCode: 200, body: { status: 'failed', error: failedRun } } }, {})[0].json;
+ok('the detail of a review run that failed is cut between two characters', reviewError.cause === 'review_error' && reviewError.detail.isWellFormed() && reviewError.detail.length === 299, reviewError.detail.length + '');
 const failed = run(codeNodeMap('when-the-loop-fails.js').get('Describe the failure'), {}, [{ execution: { id: 5, error: { message: 'x'.repeat(299) + emoji } }, workflow: { name: 'W' } }])[0].json;
 ok('the notice of a failed execution cuts its message between two characters', failed.text.isWellFormed() && failed.text.includes('x'.repeat(299)), failed.text.slice(-60));
 

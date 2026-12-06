@@ -179,7 +179,7 @@ TESTS_CLONES_S = 60
 SPARE_S = 120
 
 
-def tests_before_section(section, run, planner, reviewer):
+def tests_before_section(section, run, planner):
     """The times of the check of the agreed tests, and that an attempt still
     fits in one execution with the writer's recheck in it (D-099)."""
     if not isinstance(section, dict) or set(section) != {"timeout_s", "recheck_timeout_s"}:
@@ -189,7 +189,8 @@ def tests_before_section(section, run, planner, reviewer):
         if not isinstance(v, int) or isinstance(v, bool) or not 30 <= v <= top:
             fail(f"loop.yaml: tests_before.{key} must be a whole number from 30 to {top}")
     recheck = 2 * section["recheck_timeout_s"] + TESTS_CLONES_S
-    attempt = run["caps"]["wall_clock_s"] + recheck + CHANGE_CHECK_S + CI_WAIT_S + reviewer["timeout_s"]
+    # The review has an execution of its own (D-092), so it is not in the sum.
+    attempt = run["caps"]["wall_clock_s"] + recheck + CHANGE_CHECK_S + CI_WAIT_S
     if attempt + SPARE_S > EXECUTION_S:
         fail(f"loop.yaml: a writer's attempt can take {attempt} s with the recheck of its tests, which leaves less than {SPARE_S} s of the {EXECUTION_S} s of one execution")
     planning = planner["caps"]["wall_clock_s"] + 2 * section["timeout_s"] + TESTS_CLONES_S
@@ -222,12 +223,30 @@ def answer_tries(planner):
 
 
 def again_prompt(prompts):
-    """The text that asks the planner again, with one place for the
-    findings, which the runner fills in."""
-    text = prompts.get("planner_again", "")
-    if text.count("{{findings}}") != 1:
-        fail("prompts/planner.again.md: must hold {{findings}} once")
-    return text
+    """The texts that ask the planner and the reviewer again, each with one
+    place for the findings, which the runner fills in."""
+    for name in ("planner_again", "reviewer_again"):
+        if prompts.get(name, "").count("{{findings}}") != 1:
+            fail(f"prompts/{name.replace('_', '.', 1)}.md: must hold {{{{findings}}}} once")
+
+
+def reviewer_caps(reviewer):
+    """The limits of the reviewer's run. The review runs in an execution of
+    its own, so its wall clock may take a quarter of the hour that n8n
+    allows one (D-029, D-092)."""
+    caps = reviewer.get("caps")
+    tops = {"cost_usd": None, "requests": 1000, "max_in_flight": 8, "wall_clock_s": 900, "max_turns": 200}
+    if not isinstance(caps, dict) or set(caps) != set(tops):
+        fail("loop.yaml: reviewer.caps must give " + ", ".join(sorted(tops)))
+    cost = caps["cost_usd"]
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 < cost <= 10:
+        fail("loop.yaml: reviewer.caps.cost_usd must be above 0 and at most 10")
+    for key, top in tops.items():
+        if top is None:
+            continue
+        v = caps[key]
+        if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= top:
+            fail(f"loop.yaml: reviewer.caps.{key} must be a whole number from 1 to {top}")
 
 
 def reuse_hours(gate):
@@ -648,30 +667,25 @@ def build():
     merge = merge_section(loop.get("merge"), loop["change_limits"].get("forbidden_paths"), taken, every_term)
     app_login(loop["target"])
     attempts = attempts_section(loop.get("attempts"))
-    log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+    log = results.run_log()
     attempts["not_counted"] = not_counted(results.load_findings(log))
     router = router_section(loop.get("router"))
     reviewer = loop["reviewer"]
     if reviewer["model"] not in out_models:
         fail("loop.yaml: reviewer.model is not in models.yaml")
-    # The review is one request in the shape of Anthropic's Messages API, sent with the Anthropic credential.
+    # The reviewer is an agent run through the runner with the Anthropic key (D-092).
     if out_models[reviewer["model"]]["provider"] != "anthropic":
         fail("loop.yaml: reviewer.model must be an Anthropic model")
-    if reviewer["url"] != "https://api.anthropic.com/v1/messages":
-        fail("loop.yaml: reviewer.url must be Anthropic's Messages API")
     if reviewer["effort"] not in ("low", "medium", "high", "xhigh", "max"):
         fail("loop.yaml: reviewer.effort is not an effort level")
-    if not isinstance(reviewer["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", reviewer["api_version"]):
-        fail("loop.yaml: reviewer.api_version must be a date")
-    for limit, top in (("max_output_tokens", 64000), ("timeout_s", 280)):
-        if not isinstance(reviewer[limit], int) or isinstance(reviewer[limit], bool) or not 1 <= reviewer[limit] <= top:
-            fail(f"loop.yaml: reviewer.{limit} must be a whole number from 1 to {top}")
+    reviewer_caps(reviewer)
+    tries = reviewer.get("answer_tries")
+    if isinstance(tries, bool) or not isinstance(tries, int) or not 1 <= tries <= 3:
+        fail("loop.yaml: reviewer.answer_tries must be a whole number from 1 to 3")
+    if set(reviewer) - {"model", "effort", "caps", "answer_tries"}:
+        fail("loop.yaml: reviewer has a key other than model, effort, caps and answer_tries")
     gate = loop["gate"]
     classifier = gate["classifier"]
-    # The ledger holds what the largest review request can cost, so the size has a limit of its own.
-    size = reviewer.get("max_request_bytes")
-    if isinstance(size, bool) or not isinstance(size, int) or not 1000 <= size <= 2000000:
-        fail("loop.yaml: reviewer.max_request_bytes must be a whole number from 1000 to 2000000")
     if classifier["model"] not in out_models:
         fail("loop.yaml: gate.classifier.model is not in models.yaml")
     if not isinstance(classifier["api_version"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", classifier["api_version"]):
@@ -691,7 +705,7 @@ def build():
     release_label(gate, "ready")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "reviewer_again", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     again_prompt(prompts)
@@ -740,7 +754,7 @@ def build():
         "merge": merge,
         "gate": gate,
         "reviewer": reviewer,
-        "tests_before": tests_before_section(loop.get("tests_before"), loop["run"], planner, reviewer),
+        "tests_before": tests_before_section(loop.get("tests_before"), loop["run"], planner),
         "safety": safety,
         "probe": loop["probe"],
         "replay": loop["replay"],

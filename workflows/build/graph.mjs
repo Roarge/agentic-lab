@@ -6,6 +6,7 @@
 // nothing here reaches n8n. A part of the SDK the sources do not use is refused rather than guessed at.
 //
 // MIT licence, as the rest of the repository.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
@@ -98,6 +99,23 @@ export function inlineHelpers(code, helpers, { where = 'a Code node', record = n
   return out;
 }
 
+// The place in a source for the stamp of its workflow, written as a string literal (D-092).
+export const WORKFLOW_SHA_MARK = "'__WORKFLOW_SHA__'";
+
+/**
+ * The stamp of a workflow: the first 16 hexadecimal digits of the SHA-256 of its source and of the helper module, which
+ * every Code node of it may take text from. Any change to either gives another stamp.
+ */
+export function workflowStamp(text, helpersText = readFileSync(HELPERS_FILE, 'utf8')) {
+  return createHash('sha256').update(text).update('\0').update(helpersText).digest('hex').slice(0, 16);
+}
+
+/** The source with each place for the stamp of its workflow given the stamp, which a node then holds as a constant. */
+export function stampSource(text, helpersText = readFileSync(HELPERS_FILE, 'utf8')) {
+  if (!text.includes(WORKFLOW_SHA_MARK)) return text;
+  return text.split(WORKFLOW_SHA_MARK).join("'" + workflowStamp(text, helpersText) + "'");
+}
+
 /**
  * The source with every line that names a helper in the code of a Code node replaced by the helper, written as the
  * text of that code's template literal, so that the source needs nothing from outside. This is the form of a source
@@ -105,6 +123,7 @@ export function inlineHelpers(code, helpers, { where = 'a Code node', record = n
  * jsCode, and a String.raw literal gets the helper's text as it is.
  */
 export function inlineSource(text, helpers = helpersOf()) {
+  text = stampSource(text);
   const cooked = (s) => s.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
   const raw = (s, name) => {
     if (/`|\$\{/.test(s)) throw new Error(`the source: ${name} holds a backtick or \${, which a String.raw literal cannot hold`);
@@ -246,6 +265,7 @@ function workflowBuilder(id, name, settings, registry) {
 
 /** Evaluates the source text of a workflow into its graph. `label` names it in errors. */
 export function buildSource(text, label = 'source') {
+  text = stampSource(text);
   const registry = { roots: [], all: [], used: new Map() };
   const make = (kind) => (spec) => {
     const n = new GraphNode(definitionOf(kind, spec, registry.used));

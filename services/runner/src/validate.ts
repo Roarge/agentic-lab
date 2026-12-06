@@ -436,7 +436,8 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   if (obj['review'] !== undefined) run.review = parseReview(obj['review']);
   // A reviewer always reads a review's copy with only the tools that read, and only a reviewer does.
   if ((role === REVIEWER_ROLE) !== (run.review !== undefined)) throw new ValidationError(`body.review is given exactly when body.role is "${REVIEWER_ROLE}"`);
-  // A reviewer's answer is checked only as a verdict, and a writer's never is.
+  // A reviewer's answer is always checked as a verdict during the run, and a writer's never is.
+  if (role === REVIEWER_ROLE && run.answer_check === undefined) throw new ValidationError(`body.answer_check is required for the role "${REVIEWER_ROLE}"`);
   if (run.answer_check !== undefined && (run.answer_check.kind === 'review') !== (role === REVIEWER_ROLE)) {
     throw new ValidationError(`body.answer_check.kind is "review" exactly for the role "${REVIEWER_ROLE}"`);
   }

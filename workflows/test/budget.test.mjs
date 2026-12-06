@@ -13,7 +13,7 @@ const models = {
 const config = {
   models,
   gate: { tries_without_answer: 12, classifier: { model: 'claude-haiku-5-5', max_output_tokens: 400 } },
-  reviewer: { model: 'claude-opus-5-5', max_request_bytes: 200000, max_output_tokens: 4000 },
+  reviewer: { model: 'claude-opus-5-5', caps: { cost_usd: 1, requests: 120, max_in_flight: 4, wall_clock_s: 900, max_turns: 40 } },
   prompts: { gate_system: 'system', gate_task: 'task' },
 };
 const base = { config, started_at: '2026-12-04T10:52:43.597Z' };
@@ -26,10 +26,15 @@ const planned = (pick) => run(code('Plan the spend'), { 'Parse configuration': b
 let holds = planned(pickWrite('hy4-flash'));
 let runHold = holds.find((h) => h.kind === 'run');
 ok('the run has a hold of its own, at its cost cap and at its provider', runHold && runHold.usd === 1 && runHold.provider === 'fireworks' && runHold.parts.length === 1 && runHold.parts[0].what === 'run' && /^e501-20261204T105243-run$/.test(runHold.ref), JSON.stringify(holds.map((h) => [h.ref, h.usd])));
-ok('the gate and the review share one hold at their provider', holds.length === 2 && holds.some((h) => h.kind === 'requests' && h.provider === 'anthropic' && h.parts.map((x) => x.what).sort().join() === 'gate,review'));
+ok('the gate has a hold at its provider, and a live write holds no review, which runs in an execution of its own', holds.length === 2 && holds.some((h) => h.kind === 'requests' && h.provider === 'anthropic' && h.parts.map((x) => x.what).join() === 'gate'));
 holds = planned(pickWrite('claude-haiku-5-5'));
 runHold = holds.find((h) => h.kind === 'run');
-ok('a run at the same provider as the gate and the review is still held apart from them', holds.length === 2 && runHold.usd === 1 && holds.find((h) => h.kind === 'requests').parts.every((x) => x.what !== 'run'));
+ok('a run at the same provider as the gate is still held apart from it', holds.length === 2 && runHold.usd === 1 && holds.find((h) => h.kind === 'requests').parts.every((x) => x.what !== 'run'));
+const replayHolds = planned({ ...pickWrite('hy4-flash'), replay: true, ask_gate: false });
+const reviewHold = replayHolds.find((h) => h.parts.some((x) => x.what === 'review'));
+ok('a replay holds the review as a run of its own, at the reviewer\'s cap and under a ref of its own', replayHolds.length === 2 && reviewHold && reviewHold.kind === 'run' && reviewHold.usd === 1 && reviewHold.provider === 'anthropic' && /^e501-20261204T105243-review$/.test(reviewHold.ref) && reviewHold.parts.length === 1, JSON.stringify(replayHolds.map((h) => [h.ref, h.kind, h.usd])));
+const takeoverHolds = planned({ ...pickWrite('hy4-flash'), ask_gate: false, takeover: { row_id: 7 } });
+ok('an execution that takes a review over holds the review alone', takeoverHolds.length === 1 && takeoverHolds[0].kind === 'run' && takeoverHolds[0].parts.map((x) => x.what).join() === 'review');
 ok('every ref is one the ledger and the runner take', holds.every((h) => /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(h.ref)) && new Set(holds.map((h) => h.ref)).size === holds.length);
 holds = planned({ ...pickWrite('hy4-flash'), stage: 'gate', model_id: 'claude-haiku-5-5' });
 ok('a replay of the gate alone holds no run', holds.length === 1 && holds[0].kind === 'requests');
@@ -64,14 +69,21 @@ ok('a ledger that does not answer', a.cause === 'budget_unavailable' && a.lost.l
 
 // ---- what a reservation is settled with
 const row = { gate_cost_usd: 0.0002, review_cost_usd: 0.09, cost_usd: 0.015, requests: 12, requests_unmetered: 0 };
-const close = (start, budget = { held: holds, lost: [] }, r = row) => run(code('Close the budget'), {
+const close = (start, budget = { held: holds, lost: [] }, r = row, more = {}) => run(code('Close the budget'), {
   'Assess the budget': budget, 'Build the record': { row: r },
-  'Ask the classifier with the Anthropic key': { statusCode: 200 }, 'Ask the reviewer': { statusCode: 200 },
+  'Ask the classifier with the Anthropic key': { statusCode: 200 },
   ...(start ? { 'Start writer with the Fireworks key': start } : {}),
+  ...more,
 }, {}).map((i) => i.json);
 const settled = (out, kind) => out.find((c) => c.ref === holds.find((h) => h.kind === kind).ref).usd;
 let out = close({ statusCode: 202, body: { run_id: 'r1' } });
-ok('a run that was metered settles its own hold at its cost, and the other hold at the gate and the review', settled(out, 'run') === 0.015 && Math.abs(settled(out, 'requests') - 0.0902) < 1e-9);
+ok('a run that was metered settles its own hold at its cost, and the other hold at the gate', settled(out, 'run') === 0.015 && Math.abs(settled(out, 'requests') - 0.0002) < 1e-9);
+// The review's run is settled from its own meter, as Assess the review read it (D-092).
+const reviewOf = (review, start = { statusCode: 202, body: { run_id: 'r2' } }) => close(null, { held: [reviewHold], lost: [] }, row,
+  { 'Assess the review': { review }, ...(start ? { 'Start the reviewer': start } : {}) })[0].usd;
+ok('a review run that was metered settles its hold at its cost', reviewOf({ cost_usd: 0.42, requests: 9, requests_unmetered: 0 }) === 0.42);
+ok('one with requests the proxy did not meter counts the whole hold', reviewOf({ cost_usd: 0.42, requests: 9, requests_unmetered: 1 }) === 1);
+ok('one the runner refused to start spent nothing, and one never asked for spent nothing', reviewOf({}, { statusCode: 409, body: { code: 'review_head_moved' } }) === 0 && reviewOf({}, null) === 0);
 for (const c of ['reservation_used', 'reservation_unknown', 'reservation_other_provider', 'reservation_closed', 'reservation_too_small', 'reservation_too_large']) {
   out = close({ statusCode: 409, body: { error: 'x', code: c } });
   ok('the runner refused the reservation (' + c + '): the run spent nothing', settled(out, 'run') === 0);

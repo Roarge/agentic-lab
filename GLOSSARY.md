@@ -16,4 +16,6 @@
 
 **Review copy.** The copy of a change that a review run reads: the repository at the reviewed commit with the branches `base` and `change`, the agreed tests tag and no other ref (D-092).
 
+**Handover row.** A row of the Run log with the outcome `review_due`, which an execution writes when it hands the review of its change over to a later one, with what that one needs in the column `handover`. The later execution sets it to `reviewing` and writes the attempt's row, which names it in `review_of` (D-092).
+
 **Material folder.** The read-only folder `/material` beside a review copy, with the issue, its criteria and the agreed tests as the workflow sends them (D-092).

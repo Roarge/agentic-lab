@@ -13,13 +13,13 @@ const BANDS = [
   [
     {
       title: 'Intake and the stop control',
-      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held.',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.',
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
         ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
         ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
-        ['Replay request'],
-        ['Replay set']
+        ['Replay request', null, null, null, null, null, null, null, null, null, 'Take over a review?', 'Takeover refused?', 'Mark the review taken', 'Read the taken row', 'Check the takeover'],
+        ['Replay set', null, null, null, null, null, null, null, null, null, null, 'Read the refused issue', 'Plan the send-back', 'Anything to send back?', 'Send the changed issue back', 'Check the send-back', 'End the handover', 'Read the ended handover', 'Check the ended handover']
       ]
     },
     {
@@ -61,7 +61,8 @@ const BANDS = [
       text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
-        [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key']
+        [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key'],
+        [null, null, 'Review handed over?']
       ]
     },
     {
@@ -95,13 +96,16 @@ const BANDS = [
     },
     {
       title: 'Review',
-      text: 'A second model reads the change against the issue and the plan. A settled update is read as all that its pull request adds to the default branch. Its request is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated before it counts. The reviewer never edits the change.',
-      rows: [['Get the change for review', 'Read the plan', 'Compose the review', 'Scan the review request', 'Send the review?', 'Ask the reviewer', 'Validate the verdict', 'Scan the verdict', 'Assess the review', 'Open a pull request?']]
+      text: 'An agent reads the change against the issue and the plan, with tools that read and no shell, on a copy of the repository at the change\'s head. A live write is reviewed in an execution of its own after CI, and a settled update before it is pushed, each taken up from a row that hands it over. A replay is reviewed in the same execution. A settled update is read as all that its pull request adds to the default branch. What it reads is scanned first, so that it cannot learn which model wrote the change, and its verdict is validated during the run and again before it counts. The reviewer never edits the change.',
+      rows: [
+        ['Review in an execution of its own?', 'Hand over the review'],
+        ['Get the change for review', 'Read the plan', 'Compose the review', 'Start the review?', 'Start the reviewer', 'Note the review run', 'Review started?', 'Wait for the reviewer', 'Get the review run', 'Review finished?', 'Validate the verdict', 'Scan the verdict', 'Assess the review', 'Open a pull request?']
+      ]
     },
     {
       title: 'Pull request',
       text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.',
-      rows: [['Compose pull request', 'Open pull request']]
+      rows: [['Compose pull request', 'Open pull request', 'Check the pull request head', 'Head moved?', 'Make the pull request a draft', 'Made a draft?', 'Say why it closes', 'Close the pull request']]
     }
   ],
   [
@@ -274,7 +278,7 @@ const one = 'query One($id: String!) { issue(id: $id) { id identifier number tit
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
   + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
-  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { identifier } } }';
+  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { name } } } } }';
 return [{ json: {
   config,
   config_sha: row.inputs_sha256,
@@ -1287,13 +1291,17 @@ if (res.errors || !res.data) {
 const replay = base.replay;
 let issue;
 let pull = null;
+let resume = false;
 if (replay) {
   issue = res.data.issue;
   // A replay takes an issue of the loop's own team and no other.
   if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);
+} else if (res.data.busy.nodes.length > 0) {
+  // One attempt at a time. An issue In Progress may wait for the review of its change, which runs in an execution of its own
+  // after CI (D-092), and Pick one issue takes it up only when the Run log says so. Any other stops the execution there.
+  issue = res.data.busy.nodes[0];
+  resume = true;
 } else {
-  // One attempt at a time.
-  if (res.data.busy.nodes.length > 0) return [];
   // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
   const look = ran('Choose a hand-back') ? $('Choose a hand-back').first().json : null;
   if (!look || look.known !== true) return [];
@@ -1312,6 +1320,8 @@ return [{ json: {
   issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
   // The open pull request of the loop for this issue, if there is one. The issue is then brought up to date and not written again.
   pull_request: pull,
+  // An issue already In Progress, which goes on only as the review of a change handed over by an earlier execution.
+  resume,
   // The agreed acceptance tests of an issue are the tags tests/<key>/v<n> in the repository.
   tags_url: 'https://api.github.com/repos/' + config.target.repository + '/git/matching-refs/tags/tests/' + issue.identifier + '/v',
 } }];`
@@ -1371,6 +1381,8 @@ const pickOneIssue = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
+// The stamp of this workflow, which the build writes from the hash of its source (D-092).
+const WORKFLOW_SHA = '__WORKFLOW_SHA__';
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const replay = base.replay;
@@ -1381,6 +1393,57 @@ if (res.statusCode !== 200 || !Array.isArray(res.body)) throw new Error('GitHub 
 // A stored configuration from before the merge section stops here, before anything is held.
 const mc = config.merge;
 if (!mc || !mc.author || !Array.isArray(mc.append_only) || !Array.isArray(mc.closed)) throw new Error('the configuration has no merge section');
+// An issue In Progress goes on only when the loop's latest row for it hands the review of its change over (D-092): a write
+// whose change passed its check and CI, or an update whose settled merge passed its check, in an execution that ended there.
+// This execution takes the attempt up as that one left it, from what the row kept, and reviews the change. Any other issue
+// In Progress is under way or waits for a person, and nothing is done.
+const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
+if ($('Choose the issue').first().json.resume === true) {
+  const rows = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
+  const latest = rows.filter((r) => r.source === 'loop' && r.issue_key === issue.key).sort(order).pop();
+  if (!latest || latest.outcome !== 'review_due') return [];
+  let handover = null;
+  try { handover = JSON.parse(String(latest.handover || '')); } catch (e) { handover = null; }
+  const was = handover && typeof handover === 'object' ? handover['Pick one issue'] : null;
+  const prep = handover && typeof handover === 'object' ? handover['Prepare run'] : null;
+  const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}$').test(v);
+  // A row that cannot be read stops the execution here, before anything is held, and the issue stays In Progress for a person.
+  if (!was || !was.issue || was.issue.key !== issue.key || !['write', 'update'].includes(was.stage) || was.replay !== false || !prep || typeof prep.workspace_id !== 'string'
+    || prep.workspace_id === '' || !sha(prep.review_base) || !Number.isSafeInteger(Number(latest.id)) || Number(latest.id) <= 0
+    || !new RegExp('^[0-9]{1,20}$').test(String(latest.execution_id || ''))) {
+    throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
+  }
+  // The gate is not asked again, so the issue must be as the gate read it in the execution that handed over (D-092).
+  const judged = handover['Choose the issue'] && handover['Choose the issue'].issue;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (!judged || judged.key !== issue.key || typeof judged.title !== 'string' || typeof judged.text !== 'string' || !Array.isArray(judged.labels)) {
+    throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
+  }
+  // A review runs under the workflow and the configuration that checked its change. The row keeps the stamp of the
+  // workflow and the hash of the configuration its execution ran with, and a row from another of either is not taken up,
+  // nor one of an issue whose title, text or labels changed since. Such a takeover is refused: the issue goes to the
+  // backlog without the ready label, the row ends with an outcome of its own, and the loop goes on with other work.
+  const otherWorkflow = typeof latest.workflow_sha !== 'string' || latest.workflow_sha === '' || latest.workflow_sha !== WORKFLOW_SHA;
+  const otherConfig = typeof latest.config_sha !== 'string' || latest.config_sha === '' || latest.config_sha !== base.config_sha;
+  const changed = [judged.title !== issue.title ? 'title' : '', judged.text !== issue.text ? 'text' : '', !same(judged.labels.map(String).sort(), issue.labels.map(String).sort()) ? 'labels' : ''].filter(Boolean);
+  const bt = String.fromCharCode(96);
+  const refused = otherWorkflow ? 'changed_workflow' : (otherConfig ? 'changed_config' : (changed.length > 0 ? 'changed_issue' : ''));
+  // What earlier tries of a send-back did: how many there were and whether the comment was posted.
+  let sendBack = { tries: 0, commented: false };
+  try {
+    const s = JSON.parse(String(latest.send_back || '{}'));
+    if (s && Number.isSafeInteger(s.tries) && s.tries >= 0) sendBack = { tries: s.tries, commented: s.commented === true };
+  } catch (e) { sendBack = { tries: 0, commented: false }; }
+  const comment = refused === '' ? '' : ({
+    changed_workflow: 'The workflow of the loop changed after this change was checked and the review of it was handed over, so the review was not made under another workflow than the one that checked it. ',
+    changed_config: 'The configuration of the loop changed after this change was checked and the review of it was handed over, so the review was not made under another configuration than the one that checked it. ',
+    changed_issue: 'This issue changed after its change was checked and the review of it was handed over: its ' + changed.join(', ') + '. The review was not made, since the check that every issue passes first read the issue as it was. ',
+  })[refused]
+    + (was.stage === 'update' ? 'The pull request was not brought up to date. ' : 'Its branch ' + bt + String(was.branch || '') + bt + ' stays on GitHub without a pull request. ')
+    + 'The issue is back in the backlog and is no longer marked as ready. With the ready label back, a new attempt starts, and the check reads the issue as it is now.';
+  return [{ json: { ...was, ask_gate: false, takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover,
+    refused, changed, comment, send_back: sendBack } } }];
+}
 // The newest agreed version of the issue's acceptance tests, if there is one.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
 let version = 0;
@@ -1413,8 +1476,11 @@ const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'l
 // again after the tag was deleted makes the same name at another commit, and a writer's row keeps the commit its workspace
 // was made from in base_sha. This attempt is the next one. A replay and every other stage count as a first attempt.
 const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_sha === testsSha;
+// The row that handed a review over and the row of the execution that took it up are one attempt, and the later row is
+// the one that counts (D-092). A handover that nothing took up counts on its own.
+const takenUp = new Set(planned.map((r) => Number(r.review_of)).filter((n) => Number.isSafeInteger(n) && n > 0));
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
-  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none') : [];
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id))) : [];
 const attempt = earlier.length + 1;
 // The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
 // cap stops here, before anything is held.
@@ -1443,7 +1509,6 @@ const attemptsUsedSaid = attemptsUsed && planned.some((r) => r.source === 'loop'
 // What became of the earlier attempts. Every attempt starts again from the agreed tests with the default branch merged in,
 // as a first one does, so the limits on a change, its protected paths and the agreed tests are judged on all that its branch
 // holds. A review that failed a change left that change's branch on GitHub with no pull request.
-const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
 const latestOf = (rows) => rows.slice().sort(order).pop() || null;
 const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.cause === 'review_weakened_check');
 // The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
@@ -1699,7 +1764,7 @@ const issue = $('Choose the issue').first().json.issue;
 // What the stages below read from the configuration. A stored configuration from before these existed stops here, before anything is held.
 const whole = (v, least) => typeof v === 'number' && Number.isInteger(v) && v >= least;
 if (!whole(config.gate.tries_without_answer, 1)) throw new Error('the configuration has no gate.tries_without_answer');
-if (!whole(config.reviewer.max_request_bytes, 1000)) throw new Error('the configuration has no reviewer.max_request_bytes');
+if (!(config.reviewer.caps && config.reviewer.caps.cost_usd > 0)) throw new Error('the configuration has no reviewer.caps');
 // UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
 const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
 // The most one request without tools can cost: every byte of it a token at the dearest input rate of the model, and all it may write at its dearest output rate.
@@ -1726,17 +1791,19 @@ if (pick.ask_gate === true) {
   add('gate', classifier, dearest(classifier, asked, config.gate.classifier.max_output_tokens));
 }
 // A run is held at its cost cap. The proxy checks the cap before each request, so a run can end above it by the requests in flight.
-if (pick.stage === 'plan' && pick.no_criteria !== true) add('run', pick.model_id, pick.run_body.caps.cost_usd);
-if (pick.stage === 'write') {
+// The review is a run as well, at the reviewer's cap (D-092). A live write's review runs in an execution of its own after CI,
+// which holds it then, so here it is held only for a replay, which reviews in the same execution, and for that later one.
+if (pick.takeover) add('review', config.reviewer.model, config.reviewer.caps.cost_usd);
+else if (pick.stage === 'plan' && pick.no_criteria !== true) add('run', pick.model_id, pick.run_body.caps.cost_usd);
+else if (pick.stage === 'write') {
   add('run', pick.model_id, pick.run_body.caps.cost_usd);
-  // A review request is refused above reviewer.max_request_bytes, so that is the most a review can read.
-  add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
+  if (pick.replay === true) add('review', config.reviewer.model, config.reviewer.caps.cost_usd);
 }
 // A ref names this execution and what is held under it, with the time the execution started, so that no two executions share
 // one. The run has a ref of its own: the runner asks the ledger about the ref a run names and caps the run at all that is held
-// under it, so nothing but the run may be held there (D-064). The gate and the review share one ref for each provider.
+// under it, so nothing but the run may be held there (D-064). So has the review's run. The gate has one ref for each provider.
 const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
-const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
+const groupOf = (x) => (x.what === 'run' || x.what === 'review' ? x.what : x.provider);
 const groups = [...new Set(parts.map(groupOf))].sort();
 const holds = groups.map((group) => {
   const mine = parts.filter((x) => groupOf(x) === group);
@@ -1744,7 +1811,7 @@ const holds = groups.map((group) => {
   const note = [...new Set(mine.map((x) => x.model))].join('/').slice(0, 100);
   return {
     ref: 'e' + $execution.id + '-' + stamp + '-' + group,
-    kind: group === 'run' ? 'run' : 'requests',
+    kind: group === 'run' || group === 'review' ? 'run' : 'requests',
     provider: mine[0].provider,
     usd: Math.ceil(mine.reduce((sum, x) => sum + x.usd, 0) * 1e6) / 1e6,
     parts: mine,
@@ -1753,8 +1820,8 @@ const holds = groups.map((group) => {
     source: pick.replay === true ? 'replay' : 'loop',
   };
 });
-// An update holds the gate's request here and nothing more. A writer who settles a merge, and the review of what it settled,
-// are held for once the merge is known to be in conflict.
+// An update holds the gate's request here and nothing more. A writer who settles a merge is held for once the merge is known
+// to be in conflict, and the review of what it settled in the execution that takes the review up.
 return holds.map((h) => ({ json: h }));`
     }
   }
@@ -3430,8 +3497,8 @@ const inConflict = ifElse({
   }
 });
 
-// What settling the conflict can cost: one writer's run at its cost cap, under a reservation of its own, and one review.
-// Worked out as Plan the spend works out the same two parts of a written change.
+// What settling the conflict can cost: one writer's run at its cost cap, under a reservation of its own. The review of what
+// it settled runs in an execution of its own, which holds it (D-092).
 const planTheSettlingSpend = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -3443,16 +3510,6 @@ const planTheSettlingSpend = node({
       jsCode: `const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
-// UTF-8 bytes, counted high. A token is at least one byte, so this is also the most tokens a text can be.
-const bytes = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
-const dearest = (modelId, inBytes, outTokens) => {
-  const m = config.models[modelId];
-  if (!m || !m.prices || typeof inBytes !== 'number' || typeof outTokens !== 'number') return NaN;
-  const lists = [m.prices].concat(m.long_prompt ? [m.long_prompt] : []);
-  if (!lists.every((l) => l && typeof l.input === 'number' && typeof l.output === 'number')) return NaN;
-  const top = (keys) => Math.max(...lists.flatMap((l) => keys.map((k) => l[k])).filter((x) => typeof x === 'number' && Number.isFinite(x)));
-  return ((inBytes + 1000) * top(['input', 'cache_write_5m', 'cache_write_1h']) + outTokens * top(['output'])) / 1e6;
-};
 const parts = [];
 const add = (what, modelId, usd) => {
   if (typeof usd !== 'number' || !Number.isFinite(usd) || !(usd > 0)) throw new Error('no amount to hold for the ' + what);
@@ -3460,9 +3517,7 @@ const add = (what, modelId, usd) => {
   parts.push({ what, model: modelId, provider: m && typeof m.provider === 'string' ? m.provider : '', usd: Math.ceil(usd * 1e6) / 1e6 });
 };
 add('run', pick.model_id, pick.run_body.caps.cost_usd);
-add('review', config.reviewer.model, dearest(config.reviewer.model, config.reviewer.max_request_bytes, config.reviewer.max_output_tokens));
-// The refs follow the scheme of Plan the spend. That node held the gate's request under the provider's ref, so the review
-// here has a ref of its own. The run's ref is free, since an update holds no run before its merge is known.
+// The refs follow the scheme of Plan the spend. The run's ref is free, since an update holds no run before its merge is known.
 const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
 const groupOf = (x) => (x.what === 'run' ? 'run' : x.provider);
 const groups = [...new Set(parts.map(groupOf))].sort();
@@ -3740,13 +3795,13 @@ const pushTheUpdate = node({
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
-      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/push'),
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ ($("Pick one issue").first().json.takeover || $("Prepare run").first().json).workspace_id }}/push'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'githubAppApi',
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Assess the update").first().json.push_body) }}'),
+      jsonBody: expr('{{ JSON.stringify(($("Pick one issue").first().json.takeover ? $("Pick one issue").first().json.takeover.handover["Assess the update"] : $("Assess the update").first().json).push_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
     }
   }
@@ -3760,9 +3815,11 @@ const checkTheUpdatePush = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// text.js: cut
+      jsCode: `// text.js: ran
+// text.js: handed
+// text.js: cut
 const res = $input.first().json;
-const expected = $('Assess the update').first().json.head_sha;
+const expected = handed('Assess the update').head_sha;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const accepted = typeof res.statusCode === 'number' && res.statusCode >= 200 && res.statusCode < 300 && typeof body.sha === 'string';
 const ok = accepted && body.sha === expected;
@@ -4096,6 +4153,347 @@ const ciOfAnUpdate = ifElse({
   }
 });
 
+// A live write's change is reviewed in an execution of its own after CI, and a settled update's before it is pushed (D-092).
+// The writer, the check and CI, or the settling writer and the check, take most of the hour that n8n allows one execution,
+// and the review's run may take a quarter of it. This execution ends with a row that hands the review over, and the next
+// that finds the issue In Progress with that row takes it up. A replay reviews in the same execution, since it pushes
+// nothing and waits for no CI.
+const reviewElsewhere = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review in an execution of its own?', position: at('Review in an execution of its own?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === false && !$("Pick one issue").first().json.takeover && ($("Pick one issue").first().json.stage === "update" || $("Read CI").last().json.conclusion === "success") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// What the execution that takes the review up needs of this one: the output of each node it reads and did not run itself.
+// The texts it never reads are left out of Pick one issue, so that the row stays small. The workspace stays, and the
+// execution that takes the review up removes it.
+const handOverTheReview = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Hand over the review', position: at('Hand over the review'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+const pick = { ...$('Pick one issue').first().json };
+for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress']) delete pick[k];
+pick.run_body = { ...pick.run_body };
+for (const k of ['system_prompt', 'prompt', 'identity_terms', 'policy']) delete pick.run_body[k];
+const handover = { 'Pick one issue': pick };
+// The issue as this execution read it, which the gate judged. The execution that takes the review over gives the reviewer this
+// text, and goes on only while Linear still shows the same title, text and labels.
+const read = $('Choose the issue').first().json.issue;
+handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels.map(String) } };
+const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',
+  'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag'];
+for (const name of NODES) if (ran(name)) handover[name] = $(name).last().json;
+// The gate's answer is kept without the request that was put to it.
+if (handover['Assess the gate']) { handover['Assess the gate'] = { ...handover['Assess the gate'] }; delete handover['Assess the gate'].request; }
+return [{ json: { handover } }];`
+    }
+  }
+});
+
+// An execution that found the issue In Progress with a row that hands its review over marks the row as taken up before
+// anything is held, so that the next execution does not take it up as well. The row is read back to see that it was.
+const takeOverAReview = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Take over a review?', position: at('Take over a review?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ !!$json.takeover }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const handedOverRow = (value) => ({ conditions: [
+  { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.issue.key }}') },
+  { keyName: 'execution_id', condition: 'eq', keyValue: expr('{{ $("Pick one issue").first().json.takeover.execution_id }}') },
+  { keyName: 'outcome', condition: 'eq', keyValue: value }
+] });
+
+const markTheReviewTaken = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Mark the review taken', position: at('Mark the review taken'),
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'update',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: handedOverRow('review_due'),
+      columns: { mappingMode: 'defineBelow', value: { outcome: 'reviewing', taken_by: expr('{{ String($execution.id) }}') }, matchingColumns: [], schema: [{ id: 'outcome', displayName: 'outcome', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }, { id: 'taken_by', displayName: 'taken_by', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }] }
+    }
+  }
+});
+
+const readTheTakenRow = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the taken row', position: at('Read the taken row'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: handedOverRow('reviewing'),
+      returnAll: true
+    }
+  }
+});
+
+const checkTheTakeover = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the takeover', position: at('Check the takeover'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The row that handed the review over, and no other, now says it is taken up. Otherwise nothing is held or done, and the
+// issue stays In Progress for a person, as after an execution that stopped.
+const pick = $('Pick one issue').first().json;
+// The row names the execution that took it, so that of two executions that overlap only the one whose mark stood goes on.
+const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === 'reviewing' && String(r.taken_by) === String($execution.id));
+if (rows.length !== 1) return [];
+return [{ json: pick }];`
+    }
+  }
+});
+
+// A takeover that is refused (D-092). The issue leaves the queue before the handover row ends: Linear is read first, and
+// only what is still needed is asked for, so that a try may be repeated. The comment is posted once, and the row records
+// that it was. After three tries that did not finish, the row ends as review_refused_stuck for a person, and no execution
+// tries again.
+const takeoverRefused = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Takeover refused?', position: at('Takeover refused?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.takeover.refused !== "" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheRefusedIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the refused issue',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Read the refused issue'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ query: "query Refused($id: String!) { issue(id: $id) { state { id } labels { nodes { id } } } }", variables: { id: $("Pick one issue").first().json.issue.id } }) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const planTheSendBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the send-back', position: at('Plan the send-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// What is still needed: the comment unless an earlier try posted it, the label off while it is on, and the move to the
+// backlog while the issue is elsewhere. A label that is gone already is done. An issue Linear did not answer for is a try
+// that did not finish.
+const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+const got = $input.first().json || {};
+const now = got.data && got.data.issue && got.data.issue.state && got.data.issue.labels && Array.isArray(got.data.issue.labels.nodes) ? got.data.issue : null;
+const prior = pick.takeover.send_back;
+const backlog = config.linear.states['Backlog'];
+const label = config.linear.label_ready;
+const need = {
+  comment: now !== null && prior.commented !== true,
+  label: now !== null && now.labels.nodes.some((l) => l && l.id === label),
+  move: now !== null && now.state.id !== backlog,
+};
+const parts = [];
+const args = ['$id: String!'];
+const variables = { id: pick.issue.id };
+if (need.comment) { parts.push('commentCreate(input: { issueId: $id, body: $body }) { success }'); args.push('$body: String!'); variables.body = pick.takeover.comment; }
+if (need.label) { parts.push('issueRemoveLabel(id: $id, labelId: $label) { success }'); args.push('$label: String!'); variables.label = label; }
+if (need.move) { parts.push('issueUpdate(id: $id, input: { stateId: $state }) { success }'); args.push('$state: String!'); variables.state = backlog; }
+return [{ json: {
+  read: now !== null,
+  tries: prior.tries + 1,
+  commented: prior.commented === true,
+  need,
+  request: parts.length > 0 ? { query: 'mutation SendBack(' + args.join(', ') + ') { ' + parts.join(' ') + ' }', variables } : null,
+} }];`
+    }
+  }
+});
+
+const anythingToSendBack = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anything to send back?', position: at('Anything to send back?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.request !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const sendTheChangedIssueBack = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Send the changed issue back',
+    credentials: { linearApi: newCredential('Linear account') }, position: at('Send the changed issue back'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Plan the send-back").first().json.request) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const checkTheSendBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the send-back', position: at('Check the send-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// The send-back is done when Linear was read and took every part that was asked for. Then the row ends with the outcome
+// of the refusal. Otherwise it keeps handing the review over, with the try counted and the comment marked as posted when
+// it was, and the next execution tries again, up to the third try, after which the row ends as review_refused_stuck.
+const MOST_TRIES = 3;
+const pick = $('Pick one issue').first().json;
+const plan = $('Plan the send-back').first().json;
+const sent = ran('Send the changed issue back') ? $('Send the changed issue back').first().json : null;
+const d = sent && sent.data && typeof sent.data === 'object' ? sent.data : {};
+const took = (k) => !!(d[k] && d[k].success === true);
+const commented = plan.commented || (plan.need.comment && took('commentCreate'));
+const done = plan.read && (!plan.need.comment || took('commentCreate')) && (!plan.need.label || took('issueRemoveLabel')) && (!plan.need.move || took('issueUpdate'));
+const outcome = done ? 'review_refused_' + pick.takeover.refused : (plan.tries >= MOST_TRIES ? 'review_refused_stuck' : 'review_due');
+return [{ json: { outcome, done, tries: plan.tries, send_back: JSON.stringify({ tries: plan.tries, commented }) } }];`
+    }
+  }
+});
+
+const endTheHandover = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'End the handover', position: at('End the handover'),
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'update',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: handedOverRow('review_due'),
+      columns: { mappingMode: 'defineBelow', value: { outcome: expr('{{ $("Check the send-back").first().json.outcome }}'), send_back: expr('{{ $("Check the send-back").first().json.send_back }}') }, matchingColumns: [], schema: [{ id: 'outcome', displayName: 'outcome', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }, { id: 'send_back', displayName: 'send_back', required: false, defaultMatch: false, display: true, type: 'string', canBeUsedToMatch: false }] }
+    }
+  }
+});
+
+const readTheEndedHandover = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the ended handover', position: at('Read the ended handover'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: handedOverRow(expr('{{ $("Check the send-back").first().json.outcome }}')),
+      returnAll: true
+    }
+  }
+});
+
+const checkTheEndedHandover = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the ended handover', position: at('Check the ended handover'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A try that did not finish ends quietly, and the next execution tries again. A row that did not take what this try
+// wrote, or a row that ends as stuck, stops the execution once, for a person.
+const pick = $('Pick one issue').first().json;
+const result = $('Check the send-back').first().json;
+const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === result.outcome && r.send_back === result.send_back);
+if (rows.length !== 1) throw new Error('the Run log did not take the try ' + result.tries + ' of the send-back of the handover row ' + pick.takeover.row_id + ' of ' + pick.issue.key + ': set its outcome to ' + result.outcome + ' and its send_back to ' + result.send_back + ' by hand.');
+if (result.outcome === 'review_refused_stuck') throw new Error('the send-back of ' + pick.issue.key + ', whose review was handed over and refused (' + pick.takeover.refused + '), did not finish in ' + result.tries + ' tries. The handover row ' + pick.takeover.row_id + ' ends as review_refused_stuck, and a person moves the issue.');
+return [];`
+    }
+  }
+});
+
+const reviewHandedOver = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review handed over?', position: at('Review handed over?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ !!$("Pick one issue").first().json.takeover }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
 const getTheChangeForReview = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -4104,8 +4502,9 @@ const getTheChangeForReview = node({
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
-      // From where the work started: the merge a writer started from, or the default branch's head for an update.
-      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Prepare run").first().json.workspace_id }}/diff?for=review&base={{ $("Prepare run").first().json.review_base }}'),
+      // From where the work started: the merge a writer started from, or the default branch's head for an update. An
+      // execution that took the review over reads the workspace the earlier one kept, from the same commit.
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ ($("Pick one issue").first().json.takeover || $("Prepare run").first().json).workspace_id }}/diff?for=review&base={{ ($("Pick one issue").first().json.takeover || $("Prepare run").first().json).review_base }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -4136,6 +4535,10 @@ const readThePlan = node({
   }
 });
 
+// The reviewer is an agent run through the runner (D-092). It reads the repository at the change's head, with Read, Glob,
+// Grep and Skill, and what it is told about the change is written to a folder of material: the issue, the change as the
+// runner gives it and the agreed tests. The runner scans the material, the commits and every added line before the agent
+// starts, and checks the verdict during the run.
 const composeTheReview = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4145,17 +4548,28 @@ const composeTheReview = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: ran
+// text.js: handed
 const config = $('Parse configuration').first().json.config;
 const pick = $('Pick one issue').first().json;
-const issue = $('Choose the issue').first().json.issue;
+// After a takeover the reviewer reads the issue as the execution that handed over read it, which its gate judged.
+const issue = pick.takeover ? pick.takeover.handover['Choose the issue'].issue : $('Choose the issue').first().json.issue;
 const got = $('Get the change for review').first().json;
 const planRow = $input.first().json || {};
-const ci = ran('Read CI') ? $('Read CI').last().json : null;
+const ci = handed('Read CI');
 const reviewer = config.reviewer;
-const change = got.statusCode === 200 && got.body && typeof got.body.diff === 'string' && Array.isArray(got.body.files) && Array.isArray(got.body.commits) ? got.body : null;
+const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}$').test(v);
+const change = got.statusCode === 200 && got.body && typeof got.body.diff === 'string' && Array.isArray(got.body.files) && Array.isArray(got.body.commits) && sha(got.body.head) ? got.body : null;
+const reviewBase = (pick.takeover || handed('Prepare run') || {}).review_base;
 let cause = '';
 let detail = '';
 if (!change) { cause = 'review_error'; detail = 'the change could not be read: status ' + (got.statusCode || 'none'); }
+// The commit reviewed is the one that passed the check. After a takeover it is also the commit the earlier execution pushed,
+// for a write, so that the review is of what CI ran on.
+const checked = pick.stage === 'update' ? (handed('Assess the update') || {}).head_sha : (handed('Assess checks') ? (handed('Assess run') || {}).head_sha : '');
+const pushed = pick.stage === 'write' && pick.takeover ? (handed('Check push') || {}).sha : '';
+if (!cause && (!sha(checked) || change.head !== checked || (pick.takeover && pick.stage === 'write' && change.head !== pushed))) {
+  cause = 'review_error'; detail = 'the workspace is at ' + change.head.slice(0, 12) + ', not at the commit that was checked';
+}
 // The agreed tests are those the plan named for each criterion. Nothing else of the plan is used.
 const tests = [];
 if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && pick.tests_sha && planRow.head_sha === pick.tests_sha && typeof planRow.plan === 'string' && planRow.plan !== '') {
@@ -4167,8 +4581,12 @@ if (pick.tests_tag && planRow.tests_tag === pick.tests_tag && pick.tests_sha && 
 }
 // Without the plan the reviewer would be told that no tests were agreed, which would be false.
 if (!cause && pick.tests_tag && tests.length === 0) { cause = 'review_error'; detail = 'the plan behind ' + pick.tests_tag + ' was not found'; }
-// With no names to look for, both scans would pass anything.
+// With no names to look for, the runner's scans would pass anything.
 if (!cause && !(Array.isArray(config.identity_terms) && config.identity_terms.length > 0)) { cause = 'review_request_refused'; detail = 'no identity terms are configured'; }
+if (!cause && !sha(reviewBase)) { cause = 'review_error'; detail = 'no commit to read the change from'; }
+// The run is held under a reservation of its own, made in this execution.
+const hold = ran('Plan the spend') ? $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run' && h.parts.some((p) => p.what === 'review')) : null;
+if (!cause && !hold) { cause = 'review_error'; detail = 'no reservation was planned for the review'; }
 // A change whose CI did not pass is not sent to review, whatever else is the matter. A replay pushes nothing, and a settled
 // update is reviewed before it is pushed, so no CI has run on either. The check on a clean copy has passed for both, on the
 // commit that is reviewed, as for every change that reaches here. An update's CI is awaited after its push and recorded.
@@ -4176,10 +4594,6 @@ const ciPassed = pick.replay === true || pick.stage === 'update' || (ci !== null
 if (!ciPassed) { cause = ''; detail = ''; }
 const sendable = cause === '' && ciPassed;
 const tick = String.fromCharCode(96);
-// The marker is chosen now, after the change was written, so nothing in the change can close a block early.
-const marker = Array.from({ length: 4 }, () => Math.random().toString(36).slice(2)).join('').replace(/[^a-z0-9]/g, '').padEnd(16, 'x').slice(0, 16);
-let request = null;
-const scanBody = { terms: config.identity_terms, texts: {} };
 // A path as the reviewer reads it in the list of files, one to a line. The runner lets into a change names that would not
 // show plainly there, so a name with a control character, a format character or a line separator, a space at either end, or
 // a double quote in front, is given as a JSON string with each such character escaped. The reviewer names it by that string,
@@ -4188,141 +4602,202 @@ const odd = /[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/u;
 const listed = (p) => (odd.test(p) || /^\\s|\\s$|^"/u.test(p)
   ? JSON.stringify(p).replace(/[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]/gu, (c) => c.split('').map((u) => '\\\\u' + u.charCodeAt(0).toString(16).padStart(4, '0')).join(''))
   : p);
+// UTF-8 bytes. The runner takes a file of material of at most 256 KiB.
+const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
+const MOST = 256 * 1024;
+let startBody = null;
 if (sendable) {
-  // The allow list: the issue, the criteria, the agreed tests, the commits with the author's name, the files and the diff.
-  const values = {
-    issue_key: pick.issue.key,
-    issue_title: pick.issue.title,
-    criteria_list: pick.criteria.join(', '),
-    marker,
-    issue_text: issue.text,
-    commits: change.commits.map((c) => 'Author: ' + c.author_name + '\\nDate: ' + c.date + '\\n\\n' + String(c.message).trim()).join('\\n\\n---\\n\\n'),
-    files: change.files.map((f) => f.status + ' ' + listed(f.path)).join('\\n'),
-    diff: change.diff,
-    tests_list: tests.map((t) => '- criterion ' + t.criterion + ': "' + t.name + '" in ' + tick + t.file + tick).join('\\n'),
-  };
+  const values = { issue_key: pick.issue.key, criteria_list: pick.criteria.join(', ') };
   const fill = (text) => text.replace(/\\{\\{(\\w+)\\}\\}/g, (m, k) => (k in values ? String(values[k]) : m));
   values.tests_note = fill((tests.length > 0 ? config.prompts.reviewer_tests_agreed : config.prompts.reviewer_tests_none).trim());
-  const message = fill(config.prompts.reviewer_task);
-  request = {
-    model: config.models[reviewer.model].api_model,
-    max_tokens: reviewer.max_output_tokens,
-    thinking: { type: 'adaptive' },
-    output_config: { effort: reviewer.effort },
-    system: config.prompts.reviewer_system,
-    messages: [{ role: 'user', content: message }],
+  const commits = change.commits.map((c) => '## ' + c.date + '\\n\\nAuthor: ' + c.author_name + '\\n\\n' + String(c.message).trim()).join('\\n\\n');
+  const files = change.files.map((f) => f.status + ' ' + listed(f.path)).join('\\n');
+  const head = '# The change\\n\\n' + (ci !== null ? 'CI ended as ' + ci.conclusion + ' on this commit.\\n\\n' : '')
+    + '# Its commits\\n\\n' + commits + '\\n\\n# The files it touches\\n\\nEach line gives how the change touches a file, and its path. A path that would not show plainly on one line, because it holds a control character, a format character or a line separator, has a space at either end or starts with a double quote, is given as a JSON string in double quotes, and a finding names it by that string.\\n\\n'
+    + files + '\\n\\n# The diff\\n\\n';
+  // A diff too long for the file is cut at a line, and the file says so. The reviewer reads the rest in the repository.
+  let diff = change.diff;
+  const room = MOST - bytes(head) - 400;
+  let whole = true;
+  if (bytes(diff) > room) {
+    whole = false;
+    let n = Math.max(0, Math.min(diff.length, room));
+    while (n > 0 && bytes(diff.slice(0, n)) > room) n = Math.floor(n * 0.9);
+    diff = diff.slice(0, diff.lastIndexOf('\\n', n) + 1);
+  }
+  const material = {
+    'issue.md': '# ' + pick.issue.key + ': ' + issue.title + '\\n\\n' + issue.text + '\\n',
+    'change.md': head + diff + (whole ? '' : '\\n# The rest of the diff\\n\\nThe diff is cut here, since it is longer than this file may be. Read the files of the change in the repository.\\n'),
+    'tests.md': tests.length > 0 ? '# The agreed acceptance tests\\n\\n' + tests.map((t) => '- criterion ' + t.criterion + ': "' + t.name + '" in ' + tick + t.file + tick).join('\\n') + '\\n'
+      : '# The agreed acceptance tests\\n\\nNone were agreed for this issue.\\n',
   };
-  // Everything the reviewer will read goes through the scan for the names of the writers' models and vendors.
-  scanBody.texts = { instructions: request.system, message };
-  // A name the list shows escaped is in the request only in that form, which can part a name from itself, so the scan also
-  // reads it as git gives it. Every other name is in the request as it is.
-  const raw = change.files.map((f) => f.path).filter((p) => listed(p) !== p);
-  if (raw.length > 0) scanBody.texts.paths = raw.join('\\n');
-  // The runner's scan takes out of a line only the characters that Unicode calls default-ignorable, so a format or control
-  // character of another kind inside a name hides it. The scan also reads, without the characters that clean takes out of a
-  // writer's note, each line of the request that holds one, a carriage return at its end aside, and each such name whole,
-  // with its own line breaks and tabs taken out as well.
-  const hidden = /[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu;
-  const bare = [];
-  for (const line of (request.system + '\\n' + message).split('\\n')) {
-    const kept = line.replace(/\\r$/, '');
-    const taken = kept.replace(hidden, '');
-    if (taken !== kept) bare.push(taken);
-  }
-  for (const p of raw) {
-    const taken = p.replace(hidden, '').replace(/[\\n\\t]/g, '');
-    if (taken !== p) bare.push(taken);
-  }
-  if (bare.length > 0) scanBody.texts.bare = bare.join('\\n');
-  // The budget holds what a request of the largest size allowed can cost, so a larger one is not sent.
-  const size = (text) => { const t = String(text); let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 ? 2 : 3); } return n; };
-  const asked = size(request.system) + size(message);
-  if (!(asked <= reviewer.max_request_bytes)) {
-    cause = 'review_request_refused';
-    detail = 'the request is ' + asked + ' bytes, over the limit of ' + reviewer.max_request_bytes;
-    request = null;
-    scanBody.texts = {};
+  // A settled merge names the files that were in conflict, which are where the settling writer's work is.
+  const merge = (handed('Prepare run') || {}).merge;
+  if (pick.stage === 'update' && merge && Array.isArray(merge.conflicts)) material['conflicts.md'] = '# The files that were in conflict\\n\\n' + merge.conflicts.map((p) => '- ' + listed(p)).join('\\n') + '\\n';
+  const tooLarge = Object.entries(material).find(([, text]) => bytes(text) > MOST);
+  if (tooLarge) { cause = 'review_request_refused'; detail = tooLarge[0] + ' is over ' + MOST + ' bytes'; }
+  else {
+    const model = config.models[reviewer.model];
+    const caps = { ...reviewer.caps };
+    delete caps.cost_usd;
+    const review = { base_sha: reviewBase, head_sha: change.head, material };
+    if (pick.tests_tag) review.tests_tag = pick.tests_tag;
+    startBody = {
+      role: 'reviewer',
+      upstream: model.upstream,
+      auth_header: model.auth_header,
+      model: model.api_model,
+      prices: model.prices,
+      caps,
+      allowed_betas: config.run.allowed_betas,
+      drop_system_blocks: config.run.drop_system_blocks,
+      system_prompt: config.prompts.reviewer_system,
+      prompt: fill(config.prompts.reviewer_task),
+      // A reviewer commits nothing. The name is the one the runner's merges carry, which says nothing of any model.
+      git_author: config.merge.author,
+      effort: reviewer.effort,
+      max_output_tokens: config.run.max_output_tokens,
+      disable_experimental_betas: config.run.disable_experimental_betas,
+      policy: config.change_limits,
+      identity_terms: config.identity_terms,
+      reservation_ref: hold.ref,
+      review,
+      // The verdict is checked during the run, and the session is asked again while the check finds a fault (D-074).
+      answer_check: { kind: 'review', criteria: pick.criteria, tests: tests.map((t) => ({ file: t.file, name: t.name })), tries: reviewer.answer_tries, again_prompt: config.prompts.reviewer_again },
+    };
+    if (model.long_prompt) startBody.long_prompt = model.long_prompt;
   }
 }
-// A request that was not built is not wanted, whatever the reason.
-const wanted = sendable && request !== null;
 return [{ json: {
-  wanted,
+  wanted: startBody !== null,
   cause,
   detail,
   skipped: cause === '' && !ciPassed ? 'ci' : '',
-  request,
-  scan_body: scanBody,
+  workspace_id: (pick.takeover || handed('Prepare run') || {}).workspace_id || '',
+  start_body: startBody,
+  terms: config.identity_terms,
   check: {
     criteria: pick.criteria,
     tests: tests.map((t) => ({ file: t.file, name: t.name })),
     changed_paths: change ? change.files.map((f) => f.path) : [],
   },
-  reviewer: { model: reviewer.model, effort: reviewer.effort, url: reviewer.url, api_version: reviewer.api_version, timeout_ms: reviewer.timeout_s * 1000 },
+  reviewer: { model: reviewer.model, effort: reviewer.effort },
   started_ms: Date.now(),
 } }];`
     }
   }
 });
 
-const scanTheReviewRequest = node({
-  type: 'n8n-nodes-base.httpRequest',
-  version: 4.5,
-  config: {
-    name: 'Scan the review request', position: at('Scan the review request'),
-    onError: 'continueRegularOutput',
-    parameters: {
-      method: 'POST',
-      url: expr('{{ $("Pick one issue").first().json.runner }}/identity-scan'),
-      sendBody: true,
-      contentType: 'json',
-      specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.scan_body) }}'),
-      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
-    }
-  }
-});
-
-const sendTheReview = ifElse({
+const startTheReview = ifElse({
   version: 2.2,
   config: {
-    name: 'Send the review?', position: at('Send the review?'),
+    name: 'Start the review?', position: at('Start the review?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Compose the review").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $json.wanted === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
   }
 });
 
-// One request to the model's own API. It holds what Compose the review put in it and nothing else.
-// Like the other requests of this lane it goes on when it fails or times out, and Assess the review
-// reads the failure, so that the attempt still ends in a pull request for a person and a row.
-const askTheReviewer = node({
+// Like the other requests of this lane it goes on when it fails, and Assess the review reads the failure, so that the attempt
+// still ends in a pull request for a person and a row.
+const startTheReviewer = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Ask the reviewer',
-    credentials: { anthropicApi: newCredential('Anthropic account') }, position: at('Ask the reviewer'),
+    name: 'Start the reviewer',
+    credentials: { anthropicApi: newCredential('Anthropic account') }, position: at('Start the reviewer'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
-      url: expr('{{ $("Compose the review").first().json.reviewer.url }}'),
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/agent-runs'),
       authentication: 'predefinedCredentialType',
       nodeCredentialType: 'anthropicApi',
-      sendHeaders: true,
-      headerParameters: { parameters: [{ name: 'anthropic-version', value: expr('{{ $("Compose the review").first().json.reviewer.api_version }}') }] },
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($("Compose the review").first().json.request) }}'),
-      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $("Compose the review").first().json.reviewer.timeout_ms }}') }
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
 });
 
+const noteTheReviewRun = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the review run', position: at('Note the review run'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const res = $input.first().json;
+const body = res.body && typeof res.body === 'object' ? res.body : {};
+const started = res.statusCode === 202 && typeof body.run_id === 'string';
+return [{ json: {
+  started,
+  run_id: started ? body.run_id : 'none',
+  start_status: res.statusCode,
+  start_code: !started && typeof body.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(body.code) ? body.code : '',
+  start_error: started ? '' : cut(body.error || '', 300),
+} }];`
+    }
+  }
+});
+
+const reviewStarted = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review started?', position: at('Review started?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.started === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const waitForTheReviewer = node({
+  type: 'n8n-nodes-base.wait',
+  version: 1.2,
+  config: { name: 'Wait for the reviewer', position: at('Wait for the reviewer'), parameters: { resume: 'timeInterval', amount: 20, unit: 'seconds' } }
+});
+
+const getTheReviewRun = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Get the review run', position: at('Get the review run'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/agent-runs/{{ $("Note the review run").first().json.run_id }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const reviewFinished = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review finished?', position: at('Review finished?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.statusCode !== 200 || ["done", "failed"].includes($json.body.status) }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The runner checked the verdict during the run. It is checked again here, as the final message the run ended with, so that
+// what counts is what this workflow itself saw validated.
 const validateTheVerdict = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -4335,7 +4810,7 @@ const validateTheVerdict = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ output: ($json.body && Array.isArray($json.body.content) ? $json.body.content.filter((b) => b.type === "text").map((b) => b.text).join("") : ""), criteria: $("Compose the review").first().json.check.criteria, tests: $("Compose the review").first().json.check.tests, changed_paths: $("Compose the review").first().json.check.changed_paths }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ output: ($json.body && $json.body.result && typeof $json.body.result.final_message === "string" ? $json.body.result.final_message : ""), criteria: $("Compose the review").first().json.check.criteria, tests: $("Compose the review").first().json.check.tests, changed_paths: $("Compose the review").first().json.check.changed_paths }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
     }
   }
@@ -4356,7 +4831,7 @@ const scanTheVerdict = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.scan_body.terms, texts: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n"))).map((verdict) => ({ verdict, bare: verdict.split("\\n").map((l) => [l, l.replace(new RegExp("[\\\\u0000-\\\\u0008\\\\u000b-\\\\u001f\\\\u007f-\\\\u009f\\\\u{2028}\\\\u{2029}\\\\p{Default_Ignorable_Code_Point}\\\\p{Cf}\\\\u{00ad}\\\\u{034f}\\\\u{0600}-\\\\u{0605}\\\\u{061c}\\\\u{06dd}\\\\u{070f}\\\\u{0890}\\\\u{0891}\\\\u{08e2}\\\\u{115f}\\\\u{1160}\\\\u{17b4}\\\\u{17b5}\\\\u{180b}-\\\\u{180f}\\\\u{200b}-\\\\u{200f}\\\\u{202a}-\\\\u{202e}\\\\u{2060}-\\\\u{206f}\\\\u{3164}\\\\u{fe00}-\\\\u{fe0f}\\\\u{feff}\\\\u{ffa0}\\\\u{fff0}-\\\\u{fffb}\\\\u{110bd}\\\\u{110cd}\\\\u{13430}-\\\\u{1343f}\\\\u{1bca0}-\\\\u{1bca3}\\\\u{1d173}-\\\\u{1d17a}\\\\u{e0000}-\\\\u{e0fff}]", "gu"), "")]).filter((p) => p[0] !== p[1]).map((p) => p[1]).join("\\n") }))[0] }) }}'),
+      jsonBody: expr('{{ JSON.stringify({ terms: $("Compose the review").first().json.terms, texts: [[]].map((out) => (JSON.stringify(($json.body && $json.body.effective) || {}, (k, x) => (out.push(typeof x === "string" ? k + "\\n" + x : k), x)), out.join("\\n"))).map((verdict) => ({ verdict, bare: verdict.split("\\n").map((l) => [l, l.replace(new RegExp("[\\\\u0000-\\\\u0008\\\\u000b-\\\\u001f\\\\u007f-\\\\u009f\\\\u{2028}\\\\u{2029}\\\\p{Default_Ignorable_Code_Point}\\\\p{Cf}\\\\u{00ad}\\\\u{034f}\\\\u{0600}-\\\\u{0605}\\\\u{061c}\\\\u{06dd}\\\\u{070f}\\\\u{0890}\\\\u{0891}\\\\u{08e2}\\\\u{115f}\\\\u{1160}\\\\u{17b4}\\\\u{17b5}\\\\u{180b}-\\\\u{180f}\\\\u{200b}-\\\\u{200f}\\\\u{202a}-\\\\u{202e}\\\\u{2060}-\\\\u{206f}\\\\u{3164}\\\\u{fe00}-\\\\u{fe0f}\\\\u{feff}\\\\u{ffa0}\\\\u{fff0}-\\\\u{fffb}\\\\u{110bd}\\\\u{110cd}\\\\u{13430}-\\\\u{1343f}\\\\u{1bca0}-\\\\u{1bca3}\\\\u{1d173}-\\\\u{1d17a}\\\\u{e0000}-\\\\u{e0fff}]", "gu"), "")]).filter((p) => p[0] !== p[1]).map((p) => p[1]).join("\\n") }))[0] }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -4375,8 +4850,8 @@ const assessTheReview = node({
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const config = $('Parse configuration').first().json.config;
 const compose = $('Compose the review').first().json;
-const scan = first('Scan the review request');
-const asked = first('Ask the reviewer');
+const begun = first('Note the review run');
+const got = ran('Get the review run') ? $('Get the review run').last().json : null;
 const validated = first('Validate the verdict');
 const verdictScan = first('Scan the verdict');
 const scanned = (r) => r !== null && r.statusCode === 200 && r.body && Array.isArray(r.body.findings) && Array.isArray(r.body.mixed_script);
@@ -4390,13 +4865,19 @@ let cause = compose.cause;
 let detail = compose.detail;
 const review = {
   made: false,
+  // The reviewer is an agent run since D-092. Rows from before it hold a review made by one request.
+  kind: 'agent',
+  run_id: '',
   outcome: '',
   next_attempt: '',
   model: '',
   effort: '',
   cost_usd: null,
+  requests: null,
+  requests_unmetered: null,
   input_tokens: null,
   output_tokens: null,
+  turns: null,
   seconds: null,
   blocking: null,
   comments: null,
@@ -4406,45 +4887,47 @@ const review = {
   findings: [],
   weakened: [],
 };
+// The runner's refusals of a review before the agent starts. The first two mean that something the reviewer would read did
+// not pass the scan that runs before it, as a request that failed its scan did before D-092.
+const BEFORE = { review_material_named: 'review_request_refused', review_file_unscanned: 'review_request_refused', review_head_moved: 'review_error',
+  review_base_not_ancestor: 'review_error', review_base_not_recorded: 'review_error', review_tag_not_ancestor: 'review_error' };
 if (compose.wanted) {
-  if (!scanned(scan)) { cause = 'review_request_refused'; detail = 'the request could not be checked: status ' + ((scan && scan.statusCode) || 'none'); }
-  else if (hits(scan).length > 0) { cause = 'review_request_refused'; detail = JSON.stringify({ names: scan.body.findings.slice(0, 20).map((f) => f.name + ':' + f.line), letters: scan.body.mixed_script.slice(0, 20).map((f) => f.name + ':' + f.line) }); }
-  else if (!asked) { cause = 'review_error'; detail = 'the request was not sent'; }
+  review.model = compose.reviewer.model;
+  review.effort = compose.reviewer.effort;
+  if (!begun || !begun.started) { cause = 'review_error'; detail = cut('the review was not started: status ' + (begun ? begun.start_status : 'none') + ' ' + (begun ? (begun.start_code ? begun.start_code + ' ' : '') + begun.start_error : ''), 300); }
   else {
-    const b = asked.body && typeof asked.body === 'object' ? asked.body : {};
-    review.model = compose.reviewer.model;
-    review.effort = compose.reviewer.effort;
+    review.run_id = begun.run_id;
     review.seconds = Math.round((Date.now() - compose.started_ms) / 1000);
-    // A request that was answered is paid for, whatever became of the answer.
-    const u = b.usage && typeof b.usage === 'object' ? b.usage : null;
-    if (u) {
-      const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-      const split = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;
-      const write5m = split ? n(split.ephemeral_5m_input_tokens) : 0;
-      // Cache writes the split does not account for, or all of them when there is no split, are charged at the dearer rate.
-      const write1h = Math.max(split ? n(split.ephemeral_1h_input_tokens) : 0, n(u.cache_creation_input_tokens) - write5m);
-      const rm = config.models[compose.reviewer.model];
-      const prompt = n(u.input_tokens) + n(u.cache_read_input_tokens) + write5m + write1h;
-      // A prompt over the model's threshold is priced at its long-prompt rates as a whole.
-      const p = rm.long_prompt && prompt > rm.long_prompt.threshold_tokens ? rm.long_prompt : rm.prices;
-      const usd = (n(u.input_tokens) * p.input + n(u.cache_read_input_tokens) * p.cache_read + write5m * p.cache_write_5m + write1h * p.cache_write_1h + n(u.output_tokens) * p.output) / 1e6;
-      review.cost_usd = Math.round(usd * 1e9) / 1e9;
-      review.input_tokens = prompt;
-      review.output_tokens = n(u.output_tokens);
-    }
+    const run = got && got.statusCode === 200 && got.body && typeof got.body === 'object' ? got.body : null;
+    const result = run && run.result && typeof run.result === 'object' ? run.result : {};
+    const usage = run && run.usage && typeof run.usage === 'object' ? run.usage : {};
+    const tokens = (usage.totals && usage.totals.tokens) || {};
+    const r = usage.requests && typeof usage.requests === 'object' ? usage.requests : null;
+    const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    // What the proxy metered, as for a writer's run. A run whose requests were not all metered is settled at what was held.
+    review.cost_usd = run && run.cost_usd !== null && run.cost_usd !== undefined && Number.isFinite(Number(run.cost_usd)) ? Number(run.cost_usd) : null;
+    review.requests = r ? n(r.forwarded) : null;
+    const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (r ? n(r[k]) : null));
+    review.requests_unmetered = counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);
+    const input = [tokens.input, tokens.cache_read, tokens.cache_write_5m, tokens.cache_write_1h].map(n);
+    review.input_tokens = input[0] === null ? null : input.reduce((a, b) => a + (b || 0), 0);
+    review.output_tokens = n(tokens.output);
+    review.turns = n(result.turns);
+    const code = run && typeof run.cause === 'string' ? run.cause : '';
     const v = validated && validated.body && typeof validated.body === 'object' ? validated.body : {};
-    // A request that timed out or could not be made has no status, only what n8n said of it.
-    const said = typeof asked.error === 'string' ? asked.error : String((asked.error && asked.error.message) || '');
-    if (asked.statusCode === undefined) { cause = 'review_error'; detail = cut('no answer: ' + said, 200); }
-    else if (asked.statusCode !== 200) { cause = 'review_error'; detail = 'status ' + asked.statusCode + ' ' + cut((b.error && b.error.type) || '', 100); }
-    else if (b.stop_reason === 'refusal') { cause = 'review_declined'; }
-    else if (b.stop_reason === 'max_tokens') { cause = 'review_cut_short'; }
-    else if (b.stop_reason !== 'end_turn') { cause = 'review_error'; detail = 'stop reason ' + cut(b.stop_reason, 40); }
+    const capped = usage.cap && (usage.cap.cost_cap_reached === true || usage.cap.request_cap_reached === true);
+    if (!run) { cause = 'review_error'; detail = 'the review run could not be followed: status ' + (got ? got.statusCode : 'none'); }
+    else if (run.status !== 'done' && Object.prototype.hasOwnProperty.call(BEFORE, code)) { cause = BEFORE[code]; detail = cut(code + ' ' + JSON.stringify((Array.isArray(run.findings) ? run.findings : []).slice(0, 20)), 600); }
+    else if (run.status !== 'done') { cause = 'review_error'; detail = cut((new RegExp('^[a-z_]{1,40}$').test(code) ? code + ' ' : '') + String(run.error || 'the review run failed'), 300); }
+    // A run that ran out of turns, of its cost cap or of time gave no verdict that can be trusted to be finished.
+    else if (result.outcome === 'max_turns' || capped || (run.exit && run.exit.timed_out === true)) { cause = 'review_cut_short'; }
+    else if (result.outcome !== 'completed') { cause = 'review_error'; detail = 'the review ended as ' + cut(String(result.outcome), 40); }
     else if (!validated || validated.statusCode !== 200) { cause = 'review_check_error'; detail = 'status ' + ((validated && validated.statusCode) || 'none') + ' ' + cut(v.error || '', 300); }
     else if (!v.valid || !v.effective) { cause = 'review_invalid'; detail = cut(JSON.stringify(v.errors || []), 600); }
     else if (!scanned(verdictScan)) { cause = 'review_check_error'; detail = 'the verdict could not be scanned: status ' + ((verdictScan && verdictScan.statusCode) || 'none'); }
-    // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody.
-    else if (hits(verdictScan).length > 0) { cause = 'review_withheld'; }
+    // A verdict that names a model or a vendor, or holds a letter from outside the allowed alphabets, is shown to nobody. The
+    // runner's scan of the final message counts as well as this workflow's.
+    else if (hits(verdictScan).length > 0 || !Array.isArray(run.verdict_findings) || run.verdict_findings.length > 0) { cause = 'review_withheld'; }
     else {
       review.made = true;
       review.outcome = v.outcome;
@@ -4471,10 +4954,9 @@ const returned = $('Pick one issue').first().json.may_return === true && cause =
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
 const notes = {
   review_blocking: 'A review of the change against the issue found ' + count(review.blocking || 0, 'blocking finding', 'blocking findings') + '.',
-  review_request_refused: 'No review was made, because the request for it did not pass the check that runs before it is sent.',
-  review_error: 'No review was made, because the request for it failed.',
-  review_declined: 'No review was made, because the reviewer declined the request.',
-  review_cut_short: 'No review was made, because the answer was cut short.',
+  review_request_refused: 'No review was made, because what the reviewer would read did not pass the check that runs before it starts.',
+  review_error: 'No review was made, because the review run failed.',
+  review_cut_short: 'No review was made, because the review run reached one of its limits before it gave a verdict.',
   review_invalid: 'No review was made, because the answer did not hold up as a verdict.',
   review_check_error: 'No review was made, because the answer could not be checked.',
   review_withheld: 'A review was made and is withheld, because its text did not pass the check that runs before anyone reads it.',
@@ -4538,11 +5020,14 @@ const composePullRequest = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
+// In an execution that took the review over, the writer's run, the check, the push and CI are those of the one that handed
+// it over (D-092).
+// text.js: handed
 const pick = $('Pick one issue').first().json;
-const assess = $('Assess run').first().json;
-const checks = $('Assess checks').first().json;
-const push = $('Check push').first().json;
-const ci = $('Read CI').last().json;
+const assess = handed('Assess run');
+const checks = handed('Assess checks');
+const push = handed('Check push');
+const ci = handed('Read CI');
 const reviewed = $('Assess the review').first().json;
 const review = reviewed.review;
 const tick = String.fromCharCode(96);
@@ -4816,6 +5301,131 @@ const openPullRequest = node({
   }
 });
 
+// GitHub's answer names the head the pull request was opened at. A review made in a later execution than the push leaves a
+// gap in which a push to the branch could come in, so the head must be the commit that was reviewed (D-092). A pull request
+// at another head, not opened as a draft, is made one, and the record says why.
+const checkThePullRequestHead = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the pull request head', position: at('Check the pull request head'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// text.js: handed
+const res = $input.first().json || {};
+const body = res.statusCode === 201 && res.body && typeof res.body === 'object' ? res.body : null;
+const composed = ran('Compose the review') ? $('Compose the review').first().json : null;
+const reviewedSha = composed && composed.start_body ? composed.start_body.review.head_sha : (handed('Check push') || {}).sha;
+const head = body && body.head && typeof body.head.sha === 'string' ? body.head.sha : '';
+const moved = body !== null && typeof reviewedSha === 'string' && reviewedSha !== '' && head !== reviewedSha;
+return [{ json: { moved, draft: body !== null && body.draft === true, head, reviewed: reviewedSha || '', node_id: body && typeof body.node_id === 'string' ? body.node_id : '' } }];`
+    }
+  }
+});
+
+const headMoved = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Head moved?', position: at('Head moved?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.moved === true && $json.draft === false && $json.node_id !== "" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const makeThePullRequestADraft = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Make the pull request a draft',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Make the pull request a draft'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.github.com/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ query: "mutation Draft($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { isDraft } } }", variables: { id: $json.node_id } }) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+// A pull request at a head that was not reviewed must not stay open as ready. When it could not be made a draft, it is told
+// why and closed.
+const madeADraft = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Made a draft?', position: at('Made a draft?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ !!($json.data && $json.data.convertPullRequestToDraft && $json.data.convertPullRequestToDraft.pullRequest && $json.data.convertPullRequestToDraft.pullRequest.isDraft === true) }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const sayWhyItCloses = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Say why it closes',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Say why it closes'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/issues/{{ $("Open pull request").first().json.body.number }}/comments'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ body: "This pull request was opened at " + $("Check the pull request head").first().json.head + ", which is not the commit the review read, " + $("Check the pull request head").first().json.reviewed + ". A push to its branch came in after the review. It could not be made a draft, so it is closed for a person to look at." }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const closeThePullRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Close the pull request',
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at('Close the pull request'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'PATCH',
+      url: expr('https://api.github.com/repos/{{ $("Pick one issue").first().json.repository }}/pulls/{{ $("Open pull request").first().json.body.number }}'),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: '{ "state": "closed" }',
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
 const buildTheRecord = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -4826,8 +5436,12 @@ const buildTheRecord = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
-const first = (name) => (ran(name) ? $(name).first().json : null);
-const last = (name) => (ran(name) ? $(name).last().json : null);
+// The stamp of this workflow, which the build writes from the hash of its source. A handover row keeps it (D-092).
+const WORKFLOW_SHA = '__WORKFLOW_SHA__';
+// An execution that took a review over reads what the one that handed it over did, for each node it did not run (D-092).
+// text.js: handed
+const first = handed;
+const last = handed;
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
@@ -4849,6 +5463,13 @@ const prNumber = prRes && prRes.statusCode === 201 && prRes.body && Number.isSaf
 const pr = prNumber !== null ? { number: prNumber, url: 'https://github.com/' + config.target.repository + '/pull/' + prNumber } : null;
 // No answer, or an answer that says it was opened without saying which: a pull request may exist all the same.
 const prUnclear = prRes !== null && pr === null && (prRes.statusCode === undefined || prRes.statusCode === 201);
+// A pull request opened at another head than the one reviewed, and whether it is a draft now.
+const headCheck = first('Check the pull request head');
+const drafting = first('Make the pull request a draft');
+const madeDraft = !!(drafting && drafting.data && drafting.data.convertPullRequestToDraft && drafting.data.convertPullRequestToDraft.pullRequest && drafting.data.convertPullRequestToDraft.pullRequest.isDraft === true);
+const headMoved = pr !== null && headCheck !== null && headCheck.moved === true;
+const closing = first('Close the pull request');
+const prClosed = !!(closing && closing.statusCode === 200 && closing.body && closing.body.state === 'closed');
 // An update: the branch of an open pull request brought up to date with the default branch.
 const update = pick.stage === 'update';
 const pull = pick.pull_request || null;
@@ -4859,6 +5480,8 @@ const updatePush = first('Check the update push');
 // The check of the agreed tests, before a tag or before a writer's start (D-099).
 const testsCheck = first('Assess the tests');
 const merge = prep && prep.merge ? prep.merge : null;
+// This execution ends by handing the review of its change over to one of its own, which takes the attempt up from the row.
+const handing = ran('Hand over the review') ? $('Hand over the review').first().json.handover : null;
 
 let cause = '';
 let detail = '';
@@ -4883,6 +5506,11 @@ if (!cause && prRes && !pr) {
   detail = prRes.statusCode === undefined ? 'no answer, and the pull request may have been opened'
     : (prUnclear ? 'status 201 without the number of a pull request, so one may have been opened' : 'status ' + prRes.statusCode + ' ' + cut((prRes.body && prRes.body.message) || '', 300));
 }
+if (!cause && headMoved) {
+  cause = 'head_moved_after_review';
+  detail = 'the pull request was opened at ' + String(headCheck.head).slice(0, 12) + ', not at the reviewed ' + String(headCheck.reviewed).slice(0, 12)
+    + (headCheck.draft ? ', as a draft' : (madeDraft ? ', and it was made a draft' : (prClosed ? ', and it could not be made a draft, so it was closed' : ', and it could neither be made a draft nor closed')));
+}
 // The gate allowed it, and there is still nothing to agree tests from.
 if (!cause && pick.no_criteria === true && gated && gated.ok) { cause = 'no_criteria'; detail = 'no heading of the form ### 1. in the issue'; }
 const replay = pick.replay === true;
@@ -4901,9 +5529,9 @@ if (gateGaveUp) { cause = 'gate_gave_up'; detail = (tries.earlier + 1) + ' tries
 if (!cause && gateOnly && !gated) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && planned && !(tagCheck && tagCheck.ok)) { cause = 'stopped_early'; }
 if (!cause && !gateOnly && !planned && replay && !(checks && checks.ok && reviewed)) { cause = 'stopped_early'; }
-if (!cause && !gateOnly && !planned && !update && !replay && !prRes) { cause = 'stopped_early'; }
+if (!cause && !gateOnly && !planned && !update && !replay && !prRes && !handing) { cause = 'stopped_early'; }
 // An update ends when its branch is pushed, or when it found the branch up to date already.
-if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok)) { cause = 'stopped_early'; }
+if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePush && updatePush.ok) && !handing) { cause = 'stopped_early'; }
 // Planning ends when the tests are tagged. A replay ends when the change has passed the checks on a clean copy and the review, and nothing is pushed.
 // A write of a live run that ended with a failed check, or with a review that failed its change, goes round again while
 // its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any
@@ -4911,7 +5539,7 @@ if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePu
 const returning = ['check_failed', 'check_timed_out', 'review_blocking'];
 const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
-  : (cause ? 'failed' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
+  : (cause ? 'failed' : handing ? 'review_due' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -4944,6 +5572,7 @@ const reasons = {
   no_criteria: 'the issue has no numbered acceptance criteria, and tests are agreed from those',
   tests_not_agreed: 'acceptance tests are tagged on GitHub without a record of agreeing them',
   attempts_used: 'the loop has made as many attempts at it as it makes',
+  head_moved_after_review: 'a push to its branch came in after the change was reviewed, so the pull request is not at the commit the review read',
   workspace_not_at_tests: 'the workspace was not made at the commit of the agreed tests',
   tests_unfit: 'the agreed tests did not fail only for want of the change when they were run before being tagged, so they were not tagged',
   tests_broken_by_default: 'the agreed tests no longer fail only for want of the change since the default branch moved, so no work was started and this does not count as an attempt',
@@ -5031,7 +5660,10 @@ const heldSaid = cause !== 'review_weakened_check' ? ''
   : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
     + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');
 let report = null;
-if (returned) {
+// A review handed over says nothing yet. The issue stays In Progress with its label until the execution that takes it up ends.
+if (handing) {
+  report = null;
+} else if (returned) {
   // The label stays, so the next execution finds the issue again.
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
@@ -5138,7 +5770,11 @@ if (returned) {
       id: pick.issue.id,
       state: config.linear.states['Backlog'],
       label: config.linear.label_ready,
-      body: 'Pull request, opened as a draft: ' + pr.url + '\\n\\n' + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+      body: (cause === 'head_moved_after_review' && !(headCheck.draft || madeDraft) ? (prClosed ? 'Pull request, closed: ' : 'Pull request: ') : 'Pull request, opened as a draft: ') + pr.url + '\\n\\n'
+        + (cause === 'head_moved_after_review' ? 'A push to its branch came in after the change was reviewed, so the pull request is not at the commit the review read. '
+          + (headCheck.draft || madeDraft ? 'It is a draft for a person to look at. ' : (prClosed ? 'It could not be made a draft, so it was closed with a comment that says why. '
+            : 'It could neither be made a draft nor closed, so a person has to look at it before it is merged. ')) : '')
+        + (reviewed && reviewed.note ? reviewed.note : 'The attempt did not finish.') + countSaid + keptSaid + heldSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
 } else if (!replay) {
@@ -5173,7 +5809,7 @@ if (returned) {
 }
 const m = (assess && assess.metrics) || {};
 const n = (v) => (v === undefined ? null : v);
-const rv = reviewed ? reviewed.review : { outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
+const rv = reviewed ? reviewed.review : { kind: '', run_id: '', outcome: '', model: '', effort: '', next_attempt: '', findings: [] };
 const gt = gated ? gated.gate : {};
 // A release of the gate's hold names the row it released, which the next ask reads to know the hold was used.
 const ov = gt.overruled && typeof gt.overruled === 'object' ? gt.overruled : null;
@@ -5319,7 +5955,16 @@ const row = {
   review_model_outcome: rv.model_outcome || '',
   review_downgraded: n(rv.downgraded),
   review_findings: findingsText,
+  // An agent run since D-092, and one request before it. The review's run in the runner, and its turns.
+  review_kind: reviewed && rv.kind ? rv.kind : '',
+  review_run_id: rv.run_id || '',
+  review_turns: n(rv.turns),
+  // The row of the execution that handed this review over, in an execution that took it up (D-092).
+  review_of: pick.takeover ? pick.takeover.row_id : null,
+  // What an execution that hands its review over keeps for the one that takes it up.
+  handover: handing ? JSON.stringify(handing) : '',
   config_sha: base.config_sha,
+  workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),
 };
 return [{ json: { outcome, cause, report, returned, row } }];`
@@ -5509,26 +6154,29 @@ const request = (res, cost, held) => {
   if (res.statusCode === 200) return paid(cost) ? cost : held;
   return turnedAway(res.statusCode) ? 0 : held;
 };
-const start = first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key');
+// A run of the runner: the writer's, the planner's or the reviewer's (D-092), each under a reservation of its own.
+const runSpent = (start, cost, requests, unmetered, held) => {
+  if (!start) return 0;
+  // A start that got no answer may have begun. One the runner turned away spent nothing.
+  if (typeof start.statusCode !== 'number') return held;
+  // The runner names its reason when it starts nothing: it did not accept the reservation, or could not ask the ledger about it.
+  const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';
+  const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable';
+  if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) || notStarted ? 0 : held;
+  // The runner took the run on, and its cost is what the proxy metered, as long as the proxy says it metered every
+  // request. A run that sent no request cost nothing.
+  const metered = unmetered === 0;
+  if (metered && paid(cost)) return cost;
+  if (metered && cost === 0 && requests === 0) return 0;
+  // Otherwise some of the cost may be missing, and all that was held counts, or the metered cost where that is more.
+  return Math.max(held, paid(cost) ? cost : 0);
+};
+const reviewed = first('Assess the review');
+const rv = reviewed && reviewed.review ? reviewed.review : {};
 const spent = (part) => {
   if (part.what === 'gate') return request(first('Ask the classifier with the Anthropic key') || first('Ask the classifier with the Fireworks key'), row.gate_cost_usd, part.usd);
-  if (part.what === 'review') return request(first('Ask the reviewer'), row.review_cost_usd, part.usd);
-  if (part.what === 'run') {
-    if (!start) return 0;
-    // A start that got no answer may have begun. One the runner turned away spent nothing.
-    if (typeof start.statusCode !== 'number') return part.usd;
-    // The runner names its reason when it starts nothing: it did not accept the reservation, or could not ask the ledger about it.
-    const code = start.body && typeof start.body === 'object' && typeof start.body.code === 'string' ? start.body.code : '';
-    const notStarted = code.startsWith('reservation_') || code === 'ledger_unavailable';
-    if (start.statusCode < 200 || start.statusCode > 299) return turnedAway(start.statusCode) || notStarted ? 0 : part.usd;
-    // The runner took the run on, and its cost is what the proxy metered, as long as the proxy says it metered every
-    // request. A run that sent no request cost nothing.
-    const metered = row.requests_unmetered === 0;
-    if (metered && paid(row.cost_usd)) return row.cost_usd;
-    if (metered && row.cost_usd === 0 && row.requests === 0) return 0;
-    // Otherwise some of the cost may be missing, and all that was held counts, or the metered cost where that is more.
-    return Math.max(part.usd, paid(row.cost_usd) ? row.cost_usd : 0);
-  }
+  if (part.what === 'review') return runSpent(first('Start the reviewer'), rv.cost_usd, rv.requests, rv.requests_unmetered, part.usd);
+  if (part.what === 'run') return runSpent(first('Start writer with the Anthropic key') || first('Start writer with the Fireworks key'), row.cost_usd, row.requests, row.requests_unmetered, part.usd);
   return part.usd;
 };
 const list = (x, key) => (x && Array.isArray(x[key]) ? x[key] : []);
@@ -5668,10 +6316,11 @@ const removeWorkspace = node({
   config: {
     name: 'Remove workspace', position: at('Remove workspace'),
     // Clearing up comes after the record. When the runner does not answer, the result of a replay is still written to its row.
+    // A workspace whose review is handed over stays for the execution that takes the review up, which removes it.
     onError: 'continueRegularOutput',
     parameters: {
       method: 'DELETE',
-      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Build the record").first().json.row.workspace_id || "none" }}'),
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $("Build the record").first().json.outcome === "review_due" ? "none" : ($("Build the record").first().json.row.workspace_id || "none") }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
     }
   }
@@ -5772,16 +6421,27 @@ const afterRow = runLogRow.to(writeRunLog).to(checkTheRow).to(
 );
 
 // A change that passed its checks is reviewed, live or in a replay. Only a live run opens a pull request afterwards.
-const reviewLane = getTheChangeForReview.to(readThePlan).to(composeTheReview).to(scanTheReviewRequest).to(
-  sendTheReview
-    .onTrue(askTheReviewer.to(validateTheVerdict).to(scanTheVerdict).to(assessTheReview))
+const reviewLane = getTheChangeForReview.to(readThePlan).to(composeTheReview).to(
+  startTheReview
+    .onTrue(startTheReviewer.to(noteTheReviewRun).to(reviewStarted.onTrue(waitForTheReviewer).onFalse(assessTheReview)))
     .onFalse(assessTheReview)
 );
+const followTheReview = waitForTheReviewer.to(getTheReviewRun).to(
+  reviewFinished.onTrue(validateTheVerdict.to(scanTheVerdict).to(assessTheReview)).onFalse(waitForTheReviewer)
+);
+// Where a review is handed over to an execution of its own (D-092), and where such an execution takes it up.
+const handOver = reviewElsewhere.onTrue(handOverTheReview.to(buildTheRecord)).onFalse(reviewLane);
+const endTheRefusal = checkTheSendBack.to(endTheHandover).to(readTheEndedHandover).to(checkTheEndedHandover);
+const takeOver = takeOverAReview
+  .onTrue(takeoverRefused
+    .onTrue(readTheRefusedIssue.to(planTheSendBack).to(anythingToSendBack.onTrue(sendTheChangedIssueBack.to(checkTheSendBack)).onFalse(checkTheSendBack)))
+    .onFalse(markTheReviewTaken.to(readTheTakenRow).to(checkTheTakeover).to(mayStart)))
+  .onFalse(mayStart);
 // An update that settled a conflict is pushed after its review, and only on a pass. Nothing of it opens a pull request.
 const afterReview = assessTheReview.to(
   anUpdate
     .onTrue(reviewPassed.onTrue(pushTheUpdate).onFalse(buildTheRecord))
-    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(buildTheRecord)).onFalse(buildTheRecord))
+    .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(checkThePullRequestHead).to(headMoved.onTrue(makeThePullRequestADraft.to(madeADraft.onTrue(buildTheRecord).onFalse(sayWhyItCloses.to(closeThePullRequest).to(buildTheRecord)))).onFalse(buildTheRecord))).onFalse(buildTheRecord))
 );
 
 // The look at the loop's open pull requests, in a live run, before an issue is taken.
@@ -5817,7 +6477,7 @@ const updateLane = mergedCleanly
     .onFalse(buildTheRecord));
 const updateChecks = verifyTheUpdate.to(assessTheUpdate).to(
   updateVerified
-    .onTrue(reviewTheUpdate.onTrue(getTheChangeForReview).onFalse(pushTheUpdate))
+    .onTrue(reviewTheUpdate.onTrue(reviewElsewhere).onFalse(pushTheUpdate))
     .onFalse(buildTheRecord)
 );
 const updatePush = pushTheUpdate.to(checkTheUpdatePush).to(updatePushed.onTrue(waitForCi).onFalse(buildTheRecord));
@@ -5841,7 +6501,7 @@ const afterGate = combineTheGate.to(assessTheGate).to(
 
 // A written change is reviewed once its CI has finished. An update ends there, with what CI said in its record.
 const afterPush = waitForCi.to(getCheckRuns).to(readCi).to(
-  ciFinished.onTrue(ciOfAnUpdate.onTrue(buildTheRecord).onFalse(reviewLane)).onFalse(waitForCi)
+  ciFinished.onTrue(ciOfAnUpdate.onTrue(buildTheRecord).onFalse(reviewElsewhere)).onFalse(waitForCi)
 );
 
 const planLane = validateThePlan.to(getTheTests).to(checkThePlan).to(
@@ -5896,7 +6556,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(readThePlannedTests)
   .to(findTheTestsTag)
   .to(pickOneIssue)
-  .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .to(takeOver)
+  .add(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
   .add(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)
@@ -5906,7 +6567,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)
   .add(afterGate)
-  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(scanTheEarlierNotes).onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))
+  .add(liveRun.onTrue(markInProgress.to(checkTheMark).to(marked.onTrue(reviewHandedOver.onTrue(getTheChangeForReview).onFalse(scanTheEarlierNotes)).onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))
   .add(scanTheEarlierNotes).to(createWorkspace)
   .add(createWorkspace)
   .to(prepareRun)
@@ -5927,6 +6588,9 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(readConfiguration)
   .add(afterRecord)
   .add(afterReview)
+  .add(handOver)
+  .add(followTheReview)
+  .add(endTheRefusal)
   .add(record)
   .add(settle)
   .add(report)

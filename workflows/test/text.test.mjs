@@ -13,7 +13,7 @@ const MODULE = readFileSync(HELPERS_FILE, 'utf8');
 const emoji = String.fromCodePoint(0x1f600);
 const tick = String.fromCharCode(96);
 
-ok('the module holds the nine helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays']));
+ok('the module holds the ten helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'handed', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays']));
 ok('the module loads as a module, with each helper exported', await import('../src/lib/text.js').then((m) => [...helpers.keys()].every((k) => k in m)));
 ok('no helper holds a four-digit escape that n8n would turn into the character', [...helpers.values()].every((h) => changedOnTheWay(h.comment + h.body).length === 0));
 
@@ -36,6 +36,21 @@ const ranWith = ($) => evaluate(['ran'], { $ }, 'ran');
 ok('ran is true for a node n8n says has run', ranWith(() => ({ isExecuted: true }))('A') === true);
 ok('and false for one that has not, or that n8n does not know', ranWith(() => ({ isExecuted: false }))('A') === false
   && ranWith(() => { throw new Error('no node'); })('A') === false && ranWith(() => ({ isExecuted: 'yes' }))('A') === false);
+
+// ---------------------------------------------------------------- handed
+
+const nodesOf = (ranNodes, pickJson) => (name) => ({
+  isExecuted: ranNodes.has(name),
+  first: () => ({ json: name === 'Pick one issue' ? pickJson : { from: name, run: 'first' } }),
+  last: () => ({ json: { from: name, run: 'last' } }),
+});
+const handedWith = (ranNodes, pickJson) => evaluate(['ran', 'handed'], { $: nodesOf(ranNodes, pickJson) }, 'handed');
+const takeover = { takeover: { handover: { 'Assess run': { ok: true, kept: 1 } } } };
+ok('handed gives the last output of a node that ran here', JSON.stringify(handedWith(new Set(['Assess run', 'Pick one issue']), takeover)('Assess run')) === '{"from":"Assess run","run":"last"}');
+ok('and a node that did not run here gives what the execution that handed the review over kept of it', JSON.stringify(handedWith(new Set(['Pick one issue']), takeover)('Assess run')) === '{"ok":true,"kept":1}');
+ok('and null for a node neither execution ran, or in an execution that took nothing over', handedWith(new Set(['Pick one issue']), takeover)('Read CI') === null
+  && handedWith(new Set(['Pick one issue']), { stage: 'write' })('Assess run') === null && handedWith(new Set(), takeover)('Assess run') === null
+  && handedWith(new Set(['Pick one issue']), { takeover: { handover: Object.create({ 'Assess run': 1 }) } })('Assess run') === null);
 
 // ---------------------------------------------------------------- inert, and the plain helper that quotes a model's text
 
@@ -118,7 +133,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the five sources name the helpers 76 times between them: cut 36, ran 27, the words for a weakened check 3, inert, plainInert, shown and clean 2 each, plainName and keysInert once', named === 76, String(named));
+ok('the five sources name the helpers 86 times between them: cut 38, ran 30, handed 5, the words for a weakened check 3, inert, plainInert, shown and clean 2 each, plainName and keysInert once', named === 86, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));
