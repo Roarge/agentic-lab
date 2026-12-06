@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -80,11 +80,47 @@ describe('the processes the agent left behind', () => {
     assert.equal(run.status, 0, run.stderr);
     const report = JSON.parse(run.stdout.trim().split('\n').pop() ?? '{}') as Record<string, unknown>;
     assert.equal(report['pid'], 1);
+    assert.equal(report['standing'], 'pid1');
+    // Node does not reap what it did not start, so the ended processes stay as zombies.
+    assert.ok((report['zombies'] as number) >= 1);
     assert.equal(report['changedBefore'], true, 'the lingering process changed the first copy');
     assert.equal(report['probeChanged'], true, 'a new copy made beside the process was changed as well');
     assert.ok((report['runningBefore'] as number) >= 1);
     assert.ok((report['ended'] as number) >= 1);
     assert.equal(report['runningAfter'], 0);
     assert.equal(report['intactAfter'], true);
+  });
+
+  it('under an init at PID 1, which the runner starts the container with, ends the same process and leaves no zombie', (t) => {
+    const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'linger.js');
+    const own = mkdtempSync(path.join(tmpdir(), 'linger-tmp-'));
+    t.after(() => {
+      rmSync(own, { recursive: true, force: true });
+    });
+    // A shell reaps every child it is given, adopted orphans included, while it waits for its own.
+    // Copied under the name tini, it stands for Docker's init, which the harness knows by name.
+    const shell = realpathSync('/bin/sh');
+    const init = path.join(own, 'tini');
+    copyFileSync(shell, init);
+    chmodSync(init, 0o755);
+    const run = spawnSync('unshare', ['--user', '--map-root-user', '--pid', '--fork', '--mount-proc', init, '-c', `"${process.execPath}" "${script}"; exit $?`], {
+      encoding: 'utf8',
+      timeout: 60_000,
+      env: { ...process.env, TMPDIR: own },
+    });
+    if (run.error !== undefined || (run.status !== 0 && /unshare/.test(run.stderr))) {
+      t.skip(`no new PID namespace here: ${(run.stderr || String(run.error)).trim().slice(0, 120)}`);
+      return;
+    }
+    assert.equal(run.status, 0, run.stderr);
+    const report = JSON.parse(run.stdout.trim().split('\n').pop() ?? '{}') as Record<string, unknown>;
+    assert.notEqual(report['pid'], 1);
+    assert.equal(report['standing'], 'under-init');
+    assert.equal(report['changedBefore'], true);
+    assert.equal(report['probeChanged'], true);
+    assert.ok((report['ended'] as number) >= 1);
+    assert.equal(report['runningAfter'], 0);
+    assert.equal(report['intactAfter'], true);
+    assert.equal(report['zombies'], 0);
   });
 });

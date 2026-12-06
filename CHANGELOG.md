@@ -6,7 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
-- The harness can stand under Docker's init or tini at PID 1 as well as be PID 1 itself, taking every process but the two as the agent's (D-087). The runner still starts it as PID 1, where the processes it ends stay as zombies. A test runs the pinned SDK through a resumed session after the processes of the first step were ended.
+- The runner starts the agent's container with Docker's init (`Init: true`), which reaps the processes the harness ends before each step, and the harness stands under it as its one child, taking every process but the two as the agent's (D-087). As PID 1 those processes stayed as zombies. A test runs the pinned SDK through a resumed session after the processes of the first step were ended.
 
 - D-087 is deployed since 18:07 UTC on 6 December 2026: the harness and runner images from `9f3e364` (the previous ones tagged `before-d087`), `Issue to pull request` at version `ea783ff7`, the draft of `Probe a writer` at `479b1d76` and the loop configuration `516d4ceb2526`. A probe on `claude-haiku-5-5` recorded the six skills of the node's repository in its row.
 
