@@ -1718,4 +1718,4 @@ The script builds the links so, and its tests check every ask on the records and
 
 **Left open.** Sun and Moon items have the same gap, and no issue gives them their product. s12 does not cover them.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 36 tasks. The router's table is built again, since `grading.yaml` is among its inputs (D-082).
+**Applied.** The backlog check and the policy's test of the backlog expect 36 tasks. The router's table is built again, since `grading.yaml` is among its inputs (D-082). s12 was filed as ROA-69 on 6 December 2026 and given the ready label in Todo.
