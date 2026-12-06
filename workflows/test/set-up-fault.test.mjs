@@ -57,6 +57,17 @@ ok('after attempts.max counted attempts no writer starts, however many there wer
 ok('one fewer, and the last counted attempt starts', pickWith(full.slice(0, -1), withList([563])).attempts_used === false
   && pickWith(full.slice(0, -1), withList([563])).may_return === false);
 
+// Attempts 4 to 7 with one earlier row not counted: each counts as one fewer, the number the router's ask carries, and the
+// sixth is the last counted attempt.
+const seven = [reviewed(530, NAMED), reviewed(531, NAMED + '-2'), attemptRow(563, { branch: NAMED + '-3' }), attemptRow(570, { branch: NAMED + '-4' }),
+  attemptRow(571, { branch: NAMED + '-5' }), attemptRow(572, { branch: NAMED + '-6' })];
+const byNumber = [4, 5, 6, 7].map((n) => pickWith(seven.slice(0, n - 1), withList([563])));
+ok('attempts 4 to 7 with one row not counted count as 3 to 6, and the router is asked with that number',
+  byNumber.map((x) => [x.attempt, x.attempt_counted, x.attempts_not_counted].join('/')).join(' ') === '4/3/1 5/4/1 6/5/1 7/6/1', JSON.stringify(byNumber.map((x) => [x.attempt, x.attempt_counted])));
+ok('the sixth is the last counted attempt, and the seventh starts no writer',
+  byNumber.map((x) => [x.may_return, x.attempts_used].join('/')).join(' ') === 'true/false true/false false/false false/true', JSON.stringify(byNumber.map((x) => [x.may_return, x.attempts_used])));
+ok('with nothing listed the number counted is the attempt', pickWith(seven.slice(0, 3), withList([])).attempt_counted === 4);
+
 // ---------------------------------------------------------------- only rows the repository names, and only so many
 
 const many = [...roa20, attemptRow(570), attemptRow(571), attemptRow(572)];

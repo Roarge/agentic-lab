@@ -1629,6 +1629,9 @@ return [{ json: {
   attempts_max: most,
   // How many earlier attempts at these tests do not count against the cap, so that what Linear is told counts as the loop does.
   attempts_not_counted: notCounted,
+  // The number this attempt counts as against the cap. It is the number an ask to the router carries, so that the last
+  // counted attempt is the one that goes to the reference (D-082, D-083).
+  attempt_counted: counted,
   may_return: mayReturn,
   // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
   left_branches: left,
