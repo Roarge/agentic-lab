@@ -15,8 +15,8 @@
 // right before or after it. The text is matched twice, as it stands and with
 // a space put in at every camel-case and letter-to-digit boundary, so that
 // ClaudeOpusClient and opus5 hold the tokens claude, opus and opus. Inside a
-// term, a hyphen, an underscore or a space matches any one dash, underscore
-// or space. Everything else in a term matches literally. A letter outside a
+// term, a hyphen, an underscore or a space matches any one dash, the minus
+// sign among them, underscore or space. Everything else in a term matches literally. A letter outside a
 // short allow list (ASCII, Latin-1 Supplement and the Sami letters) is reported
 // apart, without a term, since a look-alike spelling needs one. It catches
 // the configured names and their look-alikes, and not a paraphrase or an
@@ -320,7 +320,7 @@ export function compileTerms(terms: readonly string[]): IdentityMatcher {
     const problem = termProblem(term);
     if (problem !== undefined) throw new IdentityTermError(`term ${String(i)} ${problem}`);
     let source = '';
-    for (const ch of normalise(term)) source += ch === '-' || ch === '_' || ch === ' ' ? '[\\p{Pd}_\\p{Zs}]' : escape(ch);
+    for (const ch of normalise(term)) source += ch === '-' || ch === '_' || ch === ' ' ? '[\\p{Pd}\\u{2212}_\\p{Zs}]' : escape(ch);
     return new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, 'u');
   });
   return {
