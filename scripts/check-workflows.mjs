@@ -106,7 +106,7 @@ export function exportProblems(file, text) {
   }
   const places = new Map();
   for (const n of nodes) {
-    if (n.type === STICKY) continue;
+    if (!plain(n) || n.type === STICKY) continue;
     const key = JSON.stringify(n.position || []);
     if (!places.has(key)) places.set(key, []);
     places.get(key).push(String(n.name));

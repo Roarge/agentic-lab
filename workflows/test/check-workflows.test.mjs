@@ -61,6 +61,8 @@ for (const file of ['issue-to-pull-request.json', 'export-a-workflow.json', 'fil
   ok(file + ': a credential that is not an object is refused', says(exportProblems(file, text(y)), "carries more than a credential's name"));
   y = clone(e); y.nodes.push('a node');
   ok(file + ': a node that is not an object is refused', says(exportProblems(file, text(y)), 'a node that is not an object'));
+  y = clone(e); y.nodes.push(null);
+  ok(file + ': a null among the nodes is refused, not a crash', takes(() => exportProblems(file, text(y))) === true && says(exportProblems(file, text(y)), 'a node that is not an object'));
   ok(file + ': the export as it stands passes', exportProblems(file, read('../' + file)).length === 0);
 }
 for (const [how, planted] of [['written with a JSON escape', 'me\\u0040example.org'], ['written with a fullwidth @', 'me\uFF20example.org']]) {
