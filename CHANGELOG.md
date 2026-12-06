@@ -4,6 +4,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-06
 
+### Changed
+
+- `workflows/test/fixtures/guards.json` holds each pin on one line under the name of its node, so a diff of a pin shows the name beside it. The pins themselves are unchanged.
+
 ### Added
 
 - A bug report for the node, m14, filed in Linear as ROA-73 with ROA-71 blocking it: with Continue On Fail off, an error raised while a parameter is read, such as n8n's `ExpressionError`, must reach n8n as it was raised, and becomes an error item only under Continue On Fail (D-097). It is graded simple and stands outside the set of thirty.

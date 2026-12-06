@@ -131,7 +131,15 @@ const pinsOf = (file) => {
   return pins;
 };
 const GUARDS_FILE = new URL('./fixtures/guards.json', import.meta.url);
-if (process.env.GUARD_PINS === 'write') writeFileSync(GUARDS_FILE, JSON.stringify(Object.fromEntries(SOURCES.map((f) => [f, pinsOf(f)])), null, 1) + '\n');
+// Each pin is written on one line, under the name of its node, so that a diff of a pin shows the name beside it.
+const pinLines = (all) => {
+  const one = (v) => (Array.isArray(v) ? '[' + v.map(one).join(', ') + ']'
+    : v !== null && typeof v === 'object' ? '{' + Object.entries(v).map(([k, w]) => JSON.stringify(k) + ': ' + one(w)).join(', ') + '}' : JSON.stringify(v));
+  const part = (pins) => Object.entries(pins).map(([name, v]) => `   ${JSON.stringify(name)}: ` + (Array.isArray(v) ? one(v)
+    : '{\n' + Object.entries(v).map(([k, w]) => `    ${JSON.stringify(k)}: ${one(w)}`).join(',\n') + '\n   }')).join(',\n');
+  return '{\n' + Object.entries(all).map(([file, pins]) => ` ${JSON.stringify(file)}: {\n` + Object.entries(pins).map(([k, v]) => `  ${JSON.stringify(k)}: {` + (Object.keys(v).length === 0 ? '}' : '\n' + part(v) + '\n  }')).join(',\n') + '\n }').join(',\n') + '\n}\n';
+};
+if (process.env.GUARD_PINS === 'write') writeFileSync(GUARDS_FILE, pinLines(Object.fromEntries(SOURCES.map((f) => [f, pinsOf(f)]))));
 const PINNED = JSON.parse(readFileSync(GUARDS_FILE, 'utf8'));
 ok('every workflow source has its pins, and no pins are left for a source that is gone', same(Object.keys(PINNED).sort(), SOURCES), shown(Object.keys(PINNED)));
 for (const file of SOURCES) {
