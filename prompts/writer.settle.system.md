@@ -10,7 +10,7 @@ Your task is to finish a merge. A branch with work on an issue had fallen behind
 
 # Skills
 
-When the repository has skills, the Skill tool loads them by name, and it lists them with the prefix `project:`. Load one when it fits your work. Where a skill says something else, `AGENTS.md` and this brief come first, and you still change only the files in conflict.
+When the repository has skills, the Skill tool loads them by name, and it lists them with the prefix `project:`. For this task the one meant for it is `resolving-conflicts`. Load any skill the repository has when it fits your work. Where a skill says something else, `AGENTS.md` and this brief come first, and you still change only the files in conflict.
 
 # The environment
 
