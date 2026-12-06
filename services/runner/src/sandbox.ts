@@ -211,9 +211,9 @@ export function exportSpec(o: { image: string; instance: string; run: string; vo
 }
 
 /** The verification container: hardened like the agent, with no network at all. */
-/** Where a verify container that writes a report finds the directory for it (D-098). */
+/** Where a verify container that writes a report finds the directory for it (D-099). */
 export const REPORT_MOUNT = '/runner-report';
-/** Where it finds the runner's own reporter, read-only (D-098). */
+/** Where it finds the runner's own reporter, read-only (D-099). */
 export const REPORTER_MOUNT = '/runner-reporter';
 
 export function verifySpec(o: {

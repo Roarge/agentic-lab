@@ -76,7 +76,7 @@ reachedFrom('Wait for CI', ['Pushed?', 0], ['CI finished?', 1], ['Update pushed?
 // ------------------------------------------------------------------ the planner's plan (M9)
 
 // The agreed tests are tagged only for a plan that passed its check, and only once the tests have been run and found to
-// fail for want of the change alone (D-098).
+// fail for want of the change alone (D-099).
 decides('Plan valid?', '$json.ok', 'true');
 outputs('Plan valid?', ['Check the tests'], ['Build the record']);
 reachedFrom('Plan valid?', ['Check the plan', 0]);

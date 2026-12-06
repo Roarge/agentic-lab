@@ -1931,7 +1931,7 @@ For the three shapes, a workflow `Connection shapes` was made in n8n through its
 
 **Applied.** The backlog check and the policy's test of the backlog expect 40 tasks, and the router's table is built again from the changed grading file (D-082). `scripts/build-loop-config.py` reads the Linear keys only for the gate cases of the weekly checks, so the new key changes nothing in the generated configuration but `inputs_sha256`. m14 was filed as ROA-73 on 6 December 2026, with ROA-71 blocking it, and given the ready label in Todo, since ROA-71 is Done.
 
-## D-098 The agreed tests are run before they are tagged, and again before a writer starts on a default branch that moved
+## D-099 The agreed tests are run before they are tagged, and again before a writer starts on a default branch that moved
 
 *2026-12-06. GitHub issue 63.*
 

@@ -627,7 +627,7 @@ class ReleaseLabel(unittest.TestCase):
 
 
 class TestsBeforeTimes(unittest.TestCase):
-    """The check of the agreed tests keeps an attempt inside one execution (D-098)."""
+    """The check of the agreed tests keeps an attempt inside one execution (D-099)."""
 
     LOOP = yaml.safe_load((HERE.parent / "config" / "loop.yaml").read_text())
 

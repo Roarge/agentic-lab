@@ -257,7 +257,7 @@ export async function alignLockfileTime(copy: string, depsDir: string, key: stri
 const STOP_WAIT_MS = 6_000;
 
 /**
- * The suite as the runner runs it to judge a set of agreed tests (D-098). The reporter is the runner's own, mounted
+ * The suite as the runner runs it to judge a set of agreed tests (D-099). The reporter is the runner's own, mounted
  * read-only, because Vitest's JSON reporter keeps only the stack of an error and QuickPickle's stack of a scenario has no
  * message, so an undefined step could not be told from any other failure. It writes the report to a directory the runner
  * makes empty for each run, outside the copy of the repository, so no file of the tree under test can stand in for it.
@@ -267,7 +267,7 @@ export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporte
 /** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
 const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
 
-/** The directories a verify container can write, which its disk watch measures together under one cap (D-098). */
+/** The directories a verify container can write, which its disk watch measures together under one cap (D-099). */
 export function verifyDiskDirs(copy: string, reportDir?: string): string[] {
   return reportDir === undefined ? [copy] : [copy, reportDir];
 }
@@ -960,7 +960,7 @@ export class Runner {
   }
 
   /**
-   * Whether the agreed tests of an issue fail on the workspace's head only for want of the implementation (D-098). The
+   * Whether the agreed tests of an issue fail on the workspace's head only for want of the implementation (D-099). The
    * suite runs on the default branch alone and on the head, each in a verify container of its own with the runner's
    * reporter, and testsbefore.ts compares the two reports. Nothing is cached between calls. The command is the runner's
    * own, so the caller names only the issue and the time allowed.

@@ -197,7 +197,7 @@ reviewer:
   max_output_tokens: 12000
   # Four minutes. With 18 for the writer, 11 for the check of the agreed tests,
   # 15 for the check and 10 for CI the attempt leaves 2 minutes of the hour that
-  # n8n allows one execution (D-029, D-098).
+  # n8n allows one execution (D-029, D-099).
   timeout_s: 240
   # The largest request that is sent to the reviewer, in bytes of its
   # instructions and message. The ledger holds what a request of this size
@@ -208,7 +208,7 @@ reviewer:
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).
 # The run of the agreed tests on the default branch and on the workspace's head
-# (D-098). Each figure is for one of the two runs of the suite. Planning is an
+# (D-099). Each figure is for one of the two runs of the suite. Planning is an
 # execution of its own and has the longer time. A writer's check runs only when
 # the default branch moved, inside the writer's hour, so it has its own short
 # time, and the build checks that the hour still holds every step of an attempt.
@@ -232,7 +232,7 @@ run:
     max_in_flight: 4
     # 18 minutes. With 11 for the check of the agreed tests, 15 for the check,
     # 10 for CI and 4 for the review an attempt leaves 2 minutes of the hour that
-    # n8n allows one execution for every other step (D-029, D-098). It was 25
+    # n8n allows one execution for every other step (D-029, D-099). It was 25
     # before that check.
     wall_clock_s: 1080
     max_turns: 80

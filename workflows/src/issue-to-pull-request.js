@@ -3257,7 +3257,7 @@ return [{ json: {
 });
 
 // The agreed tests are run before they are frozen, and again before a writer starts when the default branch has moved
-// since they were planned (D-098). The runner runs the suite on the default branch alone and on the workspace's head, and
+// since they were planned (D-099). The runner runs the suite on the default branch alone and on the workspace's head, and
 // says how each test of the set ended, from the test runner's report and not from the planner's words. A set with an
 // undefined or ambiguous step, a file that does not load for another reason than a module of the node that is missing, a
 // skipped test, no test at all, or a test outside it that it breaks, is not fit. A planned set that is not fit is not
@@ -3289,7 +3289,7 @@ const checkTheTests = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      // A plan's check has the longer time. A writer's recheck has its own short one, so the attempt keeps to the hour (D-098).
+      // A plan's check has the longer time. A writer's recheck has its own short one, so the attempt keeps to the hour (D-099).
       jsonBody: expr('{{ JSON.stringify({ key: $("Pick one issue").first().json.issue.key, timeout_s: $("Pick one issue").first().json.stage === "plan" ? $("Parse configuration").first().json.config.tests_before.timeout_s : $("Parse configuration").first().json.config.tests_before.recheck_timeout_s }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $("Parse configuration").first().json.config.tests_before.request_timeout_ms[$("Pick one issue").first().json.stage === "plan" ? "plan" : "write"] }}') }
     }
@@ -4856,7 +4856,7 @@ const settleBudget = first('Assess the settling budget');
 const settling = first('Check the settling');
 const updateChecks = first('Assess the update');
 const updatePush = first('Check the update push');
-// The check of the agreed tests, before a tag or before a writer's start (D-098).
+// The check of the agreed tests, before a tag or before a writer's start (D-099).
 const testsCheck = first('Assess the tests');
 const merge = prep && prep.merge ? prep.merge : null;
 
@@ -5274,7 +5274,7 @@ const row = {
   lines_deleted: n(m.lines_deleted),
   agent_commits: n(m.agent_commits),
   findings: assess ? assess.findings : '',
-  // The run's harness record, with what the check of the agreed tests found when it ran (D-098).
+  // The run's harness record, with what the check of the agreed tests found when it ran (D-099).
   harness: (() => {
     if (!testsCheck) return assess ? assess.harness : '';
     let h = {};

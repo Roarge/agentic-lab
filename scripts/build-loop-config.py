@@ -175,13 +175,13 @@ CHANGE_CHECK_S = 900
 CI_WAIT_S = 600
 TESTS_CLONES_S = 60
 # What an execution keeps for every step that has no time of its own here: the
-# gate, Linear, the budget, the record and the Run log (D-098).
+# gate, Linear, the budget, the record and the Run log (D-099).
 SPARE_S = 120
 
 
 def tests_before_section(section, run, planner, reviewer):
     """The times of the check of the agreed tests, and that an attempt still
-    fits in one execution with the writer's recheck in it (D-098)."""
+    fits in one execution with the writer's recheck in it (D-099)."""
     if not isinstance(section, dict) or set(section) != {"timeout_s", "recheck_timeout_s"}:
         fail("loop.yaml: tests_before must have timeout_s and recheck_timeout_s and nothing else")
     for key, top in (("timeout_s", 1500), ("recheck_timeout_s", 300)):
