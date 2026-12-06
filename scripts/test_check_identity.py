@@ -89,6 +89,24 @@ class CheckIdentity(unittest.TestCase):
         r.merge(("A Display Name", MAIL), GITHUB, message="Merge pull request #1\n\nCo-authored-by: x <x@example.invalid>")
         self.assertEqual(r.check().returncode, 1)
 
+    def test_a_name_with_tabs_cannot_pass_for_a_merge_on_github(self):
+        # Split on tabs, this author name would have read as the root commit's address and GitHub as committer.
+        r = self.repo()
+        r.merge(("x\t" + MAIL + "\t" + GITHUB[0] + "\t" + GITHUB[1], "someone.else@example.invalid"), (NAME, MAIL))
+        self.assertEqual(r.check().returncode, 1)
+
+    def test_a_name_holding_the_separator_fails(self):
+        r = self.repo()
+        r.commit("a change", (NAME + "\x1f" + MAIL, MAIL), (NAME, MAIL))
+        result = r.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("holds a separator", result.stdout)
+
+    def test_an_indented_co_author_line_fails(self):
+        r = self.repo()
+        r.git("commit", "-q", "--allow-empty", "-m", "a change\n\n   Co-authored-by: x <x@example.invalid>")
+        self.assertEqual(r.check().returncode, 1)
+
     def test_a_commit_by_another_identity_fails(self):
         r = self.repo()
         r.commit("a change", ("Someone", MAIL), (NAME, MAIL))

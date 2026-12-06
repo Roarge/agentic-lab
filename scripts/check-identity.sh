@@ -23,7 +23,18 @@ fail=0
 github_name="GitHub"
 github_mail="noreply@github.com"
 
-while IFS=$'\t' read -r sha an ae cn ce parents; do
+# The fields are split on the unit separator, which unlike a tab is not white space to read, so an empty list of parents
+# keeps its place and a tab in a name or an address cannot move the fields after it. A line that does not split into
+# exactly six fields, which only a name or an address holding the separator could cause, fails.
+sep=$'\x1f'
+while IFS= read -r line; do
+  IFS="$sep" read -r -a f <<<"$line"
+  if [ "${#f[@]}" -ne 6 ] && ! { [ "${#f[@]}" -eq 5 ] && [ "${line: -1}" = "$sep" ]; }; then
+    echo "::error::${line:0:9} a name or address holds a separator, so its fields cannot be read"
+    fail=1
+    continue
+  fi
+  sha="${f[0]}" parents="${f[1]}" an="${f[2]}" ae="${f[3]}" cn="${f[4]}" ce="${f[5]:-}"
   if [ "$(wc -w <<<"$parents")" -ge 2 ] && [ "$ae" = "$expected_mail" ] && [ "$cn" = "$github_name" ] && [ "$ce" = "$github_mail" ]; then
     continue
   fi
@@ -35,10 +46,10 @@ while IFS=$'\t' read -r sha an ae cn ce parents; do
     echo "::error::${sha:0:9} author or committer address differs from the root commit's"
     fail=1
   fi
-done < <(git log --format='%H%x09%an%x09%ae%x09%cn%x09%ce%x09%P' HEAD)
+done < <(git log --format='%H%x1f%P%x1f%an%x1f%ae%x1f%cn%x1f%ce' HEAD)
 
 while read -r sha; do
-  if git log -1 --format=%B "$sha" | grep -Eiq '^(co-authored-by|signed-off-by|generated with|🤖)'; then
+  if git log -1 --format=%B "$sha" | grep -Eiq '^[[:space:]]*(co-authored-by|signed-off-by|generated with|🤖)'; then
     echo "::error::${sha:0:9} carries a co-author, sign-off or generated-by line"
     fail=1
   fi
