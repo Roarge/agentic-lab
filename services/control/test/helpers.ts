@@ -48,6 +48,13 @@ export const REAL_LOOP_CONFIG_PATH = path.join(ROOT, 'config', 'loop.yaml');
 export const REAL_MODELS_PATH = path.join(ROOT, 'config', 'models.yaml');
 /** The routing table scripts/routing-table.py writes, which the image bakes in. The test stage holds it too. */
 export const ROUTING_TABLE_PATH = path.join(ROOT, 'config', 'generated', 'routing-table.json');
+/**
+ * The routing table as it was written from the Run log to row 566, version
+ * 566-e17015081a3e, frozen (D-095). The cases that name particular rungs and
+ * links edit this one, so they test the rule on a ladder that does not move
+ * when the records grow. A change to the table's form is made to it by hand.
+ */
+export const FIXTURE_ROUTING_TABLE_566_PATH = path.join(FIXTURES, 'routing-table-566.json');
 
 let realTable: RoutingTable | undefined;
 /** The routing table in the repository, read and checked against its examples once. */
