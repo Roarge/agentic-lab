@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "5486e0ba09a7f239d2677bb4b7c20930311d57bb9841526861dac74a45f20414",
+  "inputs_sha256": "37b63840490bc2702842a8ebc86b555ba90f9e22d86f9484987d0af94688f3b7",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -50,6 +50,9 @@
   },
   "without_router": {
     "writer_model": "claude-haiku-5-5"
+  },
+  "router": {
+    "mode": "off"
   },
   "attempts": {
     "max": 5,
@@ -687,7 +690,7 @@
     "qwen4-max": {
       "provider": "fireworks",
       "api_model": "accounts/fireworks/models/qwen4-max",
-      "status": "in_use",
+      "status": "candidate",
       "upstream": "https://api.fireworks.ai/inference",
       "auth_header": "bearer",
       "credential": "Bearer Auth account",

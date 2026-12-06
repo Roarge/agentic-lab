@@ -183,6 +183,9 @@ services:
       CONTROL_SCHEMA_DIR: /app/schemas
       # The budget section of config/loop.yaml, baked into the image.
       CONTROL_BUDGET_PATH: /app/config/loop.yaml
+      # The routing table scripts/routing-table.py writes, baked into the
+      # image. A new table reaches the router only with a new image.
+      CONTROL_ROUTING_PATH: /app/config/generated/routing-table.json
       # The stop switch and the ledger journal.
       CONTROL_DATA_DIR: /data
       # yes lets the ledger create a journal that is not there, or start one

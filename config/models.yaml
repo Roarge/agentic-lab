@@ -10,8 +10,13 @@
 # Words that say nothing alone (pro, max, flash, a bare number) are left out.
 # A term that turns out to be unneeded costs little, so doubtful ones stay in.
 #
-# `status` is `candidate` until a model has passed the harness probe through
-# the runner, and `in_use` once the routing table may choose it.
+# `status` is `in_use` for a model the router may choose, and `candidate`
+# for one it may not. The first eleven were admitted by the harness probe of
+# 4 December 2026 (D-037). A model added since starts as `candidate` and is
+# admitted only by writing the merged issues again (D-057), and the routing
+# rules may still hold an admitted model out (`admission.held_out` in
+# config/routing.yaml). `qwen4-max` stays a candidate while the weights its
+# endpoint serves are not confirmed (D-028).
 
 providers:
   anthropic:
@@ -112,6 +117,6 @@ models:
 
   qwen4-max:
     provider: fireworks
-    status: in_use
+    status: candidate
     prices: { input: 1.5, output: 4.5, cache_read: 0.075, cache_write_5m: 1.5, cache_write_1h: 1.5 }
     scan_terms: [qwen, qwen4, alibaba, tongyi]

@@ -1,47 +1,59 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:schema:route:1",
+  "$id": "urn:schema:route:2",
   "title": "Route",
-  "description": "Which writer model makes the change and at which effort. decided_by is router when the routing table's default is kept, and planner when the planner overrides it, in which case the default it overrode and a reason are required.",
+  "description": "The router's answer to one ask of a live run (D-082): the rule it followed, the variant it names with its provider and cost cap, the variants it passed over with the reason for each, and the version of the routing table it read. The model, effort, provider and cost cap are null exactly when the rule is person or budget.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["difficulty", "writer_model", "effort", "decided_by"],
+  "required": ["rule", "model", "effort", "provider", "cost_cap_usd", "passed_over", "table"],
   "properties": {
-    "difficulty": {
-      "description": "The difficulty the route was chosen for, as the plan gave it.",
-      "enum": ["simple", "medium", "hard"]
+    "rule": {
+      "enum": ["default", "no_choice", "same_variant", "stronger_variant", "reference_last", "pull_request_writer", "person", "planner_reference", "budget"]
     },
-    "writer_model": { "$ref": "#/$defs/model_id" },
-    "effort": { "$ref": "#/$defs/effort" },
-    "decided_by": { "enum": ["router", "planner"] },
-    "overrode": {
-      "description": "The routing table's default that the planner set aside.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["writer_model", "effort"],
-      "properties": {
-        "writer_model": { "$ref": "#/$defs/model_id" },
-        "effort": { "$ref": "#/$defs/effort" }
+    "model": { "anyOf": [{ "$ref": "#/$defs/model_id" }, { "type": "null" }] },
+    "effort": { "anyOf": [{ "$ref": "#/$defs/effort" }, { "type": "null" }] },
+    "provider": { "anyOf": [{ "$ref": "#/$defs/provider" }, { "type": "null" }] },
+    "cost_cap_usd": { "anyOf": [{ "$ref": "#/$defs/usd" }, { "type": "null" }] },
+    "passed_over": {
+      "description": "Each variant tried before the one named, or before none fitted, in the order tried: at most the 64 stronger links of a difficulty, the variant the walk started at and the reference.",
+      "type": "array",
+      "maxItems": 66,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "effort", "why"],
+        "properties": {
+          "model": { "$ref": "#/$defs/model_id" },
+          "effort": { "$ref": "#/$defs/effort" },
+          "why": { "enum": ["held_out", "candidate", "not_configured", "budget"] }
+        }
       }
     },
-    "reason": {
-      "description": "Why the planner overrode the default, in one or two plain sentences.",
+    "table": {
+      "description": "The version of the routing table: the last Run log row it read and the first 12 characters of the SHA-256 of its inputs.",
       "type": "string",
-      "minLength": 1,
-      "maxLength": 500,
-      "pattern": "^[^\\u0000-\\u0008\\u000b-\\u001f\\u007f]+$"
+      "maxLength": 29,
+      "pattern": "^[0-9]{1,16}-[0-9a-f]{12}$"
     }
   },
   "if": {
-    "properties": { "decided_by": { "const": "planner" } },
-    "required": ["decided_by"]
+    "properties": { "rule": { "enum": ["person", "budget"] } },
+    "required": ["rule"]
   },
   "then": {
-    "required": ["overrode", "reason"]
+    "properties": {
+      "model": { "type": "null" },
+      "effort": { "type": "null" },
+      "provider": { "type": "null" },
+      "cost_cap_usd": { "type": "null" }
+    }
   },
   "else": {
-    "not": {
-      "anyOf": [{ "required": ["overrode"] }, { "required": ["reason"] }]
+    "properties": {
+      "model": { "$ref": "#/$defs/model_id" },
+      "effort": { "$ref": "#/$defs/effort" },
+      "provider": { "$ref": "#/$defs/provider" },
+      "cost_cap_usd": { "$ref": "#/$defs/usd" }
     }
   },
   "$defs": {
@@ -49,8 +61,15 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 64,
-      "pattern": "^[a-z0-9][a-z0-9.-]*$"
+      "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
     },
-    "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+    "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] },
+    "provider": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "usd": { "type": "number", "exclusiveMinimum": 0, "maximum": 100000 }
   }
 }

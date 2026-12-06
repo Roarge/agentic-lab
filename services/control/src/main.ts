@@ -2,8 +2,9 @@
 // no secret and needs none.
 //
 //   CONTROL_POLICY_PATH   the policy file
-//   CONTROL_SCHEMA_DIR    the directory with the policy's schema and the four model decision schemas
+//   CONTROL_SCHEMA_DIR    the directory with the policy's schema, the three model decision schemas and the route schema
 //   CONTROL_BUDGET_PATH   a YAML file with a budget section, the loop configuration in the image
+//   CONTROL_ROUTING_PATH  the routing table scripts/routing-table.py writes, config/generated/routing-table.json in the image
 //   CONTROL_DATA_DIR      where the stop switch and the ledger journal are kept
 //   CONTROL_LEDGER_NEW    yes to let the ledger create a journal that is not there, no otherwise
 //   CONTROL_BIND          an IP address, or a name only the loop network resolves
@@ -17,6 +18,7 @@ import { resolveBindAddress } from './bind.js';
 import { Ledger, loadBudget } from './ledger.js';
 import { createLogger, stdoutSink } from './log.js';
 import { loadPolicy } from './policy.js';
+import { loadRoutingTable } from './route.js';
 import { loadSchemas } from './schemas.js';
 import { createControlServer } from './server.js';
 import { serviceShaFor } from './service-hash.js';
@@ -46,6 +48,7 @@ function port(name: string, fallback: number): number {
 const policyPath = required('CONTROL_POLICY_PATH');
 const schemaDir = required('CONTROL_SCHEMA_DIR');
 const budgetPath = required('CONTROL_BUDGET_PATH');
+const routingPath = required('CONTROL_ROUTING_PATH');
 const ledgerNew = process.env['CONTROL_LEDGER_NEW'] ?? '';
 if (ledgerNew !== '' && ledgerNew !== 'yes' && ledgerNew !== 'no') fail('CONTROL_LEDGER_NEW must be yes or no');
 const dataDir = required('CONTROL_DATA_DIR');
@@ -81,6 +84,15 @@ try {
   fail(err instanceof Error ? `the budget could not be loaded: ${err.message}` : 'the budget could not be loaded');
 }
 
+// The table is checked against the answers and refusals of the script that
+// wrote it, and a service that would answer otherwise does not start.
+let routing;
+try {
+  routing = loadRoutingTable(routingPath);
+} catch (err) {
+  fail(err instanceof Error ? `the routing table could not be loaded: ${err.message}` : 'the routing table could not be loaded');
+}
+
 try {
   accessSync(dataDir, constants.W_OK);
 } catch {
@@ -111,7 +123,7 @@ try {
   fail(err instanceof Error ? err.message : 'CONTROL_BIND could not be used');
 }
 
-const server = createControlServer({ policy, schemas, serviceSha256, stop, ledger, log });
+const server = createControlServer({ policy, schemas, serviceSha256, stop, ledger, routing, log });
 server.on('error', (err: NodeJS.ErrnoException) => {
   fail(`could not listen: ${err.code ?? err.name}`);
 });

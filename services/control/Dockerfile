@@ -7,10 +7,11 @@
 #   docker build -f services/control/Dockerfile -t agentic-lab/control .
 #
 # Dockerfile.dockerignore beside this file keeps everything else, .env
-# included, out of the build context. The policy, the schemas and
-# config/loop.yaml, whose budget section the ledger reads, are baked into the
-# image, so a change to any of them takes a rebuild, and the image builds only
-# from a tree that holds policy/policy.yaml.
+# included, out of the build context. The policy, the schemas,
+# config/loop.yaml, whose budget section the ledger reads, and the routing
+# table that scripts/routing-table.py writes are baked into the image, so a
+# change to any of them takes a rebuild, and the image builds only from a tree
+# that holds policy/policy.yaml.
 
 # node:24-slim, pinned by the digest of its multi-platform index as pulled on 3 December 2026.
 ARG NODE_IMAGE=node:24-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
@@ -26,14 +27,15 @@ COPY tsconfig.base.json eslint.config.js ./
 COPY services/control/ services/control/
 RUN npm run build --workspace services/control
 
-# The tests read the schemas, compose.yaml, the policy, the backlog's issue
-# texts and what is expected of each from the repository root, as they do in
-# CI. None of it reaches the runtime stage unless that stage copies it. npm test covers the
+# The tests read the schemas, compose.yaml, the policy, the routing table, the
+# backlog's issue texts and what is expected of each from the repository root,
+# as they do in CI. None of it reaches the runtime stage unless that stage copies it. npm test covers the
 # service on its fixture policy. npm run test:policy holds policy/policy.yaml
 # to account, and this stage needs that file.
 FROM build AS test
 COPY compose.yaml ./
 COPY config/loop.yaml config/
+COPY config/generated/routing-table.json config/generated/
 COPY schemas/ schemas/
 COPY policy/policy.yaml policy/
 COPY subjects/met-norway/issues/ subjects/met-norway/issues/
@@ -70,11 +72,13 @@ COPY --from=build /repo/services/control/package.json ./package.json
 COPY --from=build /repo/services/control/dist/src ./dist/src
 COPY policy/policy.yaml /app/policy/
 COPY config/loop.yaml /app/config/
+COPY config/generated/routing-table.json /app/config/generated/
 COPY schemas/policy.schema.json schemas/gate-verdict.schema.json schemas/plan.schema.json schemas/route.schema.json schemas/review-verdict.schema.json /app/schemas/
 ENV NODE_ENV=production \
     CONTROL_POLICY_PATH=/app/policy/policy.yaml \
     CONTROL_SCHEMA_DIR=/app/schemas \
     CONTROL_BUDGET_PATH=/app/config/loop.yaml \
+    CONTROL_ROUTING_PATH=/app/config/generated/routing-table.json \
     CONTROL_DATA_DIR=/data
 # The node user of the base image, uid and gid 1000. The files above stay owned by root.
 USER 1000:1000

@@ -53,6 +53,19 @@ describe('control in compose.yaml', () => {
     assert.match(ignore, /^!config\/loop\.yaml$/m);
   });
 
+  it('reads the routing table baked into the image, which its test stage holds as well', () => {
+    const env = control['environment'] as Record<string, string>;
+    assert.equal(env['CONTROL_ROUTING_PATH'], '/app/config/generated/routing-table.json');
+    const dockerfile = readFileSync(path.join(ROOT, 'services', 'control', 'Dockerfile'), 'utf8');
+    const runtime = dockerfile.slice(dockerfile.indexOf('AS runtime'));
+    assert.match(runtime, /^COPY config\/generated\/routing-table\.json \/app\/config\/generated\/$/m);
+    assert.match(runtime, /CONTROL_ROUTING_PATH=\/app\/config\/generated\/routing-table\.json/);
+    const testStage = dockerfile.slice(dockerfile.indexOf('AS test'), dockerfile.indexOf('AS prod-deps'));
+    assert.match(testStage, /^COPY config\/generated\/routing-table\.json config\/generated\/$/m);
+    const ignore = readFileSync(path.join(ROOT, 'services', 'control', 'Dockerfile.dockerignore'), 'utf8');
+    assert.match(ignore, /^!config\/generated\/routing-table\.json$/m);
+  });
+
   it('reads the policy and schemas baked into the image, and has a health check', () => {
     const env = control['environment'] as Record<string, string>;
     assert.equal(env['CONTROL_POLICY_PATH'], '/app/policy/policy.yaml');

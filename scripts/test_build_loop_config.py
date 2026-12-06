@@ -486,6 +486,32 @@ class NotCounted(unittest.TestCase):
         self.assertIn(build.results.FINDINGS, build.HASHED)
 
 
+class RouterSection(unittest.TestCase):
+    """Whether an execution asks the router, and whether it applies the answer
+    (D-082). Off asks nothing, shadow asks and records, on applies."""
+
+    def refused(self, section):
+        with self.assertRaises(SystemExit) as caught:
+            build.router_section(section)
+        self.assertIn("router", str(caught.exception.code))
+
+    def test_the_real_files_build_with_the_router_off(self):
+        self.assertEqual(build.build()["router"], {"mode": "off"})
+
+    def test_takes_off_shadow_or_on(self):
+        for mode in ("off", "shadow", "on"):
+            with self.subTest(mode=mode):
+                self.assertEqual(build.router_section({"mode": mode}), {"mode": mode})
+
+    def test_refuses_anything_else(self):
+        for mode in ("Off", "", None, True, False, 0, "yes", ["on"]):
+            with self.subTest(mode=mode):
+                self.refused({"mode": mode})
+        self.refused({})
+        self.refused(None)
+        self.refused({"mode": "off", "table": "x"})
+
+
 class AttemptsSection(unittest.TestCase):
     """The cap on attempts at one issue, which the workflow reads as a whole
     number and refuses to run without."""

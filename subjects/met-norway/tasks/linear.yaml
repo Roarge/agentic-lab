@@ -209,6 +209,9 @@ issues:
   s11:
     key: ROA-67
     uuid: a6f630c7-225e-4301-b5c5-d1b741227a56
+  m11:
+    key: ROA-68
+    uuid: d257814f-a370-4f1e-b5ee-d2322eb048ba
 relations:
 - - h01
   - h02
@@ -286,6 +289,8 @@ relations:
   - h06
 - - m06
   - h09
+- - m06
+  - m11
 - - m06
   - s06
 - - m06

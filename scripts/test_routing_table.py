@@ -182,5 +182,362 @@ class WhichRunsCount(unittest.TestCase):
         self.assertEqual(rt.sort_runs(log, self.SPLIT, self.VARIANTS)[0]["cell"][0], "simple")
 
 
+# ---------------------------------------------------------------- the table the router reads, and its answers (D-082)
+
+MODELS_FULL = rt.load_models()
+ISSUE_KEY = __import__("re").compile(r"\b[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}\b")
+
+
+def real_table():
+    log = rt.results.lines_of(rt.results.RECORDS / "run-log" / "rows.jsonl")
+    return rt.table(ROUTING, SEEDS, MODELS_FULL, LOOP, log, rt.split_of_each_issue(), rt.results.load_findings(log), "0" * 64)
+
+
+def ask(**kw):
+    a = {"source": "loop", "stage": "write", "mode": "shadow", "difficulty": "simple", "attempt": 1, "earlier": None, "pull_request_writer": None}
+    a.update(kw)
+    return a
+
+
+PLENTY = {"anthropic": 100.0, "fireworks": 100.0}
+
+
+def synthetic(ref_runs=0, ref_passes=0, challenger=None, held=(), status=None, rule=None):
+    """A table on made-up rows: the reference with some counted runs at simple, and a challenger with some."""
+    routing = copy.deepcopy(ROUTING)
+    routing["rule"].update(rule or {})
+    models = copy.deepcopy(MODELS_FULL)
+    for m, st in (status or {}).items():
+        models[m]["status"] = st
+    routing["admission"]["held_out"] += [{"model": m, "decision": "D-000"} for m in held]
+    log = [plan(1)]
+    i = 10
+    for k in range(ref_runs):
+        log.append(row(i, model="claude-opus-5-5", effort="medium", cost_usd=0.6, review_cost_usd=0.08, input_tokens=1000, output_tokens=20000,
+                       cache_read_tokens=500000, cache_write_tokens=40000, verify_exit=0 if k < ref_passes else 1,
+                       review_outcome="pass" if k < ref_passes else "", cause="" if k < ref_passes else "check_failed"))
+        i += 1
+    if challenger:
+        model, effort, n, passes, cost = challenger
+        for k in range(n):
+            log.append(row(i, model=model, effort=effort, cost_usd=cost, review_cost_usd=0.08, verify_exit=0 if k < passes else 1,
+                           review_outcome="pass" if k < passes else "", cause="" if k < passes else "check_failed"))
+            i += 1
+    return rt.table(routing, SEEDS, models, LOOP, log, {"ROA-1": "calibration"}, [], "0" * 64)
+
+
+class TheTable(unittest.TestCase):
+    def test_on_the_records_no_rule_makes_a_choice_and_the_fixed_writer_stays(self):
+        t = real_table()
+        for d in rt.DIFFICULTIES:
+            self.assertEqual(t["difficulties"][d]["rule"], "no_choice", d)
+            self.assertEqual(t["difficulties"][d]["default"], {"model": "claude-haiku-5-5", "effort": "medium"})
+            self.assertIsNone(t["difficulties"][d]["e_reference"])
+        self.assertEqual(t["fixed_writer"], {"model": "claude-haiku-5-5", "effort": "medium"})
+        self.assertEqual(t["reference"], {"model": "claude-opus-5-5", "effort": "medium"})
+        self.assertEqual(t["planner"]["default"], {"model": "claude-opus-5-5", "effort": "high"})
+        self.assertEqual(t["planner"]["rule"], "planner_reference")
+
+    def test_a_held_out_model_and_a_candidate_are_not_admitted(self):
+        t = real_table()
+        qwen = next(v for v in t["variants"] if v["model"] == "qwen4-max")
+        self.assertFalse(qwen["admitted"])
+        self.assertEqual(qwen["why"], "held_out")
+        t = synthetic(status={"kimi-k3": "candidate"})
+        kimi = next(v for v in t["variants"] if v["model"] == "kimi-k3")
+        self.assertEqual((kimi["admitted"], kimi["why"]), (False, "candidate"))
+        for d in rt.DIFFICULTIES:
+            links = t["difficulties"][d]["stronger"]
+            # They have a link of their own, for an attempt after one of them, and no link goes to them.
+            self.assertIn("kimi-k3@medium", links)
+            self.assertFalse(any(x["model"] in ("kimi-k3", "qwen4-max") for x in links.values()))
+
+    def test_the_table_holds_no_issue_key_and_says_where_it_came_from(self):
+        t = real_table()
+        self.assertIsNone(ISSUE_KEY.search(json.dumps(t)), ISSUE_KEY.search(json.dumps(t)))
+        self.assertRegex(t["version"], r"\A[0-9]+-[0-9a-f]{12}\Z")
+        self.assertEqual(t["version"], f"{t['last_row']}-{'0' * 12}")
+
+    def test_a_cap_is_the_run_cap_unless_the_rules_give_one(self):
+        t = real_table()
+        own = {(v["model"], v["effort"]): v["cost_cap_usd"] for v in ROUTING["variants"] if "cost_cap_usd" in v}
+        self.assertEqual(own, {("claude-opus-5-5", "medium"): 2.5, ("claude-opus-5-5", "high"): 2.5, ("kimi-k3", "medium"): 2.5,
+                               ("glm-5p3", "medium"): 2.0, ("kimi-k3p1-pro", "medium"): 1.5, ("minimax-m3", "medium"): 1.5})
+        self.assertTrue(all(v["cost_cap_usd"] == own.get((v["model"], v["effort"]), LOOP["run"]["caps"]["cost_usd"]) for v in t["variants"]))
+        self.assertEqual(t["planner"]["cost_cap_usd"], LOOP["planner"]["caps"]["cost_usd"])
+        routing = copy.deepcopy(ROUTING)
+        for v in routing["variants"]:
+            v.pop("cost_cap_usd", None)
+        routing["variants"][2]["cost_cap_usd"] = 2.5
+        self.assertEqual(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), [])
+        log = [plan(1)]
+        t = rt.table(routing, SEEDS, MODELS_FULL, LOOP, log, {"ROA-1": "calibration"}, [], "0" * 64)
+        self.assertEqual(next(v for v in t["variants"] if (v["model"], v["effort"]) == ("claude-opus-5-5", "medium"))["cost_cap_usd"], 2.5)
+        for bad in (0, -1, "1", 99, True):
+            routing["variants"][2]["cost_cap_usd"] = bad
+            self.assertTrue(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS), bad)
+
+    def test_each_cap_is_the_most_for_the_reference_and_else_twice_the_one_run_on_record(self):
+        # The harness probe on ROA-5 wrote one change with each model, rows 14 to 23. A variant's cap is at least twice that
+        # run, rounded up to the next USD 0.50 and at most replay.max_cost_usd, and the reference has the most at both efforts.
+        log = {r["id"]: r for r in rt.results.lines_of(rt.results.RECORDS / "run-log" / "rows.jsonl")}
+        most, run_cap = LOOP["replay"]["max_cost_usd"], LOOP["run"]["caps"]["cost_usd"]
+        caps = {(v["model"], v["effort"]): v.get("cost_cap_usd", run_cap) for v in ROUTING["variants"]}
+        reference = ROUTING["reference"]["model"]
+        probed = set()
+        for i in range(14, 24):
+            r = log[i]
+            self.assertEqual((r["issue_key"], r["stage"], r["source"]), ("ROA-5", "write", "replay"), i)
+            want = most if r["model"] == reference else max(run_cap, min(most, math.ceil(2 * r["cost_usd"] / 0.5) * 0.5))
+            self.assertEqual(caps[(r["model"], r["effort"])], want, i)
+            probed.add(r["model"])
+        self.assertEqual(caps[(reference, "high")], most)
+        self.assertEqual(probed | {"claude-haiku-5-5"}, {v["model"] for v in ROUTING["variants"]})
+
+    def test_with_counted_runs_of_the_reference_the_lowest_expected_cost_becomes_the_default(self):
+        t = synthetic(ref_runs=2, ref_passes=2)
+        simple = t["difficulties"]["simple"]
+        self.assertEqual(simple["rule"], "default")
+        self.assertIsNotNone(simple["e_reference"])
+        # The other difficulties have no counted reference run and keep the fixed writer.
+        self.assertEqual(t["difficulties"]["medium"]["rule"], "no_choice")
+        # The first default is a seeded, admitted variant, never one without a seed.
+        self.assertNotIn(simple["default"]["model"], ("hy4-flash", "minimax-m3", "qwen4-max"))
+
+    def test_a_challenger_needs_the_minimum_runs_and_the_margin_at_its_lower_bound(self):
+        base = synthetic(ref_runs=2, ref_passes=2)["difficulties"]["simple"]["default"]
+        self.assertNotEqual(base["model"], "hy4-flash")
+        # The default is the fixed writer, priced at the reference's tokens: E is about 0.21 against E(reference) 0.71.
+        # Twenty clean runs at a tenth of a cent put the challenger's bound at 0.861 and its E below 0.9 of that, ten do not.
+        twenty = synthetic(ref_runs=2, ref_passes=2, challenger=("hy4-flash", "medium", 20, 20, 0.001))
+        self.assertEqual(twenty["difficulties"]["simple"]["default"], {"model": "hy4-flash", "effort": "medium"})
+        ten = synthetic(ref_runs=2, ref_passes=2, challenger=("hy4-flash", "medium", 10, 10, 0.001))
+        self.assertEqual(ten["difficulties"]["simple"]["default"], base)
+        failing = synthetic(ref_runs=2, ref_passes=2, challenger=("hy4-flash", "medium", 20, 15, 0.001))
+        self.assertEqual(failing["difficulties"]["simple"]["default"], base)
+        fewer = synthetic(ref_runs=2, ref_passes=2, challenger=("hy4-flash", "medium", 20, 20, 0.001), rule={"minimum_runs": 21})
+        self.assertEqual(fewer["difficulties"]["simple"]["default"], base)
+        held = synthetic(ref_runs=2, ref_passes=2, challenger=("hy4-flash", "medium", 20, 20, 0.001), held=("hy4-flash",))
+        self.assertEqual(held["difficulties"]["simple"]["default"], base)
+
+    def test_every_variant_but_the_reference_has_a_link_and_none_steps_down(self):
+        for t in (real_table(), synthetic(challenger=("claude-haiku-5-5", "medium", 20, 20, 0.01)), synthetic(status={"kimi-k3": "candidate"})):
+            ref = rt.tag(t["reference"])
+            for d in rt.DIFFICULTIES:
+                links = t["difficulties"][d]["stronger"]
+                self.assertEqual(sorted(links), sorted(rt.tag(v) for v in t["variants"] if rt.tag(v) != ref))
+                est = {rt.tag(x): x["pass_estimate"] for x in t["difficulties"][d]["ladder"]}
+                for v, up in links.items():
+                    w = rt.tag(up)
+                    self.assertFalse(rt.above(t, v, w), (d, v, w))
+                    if w == v:
+                        self.assertTrue(rt.above(t, v, ref), (d, v))
+                    elif w != ref:
+                        self.assertTrue(rt.above(t, w, v) and w in est and (v not in est or est[w] > est[v]), (d, v, w))
+
+    def test_a_link_past_the_first_rung_that_qualifies_is_found(self):
+        t = real_table()
+        self.assertEqual(rt.wrong_links(t), [])
+        for d, v, w in (("simple", "glm-5p3-flash@medium", "glm-5p3@medium"), ("hard", "claude-haiku-5-5@medium", "claude-opus-5-5@medium"),
+                        ("medium", "kimi-k3@medium", "kimi-k3p1-pro@medium")):
+            made = copy.deepcopy(t)
+            model, _, effort = w.partition("@")
+            made["difficulties"][d]["stronger"][v] = {"model": model, "effort": effort}
+            self.assertEqual(rt.wrong_links(made), [(d, v)])
+
+    def test_the_links_on_the_records(self):
+        t = real_table()
+        ref = t["reference"]
+        links = {d: t["difficulties"][d]["stronger"] for d in rt.DIFFICULTIES}
+        # At hard the fixed writer's estimate is 0.600, its seed of 0.400 and one counted pass, and claude-sonnet-5-5 is the
+        # first above it on the ladder, at 0.639. At medium and simple its passes put it above every variant above it, so
+        # the reference is next. hy4-flash has 3 counted passes in 3 at simple and no seed, and is no step for anything.
+        self.assertEqual(links["hard"]["claude-haiku-5-5@medium"], {"model": "claude-sonnet-5-5", "effort": "medium"})
+        self.assertEqual(links["medium"]["claude-haiku-5-5@medium"], ref)
+        self.assertEqual(links["simple"]["claude-haiku-5-5@medium"], ref)
+        # kimi-k3p1-pro's seed at hard is 0.597, just below the fixed writer's 0.600, whose figure is far below its own.
+        self.assertEqual(links["hard"]["kimi-k3p1-pro@medium"], {"model": "claude-sonnet-5-5", "effort": "medium"})
+        for d in rt.DIFFICULTIES:
+            # Nothing is above claude-opus-5-5 at high, so a stronger attempt after it stays on it.
+            self.assertEqual(links[d]["claude-opus-5-5@high"], {"model": "claude-opus-5-5", "effort": "high"})
+            for v in ("hy4-flash@medium", "minimax-m3@medium", "qwen4-max@medium"):
+                self.assertEqual(links[d][v], ref, (d, v))
+
+    def test_above_is_the_published_figure_or_the_effort_of_one_model_and_the_reference_over_a_model_without_a_seed(self):
+        t = real_table()
+        self.assertEqual({v["model"]: v["figure"] for v in t["variants"]}["claude-haiku-5-5"], 0.4)
+        self.assertTrue(rt.above(t, "claude-opus-5-5@high", "claude-opus-5-5@medium"))
+        self.assertFalse(rt.above(t, "claude-opus-5-5@medium", "claude-opus-5-5@high"))
+        self.assertTrue(rt.above(t, "kimi-k3p1-pro@medium", "claude-haiku-5-5@medium"))
+        self.assertFalse(rt.above(t, "claude-haiku-5-5@medium", "kimi-k3p1-pro@medium"))
+        self.assertTrue(rt.above(t, "claude-opus-5-5@medium", "hy4-flash@medium"))
+        for other in ("claude-haiku-5-5@medium", "claude-opus-5-5@high", "kimi-k3@medium"):
+            self.assertFalse(rt.above(t, other, "hy4-flash@medium"), other)
+            self.assertFalse(rt.above(t, "hy4-flash@medium", other), other)
+        self.assertFalse(rt.above(t, "no-such-model@medium", "kimi-k3@medium"))
+        self.assertFalse(rt.above(t, "claude-opus-5-5@medium", "no-such-model@medium"))
+
+    def test_a_variant_without_a_seed_is_no_step_however_many_runs_it_has_passed(self):
+        # Twenty passes in twenty give it the highest estimate at simple, above claude-opus-5-5 at high, which nothing else is above.
+        t = synthetic(challenger=("hy4-flash", "medium", 20, 20, 0.001))
+        self.assertEqual(t["difficulties"]["simple"]["ladder"][-1]["model"], "hy4-flash")
+        for v, up in t["difficulties"]["simple"]["stronger"].items():
+            self.assertNotEqual(up["model"], "hy4-flash", v)
+
+    def test_a_minimum_of_runs_for_the_ladder_is_no_longer_a_rule(self):
+        routing = copy.deepcopy(ROUTING)
+        routing["rule"]["ladder_minimum_runs"] = 5
+        self.assertTrue(rt.problems(routing, set(MODELS_FULL), LOOP, SEEDS))
+
+
+def every_ask(t):
+    """Every ask a live run can make on the table, naming every variant of the table and one it lacks."""
+    named = [{"model": v["model"], "effort": v["effort"]} for v in t["variants"]] + [{"model": "no-such-model", "effort": "medium"}]
+    causes = ("check_failed", "check_timed_out", "review_blocking", "review_weakened_check", "identity_leak")
+    for d in rt.DIFFICULTIES + (None,):
+        yield ask(stage="plan", difficulty=d)
+        yield ask(difficulty=d)
+        for w in named:
+            yield ask(stage="update", difficulty=d, pull_request_writer=w)
+        for attempt in range(2, t["attempts_max"] + 1):
+            for w in named:
+                for cause in causes:
+                    for said in rt.WORDS:
+                        yield ask(difficulty=d, attempt=attempt, earlier=dict(w, cause=cause, review_next_attempt=said))
+
+
+def rooms(t):
+    providers = sorted({v["provider"] for v in t["variants"] if v["provider"]})
+    out = [dict.fromkeys(providers, 100.0), {}]
+    for p in providers:
+        out.append({q: (0.0 if q == p else 100.0) for q in providers})
+    return out
+
+
+class Route(unittest.TestCase):
+    T = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.T = real_table()
+
+    def go(self, headroom=PLENTY, **kw):
+        return rt.route(self.T, ask(**kw), headroom)
+
+    def test_a_first_attempt_takes_the_default_of_its_difficulty(self):
+        a = self.go()
+        self.assertEqual((a["rule"], a["model"], a["effort"], a["provider"]), ("no_choice", "claude-haiku-5-5", "medium", "anthropic"))
+        self.assertEqual(a["cost_cap_usd"], 1.0)
+        self.assertEqual(a["passed_over"], [])
+        self.assertEqual(a["table"], self.T["version"])
+        self.assertEqual(self.go(difficulty=None)["model"], "claude-haiku-5-5")
+
+    def test_escalation_follows_the_rules(self):
+        haiku = {"model": "claude-haiku-5-5", "effort": "medium"}
+        for cause, word, rule in (("check_failed", "", "same_variant"), ("check_timed_out", "", "same_variant"),
+                                  ("review_blocking", "same_author", "same_variant"), ("review_blocking", "", "same_variant"),
+                                  ("review_blocking", "stronger_author", "stronger_variant"),
+                                  ("review_weakened_check", "", "person"), ("identity_leak", "", "person")):
+            a = self.go(attempt=2, earlier=dict(haiku, cause=cause, review_next_attempt=word))
+            self.assertEqual(a["rule"], rule, cause)
+            if rule == "same_variant":
+                self.assertEqual((a["model"], a["effort"]), ("claude-haiku-5-5", "medium"))
+            if rule == "stronger_variant":
+                self.assertEqual({"model": a["model"], "effort": a["effort"]}, self.T["difficulties"]["simple"]["stronger"]["claude-haiku-5-5@medium"])
+            if rule == "person":
+                self.assertIsNone(a["model"])
+
+    def test_the_last_attempt_goes_to_the_reference_unless_a_person_is_due(self):
+        last = LOOP["attempts"]["max"]
+        a = self.go(attempt=last, earlier={"model": "claude-haiku-5-5", "effort": "medium", "cause": "check_failed", "review_next_attempt": ""})
+        self.assertEqual((a["rule"], a["model"], a["effort"]), ("reference_last", "claude-opus-5-5", "medium"))
+        a = self.go(attempt=last, earlier={"model": "claude-haiku-5-5", "effort": "medium", "cause": "review_weakened_check", "review_next_attempt": ""})
+        self.assertEqual(a["rule"], "person")
+
+    def test_an_answer_never_goes_to_a_variant_the_one_it_starts_from_is_above(self):
+        tables = (real_table(), synthetic(challenger=("claude-haiku-5-5", "medium", 20, 20, 0.01)), synthetic(status={"kimi-k3": "candidate"}))
+        for t in tables:
+            for room in rooms(t):
+                for a in every_ask(t):
+                    if a["stage"] == "plan":
+                        continue
+                    answer = rt.route(t, a, room)
+                    if answer["model"] is None:
+                        continue
+                    d = a["difficulty"]
+                    start = a["earlier"] or a["pull_request_writer"] or (t["difficulties"][d]["default"] if d else t["fixed_writer"])
+                    self.assertFalse(rt.above(t, rt.tag(start), rt.tag(answer)), (a, answer))
+
+    def test_after_a_variant_above_the_reference_the_last_attempt_stays_on_it(self):
+        last = LOOP["attempts"]["max"]
+        for d in rt.DIFFICULTIES + (None,):
+            for cause, said, rule in (("check_failed", "", "same_variant"), ("review_blocking", "stronger_author", "stronger_variant")):
+                for attempt in (2, last):
+                    a = self.go(difficulty=d, attempt=attempt, earlier={"model": "claude-opus-5-5", "effort": "high", "cause": cause, "review_next_attempt": said})
+                    self.assertEqual((a["rule"], a["model"], a["effort"], a["passed_over"]), (rule, "claude-opus-5-5", "high", []), (d, cause, attempt))
+                    a = self.go(difficulty=d, attempt=attempt, earlier={"model": "claude-opus-5-5", "effort": "high", "cause": cause, "review_next_attempt": said},
+                                headroom={"anthropic": 0.5, "fireworks": 100.0})
+                    self.assertEqual((a["rule"], a["passed_over"]), ("budget", [{"model": "claude-opus-5-5", "effort": "high", "why": "budget"}]))
+
+    def test_a_candidate_or_held_out_model_is_never_chosen(self):
+        for model in ("qwen4-max", "no-such-model"):
+            a = self.go(attempt=2, earlier={"model": model, "effort": "medium", "cause": "check_failed", "review_next_attempt": ""})
+            self.assertNotIn(a["model"], ("qwen4-max", "no-such-model"))
+            self.assertEqual(a["passed_over"][0]["model"], model)
+            a = self.go(stage="update", pull_request_writer={"model": model, "effort": "medium"})
+            self.assertNotIn(a["model"], ("qwen4-max", "no-such-model"))
+
+    def test_a_provider_that_cannot_hold_the_cap_is_passed_over(self):
+        a = self.go(headroom={"anthropic": 0.5, "fireworks": 100.0})
+        self.assertNotEqual(a["provider"], "anthropic")
+        self.assertEqual(a["passed_over"][0], {"model": "claude-haiku-5-5", "effort": "medium", "why": "budget"})
+        a = self.go(headroom={"anthropic": 0.5, "fireworks": 0.5})
+        self.assertEqual(a["rule"], "budget")
+        self.assertIsNone(a["model"])
+        a = self.go(headroom={"fireworks": 100.0})
+        self.assertNotEqual(a["provider"], "anthropic")
+
+    def test_planning_and_updates(self):
+        a = self.go(stage="plan", difficulty=None)
+        self.assertEqual((a["rule"], a["model"], a["effort"], a["cost_cap_usd"]), ("planner_reference", "claude-opus-5-5", "high", LOOP["planner"]["caps"]["cost_usd"]))
+        self.assertEqual(self.go(stage="plan", difficulty=None, headroom={"anthropic": 1.0})["rule"], "budget")
+        a = self.go(stage="update", pull_request_writer={"model": "claude-sonnet-5-5", "effort": "medium"})
+        self.assertEqual((a["rule"], a["model"]), ("pull_request_writer", "claude-sonnet-5-5"))
+
+    def test_an_ask_out_of_turn_is_refused(self):
+        for bad in (dict(source="replay"), dict(source="probe"), dict(mode="off"), dict(stage="gate"), dict(attempt=0),
+                    dict(attempt=LOOP["attempts"]["max"] + 1, earlier={"model": "claude-haiku-5-5", "effort": "medium", "cause": "check_failed", "review_next_attempt": ""}),
+                    dict(attempt=2), dict(difficulty="trivial"), dict(stage="update"), dict(issue_key="ROA-1"),
+                    dict(earlier={"model": "claude-haiku-5-5", "effort": "medium", "cause": "check_failed", "review_next_attempt": ""}),
+                    dict(stage="plan", attempt=2, earlier={"model": "claude-haiku-5-5", "effort": "medium", "cause": "check_failed", "review_next_attempt": ""})):
+            with self.assertRaises(ValueError, msg=bad):
+                self.go(**bad)
+
+    def test_the_examples_in_the_table_are_this_function_s_answers_and_cover_every_rule(self):
+        t = real_table()
+        # Every rule this table can give: `default` needs a counted run of the reference, which no difficulty has.
+        self.assertEqual({e["answer"]["rule"] for e in t["examples"]["answers"]}, set(rt.RULES) - {"default"})
+        for e in t["examples"]["answers"]:
+            self.assertEqual(rt.route(t, e["ask"], e["headroom"]), e["answer"])
+        self.assertEqual({e["ask"]["mode"] for e in t["examples"]["answers"]}, {"shadow", "on"})
+        for bad in t["examples"]["refused"]:
+            with self.assertRaises(ValueError, msg=bad):
+                rt.route(t, bad, PLENTY)
+        # Every reason a variant of the table is not admitted, and a variant the table lacks, is met by an example.
+        for made, reasons in ((t, {"held_out", "not_configured"}), (synthetic(status={"kimi-k3": "candidate"}), {"held_out", "candidate", "not_configured"})):
+            met = {p["why"] for e in made["examples"]["answers"] for p in e["answer"]["passed_over"]}
+            self.assertEqual(met - {"budget"}, reasons)
+            # And so is a variant above the reference, on its last attempt.
+            self.assertTrue(any(e["ask"]["attempt"] == LOOP["attempts"]["max"] and e["answer"]["rule"] != "reference_last" and e["answer"]["model"]
+                                for e in made["examples"]["answers"]))
+        # A table with a default the rules chose has an example of it too.
+        made = synthetic(ref_runs=2, ref_passes=2)
+        self.assertIn("default", {e["answer"]["rule"] for e in made["examples"]["answers"]})
+
+    def test_the_generated_table_on_disk_is_the_one_that_would_be_written(self):
+        on_disk = json.loads(rt.GENERATED.read_text())
+        self.assertEqual(on_disk, rt.generated())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,7 @@ import { describe, it } from 'node:test';
 
 import ts from 'typescript';
 
-import { checkPlan, checkReviewVerdict, checkRoute, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
+import { checkPlan, checkReviewVerdict, CLASSIFIER_REASONS, combineGate, DOWNGRADE_REASONS, type Finding, PARSE_RULES, PLAN_RULES, WEAKENED_CHECKS } from '../src/decisions.js';
 import { evaluateGate } from '../src/policy.js';
 import { MAX_BODY } from '../src/server.js';
 import { parseReviewRequest } from '../src/validate.js';
@@ -166,10 +166,10 @@ describe('the rules a finding on a plan can name', () => {
     const given = rulesGiven(path.join(ROOT, 'services', 'control', 'src', 'decisions.ts'));
     // Both ways of writing a rule are read: through checkPlan's push and as a property of an object.
     assert.ok((given.get('checkPlan')?.size ?? 0) >= 10 && given.get('checkPlan')?.has('criterion_unmapped'));
-    assert.ok(given.get('checkRoute')?.has('known_model'));
-    // These check the gate's, the router's and the reviewer's answers, and DOWNGRADE_REASONS
+    assert.ok(given.get('checkGateVerdict')?.has('allow_without_concerns'));
+    // These check the gate's and the reviewer's answers, and DOWNGRADE_REASONS
     // has a key named rule. None of them is about a plan.
-    const others = new Set(['checkGateVerdict', 'checkRoute', 'checkReviewVerdict', 'DOWNGRADE_REASONS']);
+    const others = new Set(['checkGateVerdict', 'checkReviewVerdict', 'DOWNGRADE_REASONS']);
     for (const [owner, rules] of given) {
       if (others.has(owner)) continue;
       for (const rule of rules) assert.ok((PLAN_RULES as readonly string[]).includes(rule), `${rule} in ${owner}`);
@@ -277,34 +277,6 @@ describe('the plan', () => {
     ]);
     assert.deepEqual(findings({ ...plan, steps: Array.from({ length: 21 }, (_, i) => `Step ${String(i)}.`) }), [['/steps', 'maxItems', 'has more than 20 items']]);
     assert.deepEqual(findings({ ...plan, steps: [] }), [['/steps', 'minItems', 'has no items']]);
-  });
-});
-
-describe('the route', () => {
-  const ctx = { models: ['claude-haiku-5-5', 'claude-opus-5-5'], planDifficulty: 'medium', routerDefault: { writer_model: 'claude-haiku-5-5', effort: 'medium' } };
-  const override = { difficulty: 'medium', writer_model: 'claude-opus-5-5', effort: 'high', decided_by: 'planner', overrode: { writer_model: 'claude-haiku-5-5', effort: 'medium' }, reason: 'The store logic is subtle.' };
-  const rules = (r: unknown, c: Parameters<typeof checkRoute>[2] = ctx): string[] => checkRoute(schemas, JSON.stringify(r), c).errors.map((e) => e.rule);
-
-  it('accepts the router default and a recorded override', () => {
-    assert.deepEqual(rules(VALID.route), []);
-    assert.deepEqual(rules(override), []);
-  });
-  it('refuses a difficulty other than the plan gave', () => {
-    assert.deepEqual(rules({ ...VALID.route, difficulty: 'hard' }), ['plan_difficulty']);
-  });
-  it('refuses a model the caller did not list', () => {
-    assert.deepEqual(rules({ ...VALID.route, writer_model: 'gpt-9' }, { ...ctx, routerDefault: undefined }), ['known_model']);
-    assert.deepEqual(rules({ ...override, overrode: { writer_model: 'gpt-9', effort: 'medium' } }, { ...ctx, routerDefault: undefined }), ['known_model']);
-  });
-  it('refuses a route that differs from the default without an override, and an override of something else', () => {
-    assert.deepEqual(rules({ ...VALID.route, effort: 'high' }), ['router_default']);
-    assert.deepEqual(rules({ ...override, overrode: { writer_model: 'claude-haiku-5-5', effort: 'low' } }), ['router_default']);
-  });
-  it('refuses an override that changes nothing', () => {
-    assert.deepEqual(rules({ ...override, writer_model: 'claude-haiku-5-5', effort: 'medium' }, { ...ctx, routerDefault: undefined }), ['override_changes_nothing']);
-  });
-  it('refuses an override without its reason', () => {
-    assert.ok(rules({ ...override, reason: undefined }).includes('required'));
   });
 });
 

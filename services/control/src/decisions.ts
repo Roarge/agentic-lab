@@ -237,49 +237,6 @@ export function checkPlan(schemas: Schemas, output: unknown, issueKey: string, c
   return finish(checked, extra);
 }
 
-// ------------------------------------------------------------------ route
-
-export interface Route {
-  difficulty: 'simple' | 'medium' | 'hard';
-  writer_model: string;
-  effort: string;
-  decided_by: 'router' | 'planner';
-  overrode?: { writer_model: string; effort: string };
-  reason?: string;
-}
-
-export interface RouteContext {
-  models: readonly string[];
-  planDifficulty: string;
-  routerDefault: { writer_model: string; effort: string } | undefined;
-}
-
-export function checkRoute(schemas: Schemas, output: unknown, ctx: RouteContext): Checked<Route> {
-  const checked = read<Route>(schemas, 'route', output);
-  if (!checked.valid || checked.value === null) return checked;
-  const route = checked.value;
-  const extra: ValidationIssue[] = [];
-  const models = new Set(ctx.models);
-  if (route.difficulty !== ctx.planDifficulty) extra.push({ pointer: '/difficulty', rule: 'plan_difficulty', message: 'differs from the difficulty in the plan' });
-  if (!models.has(route.writer_model)) extra.push({ pointer: '/writer_model', rule: 'known_model', message: 'is not one of the models in use' });
-  if (route.overrode !== undefined) {
-    if (!models.has(route.overrode.writer_model)) extra.push({ pointer: '/overrode/writer_model', rule: 'known_model', message: 'is not one of the models in use' });
-    if (route.overrode.writer_model === route.writer_model && route.overrode.effort === route.effort) {
-      extra.push({ pointer: '/overrode', rule: 'override_changes_nothing', message: 'is the same as the route chosen, so nothing was overridden' });
-    }
-  }
-  const d = ctx.routerDefault;
-  if (d !== undefined) {
-    if (route.decided_by === 'router' && (route.writer_model !== d.writer_model || route.effort !== d.effort)) {
-      extra.push({ pointer: '', rule: 'router_default', message: "differs from the router's default without being marked as an override" });
-    }
-    if (route.decided_by === 'planner' && route.overrode !== undefined && (route.overrode.writer_model !== d.writer_model || route.overrode.effort !== d.effort)) {
-      extra.push({ pointer: '/overrode', rule: 'router_default', message: "is not the router's default" });
-    }
-  }
-  return finish(checked, extra);
-}
-
 // ---------------------------------------------------------------- review
 
 export type Basis =
