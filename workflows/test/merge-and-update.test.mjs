@@ -953,6 +953,16 @@ ok('and reads the agreed tests and the files that were in conflict from its mate
   && material['change.md'].includes('+x') && Object.keys(material).sort().join() === 'change.md,conflicts.md,issue.md,tests.md');
 const movedHead = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': { ...change, body: { ...change.body, head: sha('7') } }, ...reviewSteps }, planRow)[0].json;
 ok('a workspace whose head is not the commit the check passed is not reviewed', movedHead.wanted === false && movedHead.cause === 'review_error' && /not at the commit that was checked/.test(movedHead.detail));
+// The execution that hands a review over keeps the issue as its gate read it, and the one that takes it up gives the reviewer that.
+const handedOver = run(code('Hand over the review'), { 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') } }, {})[0].json.handover;
+const judgedIssue = handedOver['Choose the issue'].issue;
+ok('a handover keeps the issue the gate read: its title, text and labels', judgedIssue.key === 'ROA-30' && judgedIssue.text === issueOf('ROA-30').text && judgedIssue.title === issueOf('ROA-30').title
+  && JSON.stringify(judgedIssue.labels) === JSON.stringify(issueOf('ROA-30').labels.map(String)), JSON.stringify(judgedIssue));
+const takenOver = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'], takeover: { row_id: 9, execution_id: '77', workspace_id: conflictPrep.workspace_id, review_base: MAIN,
+  handover: { ...handedOver, 'Choose the issue': { issue: { ...judgedIssue, text: 'The text the gate read.' } } } } }, 'Choose the issue': { issue: { ...issueOf('ROA-30'), text: 'A text written since.' } },
+  'Get the change for review': change, ...reviewSteps }, planRow)[0].json;
+ok('after a takeover the reviewer reads the issue text from the handover, never the text Linear gives now', takenOver.start_body !== null && takenOver.start_body.review.material['issue.md'].includes('The text the gate read.')
+  && !takenOver.start_body.review.material['issue.md'].includes('written since'), JSON.stringify([takenOver.cause, takenOver.detail]));
 ok('a written change still waits for CI', compose({ ...write, criteria: ['1'] }).wanted === false);
 const otherPlan = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change, ...reviewSteps }, { ...planRow, head_sha: sha('1') })[0].json;
 ok('a plan from a planning that did not make the tagged commit is not used', otherPlan.wanted === false && /the plan behind tests\/ROA-30\/v1 was not found/.test(otherPlan.detail), JSON.stringify([otherPlan.wanted, otherPlan.detail]));

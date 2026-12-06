@@ -1399,6 +1399,17 @@ if ($('Choose the issue').first().json.resume === true) {
     || !new RegExp('^[0-9]{1,20}$').test(String(latest.execution_id || ''))) {
     throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
   }
+  // The gate is not asked again, so the issue must be as the gate read it in the execution that handed over. An issue whose
+  // title, text or labels changed since stops here, before anything is held, for a person to look at (D-092).
+  const judged = handover['Choose the issue'] && handover['Choose the issue'].issue;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  if (!judged || judged.key !== issue.key || typeof judged.title !== 'string' || typeof judged.text !== 'string' || !Array.isArray(judged.labels)) {
+    throw new Error('the row ' + cut(String(latest.id), 20) + ' of ' + issue.key + ' hands over a review that cannot be read');
+  }
+  if (judged.title !== issue.title || judged.text !== issue.text || !same(judged.labels.map(String).sort(), issue.labels.map(String).sort())) {
+    throw new Error(issue.key + ' changed in Linear after the execution ' + String(latest.execution_id) + ' handed its review over, so the gate did not read it as it is now: its '
+      + [judged.title !== issue.title ? 'title' : '', judged.text !== issue.text ? 'text' : '', !same(judged.labels.map(String).sort(), issue.labels.map(String).sort()) ? 'labels' : ''].filter(Boolean).join(', '));
+  }
   return [{ json: { ...was, ask_gate: false, takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover } } }];
 }
 // The newest agreed version of the issue's acceptance tests, if there is one.
@@ -4017,6 +4028,10 @@ for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress']) 
 pick.run_body = { ...pick.run_body };
 for (const k of ['system_prompt', 'prompt', 'identity_terms', 'policy']) delete pick.run_body[k];
 const handover = { 'Pick one issue': pick };
+// The issue as this execution read it, which the gate judged. The execution that takes the review over gives the reviewer this
+// text, and goes on only while Linear still shows the same title, text and labels.
+const read = $('Choose the issue').first().json.issue;
+handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels.map(String) } };
 const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',
   'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag'];
 for (const name of NODES) if (ran(name)) handover[name] = $(name).last().json;
@@ -4175,7 +4190,8 @@ const composeTheReview = node({
 // text.js: handed
 const config = $('Parse configuration').first().json.config;
 const pick = $('Pick one issue').first().json;
-const issue = $('Choose the issue').first().json.issue;
+// After a takeover the reviewer reads the issue as the execution that handed over read it, which its gate judged.
+const issue = pick.takeover ? pick.takeover.handover['Choose the issue'].issue : $('Choose the issue').first().json.issue;
 const got = $('Get the change for review').first().json;
 const planRow = $input.first().json || {};
 const ci = handed('Read CI');

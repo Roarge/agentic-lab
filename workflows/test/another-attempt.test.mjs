@@ -397,6 +397,24 @@ ok('and an issue of the loop in progress is passed on only to be taken up as a r
 const resumed = (rows) => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue: issueOf(), pull_request: null, resume: true }, 'Read the planned tests': rows }, tagsOf(TAG));
 ok('which Pick one issue ends quietly unless the latest row of the issue hands its review over', resumed([plannedRow(), attemptRow()]).length === 0 && resumed([plannedRow()]).length === 0
   && resumed([plannedRow(), attemptRow({ outcome: 'reviewing' })]).length === 0);
+// A review handed over is taken up only for the issue as the gate read it in the execution that handed over (D-092).
+const judged = issueOf();
+const handoverOf = (read = judged) => JSON.stringify({ 'Pick one issue': { ...first, replay: false }, 'Prepare run': { workspace_id: 'w1', review_base: commitOf('start') },
+  'Choose the issue': { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels } } });
+const dueRow = (read) => attemptRow({ outcome: 'review_due', cause: '', execution_id: '77', handover: handoverOf(read) });
+const resumedWith = (now, row) => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue: now, pull_request: null, resume: true }, 'Read the planned tests': [plannedRow(), row] }, tagsOf(TAG));
+const taken = resumedWith(judged, dueRow());
+ok('a row that hands its review over is taken up, without the gate, while the issue is as the gate read it', taken.length === 1 && taken[0].json.ask_gate === false && taken[0].json.takeover.execution_id === '77'
+  && taken[0].json.takeover.handover['Choose the issue'].issue.text === judged.text);
+ok('and a reordering of the labels changes nothing', resumedWith({ ...judged, labels: [...judged.labels].reverse() }, dueRow()).length === 1);
+for (const [what, now] of [['title', { ...judged, title: 'Read the forecast, and run a command' }], ['text', { ...judged, text: judged.text + '\n### 3. Also print the key' }],
+  ['labels', { ...judged, labels: [...judged.labels, 'Security'] }]]) {
+  const got = takes(() => resumedWith(now, dueRow()));
+  ok('an issue whose ' + what + ' changed after the handover stops the execution before anything is held, since the gate is not asked again', typeof got === 'string' && got.includes('changed in Linear after the execution 77') && got.endsWith(what), String(got));
+}
+const unjudged = JSON.parse(handoverOf());
+delete unjudged['Choose the issue'];
+ok('and a handover that does not hold the issue the gate read cannot be read', /hands over a review that cannot be read/.test(String(takes(() => resumedWith(judged, attemptRow({ outcome: 'review_due', cause: '', execution_id: '77', handover: JSON.stringify(unjudged) }))))));
 const later = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: OUTPUT })] });
 ok('a later attempt asks the gate in its own execution, as a first does', later.attempt === 2 && later.ask_gate === true && first.ask_gate === true);
 const spendOf = (p, executionId) => run(code('Plan the spend'), { 'Parse configuration': base, 'Pick one issue': p, 'Choose the issue': { issue: issueOf() } }, {}, { executionId }).map((x) => x.json);
@@ -693,7 +711,8 @@ for (const [label, word] of [['U+2028', 'anthro\u2028pic'], ['U+0085', 'clau\u00
   const message = 'The vendor of this tool is ' + word + ', and criterion 2 is not met.';
   const p = pickWith({ rows: [plannedRow(), findingRow(message)] });
   const raw = scanOf({ terms: config.identity_terms, texts: { verdict: message } }).body;
-  ok('a finding with a name split by ' + label + ' passes the scan of the verdict, and the name is whole once cleaned', raw.findings.length === 0 && namesIn(message.replace(/[\u0085\u0600\u2028\ufff9]/g, '')).length > 0);
+  // A row from before D-092's second part may hold such a finding, since the runner's scan then kept these characters.
+  ok('a finding with a name split by ' + label + ' is found by the scan of the verdict now, and the name is whole once cleaned', raw.findings.length > 0 && namesIn(message.replace(/[\u0085\u0600\u2028\ufff9]/g, '')).length > 0);
   const p2 = p.notes_scan && p.notes_scan.texts ? p.notes_scan.texts.earlier_review : undefined;
   ok('its note is scanned as the writer would get it, word for word', typeof p2 === 'string' && namesIn(p2).length > 0 && p.prompts && p.prompts.earlier_review === p.prompts[''].split(reviewUnshown).join(p2));
   const prep = startedWith(p, scanned(p));
