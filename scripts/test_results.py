@@ -479,7 +479,7 @@ class Attempts(unittest.TestCase):
         # The run keeps its number and its cost in the table, as the loop gave it.
         self.assertIn("| Live | 2 | 1 | 0 of 1 |", text)
         self.assertIn("ROA-11 3 (rows 519, 520 not counted, 521, none passed the checks)", text)
-        self.assertIn("Row 520 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-084)", text)
+        self.assertIn("Row 520 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-085)", text)
         out = []
         results.attempts(out, log, [])
         self.assertNotIn("not counted", "\n".join(out))
@@ -561,7 +561,7 @@ class FindingsSchema(unittest.TestCase):
         self.assertEqual(self.problems(finding(kind="set_up_fault", evidence={"rows": [20, 21]})), [])
 
     def test_a_fault_in_the_test_set_up_names_at_most_two_runs_of_its_set_and_each_once(self):
-        # Each run it names does not count against attempts.max (D-084), so the number is bounded here, where the results page,
+        # Each run it names does not count against attempts.max (D-085), so the number is bounded here, where the results page,
         # the routing record and the loop's configuration all read it.
         self.assertEqual(results.NOT_COUNTED_PER_SET, 2)
         log = FIGURES_LOG + [attempt(24, "ROA-1", False), attempt(25, "ROA-1", False)]

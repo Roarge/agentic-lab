@@ -149,7 +149,7 @@ export interface Ask {
   readonly mode: Mode;
   readonly stage: Stage;
   readonly difficulty: Difficulty | null;
-  /** The number the attempt counts as against attempts.max (D-084): its number less the earlier attempts at the same tests
+  /** The number the attempt counts as against attempts.max (D-085): its number less the earlier attempts at the same tests
    *  that a fault in the test set-up stopped, as `attempt_counted` of `Pick one issue` gives it. */
   readonly attempt: number;
   readonly earlier: Earlier | null;

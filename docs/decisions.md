@@ -1644,7 +1644,7 @@ A finding on the set-up says nothing of whether the set can be passed. Should an
 
 **On the records.** ROA-20's set keeps its figures: tried, passed by its third attempt and not by its first. The routing record does not move, since ROA-20's task is outside the set of thirty and row 563 is left out for that reason first. Row 563 stays among the failed checks and among the attempts by number on the results page, which count what the loop did and spent and not whose fault a failure was.
 
-**Left as it is.** Row 563 was ROA-20's fourth attempt on its set, and `attempts.max` is 5 (D-069), so one attempt is left on that set. Nothing gives back an attempt that a fault in the set-up took, and whether something should is open. *Settled by D-084 on 5 December 2026: such an attempt does not count against `attempts.max`. ROA-20 did not need it in the end. Its fifth attempt, made under the count as it stood, opened pull request 25 of the node's repository at 13:55 UTC on 5 December 2026, from the branch with `-5`.* Its cause is `check_failed`, as the loop wrote it, and no row is changed.
+**Left as it is.** Row 563 was ROA-20's fourth attempt on its set, and `attempts.max` is 5 (D-069), so one attempt is left on that set. Nothing gives back an attempt that a fault in the set-up took, and whether something should is open. *Settled by D-085 on 5 December 2026: such an attempt does not count against `attempts.max`. ROA-20 did not need it in the end. Its fifth attempt, made under the count as it stood, opened pull request 25 of the node's repository at 13:55 UTC on 5 December 2026, from the branch with `-5`.* Its cause is `check_failed`, as the loop wrote it, and no row is changed.
 
 **Not verified.** ROA-20's set has not been run by the loop against a set-up with pull request 24's rule. The figures with that rule are the builder's, as the pull request's description gives them.
 
@@ -1666,7 +1666,7 @@ A finding on the set-up says nothing of whether the set can be passed. Should an
 
 **What is built.** `scripts/routing-table.py` writes `config/generated/routing-table.json` with `records/routing/table.md`, from the same files, and CI fails when either is not what it would write. The table holds, for each difficulty, the first writer and the rule word that chose it, E(reference), the admitted variants in order of pass estimate (the seed and the counted runs together, ties in the order of `variants`) and, for each variant but the reference, the one a stronger attempt goes to, as "Stronger, never weaker" below says. It also holds the reference, the writer of the fixed period, the planner's cell, `escalation`, `attempts.max`, and each variant's provider, cost cap, admission and published figure. A variant is not admitted when its model is under `admission.held_out`, has a status other than `in_use` in `config/models.yaml`, or is missing from it. The table's version is the last Run log row it read and the first 12 characters of the SHA-256 of its inputs, and it holds no issue key.
 
-`POST /route` in the control service answers one ask from that table. The ask carries the stage, the mode, the difficulty from the plan, the attempt number, the variant and cause of the attempt before with the review's word on the author, and for an update the variant that wrote the pull request. It names no issue, branch or text. The answer gives the rule, the model, its effort, its provider and its cost cap, the variants passed over with the reason for each, and the table's version. The control service reads the table from its image and the headroom at each provider from its ledger, and nothing else. *Changed by D-084 on 6 December 2026: the attempt number in an ask is the number the attempt counts as against `attempts.max`, without the earlier attempts that a fault in the test set-up stopped.*
+`POST /route` in the control service answers one ask from that table. The ask carries the stage, the mode, the difficulty from the plan, the attempt number, the variant and cause of the attempt before with the review's word on the author, and for an update the variant that wrote the pull request. It names no issue, branch or text. The answer gives the rule, the model, its effort, its provider and its cost cap, the variants passed over with the reason for each, and the table's version. The control service reads the table from its image and the headroom at each provider from its ledger, and nothing else. *Changed by D-085 on 6 December 2026: the attempt number in an ask is the number the attempt counts as against `attempts.max`, without the earlier attempts that a fault in the test set-up stopped.*
 
 **The rules of an answer.**
 
@@ -1720,7 +1720,17 @@ The script builds the links so, and its tests check every ask on the records and
 
 **Applied.** The backlog check and the policy's test of the backlog expect 36 tasks. The router's table is built again, since `grading.yaml` is among its inputs (D-082). s12 was filed as ROA-69 on 6 December 2026 and given the ready label in Todo.
 
-## D-084 An attempt that a fault in the test set-up stopped does not count against attempts.max
+## D-084 Sun and Moon items without the full source block are filed as a bug outside the set of thirty
+
+*2026-12-06. The gap D-083 left open, filed as D-083 filed Weather Alert's and Nowcast's.*
+
+**What happened.** Get Sun Events and Get Moon Events give items whose `source` holds only `attribution` and `licenceUrl`, with `derived` and `derivedNote` on simplified items, where R-OUT-04 asks every item for `fetchedAt`, `revalidatedAt`, `expires`, `lastModified`, `fromStore` and `product`. The node's record of ROA-13 kept the credit alone for Sun and Moon items until an issue gave their product, and m07 and s08 each left the `source` block to m10, so no issue gave it.
+
+**Decision.** It is filed as s13 in `subjects/met-norway/`, a bug from a maintainer in the form of s12: one criterion for each field of R-OUT-04 on both operations in Simplified and Raw output, one for the whole block, and a test for each that fails before the change. `product` is `sunrise/3.0` for both operations, named by the path and version of the requests `/sunrise/3.0/sun` and `/sunrise/3.0/moon` in section 2 of the specification, as the other products are. Simplified items keep `derived` and `derivedNote` (R-OUT-06), and raw items carry neither. Its tier is simple, its split `none` (D-071). It depends on ROA-18, which added both operations, and ROA-19, which gave their items `timeUtc` and the derived marking. ROA-19 depends on m10, the owner of R-OUT-04 to R-OUT-06, so the backlog check needs no exception for it.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 37 tasks, and the router's table is built again from the changed grading file (D-082). s13 was filed as ROA-70 on 6 December 2026 and given the ready label in Todo.
+
+## D-085 An attempt that a fault in the test set-up stopped does not count against attempts.max
 
 *2026-12-05. Settles the question D-080 left open (GitHub issue 65). Built and tried in tests, and not deployed. The draft of `Issue to pull request` in n8n and the workflow's export do not hold the change yet, so `scripts/check-workflows.py` fails on this branch until they do. Changes D-082 on the number an ask to the router carries.*
 

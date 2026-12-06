@@ -179,7 +179,7 @@ training:
 # attempts.max goes to the reference variant, unless the cause sends the issue
 # to a person or the failed attempt was on a variant above the reference. An
 # attempt that a fault in the test set-up stopped keeps its number and does
-# not count (D-084), so the router is asked with the number an attempt counts
+# not count (D-085), so the router is asked with the number an attempt counts
 # as, which may be lower than the one on its row and branch.
 escalation:
   check_failed: same_variant

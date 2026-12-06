@@ -556,7 +556,7 @@ describe('an ask', () => {
     }
   });
 
-  it('carries the number an attempt counts as, so the last counted attempt goes to the reference (D-084)', () => {
+  it('carries the number an attempt counts as, so the last counted attempt goes to the reference (D-085)', () => {
     const t = routingTable();
     assert.equal(t.attemptsMax, 5, 'the case below is written for attempts.max 5');
     const earlier = { ...t.fixedWriter, cause: 'check_failed', review_next_attempt: '' as const };
