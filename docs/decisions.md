@@ -1732,7 +1732,7 @@ The script builds the links so, and its tests check every ask on the records and
 
 ## D-085 An attempt that a fault in the test set-up stopped does not count against attempts.max
 
-*2026-12-05. Settles the question D-080 left open (GitHub issue 65). Built and tried in tests, and not deployed. The draft of `Issue to pull request` in n8n and the workflow's export do not hold the change yet, so `scripts/check-workflows.py` fails on this branch until they do. Changes D-082 on the number an ask to the router carries.*
+*2026-12-05. Settles the question D-080 left open (GitHub issue 65). Changes D-082 on the number an ask to the router carries. Built on 5 and 6 December 2026 and deployed since 16:36 UTC on 6 December 2026, with `Issue to pull request` at version `14a5253f` and the loop configuration `57d43af27c6c`. The part on the router is in the control service, which is not deployed with the router (D-082).*
 
 **Decision.** A writer run that a finding of the kind `set_up_fault` names is still an attempt, with its number, its branch, its spend and its row, and it does not count against `attempts.max`. The fault was in the node repository's test configuration, which no writer may touch, so the attempt says nothing of the change, and charging it to the cap takes an attempt from the set for a fault outside it. A finding of any other kind leaves the count as it is. A set no change can pass (`not_passable`) is a fault of the set, which D-076 counts against the planner, and its runs keep counting, so that such a set still ends at the cap and goes to a person.
 

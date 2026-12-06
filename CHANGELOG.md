@@ -13,6 +13,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- D-085 is deployed since 16:36 UTC on 6 December 2026, with `Issue to pull request` at version `14a5253f` and the loop configuration `57d43af27c6c`. The workflow's export and its source agree, and the stored configuration carries `attempts.not_counted` as `[563]`.
 - In `config/routing.yaml`, caps of USD 2.50 for `claude-opus-5-5` at both efforts and for `kimi-k3`, USD 2.00 for `glm-5p3` and USD 1.50 for `kimi-k3p1-pro` and `minimax-m3`, each the most `replay.max_cost_usd` allows for the reference and otherwise at least twice the model's one writer run on ROA-5, with a test that holds them to it. `override.allowed` is `false`, and the comment on the stronger step and the last attempt says what D-082 says. Proposed in a pull request of its own and merged by hand.
 - `scripts/check-backlog.py` and the policy's test of the backlog expect 35 tasks, and the backlog check accepts m11's requirements without a dependency on their owners. `scripts/results.py` leaves out a task that has no Linear key yet (D-081).
 
