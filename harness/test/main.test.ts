@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { agentEnv } from '../src/env.js';
-import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginCommandsDiffer, pluginSkillsDiffer } from '../src/main.js';
+import { AGENT_TOOLS, agentOptions, appliedFor, DENIED_TOOLS, INLINE_SETTINGS, pluginCommandsDiffer, pluginSkillsDiffer, toolsWider } from '../src/main.js';
 import { validateTask } from '../src/task.js';
 
 const task = validateTask({
@@ -16,6 +16,35 @@ const task = validateTask({
   disable_experimental_betas: true,
 });
 const env = agentEnv(task, { ANTHROPIC_BASE_URL: 'http://proxy:8080', ANTHROPIC_API_KEY: 'placeholder' });
+
+describe('a task that gives some of the tools', () => {
+  const reader = validateTask({ ...task, tools: ['Read', 'Glob', 'Grep', 'Skill'] });
+
+  it('offers and allows only those, and refuses the rest of the agent tools as well as the deny list', () => {
+    const options = agentOptions(reader, env, new AbortController(), () => undefined);
+    assert.deepEqual(options.tools, ['Read', 'Glob', 'Grep', 'Skill']);
+    assert.deepEqual(options.allowedTools, ['Read', 'Glob', 'Grep', 'Skill']);
+    for (const name of [...DENIED_TOOLS, 'Edit', 'Write', 'Bash']) assert.ok(options.disallowedTools?.includes(name), name);
+    for (const name of ['Read', 'Glob', 'Grep', 'Skill']) assert.ok(!options.disallowedTools?.includes(name), name);
+  });
+
+  it('records the same in what was applied', () => {
+    const applied = appliedFor(reader, env);
+    assert.deepEqual(applied.tools, ['Read', 'Glob', 'Grep', 'Skill']);
+    assert.deepEqual(applied.denied_tools, [...DENIED_TOOLS, 'Edit', 'Write', 'Bash']);
+  });
+
+  it('counts any offered tool the task does not give as wider, one outside the agent tools included', () => {
+    assert.equal(toolsWider(['Read', 'Glob', 'Grep', 'Skill'], reader), false);
+    assert.equal(toolsWider(['Read', 'Glob', 'Grep', 'Skill', 'TodoWrite'], reader), true);
+    assert.equal(toolsWider([...AGENT_TOOLS, 'TodoWrite'], task), true);
+    assert.equal(toolsWider(['Read', 'mcp__other__tool'], reader), true);
+    assert.equal(toolsWider(['Read', 'Bash'], reader), true);
+    assert.equal(toolsWider(['Edit'], reader), true);
+    assert.equal(toolsWider(null, reader), false);
+    assert.equal(toolsWider(AGENT_TOOLS, task), false);
+  });
+});
 
 describe('agent options', () => {
   it('apply the task effort and the fixed settings for any model', () => {
