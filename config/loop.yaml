@@ -195,8 +195,9 @@ reviewer:
   api_version: "2026-10-21"
   # Thinking counts against this. A verdict that is cut short is no verdict.
   max_output_tokens: 12000
-  # Four minutes. With 25 for the writer, 15 for the check and 10 for CI the
-  # attempt stays inside the hour that n8n allows one execution (D-029).
+  # Four minutes. With 20 for the writer, 11 for the check of the agreed tests,
+  # 15 for the check and 10 for CI the attempt stays inside the hour that n8n
+  # allows one execution (D-029, D-098).
   timeout_s: 240
   # The largest request that is sent to the reviewer, in bytes of its
   # instructions and message. The ledger holds what a request of this size
@@ -206,6 +207,15 @@ reviewer:
 
 # Sent with every writer run. The same for every model, so that no model is
 # given an advantage by its request shape (D-027).
+# The run of the agreed tests on the default branch and on the workspace's head
+# (D-098). Each figure is for one of the two runs of the suite. Planning is an
+# execution of its own and has the longer time. A writer's check runs only when
+# the default branch moved, inside the writer's hour, so it has its own short
+# time, and the build checks that the hour still holds every step of an attempt.
+tests_before:
+  timeout_s: 900
+  recheck_timeout_s: 300
+
 run:
   effort: medium
   max_output_tokens: 32000
@@ -220,9 +230,10 @@ run:
     cost_usd: 1.0
     requests: 400
     max_in_flight: 4
-    # 25 minutes. With 15 for the check and 10 for CI an attempt stays inside the
-    # hour that n8n allows one execution (D-029).
-    wall_clock_s: 1500
+    # 20 minutes. With 11 for the check of the agreed tests, 15 for the check,
+    # 10 for CI and 4 for the review an attempt stays inside the hour that n8n
+    # allows one execution (D-029, D-098). It was 25 before that check.
+    wall_clock_s: 1200
     max_turns: 80
 
 # What a writer's change may touch. The forbidden paths repeat the node

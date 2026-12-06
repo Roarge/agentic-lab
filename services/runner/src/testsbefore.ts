@@ -14,8 +14,9 @@
 //   load              its file cannot load for another reason, such as a step file that is refused
 //   skipped           it ends as skipped, todo or pending
 //   unclassified      it fails in a way none of the above names, such as a TypeError
-// The set is refused when it has no test, when any test of it is undefined_step, ambiguous_step, load or skipped, or when
-// a test outside it breaks. An unclassified failure is recorded and does not refuse the set.
+// The set is refused when it has no test, when none of its tests fails, when every failure is unclassified, when any test
+// of it is undefined_step, ambiguous_step, load or skipped, or when a test outside it breaks. An unclassified failure
+// beside a failure of a known kind is recorded and does not refuse the set.
 
 export type TestKind = 'passed' | 'assertion' | 'missing_module' | 'undefined_step' | 'ambiguous_step' | 'load' | 'skipped' | 'unclassified';
 
@@ -33,7 +34,7 @@ export interface NamedTest {
 export interface TestsBeforeAnswer {
   /** True when the set is fit: it has a test, none of the refusing kinds and no test outside it broke. */
   fit: boolean;
-  /** Why the set is not fit, each reason once: no_tests, a refusing kind, or outside_broken. */
+  /** Why the set is not fit, each reason once: no_tests, none_fail, all_unclassified, a refusing kind, or outside_broken. */
   reasons: string[];
   tests: number;
   kinds: Record<TestKind, number>;
@@ -89,6 +90,9 @@ export function suiteOutcome(r: SuiteRun): { files: ReportFile[] } | { error: st
   }
 }
 
+/** The exit code with which the runner's reporter ends the suite when it cannot write its report. */
+export const REPORTER_FAILED_EXIT = 70;
+
 /** The name of the runner's reporter in the directory mounted for it. */
 export const TESTS_REPORTER_FILE = 'reporter.mjs';
 
@@ -114,7 +118,12 @@ export default class {
       });
       testResults.push({ name: m.moduleId, status: m.state() === 'failed' ? 'failed' : 'passed', message: m.errors().map(text).join('\\n'), assertionResults: tests });
     }
-    writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({ testResults }), { flag: 'wx' });
+    try {
+      writeFileSync(${JSON.stringify(reportPath)}, JSON.stringify({ testResults }), { flag: 'wx' });
+    } catch {
+      // A report that is there already, or one that cannot be written, ends the suite outside 0 and 1, so none counts.
+      process.exit(${String(REPORTER_FAILED_EXIT)});
+    }
   }
 }
 `;
@@ -239,6 +248,11 @@ export function classify(base: ReportFile[], head: ReportFile[], issueKey: strin
   }
   const reasons: string[] = [];
   if (tests === 0) reasons.push('no_tests');
+  // Tests for a change fail before it. A set of which no test fails asks for nothing, and one whose every failure is of no
+  // known kind, such as a TypeError in a step, fails for some other reason than the change that is missing.
+  const failed = kinds.assertion + kinds.missing_module + kinds.unclassified;
+  if (tests > 0 && failed === 0) reasons.push('none_fail');
+  if (kinds.unclassified > 0 && kinds.unclassified === failed) reasons.push('all_unclassified');
   for (const k of REFUSING_KINDS) if (kinds[k] > 0) reasons.push(k);
   if (outsideBroken > 0) reasons.push('outside_broken');
   return { fit: reasons.length === 0, reasons, tests, kinds, outside_broken: outsideBroken, refused, unclassified };

@@ -625,5 +625,42 @@ class ReleaseLabel(unittest.TestCase):
             build.release_label(dict(self.GATE), "ready")
 
 
+
+class TestsBeforeTimes(unittest.TestCase):
+    """The check of the agreed tests keeps an attempt inside one execution (D-098)."""
+
+    LOOP = yaml.safe_load((HERE.parent / "config" / "loop.yaml").read_text())
+
+    def section(self, **change):
+        return {**self.LOOP["tests_before"], **change}
+
+    def times(self, section, writer=None):
+        run = {**self.LOOP["run"], "caps": {**self.LOOP["run"]["caps"], **({} if writer is None else {"wall_clock_s": writer})}}
+        return build.tests_before_section(section, run, self.LOOP["planner"], self.LOOP["reviewer"])
+
+    def test_the_real_configuration_fits_the_hour_with_the_recheck(self):
+        t = self.times(self.section())
+        self.assertEqual(t["request_timeout_ms"]["write"], (2 * 300 + 60) * 1000)
+        self.assertEqual(t["request_timeout_ms"]["plan"], (2 * 900 + 60) * 1000)
+        attempt = self.LOOP["run"]["caps"]["wall_clock_s"] + 660 + 900 + 600 + self.LOOP["reviewer"]["timeout_s"]
+        self.assertLessEqual(attempt, 3600)
+
+    def test_refuses_a_writer_whose_attempt_no_longer_fits_with_the_recheck(self):
+        with self.assertRaises(SystemExit):
+            self.times(self.section(), writer=1500)
+
+    def test_refuses_a_recheck_longer_than_five_minutes_a_run(self):
+        with self.assertRaises(SystemExit):
+            self.times(self.section(recheck_timeout_s=301))
+
+    def test_refuses_a_planning_check_that_does_not_fit_beside_the_planner(self):
+        with self.assertRaises(SystemExit):
+            self.times(self.section(timeout_s=1500))
+
+    def test_refuses_a_missing_or_extra_key(self):
+        for bad in ({"timeout_s": 900}, {**self.LOOP["tests_before"], "cache": True}, None):
+            with self.assertRaises(SystemExit):
+                self.times(bad)
+
 if __name__ == "__main__":
     unittest.main()

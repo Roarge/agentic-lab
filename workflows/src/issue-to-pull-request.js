@@ -3289,8 +3289,9 @@ const checkTheTests = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify({ key: $("Pick one issue").first().json.issue.key, timeout_s: 900 }) }}'),
-      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 1860000 }
+      // A plan's check has the longer time. A writer's recheck has its own short one, so the attempt keeps to the hour (D-098).
+      jsonBody: expr('{{ JSON.stringify({ key: $("Pick one issue").first().json.issue.key, timeout_s: $("Pick one issue").first().json.stage === "plan" ? $("Parse configuration").first().json.config.tests_before.timeout_s : $("Parse configuration").first().json.config.tests_before.recheck_timeout_s }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: expr('{{ $("Parse configuration").first().json.config.tests_before.request_timeout_ms[$("Pick one issue").first().json.stage === "plan" ? "plan" : "write"] }}') }
     }
   }
 });

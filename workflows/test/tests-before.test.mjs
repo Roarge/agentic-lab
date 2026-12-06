@@ -2,7 +2,7 @@
 // The runner's answer is read in "Assess the tests", which decides whether the path goes on and what the Run log keeps.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, paramsOf, run } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const { ok, end } = counter();
@@ -92,5 +92,14 @@ const counted = run(code('Pick one issue'), { 'Parse configuration': base, 'Choo
   'Read the planned tests': [plannedRow, { id: 2, source: 'loop', stage: 'write', outcome: 'failed', cause: writeBroken.cause, issue_key: 'ROA-11', tests_tag: TAG, base_sha: commitOf(TAG), run_id: writeBroken.row.run_id, started_at: '2026-12-06T08:00:00.000Z' }] },
   { statusCode: 200, body: [{ ref: 'refs/tags/' + TAG, object: { sha: commitOf(TAG), type: 'commit' } }] })[0].json;
 ok('the next pick of the issue makes its first attempt again', counted.attempt === 1, String(counted.attempt));
+
+// ---------------------------------------------------------------- the time each check is given
+
+const p = paramsOf('issue-to-pull-request.js', 'Check the tests');
+const evalExpr = (text, stage) => new Function('$', 'return ' + text.replace(/^=\{\{|\}\}$/g, ''))((name) => ({ first: () => ({ json: name === 'Pick one issue' ? { stage, issue: { key: 'ROA-11' } } : { config } }) }));
+ok('a plan\'s check asks for the longer time for each run of the suite', JSON.parse(evalExpr(p.jsonBody, 'plan')).timeout_s === config.tests_before.timeout_s && evalExpr(p.options.timeout, 'plan') === config.tests_before.request_timeout_ms.plan, p.jsonBody);
+ok('a writer\'s recheck asks for its own short time, and waits no longer than two runs and the clones', JSON.parse(evalExpr(p.jsonBody, 'write')).timeout_s === 300
+  && evalExpr(p.options.timeout, 'write') === (2 * 300 + 60) * 1000, String(evalExpr(p.options.timeout, 'write')));
+ok('the writer\'s attempt with its recheck, the check, CI and the review keeps to the hour', config.run.caps.wall_clock_s + config.tests_before.request_timeout_ms.write / 1000 + 900 + 600 + config.reviewer.timeout_s <= 3600);
 
 end();

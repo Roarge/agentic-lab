@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { describe, it } from 'node:test';
 import { watchDisk } from '../src/disk.js';
 import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
 import { dataVolume, REPORT_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
-import { classify, failureKind, readReport, ReportError, suiteOutcome, testsReporter, type ReportFile } from '../src/testsbefore.js';
+import { classify, failureKind, readReport, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
 
 // A report the runner's reporter wrote for the node's suite with Vitest 5.1.2 and QuickPickle, with a set of tests under
@@ -77,6 +78,19 @@ describe('classify', () => {
     const head = [outside, file(own + 'a.test.mts', [['a', 'failed', 'AssertionError: x'], ['b', 'passed']]), file(own + 'b.test.mts', [], "Error: Cannot find module '../../../nodes/X/Y.ts'")];
     const a = classify([outside], head, 'ROA-7');
     assert.deepEqual([a.fit, a.reasons, a.tests, a.kinds.assertion, a.kinds.passed, a.kinds.missing_module], [true, [], 3, 1, 1, 1]);
+  });
+
+  it('refuses a set of which no test fails, as one that asks for no change', () => {
+    const a = classify([outside], [outside, file(own + 'a.test.mts', [['a', 'passed'], ['b', 'passed']])], 'ROA-7');
+    assert.deepEqual([a.fit, a.reasons], [false, ['none_fail']]);
+  });
+
+  it('refuses a set whose every failure is unclassified, such as a TypeError in a step, and takes one beside an assertion', () => {
+    const typeError = 'TypeError: Scenario finished with 1 errors:\n\nx (#9)\nCannot read properties of undefined';
+    let a = classify([outside], [outside, file(own + 'a.feature', [['s1', 'failed', typeError], ['s2', 'passed']])], 'ROA-7');
+    assert.deepEqual([a.fit, a.reasons, a.unclassified.length], [false, ['all_unclassified'], 1]);
+    a = classify([outside], [outside, file(own + 'a.feature', [['s1', 'failed', typeError], ['s2', 'failed', 'AssertionError: x']])], 'ROA-7');
+    assert.deepEqual([a.fit, a.reasons, a.unclassified.length], [true, [], 1]);
   });
 
   it('refuses a set with no test', () => {
@@ -218,13 +232,16 @@ describe("the runner's reporter", () => {
     }
   });
 
-  it('does not write over a report that is there already', async () => {
+  it('ends the suite outside 0 and 1 when a report is there already, and leaves that file as it was', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'reporter-'));
     try {
       const out = path.join(dir, 'report.json');
       writeFileSync(out, 'planted');
-      const reporter = await load(dir, out);
-      assert.throws(() => reporter.onTestRunEnd([]), /EEXIST/);
+      writeFileSync(path.join(dir, 'reporter.mjs'), testsReporter(out));
+      const end = spawnSync(process.execPath, ['--input-type=module', '-e', `const R = (await import(${JSON.stringify(pathToFileURL(path.join(dir, 'reporter.mjs')).href)})).default; new R().onTestRunEnd([]);`]);
+      assert.equal(end.status, REPORTER_FAILED_EXIT);
+      assert.ok(!TESTS_EXIT_CODES.includes(end.status));
+      assert.deepEqual(suiteOutcome({ exit_code: end.status, timed_out: false, report: readFileSync(out, 'utf8') }), { error: 'no_report' });
       assert.equal(readFileSync(out, 'utf8'), 'planted');
     } finally {
       rmSync(dir, { recursive: true, force: true });
