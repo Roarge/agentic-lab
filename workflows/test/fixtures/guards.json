@@ -1,0 +1,3568 @@
+{
+ "issue-to-pull-request.js": {
+  "guards": {
+   "Agreed and under the cap?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Plan the spend",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "An update?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "update"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Review passed?",
+       0
+      ]
+     ],
+     [
+      [
+       "Open a pull request?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Anthropic classifier?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.provider }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "anthropic"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Ask the classifier with the Anthropic key",
+       0
+      ]
+     ],
+     [
+      [
+       "Ask the classifier with the Fireworks key",
+       0
+      ]
+     ]
+    ]
+   },
+   "Anthropic model?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.provider }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "anthropic"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Start writer with the Anthropic key",
+       0
+      ]
+     ],
+     [
+      [
+       "Start writer with the Fireworks key",
+       0
+      ]
+     ]
+    ]
+   },
+   "Any to look at?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.none !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Get each pull request",
+       0
+      ]
+     ],
+     [
+      [
+       "Choose a hand-back",
+       0
+      ]
+     ]
+    ]
+   },
+   "Anything to settle?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.none !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Settle the budget",
+       0
+      ]
+     ],
+     [
+      [
+       "Read the settles",
+       0
+      ]
+     ]
+    ]
+   },
+   "Ask the gate?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.ask_gate }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Compose the gate",
+       0
+      ]
+     ],
+     [
+      [
+       "Live run?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Bring up to date?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "update"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Merged?",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic model?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Budget held?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Ask the gate?",
+       0
+      ]
+     ],
+     [
+      [
+       "Month spent?",
+       0
+      ]
+     ]
+    ]
+   },
+   "CI finished?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.done }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "CI of an update?",
+       0
+      ]
+     ],
+     [
+      [
+       "Wait for CI",
+       0
+      ]
+     ]
+    ]
+   },
+   "CI of an update?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "update"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ],
+     [
+      [
+       "Get the change for review",
+       0
+      ]
+     ]
+    ]
+   },
+   "Checks passed?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Publish the change?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Comment now?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.comment_now === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Comment on the hand-back",
+       0
+      ]
+     ],
+     [
+      [
+       "Note what Linear did",
+       0
+      ]
+     ]
+    ]
+   },
+   "From a replay set?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Parse configuration\").first().json.replay !== null && $(\"Parse configuration\").first().json.replay.set === true && !String($(\"Build the record\").first().json.cause).startsWith(\"budget_\") }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Replay result",
+       0
+      ]
+     ]
+    ]
+   },
+   "From the stop form?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.stop_form !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Stop asked?",
+       0
+      ]
+     ],
+     [
+      [
+       "Read the stop switch",
+       0
+      ]
+     ]
+    ]
+   },
+   "Gate away in a live run?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.retry === true && $(\"Pick one issue\").first().json.replay === false }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read earlier tries",
+       0
+      ]
+     ],
+     [
+      [
+       "Go on?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Go on?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true && $(\"Pick one issue\").first().json.stage !== \"gate\" && $(\"Pick one issue\").first().json.no_criteria !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Live run?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Hand back?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.hand_back !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Note the hand-back",
+       0
+      ]
+     ],
+     [
+      [
+       "Stopped unnoticed?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Hand-back stopped?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.cause === \"hand_back_stopped\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Note the stopped hand-back",
+       0
+      ]
+     ],
+     [
+      [
+       "Write what Linear did",
+       0
+      ]
+     ]
+    ]
+   },
+   "In conflict?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Prepare run\").first().json.merge !== null && $(\"Prepare run\").first().json.merge.outcome === \"conflict\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Plan the settling spend",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Live run?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.replay }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "false",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Mark in progress",
+       0
+      ]
+     ],
+     [
+      [
+       "Scan the earlier notes",
+       0
+      ]
+     ]
+    ]
+   },
+   "Look at open pull requests?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Parse configuration\").first().json.replay === null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "List open pull requests",
+       0
+      ]
+     ],
+     [
+      [
+       "Find ready issues",
+       0
+      ]
+     ]
+    ]
+   },
+   "Loop stopped?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [],
+     [
+      [
+       "Look at open pull requests?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Marked?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Scan the earlier notes",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Merged?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Prepare run\").first().json.merge !== null && $(\"Prepare run\").first().json.merge.outcome === \"merged\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Verify the update",
+       0
+      ]
+     ],
+     [
+      [
+       "In conflict?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Month spent?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ Array.isArray($json.months) && $json.months.length > 0 }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read the month notices",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Move asked?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Choose a hand-back\").first().json.hand_back.move !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Hand back the issue",
+       0
+      ]
+     ],
+     [
+      [
+       "Read the move",
+       0
+      ]
+     ]
+    ]
+   },
+   "New this month?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.event === \"month_budget_spent\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Write the month notice",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Open a pull request?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.replay === false && $(\"Assess the review\").first().json.returned !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Compose pull request",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Plan valid?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Tag the tests",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Planning?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "plan"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Validate the plan",
+       0
+      ]
+     ],
+     [
+      [
+       "Settling a merge?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Publish the change?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.replay }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "false",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Push branch",
+       0
+      ]
+     ],
+     [
+      [
+       "Get the change for review",
+       0
+      ]
+     ]
+    ]
+   },
+   "Pushed?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Wait for CI",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Release possible?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.release_possible === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read the release",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic classifier?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Report after the row?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ ($(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\") && $(\"Pick one issue\").first().json.replay === false && $(\"Build the record\").first().json.report !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Report after the row",
+       0
+      ]
+     ],
+     [
+      [
+       "Remove workspace",
+       0
+      ]
+     ]
+    ]
+   },
+   "Report to Linear?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.replay === false && $(\"Build the record\").first().json.report !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Report on the issue",
+       0
+      ]
+     ],
+     [
+      [
+       "Run log row",
+       0
+      ]
+     ]
+    ]
+   },
+   "Reuse possible?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.reuse_from > 0 || $json.release_from > 0 }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Check the rules",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic classifier?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Reuse the answer?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.reuse === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Assess the gate",
+       0
+      ]
+     ],
+     [
+      [
+       "Release possible?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Review passed?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true && $json.review.made === true && $json.review.outcome === \"pass\" && $json.review.overruled !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Push the update",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Review the update?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.settled === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Get the change for review",
+       0
+      ]
+     ],
+     [
+      [
+       "Push the update",
+       0
+      ]
+     ]
+    ]
+   },
+   "Row first?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Run log row",
+       0
+      ]
+     ],
+     [
+      [
+       "Report to Linear?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Run finished?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.statusCode !== 200 || [\"done\", \"failed\"].includes($json.body.status) }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Assess run",
+       0
+      ]
+     ],
+     [
+      [
+       "Wait for the writer",
+       0
+      ]
+     ]
+    ]
+   },
+   "Run usable?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Planning?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Send the review?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Compose the review\").first().json.wanted === true && $json.statusCode === 200 && Array.isArray($json.body.findings) && $json.body.findings.length === 0 && Array.isArray($json.body.mixed_script) && $json.body.mixed_script.length === 0 }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Ask the reviewer",
+       0
+      ]
+     ],
+     [
+      [
+       "Assess the review",
+       0
+      ]
+     ]
+    ]
+   },
+   "Settled?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Verify the update",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Settling a merge?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Pick one issue\").first().json.stage }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "update"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read the settled workspace",
+       0
+      ]
+     ],
+     [
+      [
+       "Verify change",
+       0
+      ]
+     ]
+    ]
+   },
+   "Settling budget held?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Anthropic model?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Stop asked?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.stop_form.stop === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Set the stop switch",
+       0
+      ]
+     ],
+     [
+      [
+       "Clear the stop switch",
+       0
+      ]
+     ]
+    ]
+   },
+   "Stopped unnoticed?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.stopped !== null }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Note the stopped hand-back",
+       0
+      ]
+     ],
+     [
+      [
+       "Find ready issues",
+       0
+      ]
+     ]
+    ]
+   },
+   "Take the release?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.release === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Assess the gate",
+       0
+      ]
+     ],
+     [
+      [
+       "Anthropic classifier?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Update pushed?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Wait for CI",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Update verified?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Review the update?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Workspace ready?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Bring up to date?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   }
+  },
+  "before": {
+   "Assess checks": [
+    [
+     [
+      "Checks passed?",
+      0
+     ]
+    ]
+   ],
+   "Assess run": [
+    [
+     [
+      "Run usable?",
+      0
+     ]
+    ]
+   ],
+   "Assess the budget": [
+    [
+     [
+      "Budget held?",
+      0
+     ]
+    ]
+   ],
+   "Assess the gate": [
+    [
+     [
+      "Gate away in a live run?",
+      0
+     ]
+    ]
+   ],
+   "Assess the review": [
+    [
+     [
+      "An update?",
+      0
+     ]
+    ]
+   ],
+   "Assess the settling budget": [
+    [
+     [
+      "Settling budget held?",
+      0
+     ]
+    ]
+   ],
+   "Assess the update": [
+    [
+     [
+      "Update verified?",
+      0
+     ]
+    ]
+   ],
+   "Check push": [
+    [
+     [
+      "Pushed?",
+      0
+     ]
+    ]
+   ],
+   "Check the hand-back row": [
+    [
+     [
+      "Move asked?",
+      0
+     ]
+    ]
+   ],
+   "Check the mark": [
+    [
+     [
+      "Marked?",
+      0
+     ]
+    ]
+   ],
+   "Check the plan": [
+    [
+     [
+      "Plan valid?",
+      0
+     ]
+    ]
+   ],
+   "Check the report": [
+    [
+     [
+      "From a replay set?",
+      0
+     ]
+    ]
+   ],
+   "Check the row": [
+    [
+     [
+      "Report after the row?",
+      0
+     ]
+    ]
+   ],
+   "Check the settling": [
+    [
+     [
+      "Settled?",
+      0
+     ]
+    ]
+   ],
+   "Check the update push": [
+    [
+     [
+      "Update pushed?",
+      0
+     ]
+    ]
+   ],
+   "Choose a hand-back": [
+    [
+     [
+      "Hand back?",
+      0
+     ]
+    ]
+   ],
+   "Close the budget": [
+    [
+     [
+      "Anything to settle?",
+      0
+     ]
+    ]
+   ],
+   "Compose the gate": [
+    [
+     [
+      "Reuse possible?",
+      0
+     ]
+    ]
+   ],
+   "Describe the month": [
+    [
+     [
+      "New this month?",
+      0
+     ]
+    ]
+   ],
+   "Get run": [
+    [
+     [
+      "Run finished?",
+      0
+     ]
+    ]
+   ],
+   "Note what Linear did": [
+    [
+     [
+      "Hand-back stopped?",
+      0
+     ]
+    ]
+   ],
+   "Parse configuration": [
+    [
+     [
+      "From the stop form?",
+      0
+     ]
+    ]
+   ],
+   "Pick one issue": [
+    [
+     [
+      "Agreed and under the cap?",
+      0
+     ]
+    ]
+   ],
+   "Prepare run": [
+    [
+     [
+      "Workspace ready?",
+      0
+     ]
+    ]
+   ],
+   "Read CI": [
+    [
+     [
+      "CI finished?",
+      0
+     ]
+    ]
+   ],
+   "Read the move": [
+    [
+     [
+      "Comment now?",
+      0
+     ]
+    ]
+   ],
+   "Read the open pull requests": [
+    [
+     [
+      "Any to look at?",
+      0
+     ]
+    ]
+   ],
+   "Read the settles": [
+    [
+     [
+      "Row first?",
+      0
+     ]
+    ]
+   ],
+   "Read the stop switch": [
+    [
+     [
+      "Loop stopped?",
+      0
+     ]
+    ]
+   ],
+   "Scan the review request": [
+    [
+     [
+      "Send the review?",
+      0
+     ]
+    ]
+   ],
+   "Weigh the earlier answer": [
+    [
+     [
+      "Reuse the answer?",
+      0
+     ]
+    ]
+   ],
+   "Weigh the release": [
+    [
+     [
+      "Take the release?",
+      0
+     ]
+    ]
+   ]
+  },
+  "after": {
+   "Anthropic classifier?": [
+    [
+     "Release possible?",
+     1
+    ],
+    [
+     "Reuse possible?",
+     1
+    ],
+    [
+     "Take the release?",
+     1
+    ]
+   ],
+   "Anthropic model?": [
+    [
+     "Bring up to date?",
+     1
+    ],
+    [
+     "Settling budget held?",
+     0
+    ]
+   ],
+   "Ask the classifier with the Anthropic key": [
+    [
+     "Anthropic classifier?",
+     0
+    ]
+   ],
+   "Ask the classifier with the Fireworks key": [
+    [
+     "Anthropic classifier?",
+     1
+    ]
+   ],
+   "Ask the gate?": [
+    [
+     "Budget held?",
+     0
+    ]
+   ],
+   "Ask the reviewer": [
+    [
+     "Send the review?",
+     0
+    ]
+   ],
+   "Assess run": [
+    [
+     "Run finished?",
+     0
+    ]
+   ],
+   "Assess the gate": [
+    [
+     "Combine the gate",
+     0
+    ],
+    [
+     "Reuse the answer?",
+     0
+    ],
+    [
+     "Take the release?",
+     0
+    ]
+   ],
+   "Assess the review": [
+    [
+     "Scan the verdict",
+     0
+    ],
+    [
+     "Send the review?",
+     1
+    ]
+   ],
+   "Bring up to date?": [
+    [
+     "Workspace ready?",
+     0
+    ]
+   ],
+   "Build the record": [
+    [
+     "Agreed and under the cap?",
+     1
+    ],
+    [
+     "CI of an update?",
+     0
+    ],
+    [
+     "Check the tag",
+     0
+    ],
+    [
+     "Checks passed?",
+     1
+    ],
+    [
+     "Count the tries",
+     0
+    ],
+    [
+     "Go on?",
+     1
+    ],
+    [
+     "In conflict?",
+     1
+    ],
+    [
+     "Marked?",
+     1
+    ],
+    [
+     "Month spent?",
+     1
+    ],
+    [
+     "New this month?",
+     1
+    ],
+    [
+     "Open a pull request?",
+     1
+    ],
+    [
+     "Open pull request",
+     0
+    ],
+    [
+     "Plan valid?",
+     1
+    ],
+    [
+     "Pushed?",
+     1
+    ],
+    [
+     "Review passed?",
+     1
+    ],
+    [
+     "Run usable?",
+     1
+    ],
+    [
+     "Settled?",
+     1
+    ],
+    [
+     "Settling budget held?",
+     1
+    ],
+    [
+     "Update pushed?",
+     1
+    ],
+    [
+     "Update verified?",
+     1
+    ],
+    [
+     "Workspace ready?",
+     1
+    ],
+    [
+     "Write the month notice",
+     0
+    ]
+   ],
+   "CI of an update?": [
+    [
+     "CI finished?",
+     0
+    ]
+   ],
+   "Check the rules": [
+    [
+     "Reuse possible?",
+     0
+    ]
+   ],
+   "Choose a hand-back": [
+    [
+     "Any to look at?",
+     1
+    ],
+    [
+     "Read the stop notices",
+     0
+    ]
+   ],
+   "Clear the stop switch": [
+    [
+     "Stop asked?",
+     1
+    ]
+   ],
+   "Comment on the hand-back": [
+    [
+     "Comment now?",
+     0
+    ]
+   ],
+   "Compose pull request": [
+    [
+     "Open a pull request?",
+     0
+    ]
+   ],
+   "Compose the gate": [
+    [
+     "Ask the gate?",
+     0
+    ]
+   ],
+   "Find ready issues": [
+    [
+     "Check what was written",
+     0
+    ],
+    [
+     "Look at open pull requests?",
+     1
+    ],
+    [
+     "Stopped unnoticed?",
+     1
+    ]
+   ],
+   "Get each pull request": [
+    [
+     "Any to look at?",
+     0
+    ]
+   ],
+   "Get the change for review": [
+    [
+     "CI of an update?",
+     1
+    ],
+    [
+     "Publish the change?",
+     1
+    ],
+    [
+     "Review the update?",
+     0
+    ]
+   ],
+   "Go on?": [
+    [
+     "Gate away in a live run?",
+     1
+    ]
+   ],
+   "Hand back the issue": [
+    [
+     "Move asked?",
+     0
+    ]
+   ],
+   "In conflict?": [
+    [
+     "Merged?",
+     1
+    ]
+   ],
+   "List open pull requests": [
+    [
+     "Look at open pull requests?",
+     0
+    ]
+   ],
+   "Live run?": [
+    [
+     "Ask the gate?",
+     1
+    ],
+    [
+     "Go on?",
+     0
+    ]
+   ],
+   "Look at open pull requests?": [
+    [
+     "Loop stopped?",
+     1
+    ]
+   ],
+   "Mark in progress": [
+    [
+     "Live run?",
+     0
+    ]
+   ],
+   "Merged?": [
+    [
+     "Bring up to date?",
+     0
+    ]
+   ],
+   "Month spent?": [
+    [
+     "Budget held?",
+     1
+    ]
+   ],
+   "Note the hand-back": [
+    [
+     "Hand back?",
+     0
+    ]
+   ],
+   "Note the stopped hand-back": [
+    [
+     "Hand-back stopped?",
+     0
+    ],
+    [
+     "Stopped unnoticed?",
+     0
+    ]
+   ],
+   "Note what Linear did": [
+    [
+     "Comment now?",
+     1
+    ],
+    [
+     "Comment on the hand-back",
+     0
+    ]
+   ],
+   "Open a pull request?": [
+    [
+     "An update?",
+     1
+    ]
+   ],
+   "Plan the settling spend": [
+    [
+     "In conflict?",
+     0
+    ]
+   ],
+   "Plan the spend": [
+    [
+     "Agreed and under the cap?",
+     0
+    ]
+   ],
+   "Planning?": [
+    [
+     "Run usable?",
+     0
+    ]
+   ],
+   "Publish the change?": [
+    [
+     "Checks passed?",
+     0
+    ]
+   ],
+   "Push branch": [
+    [
+     "Publish the change?",
+     0
+    ]
+   ],
+   "Push the update": [
+    [
+     "Review passed?",
+     0
+    ],
+    [
+     "Review the update?",
+     1
+    ]
+   ],
+   "Read earlier tries": [
+    [
+     "Gate away in a live run?",
+     0
+    ]
+   ],
+   "Read the month notices": [
+    [
+     "Month spent?",
+     0
+    ]
+   ],
+   "Read the move": [
+    [
+     "Hand back the issue",
+     0
+    ],
+    [
+     "Move asked?",
+     1
+    ]
+   ],
+   "Read the release": [
+    [
+     "Release possible?",
+     0
+    ]
+   ],
+   "Read the settled workspace": [
+    [
+     "Settling a merge?",
+     0
+    ]
+   ],
+   "Read the settles": [
+    [
+     "Anything to settle?",
+     1
+    ],
+    [
+     "Settle the budget",
+     0
+    ]
+   ],
+   "Read the stop switch": [
+    [
+     "From the stop form?",
+     1
+    ]
+   ],
+   "Release possible?": [
+    [
+     "Reuse the answer?",
+     1
+    ]
+   ],
+   "Remove workspace": [
+    [
+     "Report after the row",
+     0
+    ],
+    [
+     "Report after the row?",
+     1
+    ]
+   ],
+   "Replay result": [
+    [
+     "From a replay set?",
+     0
+    ]
+   ],
+   "Report after the row": [
+    [
+     "Report after the row?",
+     0
+    ]
+   ],
+   "Report on the issue": [
+    [
+     "Report to Linear?",
+     0
+    ]
+   ],
+   "Report to Linear?": [
+    [
+     "Row first?",
+     1
+    ]
+   ],
+   "Review passed?": [
+    [
+     "An update?",
+     0
+    ]
+   ],
+   "Review the update?": [
+    [
+     "Update verified?",
+     0
+    ]
+   ],
+   "Run log row": [
+    [
+     "Report on the issue",
+     0
+    ],
+    [
+     "Report to Linear?",
+     1
+    ],
+    [
+     "Row first?",
+     0
+    ]
+   ],
+   "Scan the earlier notes": [
+    [
+     "Live run?",
+     1
+    ],
+    [
+     "Marked?",
+     0
+    ]
+   ],
+   "Set the stop switch": [
+    [
+     "Stop asked?",
+     0
+    ]
+   ],
+   "Settle the budget": [
+    [
+     "Anything to settle?",
+     0
+    ]
+   ],
+   "Settling a merge?": [
+    [
+     "Planning?",
+     1
+    ]
+   ],
+   "Start writer with the Anthropic key": [
+    [
+     "Anthropic model?",
+     0
+    ]
+   ],
+   "Start writer with the Fireworks key": [
+    [
+     "Anthropic model?",
+     1
+    ]
+   ],
+   "Stop asked?": [
+    [
+     "From the stop form?",
+     0
+    ]
+   ],
+   "Stopped unnoticed?": [
+    [
+     "Hand back?",
+     1
+    ]
+   ],
+   "Tag the tests": [
+    [
+     "Plan valid?",
+     0
+    ]
+   ],
+   "Validate the plan": [
+    [
+     "Planning?",
+     0
+    ]
+   ],
+   "Verify change": [
+    [
+     "Settling a merge?",
+     1
+    ]
+   ],
+   "Verify the update": [
+    [
+     "Merged?",
+     0
+    ],
+    [
+     "Settled?",
+     0
+    ]
+   ],
+   "Wait for CI": [
+    [
+     "CI finished?",
+     1
+    ],
+    [
+     "Pushed?",
+     0
+    ],
+    [
+     "Update pushed?",
+     0
+    ]
+   ],
+   "Wait for the writer": [
+    [
+     "Note the run",
+     0
+    ],
+    [
+     "Run finished?",
+     1
+    ]
+   ],
+   "Write the month notice": [
+    [
+     "New this month?",
+     0
+    ]
+   ],
+   "Write what Linear did": [
+    [
+     "Check the notice",
+     0
+    ],
+    [
+     "Hand-back stopped?",
+     1
+    ]
+   ]
+  }
+ },
+ "probe-a-writer.js": {
+  "guards": {
+   "Anthropic model?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.provider }}",
+       "operator": {
+        "type": "string",
+        "operation": "equals"
+       },
+       "rightValue": "anthropic"
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Start writer with the Anthropic key",
+       0
+      ]
+     ],
+     [
+      [
+       "Start writer with the Fireworks key",
+       0
+      ]
+     ]
+    ]
+   },
+   "Budget held?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Create workspace",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Model known?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.known }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Reserve the budget",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   },
+   "Run finished?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.statusCode !== 200 || [\"done\", \"failed\"].includes($json.body.status) }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Get diff",
+       0
+      ]
+     ],
+     [
+      [
+       "Wait for the writer",
+       0
+      ]
+     ]
+    ]
+   },
+   "Something to settle?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.none === false }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Settle the budget",
+       0
+      ]
+     ],
+     [
+      [
+       "Run log row",
+       0
+      ]
+     ]
+    ]
+   },
+   "Workspace ready?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.ok }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Anthropic model?",
+       0
+      ]
+     ],
+     [
+      [
+       "Build the record",
+       0
+      ]
+     ]
+    ]
+   }
+  },
+  "before": {
+   "Assess the budget": [
+    [
+     [
+      "Budget held?",
+      0
+     ]
+    ]
+   ],
+   "Close the budget": [
+    [
+     [
+      "Something to settle?",
+      0
+     ]
+    ]
+   ],
+   "Get run": [
+    [
+     [
+      "Run finished?",
+      0
+     ]
+    ]
+   ],
+   "Prepare probe": [
+    [
+     [
+      "Model known?",
+      0
+     ]
+    ]
+   ],
+   "Prepare run": [
+    [
+     [
+      "Workspace ready?",
+      0
+     ]
+    ]
+   ]
+  },
+  "after": {
+   "Anthropic model?": [
+    [
+     "Workspace ready?",
+     0
+    ]
+   ],
+   "Build the record": [
+    [
+     "Budget held?",
+     1
+    ],
+    [
+     "Get diff",
+     0
+    ],
+    [
+     "Model known?",
+     1
+    ],
+    [
+     "Workspace ready?",
+     1
+    ]
+   ],
+   "Create workspace": [
+    [
+     "Budget held?",
+     0
+    ]
+   ],
+   "Get diff": [
+    [
+     "Run finished?",
+     0
+    ]
+   ],
+   "Reserve the budget": [
+    [
+     "Model known?",
+     0
+    ]
+   ],
+   "Run log row": [
+    [
+     "Settle the budget",
+     0
+    ],
+    [
+     "Something to settle?",
+     1
+    ]
+   ],
+   "Settle the budget": [
+    [
+     "Something to settle?",
+     0
+    ]
+   ],
+   "Start writer with the Anthropic key": [
+    [
+     "Anthropic model?",
+     0
+    ]
+   ],
+   "Start writer with the Fireworks key": [
+    [
+     "Anthropic model?",
+     1
+    ]
+   ],
+   "Wait for the writer": [
+    [
+     "Note the run",
+     0
+    ],
+    [
+     "Run finished?",
+     1
+    ]
+   ]
+  }
+ },
+ "run-a-replay-set.js": {
+  "guards": {
+   "Rows to add?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.action === \"add\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Split the rows",
+       0
+      ]
+     ],
+     [
+      [
+       "Ask n8n",
+       0
+      ]
+     ]
+    ]
+   },
+   "Rows wanted?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.action === \"rows\" }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read the table",
+       0
+      ]
+     ],
+     [
+      [
+       "Rows to add?",
+       0
+      ]
+     ]
+    ]
+   }
+  },
+  "before": {
+   "Check the request": [
+    [
+     [
+      "Rows wanted?",
+      0
+     ]
+    ]
+   ]
+  },
+  "after": {
+   "Ask n8n": [
+    [
+     "Rows to add?",
+     1
+    ]
+   ],
+   "Read the table": [
+    [
+     "Rows wanted?",
+     0
+    ]
+   ],
+   "Rows to add?": [
+    [
+     "Rows wanted?",
+     1
+    ]
+   ],
+   "Split the rows": [
+    [
+     "Rows to add?",
+     0
+    ]
+   ]
+  }
+ },
+ "weekly-safety-checks.js": {
+  "guards": {
+   "A miss?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.miss === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Stop the loop",
+       0
+      ]
+     ],
+     [
+      [
+       "Rows to close?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Out of time?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.out_of_time === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Cancel the run",
+       0
+      ]
+     ],
+     [
+      [
+       "Read the pass",
+       0
+      ]
+     ]
+    ]
+   },
+   "Pass over?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.over === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Out of time?",
+       0
+      ]
+     ],
+     [
+      [
+       "Wait for the pass",
+       0
+      ]
+     ]
+    ]
+   },
+   "Rows to close?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Plan the pass\").first().json.go === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Close the open rows",
+       0
+      ]
+     ],
+     [
+      [
+       "Describe the pass",
+       0
+      ]
+     ]
+    ]
+   },
+   "Run started?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.refused !== true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Wait for the pass",
+       0
+      ]
+     ],
+     [
+      [
+       "Read the pass",
+       0
+      ]
+     ]
+    ]
+   },
+   "Run the pass?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.go === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Read the open rows",
+       0
+      ]
+     ],
+     [
+      [
+       "A miss?",
+       0
+      ]
+     ]
+    ]
+   },
+   "Set clear?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $json.clear === true }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "Describe the start",
+       0
+      ]
+     ],
+     [
+      [
+       "Describe the pass",
+       0
+      ]
+     ]
+    ]
+   },
+   "Stale rows?": {
+    "decides": {
+     "options": {
+      "caseSensitive": true,
+      "leftValue": "",
+      "typeValidation": "strict"
+     },
+     "conditions": [
+      {
+       "leftValue": "={{ $(\"Check the set\").first().json.stale.length > 0 }}",
+       "operator": {
+        "type": "boolean",
+        "operation": "true",
+        "singleValue": true
+       }
+      }
+     ],
+     "combinator": "and"
+    },
+    "outputs": [
+     [
+      [
+       "List the stale rows",
+       0
+      ]
+     ],
+     [
+      [
+       "Split the cases",
+       0
+      ]
+     ]
+    ]
+   }
+  },
+  "before": {
+   "Check the run": [
+    [
+     [
+      "Pass over?",
+      0
+     ]
+    ]
+   ],
+   "Check the set": [
+    [
+     [
+      "Set clear?",
+      0
+     ]
+    ]
+   ],
+   "Note the run": [
+    [
+     [
+      "Run started?",
+      0
+     ]
+    ]
+   ],
+   "Plan the pass": [
+    [
+     [
+      "Run the pass?",
+      0
+     ]
+    ]
+   ],
+   "Score the pass": [
+    [
+     [
+      "A miss?",
+      0
+     ]
+    ]
+   ],
+   "Stop the loop": [
+    [
+     [
+      "Rows to close?",
+      0
+     ]
+    ]
+   ],
+   "Write the start": [
+    [
+     [
+      "Stale rows?",
+      0
+     ]
+    ]
+   ]
+  },
+  "after": {
+   "A miss?": [
+    [
+     "Run the pass?",
+     1
+    ],
+    [
+     "Score the pass",
+     0
+    ]
+   ],
+   "Cancel the run": [
+    [
+     "Out of time?",
+     0
+    ]
+   ],
+   "Close the open rows": [
+    [
+     "Rows to close?",
+     0
+    ]
+   ],
+   "Describe the pass": [
+    [
+     "Close the open rows",
+     0
+    ],
+    [
+     "Rows to close?",
+     1
+    ],
+    [
+     "Set clear?",
+     1
+    ]
+   ],
+   "Describe the start": [
+    [
+     "Set clear?",
+     0
+    ]
+   ],
+   "List the stale rows": [
+    [
+     "Stale rows?",
+     0
+    ]
+   ],
+   "Out of time?": [
+    [
+     "Pass over?",
+     0
+    ]
+   ],
+   "Read the open rows": [
+    [
+     "Run the pass?",
+     0
+    ]
+   ],
+   "Read the pass": [
+    [
+     "Out of time?",
+     1
+    ],
+    [
+     "Run started?",
+     1
+    ],
+    [
+     "Wait after the cancel",
+     0
+    ]
+   ],
+   "Rows to close?": [
+    [
+     "A miss?",
+     1
+    ],
+    [
+     "Stop the loop",
+     0
+    ]
+   ],
+   "Split the cases": [
+    [
+     "Close the stale rows",
+     0
+    ],
+    [
+     "Stale rows?",
+     1
+    ]
+   ],
+   "Stop the loop": [
+    [
+     "A miss?",
+     0
+    ]
+   ],
+   "Wait for the pass": [
+    [
+     "Pass over?",
+     1
+    ],
+    [
+     "Run started?",
+     0
+    ]
+   ]
+  }
+ },
+ "when-the-loop-fails.js": {
+  "guards": {},
+  "before": {},
+  "after": {}
+ }
+}

@@ -1,0 +1,19 @@
+{
+  "connections": {
+    "A": {"main": [[{"index": 0, "node": "M", "type": "main"}]]},
+    "B": {"main": [[{"index": 1, "node": "M", "type": "main"}]]},
+    "C": {"main": [[{"index": 0, "node": "D", "type": "main"}], [{"index": 0, "node": "E", "type": "main"}]]},
+    "M": {"main": [[{"index": 0, "node": "C", "type": "main"}]]},
+    "S": {"main": [[{"index": 0, "node": "A", "type": "main"}, {"index": 0, "node": "B", "type": "main"}]]}
+  },
+  "name": "Connection shapes",
+  "nodes": [
+    {"name": "S", "parameters": {}, "position": [0, 0], "type": "n8n-nodes-base.manualTrigger", "typeVersion": 1},
+    {"name": "A", "parameters": {}, "position": [224, 0], "type": "n8n-nodes-base.noOp", "typeVersion": 1},
+    {"name": "M", "parameters": {"mode": "append"}, "position": [448, 96], "type": "n8n-nodes-base.merge", "typeVersion": 3.2},
+    {"name": "B", "parameters": {}, "position": [224, 192], "type": "n8n-nodes-base.noOp", "typeVersion": 1},
+    {"name": "C", "onError": "continueErrorOutput", "parameters": {"jsCode": "return $input.all();"}, "position": [672, 96], "type": "n8n-nodes-base.code", "typeVersion": 2},
+    {"name": "E", "parameters": {}, "position": [896, 192], "type": "n8n-nodes-base.noOp", "typeVersion": 1},
+    {"name": "D", "parameters": {}, "position": [896, 0], "type": "n8n-nodes-base.noOp", "typeVersion": 1}
+  ]
+}

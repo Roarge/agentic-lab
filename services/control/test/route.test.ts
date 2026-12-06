@@ -31,16 +31,27 @@ import {
   type RoutingTable,
 } from '../src/route.js';
 import { ValidationError } from '../src/validate.js';
-import { budget as totalsBudget, cleanup, FIXTURE_MONTH_BUDGET_PATH, ROUTING_TABLE_PATH, routingTable, schemas, tempDir } from './helpers.js';
+import {
+  budget as totalsBudget,
+  cleanup,
+  FIXTURE_MONTH_BUDGET_PATH,
+  FIXTURE_ROUTING_TABLE_566_PATH,
+  ROUTING_TABLE_PATH,
+  routingTable,
+  schemas,
+  tempDir,
+} from './helpers.js';
 
 type Json = Record<string, unknown>;
 
 const TEXT = readFileSync(ROUTING_TABLE_PATH, 'utf8');
+/** The table as written from the Run log to row 566, for the cases that name particular rungs and links (D-095). */
+const FROZEN_TEXT = readFileSync(FIXTURE_ROUTING_TABLE_566_PATH, 'utf8');
 const LIMITS = { maxDepth: 16, maxTokens: 400_000 };
 
 /** The table as the service reads it, every number kept with the text it was written as. A fresh copy each time. */
-function data(): Json {
-  const parsed = parseJsonText(TEXT, LIMITS, { numberSource: true });
+function data(text: string = TEXT): Json {
+  const parsed = parseJsonText(text, LIMITS, { numberSource: true });
   assert.ok(parsed.ok);
   return obj(parsed.value);
 }
@@ -56,8 +67,8 @@ function arr(v: unknown): unknown[] {
 }
 
 /** The table with an edit made to its data. Its examples are not checked, since the edit changes the answers. */
-function edited(change: (d: Json) => void): RoutingTable {
-  const d = data();
+function edited(change: (d: Json) => void, text: string = TEXT): RoutingTable {
+  const d = data(text);
   change(d);
   return parseRoutingTable(d);
 }
@@ -217,6 +228,7 @@ describe('a table that is malformed or disagrees with the script', () => {
   });
 
   it('is refused when it contradicts itself where no example reaches', () => {
+    // Each case edits the table written from the records to row 566, whose rungs and links the cases name.
     const row = (d: Json, level: string): Json => obj(obj(d['difficulties'])[level]);
     const links = (d: Json, level: string): Json => obj(row(d, level)['stronger']);
     const ladder = (d: Json, level: string): unknown[] => arr(row(d, level)['ladder']);
@@ -251,18 +263,18 @@ describe('a table that is malformed or disagrees with the script', () => {
       ['the planner on another provider than its model', (d) => (obj(d['planner'])['provider'] = 'fireworks')],
     ];
     for (const [label, change] of cases) {
-      const d = data();
+      const d = data(FROZEN_TEXT);
       change(d);
       assert.throws(() => parseRoutingTable(d), RoutingTableError, label);
     }
   });
 
   it('takes a variant with the same estimate as no step up, so a tie on the ladder passes the link on', () => {
-    // At hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung up. Given haiku's estimate it
-    // ties with it, still after it on the ladder, since haiku comes first among the variants. The rule's link from haiku
-    // then skips sonnet, which has no higher estimate, and goes to the reference. kimi-k3p1-pro's link to sonnet stays,
-    // since 0.597 is below the tie. The table's own ladders have one tie, claude-opus-5-5 at medium and at high, and no
-    // link rests on it.
+    // On the records to row 566, at hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung
+    // up. Given haiku's estimate it ties with it, still after it on the ladder, since haiku comes first among the
+    // variants. The rule's link from haiku then skips sonnet, which has no higher estimate, and goes to the reference.
+    // kimi-k3p1-pro's link to sonnet stays, since 0.597 is below the tie. That table's own ladders have one tie,
+    // claude-opus-5-5 at medium and at high, and no link rests on it.
     const tie = (link: ModelEffort) => (d: Json): void => {
       const hard = obj(obj(d['difficulties'])['hard']);
       const steps = arr(hard['ladder']).map(obj);
@@ -272,8 +284,8 @@ describe('a table that is malformed or disagrees with the script', () => {
       sonnet['pass_estimate'] = haiku['pass_estimate'];
       obj(hard['stronger'])['claude-haiku-5-5@medium'] = { ...link };
     };
-    assert.throws(() => edited(tie({ model: 'claude-sonnet-5-5', effort: 'medium' })), /has a link that is not the first variant up the ladder/);
-    const t = edited(tie({ model: 'claude-opus-5-5', effort: 'medium' }));
+    assert.throws(() => edited(tie({ model: 'claude-sonnet-5-5', effort: 'medium' }), FROZEN_TEXT), /has a link that is not the first variant up the ladder/);
+    const t = edited(tie({ model: 'claude-opus-5-5', effort: 'medium' }), FROZEN_TEXT);
     assert.equal(tag(t.difficulties.hard.stronger.get('claude-haiku-5-5@medium') ?? NO_SUCH), 'claude-opus-5-5@medium');
   });
 
