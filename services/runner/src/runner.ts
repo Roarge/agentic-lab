@@ -54,7 +54,7 @@ import {
 import type { Secret } from './secret.js';
 import { isActive, move, type RunStatus, Slots } from './state.js';
 import { skillSetAt } from './skills.js';
-import { makeReviewCopy, MATERIAL_MOUNT, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
+import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
@@ -1388,16 +1388,27 @@ export class Runner {
     try {
       // The head may have moved between the request and the slot.
       if (startOf(ws) !== review.head_sha || ws.merge?.status === 'conflict') throw new ReviewError('review_head_moved');
+      const bases = await recordedBases(clean, review.head_sha, {
+        base_sha: ws.base_sha,
+        inspect_from: inspectFrom(ws),
+        merged_default: ws.merge !== undefined && ws.merge.status !== 'up_to_date' ? ws.merge.default_sha : null,
+        default_branch: ws.default_branch,
+      });
+      if (!bases.includes(review.base_sha)) throw new ReviewError('review_base_not_recorded');
       await this.#remove(this.#abs(prepared.copyRel));
       await makeReviewCopy(clean, this.#abs(prepared.copyRel), review);
       const scan = await scanReview(this.#abs(prepared.copyRel), review, req.identity_terms, req.policy, this.#config.maxFileBytes);
       if (scan.findings.length > 0) throw new ReviewError('review_material_named', scan.findings);
+      if (scan.unscanned.length > 0) throw new ReviewError('review_file_unscanned', scan.unscanned);
       prepared.changedPaths = scan.changed_paths;
       run.stats = scan.stats;
       await writeMaterial(this.#abs(prepared.materialRel), review.material);
-      await writeSkillsAt(clean, review.base_sha, this.#abs(prepared.skillsRel));
-      // What the reviewer may load: the skills of the base, read from the clean clone.
-      run.skills = await skillSetAt(clean, review.base_sha).catch(() => null);
+      // What the reviewer may load: the skills of the default branch's head as the clean clone fetched it, a commit
+      // neither the request nor the change chooses. Without a default branch it gets none.
+      const skillsFrom = await defaultHead(clean, ws.default_branch);
+      await fs.mkdir(this.#abs(prepared.skillsRel), { recursive: true, mode: 0o755 });
+      if (skillsFrom !== null) await writeSkillsAt(clean, skillsFrom, this.#abs(prepared.skillsRel));
+      run.skills = skillsFrom === null ? null : await skillSetAt(clean, skillsFrom).catch(() => null);
       run.review = { base_sha: review.base_sha, head_sha: review.head_sha, tests_tag: review.tests_tag ?? null, material: Object.keys(review.material).sort(), changed_paths: scan.changed_paths.length };
       await this.#store.saveRun(run);
       return prepared;

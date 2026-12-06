@@ -8,8 +8,9 @@
 //   is left in it.
 // - the material folder beside it, read-only, with the files the workflow
 //   sends: the issue, its criteria and the agreed tests.
-// - the skills of the base commit, read-only, so that a skill the change adds
-//   or alters is read as part of the change and never loaded.
+// - the skills of the default branch's head as the clean clone fetched it,
+//   read-only, so that a skill the change adds or alters is read as part of
+//   the change and never loaded.
 //
 // Before the agent starts, the material, the commits between base and change
 // and every line the change adds are scanned for the identity terms and for
@@ -38,13 +39,28 @@ export const SKILLS_MOUNT = '/skills';
 export const REVIEW_SCAN_RULES = ['identity_term', 'unusual_letter'] as const;
 
 /** Why a review cannot be made, as a code the run records. */
-export type ReviewRefusal = 'review_head_moved' | 'review_base_not_ancestor' | 'review_material_named';
+export type ReviewRefusal =
+  | 'review_head_moved'
+  | 'review_base_not_ancestor'
+  | 'review_base_not_recorded'
+  | 'review_tag_not_ancestor'
+  | 'review_material_named'
+  | 'review_file_unscanned';
 
 export const REVIEW_REFUSALS: Readonly<Record<ReviewRefusal, string>> = {
   review_head_moved: 'the commit to review is not the head of the workspace',
   review_base_not_ancestor: 'the base of the review is not an ancestor of the commit reviewed',
+  review_base_not_recorded: 'the base of the review is none of the commits the runner recorded for the workspace',
+  review_tag_not_ancestor: 'the tag of the agreed tests is missing, annotated, or does not point at an ancestor of the commit reviewed',
   review_material_named: 'the material, the commits or the change name a term the reviewer must not read',
+  review_file_unscanned: 'the change holds a file the scan cannot read: a large or binary file, a link, a submodule or a path that is not UTF-8',
 };
+
+/**
+ * The rules of an inspection for a file whose content the scan did not read.
+ * Such a file would reach the reviewer unscanned, so it ends the review.
+ */
+export const UNSCANNED_RULES = ['file_too_large', 'binary_file', 'symlink', 'submodule', 'path_not_utf8'] as const;
 
 export class ReviewError extends Error {
   override name = 'ReviewError';
@@ -70,8 +86,17 @@ const SKILLS_PATH = '.claude/skills';
 export async function makeReviewCopy(clean: string, dest: string, review: ReviewRequest): Promise<void> {
   await cloneReachable(clean, dest);
   const cwd = dest;
-  if ((await gitStatus(['merge-base', '--is-ancestor', review.base_sha, review.head_sha], { cwd }, [0, 1])).code !== 0) {
-    throw new ReviewError('review_base_not_ancestor');
+  const isAncestor = async (a: string, b: string): Promise<boolean> => (await gitStatus(['merge-base', '--is-ancestor', a, b], { cwd }, [0, 1])).code === 0;
+  if (!(await isAncestor(review.base_sha, review.head_sha))) throw new ReviewError('review_base_not_ancestor');
+  // The tag is kept only when it points at an ancestor of the change, so that all it reaches is history of the change:
+  // what the base does not reach is then between base and change, which the scan reads. And only as a light tag, since
+  // an annotated tag would bring a message no scan reads.
+  if (review.tests_tag !== undefined) {
+    const ref = `refs/tags/${review.tests_tag}`;
+    const kind = (await gitStatus(['cat-file', '-t', ref], { cwd }, [0, 128])).stdout.toString('utf8').trim();
+    if (kind !== 'commit') throw new ReviewError('review_tag_not_ancestor');
+    const target = (await git(['rev-parse', '--verify', '-q', `${ref}^{commit}`], { cwd })).trim();
+    if (!(await isAncestor(target, review.head_sha))) throw new ReviewError('review_tag_not_ancestor');
   }
   await git(['checkout', '-q', '-f', '-B', CHANGE_BRANCH, review.head_sha], { cwd });
   await git(['branch', '-q', '-f', BASE_BRANCH, review.base_sha], { cwd });
@@ -82,6 +107,35 @@ export async function makeReviewCopy(clean: string, dest: string, review: Review
   for (const ref of refs) if (!keep.has(ref)) await git(['update-ref', '-d', ref], { cwd });
   await git(['reflog', 'expire', '--expire=now', '--expire-unreachable=now', '--all'], { cwd });
   await git(['gc', '-q', '--prune=now'], { cwd });
+}
+
+/**
+ * The commits the runner itself recorded for a workspace that a review may
+ * start from: where the workspace began, where the inspection of its branch
+ * starts, the default branch's head that a merge took in, and where the
+ * change leaves the default branch's head as the clean clone holds it. A
+ * base from the request has to be one of them, so the caller cannot narrow
+ * the range the scan reads to hide a commit of the change.
+ */
+export async function recordedBases(clean: string, head: string, recorded: { base_sha: string; inspect_from: string; merged_default: string | null; default_branch: string | null }): Promise<string[]> {
+  const out = new Set([recorded.base_sha, recorded.inspect_from]);
+  if (recorded.merged_default !== null) out.add(recorded.merged_default);
+  const tip = await defaultHead(clean, recorded.default_branch);
+  if (tip !== null) {
+    const fork = await gitStatus(['merge-base', tip, head], { cwd: clean }, [0, 1]);
+    const sha = fork.stdout.toString('utf8').trim();
+    if (fork.code === 0 && sha !== '') out.add(sha);
+  }
+  out.delete(head);
+  return [...out];
+}
+
+/** The default branch's head as the clean clone fetched it, or null. */
+export async function defaultHead(clean: string, branch: string | null): Promise<string | null> {
+  if (branch === null) return null;
+  const r = await gitStatus(['rev-parse', '--verify', '-q', '--end-of-options', `refs/remotes/origin/${branch}^{commit}`], { cwd: clean }, [0, 1]);
+  const sha = r.stdout.toString('utf8').trim();
+  return r.code === 0 && sha !== '' ? sha : null;
 }
 
 /** The refs a review's copy holds, for the record and the tests. */
@@ -132,6 +186,8 @@ export async function writeSkillsAt(repo: string, commit: string, dest: string):
 export interface ReviewScan {
   /** The hits that end the review before it starts. Empty when it may start. */
   findings: Finding[];
+  /** The files of the change the scan could not read, which end the review as well. */
+  unscanned: Finding[];
   /** Every path the change adds, alters or removes, as the verdict check reads them. */
   changed_paths: string[];
   stats: { commits: number; files: number; added: number; deleted: number };
@@ -148,6 +204,7 @@ export async function scanReview(copy: string, review: ReviewRequest, terms: rea
   const identity = compileTerms(terms);
   const inspection = await inspectRange(copy, review.base_sha, review.head_sha, { policy, maxFileBytes, identity });
   const findings: Finding[] = inspection.findings.filter((f) => (REVIEW_SCAN_RULES as readonly string[]).includes(f.rule));
+  const unscanned = inspection.findings.filter((f) => (UNSCANNED_RULES as readonly string[]).includes(f.rule));
   for (const c of inspection.commits) {
     for (const [field, text] of [
       ['author', `${c.author_name}\n${c.author_email}`],
@@ -161,7 +218,7 @@ export async function scanReview(copy: string, review: ReviewRequest, terms: rea
     for (const hit of scanText(identity, text)) findings.push({ rule: 'identity_term', path: `material:${name}`, line: hit.line, term_index: hit.term_index });
     for (const line of scanUnusualLetters(text)) findings.push({ rule: 'unusual_letter', path: `material:${name}`, line });
   }
-  return { findings: capFindings(findings), changed_paths: inspection.files.map((f) => f.path), stats: inspection.stats };
+  return { findings: capFindings(findings), unscanned: capFindings(unscanned), changed_paths: inspection.files.map((f) => f.path), stats: inspection.stats };
 }
 
 /** The hits in a reviewer's final message, kept apart as a writer's summary hits are. */

@@ -20,6 +20,13 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTROL = ROOT / "services" / "control" / "src" / "decisions.ts"
 RUNNER = ROOT / "services" / "runner" / "src" / "answers.ts"
 SCHEMA = ROOT / "schemas" / "plan.schema.json"
+VERDICT = ROOT / "schemas" / "review-verdict.schema.json"
+
+# The keywords of a schema that can fail on their own, as Ajv names a finding by its keyword. The others only
+# describe, name or lead to a part of the schema.
+FAILING = {"additionalProperties", "required", "type", "enum", "const", "pattern", "minLength", "maxLength", "minItems",
+           "maxItems", "minimum", "maximum", "uniqueItems", "oneOf", "anyOf", "if", "discriminator", "format", "not"}
+DESCRIBING = {"$defs", "$id", "$ref", "$schema", "description", "title", "properties", "items", "then", "else", "propertyName"}
 
 
 def const_list(path, name):
@@ -34,6 +41,22 @@ def const_list(path, name):
     if re.sub(r"'[^']*'|,|\s", "", body):
         raise AssertionError(f"{path.relative_to(ROOT)}: {name} holds more than quoted strings")
     return items
+
+
+def schema_keywords(node, out):
+    """Every keyword the schema uses, at any depth, with the names under properties and $defs left out."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            out.add(key)
+            if key in ("properties", "$defs"):
+                for child in value.values():
+                    schema_keywords(child, out)
+            else:
+                schema_keywords(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            schema_keywords(value, out)
+    return out
 
 
 def schema_fields(node, out):
@@ -66,6 +89,21 @@ class PlanRules(unittest.TestCase):
         fields = schema_fields(json.loads(SCHEMA.read_text()), set())
         self.assertIn("difficulty_reason", fields)
         self.assertEqual(sorted(const_list(RUNNER, "PLAN_FIELDS")), sorted(fields))
+
+    def test_the_runner_knows_every_rule_a_check_of_a_verdict_can_give(self):
+        # The answer as a whole is read as for a plan, and the rest are the failing keywords of the verdict schema.
+        keywords = schema_keywords(json.loads(VERDICT.read_text()), set())
+        self.assertEqual(sorted(keywords - FAILING - DESCRIBING), [], "keywords this test does not sort")
+        parse = [r for r in const_list(CONTROL, "PLAN_RULES") if r in ("too_long", "not_one_object", "not_json", "too_deep", "too_many_tokens", "duplicate_key")]
+        self.assertEqual(len(parse), 6)
+        runner = const_list(RUNNER, "KNOWN_REVIEW_RULES")
+        self.assertEqual(len(runner), len(set(runner)))
+        self.assertEqual(sorted(runner), sorted(set(parse) | (keywords & FAILING)))
+
+    def test_a_pointer_of_a_verdict_may_name_the_fields_of_the_verdict_schema_and_no_others(self):
+        fields = schema_fields(json.loads(VERDICT.read_text()), set())
+        self.assertIn("rests_on", fields)
+        self.assertEqual(sorted(const_list(RUNNER, "VERDICT_FIELDS")), sorted(fields))
 
     def test_the_reading_refuses_a_list_it_does_not_understand(self):
         path = ROOT / "scripts" / "test_plan_rules.py"

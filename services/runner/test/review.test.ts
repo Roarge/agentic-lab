@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { againMessage, KNOWN_REVIEW_RULES } from '../src/answers.js';
-import { BASE_BRANCH, CHANGE_BRANCH, makeReviewCopy, refsOf, ReviewError, scanReview, verdictFindings, writeMaterial, writeSkillsAt } from '../src/review.js';
+import { BASE_BRANCH, CHANGE_BRANCH, makeReviewCopy, recordedBases, refsOf, ReviewError, scanReview, verdictFindings, writeMaterial, writeSkillsAt } from '../src/review.js';
 import { harnessTask, REVIEWER_TOOLS } from '../src/runner.js';
 import { parseRunRequest, type Policy, type ReviewRequest } from '../src/validate.js';
 import { apply, makeRepo, sh } from './helpers.js';
@@ -92,6 +92,69 @@ describe('the review copy', () => {
   });
 });
 
+describe('what a review copy refuses', () => {
+  it('refuses a tests tag that points off the change, so nothing it reaches goes unscanned', async () => {
+    const { repo, base, head, other } = setUp();
+    sh(repo.dir, ['tag', 'tests/ROA-2/v1', other]);
+    const dest = path.join(scratch(), 'copy');
+    try {
+      await assert.rejects(makeReviewCopy(repo.dir, dest, review(base, head, { tests_tag: 'tests/ROA-2/v1' })), (err: unknown) => err instanceof ReviewError && err.code === 'review_tag_not_ancestor');
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it('refuses a tests tag that is annotated, whose message no scan reads, and one that is missing', async () => {
+    const { repo, base, head } = setUp();
+    sh(repo.dir, ['tag', '-a', '-m', 'A message nobody scans', 'tests/ROA-3/v1', base]);
+    try {
+      for (const tag of ['tests/ROA-3/v1', 'tests/ROA-4/v1']) {
+        const dest = path.join(scratch(), 'copy');
+        await assert.rejects(makeReviewCopy(repo.dir, dest, review(base, head, { tests_tag: tag })), (err: unknown) => err instanceof ReviewError && err.code === 'review_tag_not_ancestor', tag);
+      }
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it('takes as a base only a commit the runner recorded for the workspace, never one inside the change', async () => {
+    const { repo, base } = setUp();
+    sh(repo.dir, ['branch', '-f', 'main', base]);
+    sh(repo.dir, ['update-ref', 'refs/remotes/origin/main', base]);
+    const first = apply(repo.dir, { write: { 'src/one.ts': 'export const one = 1;\n' }, message: 'One' });
+    const head = apply(repo.dir, { write: { 'src/two.ts': 'export const two = 2;\n' }, message: 'Two' });
+    try {
+      const bases = await recordedBases(repo.dir, head, { base_sha: base, inspect_from: base, merged_default: null, default_branch: 'main' });
+      assert.deepEqual(bases, [base]);
+      assert.ok(!bases.includes(first));
+      // A workspace made at the change's head has only the fork from the default branch to offer.
+      assert.deepEqual(await recordedBases(repo.dir, head, { base_sha: head, inspect_from: head, merged_default: null, default_branch: 'main' }), [base]);
+      assert.deepEqual(await recordedBases(repo.dir, head, { base_sha: head, inspect_from: head, merged_default: null, default_branch: null }), []);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it('counts a file the scan cannot read as unscanned: a binary file, a link and a file over the size', async () => {
+    const repo = makeRepo({ 'README.md': 'x\n' });
+    const head = apply(repo.dir, {
+      write: { 'blob.bin': Buffer.from([0, 1, 2, 0, 255]), 'big.txt': 'y'.repeat(2000) },
+      symlink: { 'link.md': 'README.md' },
+    });
+    const dest = path.join(scratch(), 'copy');
+    try {
+      const r = review(repo.base, head);
+      delete r.tests_tag;
+      await makeReviewCopy(repo.dir, dest, r);
+      const scan = await scanReview(dest, r, TERMS, POLICY, 1000);
+      assert.deepEqual(scan.findings, []);
+      assert.deepEqual(scan.unscanned.map((f) => `${f.rule} ${f.path}`).sort(), ['binary_file blob.bin', 'file_too_large big.txt', 'symlink link.md']);
+    } finally {
+      repo.cleanup();
+    }
+  });
+});
+
 describe('the material and the skills', () => {
   it('writes the material read-only', async () => {
     const dir = path.join(scratch(), 'material');
@@ -138,6 +201,7 @@ describe('the scan before a review', () => {
       await makeReviewCopy(repo.dir, dest, review(base, head));
       const scan = await scanReview(dest, review(base, head), TERMS, POLICY, 1_000_000);
       assert.deepEqual(scan.findings, []);
+      assert.deepEqual(scan.unscanned, []);
       assert.deepEqual(scan.changed_paths.sort(), ['.claude/skills/review-help/SKILL.md', 'src/a.ts']);
     } finally {
       repo.cleanup();

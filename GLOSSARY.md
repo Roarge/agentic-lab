@@ -13,3 +13,7 @@
 **Helper module.** `workflows/src/lib/text.js`, which holds once each the helpers that Code nodes share, such as `cut` and the two plain helpers.
 
 **Helper line.** A line `// text.js: <name>` in the code of a Code node in a workflow source, which the build replaces with that helper's text, so the node in n8n holds the helper written out.
+
+**Review copy.** The copy of a change that a review run reads: the repository at the reviewed commit with the branches `base` and `change`, the agreed tests tag and no other ref (D-092).
+
+**Material folder.** The read-only folder `/material` beside a review copy, with the issue, its criteria and the agreed tests as the workflow sends them (D-092).
