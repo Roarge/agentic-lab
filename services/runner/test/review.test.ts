@@ -40,6 +40,9 @@ function review(base: string, head: string, more: Partial<ReviewRequest> = {}): 
   return { base_sha: base, head_sha: head, tests_tag: 'tests/ROA-1/v1', material: { 'issue.md': 'Add a.\n' }, ...more };
 }
 
+
+const REVIEW_CHECK = { kind: 'review', criteria: ['AC1'], tests: [{ file: 'test/a.test.mts', name: 'adds' }], tries: 2, again_prompt: 'Again:\n{{findings}}' };
+
 describe('the review copy', () => {
   it('holds the change on its branch, the base, the agreed tests tag and no other ref or remote', async () => {
     const { repo, base, head } = setUp();
@@ -250,7 +253,7 @@ describe('the scan before a review', () => {
 
 describe('a review run request', () => {
   const body = (over: Record<string, unknown> = {}): Record<string, unknown> =>
-    runBody({ role: 'reviewer', review: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), tests_tag: 'tests/ROA-1/v2', material: { 'issue.md': 'Text.' } }, ...over });
+    runBody({ role: 'reviewer', review: { base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40), tests_tag: 'tests/ROA-1/v2', material: { 'issue.md': 'Text.' } }, answer_check: REVIEW_CHECK, ...over });
 
   it('is taken with the role reviewer, and the harness task gives only the tools that read and the skills of the base', () => {
     const run = parseRunRequest(body(), HOSTS);
@@ -284,12 +287,16 @@ describe('a review run request', () => {
   });
 
   it('takes a review check only for a reviewer, and a plan check never for one', () => {
-    const check = { kind: 'review', criteria: ['AC1'], tests: [{ file: 'test/a.test.mts', name: 'adds' }], tries: 2, again_prompt: 'Again:\n{{findings}}' };
+    const check = REVIEW_CHECK;
     assert.equal(parseRunRequest(body({ answer_check: check }), HOSTS).answer_check?.kind, 'review');
     assert.throws(() => parseRunRequest(runBody({ answer_check: check }), HOSTS), /kind is "review" exactly/);
     const plan = { kind: 'plan', issue_key: 'ROA-1', criteria: ['AC1'], tries: 2, again_prompt: 'Again:\n{{findings}}' };
     assert.throws(() => parseRunRequest(body({ answer_check: plan }), HOSTS), /kind is "review" exactly/);
     assert.throws(() => parseRunRequest(body({ answer_check: { ...check, changed_paths: ['a'] } }), HOSTS), /not accepted/);
+  });
+
+  it('refuses a reviewer without a check of its verdict', () => {
+    assert.throws(() => parseRunRequest(body({ answer_check: undefined }), HOSTS), /answer_check is required for the role "reviewer"/);
   });
 });
 
