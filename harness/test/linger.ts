@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { skillsForStep } from '../src/main.js';
-import { endLeftovers, leftovers, listProcesses } from '../src/processes.js';
+import { endLeftovers, initAtOne, leftovers, listProcesses, standing } from '../src/processes.js';
 import { collectSkills, pluginMatches, removePlugin } from '../src/skills.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,7 +30,8 @@ writeFileSync(loopFile, `${loop}\n`);
 execFileSync('sh', ['-c', `setsid sh ${loopFile} >/dev/null 2>&1 &`]);
 await sleep(300);
 const changedBefore = !pluginMatches(collected, firstDir);
-const runningBefore = leftovers(listProcesses(), process.pid).length;
+const known = initAtOne();
+const runningBefore = leftovers(listProcesses(), process.pid, known).length;
 
 // A new copy made while the process runs is changed too, which is the gap.
 const probe = skillsForStep(collected, firstDir);
@@ -46,7 +47,10 @@ const report = {
   probeChanged,
   runningBefore,
   ended: ended.length,
-  runningAfter: leftovers(listProcesses(), process.pid).length,
+  runningAfter: leftovers(listProcesses(), process.pid, known).length,
+  standing: standing(listProcesses(), process.pid, known),
+  // Ended processes that nobody reaped: as PID 1 the harness cannot, and an init does.
+  zombies: listProcesses().filter((p) => p.pid !== process.pid && p.state === 'Z').length,
   intactAfter: next.pluginDir !== null && pluginMatches(collected, next.pluginDir),
 };
 if (next.pluginDir !== null) removePlugin(path.dirname(next.pluginDir));

@@ -20,6 +20,7 @@ import { agentEnv } from '../src/env.js';
 import { agentOptions, pluginCommandsDiffer, pluginSkillsDiffer, pluginSkillsSeen, skillsForStep } from '../src/main.js';
 import { collectSkills, pluginMatches, prepareSkills, removePlugin, type SkillsPrepared } from '../src/skills.js';
 import { validateTask } from '../src/task.js';
+import { endLeftovers } from '../src/processes.js';
 import { startFakeUpstream, type Block } from './fake-upstream.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -326,5 +327,92 @@ describe('a plugin the agent changed', { timeout: 240_000 }, () => {
     assert.ok(JSON.stringify(seen.requests).includes('Unknown skill: project:beta'));
     assert.ok(!JSON.stringify(seen.requests).includes(forked) && !JSON.stringify(seen.requests).includes(added));
     removePlugin(path.dirname(dir));
+  });
+});
+
+// A step that asks again resumes the session the first step left (D-074).
+// Before it the harness ends every process the first step left and writes a
+// new copy of the skills, so the resumed session has to find its history on
+// disk and the skills in the new folder.
+describe('a session resumed after the harness ended the processes of its first step', { timeout: 240_000 }, () => {
+  let root = '';
+
+  before(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'skills-resume-'));
+  });
+
+  after(() => {
+    removeTree(root);
+  });
+
+  it('keeps its history, loads the skill from the new copy and starts no other model or subagent', async () => {
+    const ws = path.join(root, 'ws');
+    const home = path.join(root, 'home');
+    mkdirSync(home);
+    mkdirSync(path.join(ws, '.claude/skills/alpha'), { recursive: true });
+    writeFileSync(path.join(ws, '.claude/skills/alpha/SKILL.md'), `---\nname: alpha\ndescription: Use for alpha work. ${SKILL_DESCRIPTION}\n---\n${SKILL_BODY}\n`);
+    const task = validateTask({
+      model: MODEL,
+      system_prompt: 'You contribute to a small package.',
+      prompt: 'Say hello.',
+      max_turns: 6,
+      git_author: { name: 'Test Author', email: 'author@example.invalid' },
+      effort: 'low',
+      max_output_tokens: 4000,
+      disable_experimental_betas: true,
+      answer_tries: 2,
+    });
+    const collected = collectSkills(ws);
+    const record = path.join(root, 'requests.jsonl');
+    writeFileSync(record, '');
+    let phase = 1;
+    const marker = 'first-step-answer-8u2c';
+    const fake = await startFakeUpstream({
+      port: 0,
+      host: '127.0.0.1',
+      recordFile: record,
+      script: (turns) => {
+        if (phase === 1) return { type: 'text', text: marker };
+        return turns <= 1 ? { type: 'tool_use', id: 'toolu_skill_resumed', name: 'Skill', input: { skill: 'project:alpha' } } : { type: 'text', text: 'Done.' };
+      },
+    });
+    let sessionId: string | null = null;
+    const results: (string | undefined)[] = [];
+    try {
+      const env = { ...agentEnv(task, { ANTHROPIC_BASE_URL: `http://127.0.0.1:${String(fake.port)}`, ANTHROPIC_API_KEY: 'placeholder' }), HOME: home, PATH: process.env['PATH'] ?? '' };
+      const one = skillsForStep(collected, null);
+      for await (const message of query({ prompt: task.prompt, options: { ...agentOptions(task, env, new AbortController(), () => undefined, { prompt: task.prompt, maxTurns: 6, resume: null }, one), cwd: ws } })) {
+        const m = message as Record<string, unknown>;
+        if (typeof m['session_id'] === 'string') sessionId = m['session_id'];
+        if (m['type'] === 'result') results.push(m['subtype'] as string);
+      }
+      assert.ok(sessionId !== null);
+      // What the harness does before the next step.
+      await endLeftovers();
+      const two = skillsForStep(collected, one.pluginDir);
+      assert.equal(one.pluginDir !== null && existsSync(one.pluginDir), false);
+      phase = 2;
+      const step = { prompt: 'Load the alpha skill.', maxTurns: 5, resume: sessionId };
+      for await (const message of query({ prompt: step.prompt, options: { ...agentOptions(task, env, new AbortController(), () => undefined, step, two), cwd: ws } })) {
+        const m = message as Record<string, unknown>;
+        if (m['type'] === 'result') results.push(m['subtype'] as string);
+      }
+    } finally {
+      fake.close();
+    }
+    assert.deepEqual(results, ['success', 'success']);
+    const requests = readFileSync(record, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim() !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((r) => r['kind'] === 'request' && typeof r['url'] === 'string' && r['url'].startsWith('/v1/messages') && !r['url'].includes('count_tokens'))
+      .map((r) => (r['body'] ?? {}) as Record<string, unknown>);
+    const later = requests.filter((b) => JSON.stringify(b['messages']).includes('Load the alpha skill.'));
+    assert.ok(later.length >= 2);
+    // The resumed session holds the first step's answer, and the skill's text came from the new copy.
+    assert.ok(later.every((b) => JSON.stringify(b['messages']).includes(marker)));
+    assert.ok(later.some((b) => JSON.stringify(b['messages']).includes(SKILL_BODY)));
+    assert.deepEqual([...new Set(requests.map((b) => b['model']))], [MODEL]);
+    assert.equal(new Set(requests.map((b) => JSON.stringify(b['system']))).size, 1);
   });
 });
