@@ -221,6 +221,9 @@ issues:
   m12:
     key: ROA-71
     uuid: 8043b910-0cd6-4b60-93a2-88f45f8b52e7
+  m13:
+    key: ROA-72
+    uuid: 0920599f-546c-4c0f-8002-0c7a3eaaff01
 relations:
 - - h01
   - h02
@@ -230,12 +233,16 @@ relations:
   - h04
 - - h02
   - h07
+- - h02
+  - m13
 - - h04
   - h03
 - - h05
   - h09
 - - h06
   - h07
+- - h08
+  - m13
 - - h09
   - h10
 - - h10
@@ -362,3 +369,5 @@ relations:
   - h09
 - - x01
   - h10
+- - x01
+  - m13
