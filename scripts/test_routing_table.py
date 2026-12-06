@@ -193,6 +193,18 @@ def real_table():
     return rt.table(ROUTING, SEEDS, MODELS_FULL, LOOP, log, rt.split_of_each_issue(), rt.results.load_findings(log), "0" * 64)
 
 
+# The Run log copy and the findings as they stood at row 566, frozen (D-095). The cases that name particular rungs and
+# links read these, so they test the rule on a ladder that does not move when the records grow. A change to the form of
+# a row or a finding is made to these copies by hand.
+FROZEN = HERE / "fixtures" / "records-566"
+
+
+def frozen_table():
+    log = rt.results.lines_of(FROZEN / "rows.jsonl")
+    findings = rt.results.load_findings(log, FROZEN / "findings.yaml")
+    return rt.table(ROUTING, SEEDS, MODELS_FULL, LOOP, log, rt.split_of_each_issue(), findings, "0" * 64)
+
+
 def ask(**kw):
     a = {"source": "loop", "stage": "write", "mode": "shadow", "difficulty": "simple", "attempt": 1, "earlier": None, "pull_request_writer": None}
     a.update(kw)
@@ -336,7 +348,7 @@ class TheTable(unittest.TestCase):
                         self.assertTrue(rt.above(t, w, v) and w in est and (v not in est or est[w] > est[v]), (d, v, w))
 
     def test_a_link_past_the_first_rung_that_qualifies_is_found(self):
-        t = real_table()
+        t = frozen_table()
         self.assertEqual(rt.wrong_links(t), [])
         for d, v, w in (("simple", "glm-5p3-flash@medium", "glm-5p3@medium"), ("hard", "claude-haiku-5-5@medium", "claude-opus-5-5@medium"),
                         ("medium", "kimi-k3@medium", "kimi-k3p1-pro@medium")):
@@ -346,10 +358,11 @@ class TheTable(unittest.TestCase):
             self.assertEqual(rt.wrong_links(made), [(d, v)])
 
     def test_a_variant_with_the_same_estimate_is_no_step_up(self):
-        # At hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung up. Given haiku's estimate it
-        # ties with it, still after it on the ladder, since haiku comes first among the variants. The link from haiku then
-        # skips sonnet, which has no higher estimate, and goes to the reference. kimi-k3p1-pro's link to sonnet stays.
-        t = real_table()
+        # On the records to row 566, at hard, claude-sonnet-5-5 is above claude-haiku-5-5 by its figure and the next rung up.
+        # Given haiku's estimate it ties with it, still after it on the ladder, since haiku comes first among the variants.
+        # The link from haiku then skips sonnet, which has no higher estimate, and goes to the reference. kimi-k3p1-pro's
+        # link to sonnet stays.
+        t = frozen_table()
         hard = t["difficulties"]["hard"]
         steps = [rt.tag(x) for x in hard["ladder"]]
         i = steps.index("claude-haiku-5-5@medium")
@@ -361,8 +374,8 @@ class TheTable(unittest.TestCase):
         hard["stronger"]["claude-haiku-5-5@medium"] = dict(t["reference"])
         self.assertEqual(rt.wrong_links(t), [])
 
-    def test_the_links_on_the_records(self):
-        t = real_table()
+    def test_the_links_on_the_records_to_row_566(self):
+        t = frozen_table()
         ref = t["reference"]
         links = {d: t["difficulties"][d]["stronger"] for d in rt.DIFFICULTIES}
         # At hard the fixed writer's estimate is 0.600, its seed of 0.400 and one counted pass, and claude-sonnet-5-5 is the
