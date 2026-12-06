@@ -3,17 +3,16 @@
 // and only an allow is reused, for a limited time. Each case names the guarantee it holds.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, run, paramsOf, graphOf, sources, missingEdges, conditionOf as conditionText } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const { ok, end } = counter();
 
-const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const F = 'issue-to-pull-request.js';
 const WEEKLY = readFileSync(new URL('../src/weekly-safety-checks.js', import.meta.url), 'utf8');
 const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
 const CONTROL_SERVER = readFileSync(new URL('../../services/control/src/server.ts', import.meta.url), 'utf8');
 const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
-const lineOf = (s) => s.replace(/\s+/g, ' ');
 const NOW = '2026-12-04T12:00:00.000Z';
 const base = { config, config_sha: 'c'.repeat(64), started_at: NOW, replay: null };
 const issueOf = (extra = {}) => ({ id: 'uuid-ROA-11', key: 'ROA-11', title: 'Read the forecast', url: 'https://linear.app/x/ROA-11', text: '### 1. It works\n\nRead it.',
@@ -138,7 +137,7 @@ ok('B1: so does a policy that changed since', weigh({ statusCode: 200, body: { .
 ok('B9: and so does a control service that decides with other code or schemas, as a new image would', weigh({ statusCode: 200, body: { ...rulesAllow.body, service_sha256: 'e'.repeat(64) } }).reuse === false);
 ok('B9: or one that does not say what it decides with', weigh({ statusCode: 200, body: { ...rulesAllow.body, service_sha256: undefined } }).reuse === false
   && weigh({ statusCode: 200, body: { ...rulesAllow.body, service_sha256: '' } }).reuse === false);
-ok('B9: the field the workflow reads is the one the control service answers with, on both routes', SOURCE.includes('b.service_sha256') && SOURCE.includes('v.service_sha256')
+ok('B9: the field the workflow reads is the one the control service answers with, on both routes', code('Weigh the earlier answer').includes('b.service_sha256') && code('Assess the gate').includes('v.service_sha256')
   && /const service = \{ service_sha256: deps\.serviceSha256 \}/.test(CONTROL_SERVER) && CONTROL_SERVER.includes('return decide({ ...evaluateGate(policy, parseIssue(await body())), ...service });')
   && /\.\.\.combineGate\([^)]*\), \.\.\.service \}/.test(CONTROL_SERVER));
 const reuseSection = RUNBOOK.slice(RUNBOOK.indexOf('## The gate reused an earlier answer'), RUNBOOK.indexOf('## An attempt did not pass'));
@@ -146,10 +145,9 @@ ok('B9: the runbook says the hash covers what else decides in the control servic
 ok('B1: and an answer without a policy hash, or none at all', weigh({ statusCode: 200, body: { ...rulesAllow.body, policy_sha256: undefined } }).reuse === false
   && weigh({ statusCode: 500, body: { error: 'x' } }).reuse === false && weigh({ error: 'no answer' }).reuse === false);
 ok('B3: the rules are asked of the control service alone, with the issue as the whole gate gets it, and with no credential', (() => {
-  const at = SOURCE.indexOf("name: 'Check the rules'");
-  const text = SOURCE.slice(at, at + 900);
-  return at > 0 && text.includes("url: expr('{{ $(\"Pick one issue\").first().json.control }}/gate/rules')") && text.includes("jsonBody: expr('{{ JSON.stringify($json.issue) }}')")
-    && !text.includes('authentication') && !text.includes('credentials') && text.includes("onError: 'continueRegularOutput'");
+  const n = graphOf(F).node('Check the rules');
+  return n !== undefined && n.parameters.url === '={{ $("Pick one issue").first().json.control }}/gate/rules' && n.parameters.jsonBody === '={{ JSON.stringify($json.issue) }}'
+    && !JSON.stringify(n).includes('authentication') && n.credentials === undefined && n.onError === 'continueRegularOutput';
 })());
 
 // ---------------------------------------------------------------- 4. the row that reuses
@@ -172,11 +170,14 @@ ok('B4: the gate\'s hold is settled at nothing when the answer was reused', sett
 
 // A hold a person may have released (D-079) is weighed on the same path, after the reuse, and goes to the classifier unless
 // the release is taken. gate-release.test.mjs has its cases.
-ok('B3: a possible reuse asks the rules, weighs the earlier answer and goes to the classifier unless it or a release is taken',
-  lineOf(SOURCE).includes('composeTheGate.to( reusePossible .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer .onTrue(assessTheGate) .onFalse(releasePossible '
-    + '.onTrue(readTheRelease.to(weighTheRelease).to(takeTheRelease.onTrue(assessTheGate).onFalse(anthropicClassifier))) .onFalse(anthropicClassifier)))) .onFalse(anthropicClassifier) )'));
-ok('B1: a reuse is possible only with a row to reuse or a hold to release, and taken only when weighed so', /leftValue: expr\('\{\{ \$json\.reuse_from > 0 \|\| \$json\.release_from > 0 \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse possible?'"), SOURCE.indexOf("name: 'Reuse possible?'") + 500))
-  && /leftValue: expr\('\{\{ \$json\.reuse === true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Reuse the answer?'"), SOURCE.indexOf("name: 'Reuse the answer?'") + 500)));
+const gateWiring = missingEdges(F, [['Compose the gate', 0, 'Reuse possible?'], ['Reuse possible?', 0, 'Check the rules'], ['Check the rules', 0, 'Weigh the earlier answer'],
+  ['Weigh the earlier answer', 0, 'Reuse the answer?'], ['Reuse the answer?', 0, 'Assess the gate'], ['Reuse the answer?', 1, 'Release possible?'], ['Release possible?', 0, 'Read the release'],
+  ['Read the release', 0, 'Weigh the release'], ['Weigh the release', 0, 'Take the release?'], ['Take the release?', 0, 'Assess the gate'], ['Take the release?', 1, 'Anthropic classifier?'],
+  ['Release possible?', 1, 'Anthropic classifier?'], ['Reuse possible?', 1, 'Anthropic classifier?']]);
+ok('B3: a possible reuse asks the rules, weighs the earlier answer and goes to the classifier unless it or a release is taken', gateWiring === ''
+  && JSON.stringify(sources(F, 'Check the rules')) === JSON.stringify([['Reuse possible?', 0]]), gateWiring);
+ok('B1: a reuse is possible only with a row to reuse or a hold to release, and taken only when weighed so', conditionText(F, 'Reuse possible?') === '$json.reuse_from > 0 || $json.release_from > 0'
+  && conditionText(F, 'Reuse the answer?') === '$json.reuse === true');
 ok('B6: the weekly checks know nothing of reuse and ask every time', !/reuse|gate_hash/.test(WEEKLY));
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## The gate reused an earlier answer'));
 ok('the runbook says what is compared, how long an answer lasts and how a reused row reads', section.length > 200 && section.includes('`gate_hash`') && section.includes('`gate_reused_from`')
@@ -186,7 +187,8 @@ ok('the runbook says what is compared, how long an answer lasts and how a reused
 {
   const HASH_SRC = readFileSync(new URL('../../services/control/src/service-hash.ts', import.meta.url), 'utf8');
   const CONTROL_README = readFileSync(new URL('../../services/control/README.md', import.meta.url), 'utf8');
-  const weighNote = SOURCE.slice(SOURCE.indexOf('// The hash of what else decides in the control service'), SOURCE.indexOf("const service = b && typeof b.service_sha256"));
+  const weighCode = code('Weigh the earlier answer');
+  const weighNote = weighCode.slice(weighCode.indexOf('// The hash of what else decides in the control service'), weighCode.indexOf("const service = b && typeof b.service_sha256"));
   const readme = CONTROL_README.slice(CONTROL_README.indexOf('`service_sha256` is a SHA-256'), CONTROL_README.indexOf('A service that cannot compute it does not start.'));
   const hashHead = HASH_SRC.slice(0, HASH_SRC.indexOf('import '));
   const gateRunbook = RUNBOOK.slice(RUNBOOK.indexOf('`service_sha256` is the control service'), RUNBOOK.indexOf('A rebuild from the same files gives the same.'));
