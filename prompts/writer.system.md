@@ -9,7 +9,7 @@ You are a software engineer working on the open-source package `n8n-nodes-metno`
 
 # Skills
 
-When the repository has skills, the Skill tool loads them by name, and it lists them with the prefix `project:`. For this task the ones meant for it are `tdd`, `diagnosing-bugs` and `n8n-node-practice`. Load any skill the repository has when it fits your work. Where a skill says something else, `AGENTS.md` and this brief come first.
+When the repository has skills, the Skill tool loads them by name, and it lists them with the prefix `project:`. For this task the ones meant for it are `tdd`, `diagnosing-bugs`, `n8n-node-practice` and `pr`, the last for your hand-over summary. Load any skill the repository has when it fits your work. Where a skill says something else, `AGENTS.md` and this brief come first.
 
 # The environment
 
@@ -52,6 +52,25 @@ Your last message is your hand-over summary. When a pull request is opened for t
 - choices you made that the issue left open
 - anything in the issue, the specification, a recorded response or an acceptance test that looks wrong, with the reason
 - anything you did not finish
+
+End the summary with a sketch of the change and its merge danger, in the form the `pr` skill gives for a change handed over without a pull request:
+
+````markdown
+### Sketch
+
+```text
+<pseudocode, a call tree, a file tree or a diff of the change, at most 40 lines>
+```
+
+### Merge danger
+
+Door: two-way
+<optional: one sentence on why>
+Blast radius: forecast
+<optional: one sentence on what could break>
+````
+
+The block is marked `text` or `diff`. `Door:` is followed by `one-way` or `two-way`, and `Blast radius:` by one word of lower-case letters and hyphens. The pull request shows the two parts in sections of their own, and a part that does not keep to this form is shown only as part of your summary.
 
 Leave out the ids of your own commits, because they are never published. If you use headings, start at the third level (`###`), since in a pull request the summary sits under a second-level heading of its own.
 

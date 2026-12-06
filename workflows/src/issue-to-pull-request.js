@@ -1480,10 +1480,7 @@ values.acceptance_note = fill((testsTag ? config.prompts.writer_acceptance_froze
 // what the check printed when the last attempt failed its check. The texts are quoted between marker lines chosen now,
 // after they were written, so nothing in them can close a block early, and nothing in them is filled in.
 const tick = String.fromCharCode(96);
-// Every control character but the line break and the tab, the line and paragraph separators, and every character that
-// hides or turns text: the default-ignorable and format characters by their Unicode properties, and those of them that an
-// older table of Unicode does not name yet.
-const clean = (t) => String(t).replace(/[\\u0000-\\u0008\\u000b-\\u001f\\u007f-\\u009f\\u{2028}\\u{2029}\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u{00ad}\\u{034f}\\u{0600}-\\u{0605}\\u{061c}\\u{06dd}\\u{070f}\\u{0890}\\u{0891}\\u{08e2}\\u{115f}\\u{1160}\\u{17b4}\\u{17b5}\\u{180b}-\\u{180f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{206f}\\u{3164}\\u{fe00}-\\u{fe0f}\\u{feff}\\u{ffa0}\\u{fff0}-\\u{fffb}\\u{110bd}\\u{110cd}\\u{13430}-\\u{1343f}\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]/gu, '');
+// text.js: clean
 const one = (t) => cut(clean(t).replace(/\\s+/g, ' ').trim(), 1000);
 const markerFor = (texts) => {
   let m = '';
@@ -4428,6 +4425,72 @@ const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).spl
 // text.js: plainInert as plain
 // A path comes from git. It is shown as code, on one line, and cannot close its own quotes.
 // text.js: shown
+// The sketch and the merge danger that the author's summary ends with, in the form of the pr skill of the repository:
+//
+//   ### Sketch
+//   one fenced block, marked text or diff, of at most 40 lines
+//   ### Merge danger
+//   Door: one-way or two-way, then at most one line on why
+//   Blast radius: one word, then at most one line on what could break
+//
+// Each part is taken only when it holds to the form, and a part that does not is left in the author's notes, where it
+// is quoted as it came. A sketch goes in as code, so nothing in it is read as Markdown, and its fence is longer than any
+// run of backticks in it, so no line can close it. A character that hides or turns text, or the key of another issue of
+// the team, keeps the sketch out.
+// text.js: clean
+// text.js: keysInert
+const authorLines = (assess.summary || '').split(/\\r\\n|[\\r\\n\\v\\f]/);
+const heading = (l) => /^#{1,6}(?:\\s|$)/.test(l.trim());
+const partAt = (title) => {
+  let at = -1;
+  authorLines.forEach((l, i) => { if (title.test(l.trim())) at = i; });
+  if (at < 0) return null;
+  // A part ends at the next heading, and a line in a fenced block is never one.
+  let stop = at + 1;
+  let fenced = false;
+  while (stop < authorLines.length && (fenced || !heading(authorLines[stop]))) {
+    if (authorLines[stop].trim().startsWith(tick.repeat(3))) fenced = !fenced;
+    stop += 1;
+  }
+  return { from: at, to: stop, body: authorLines.slice(at + 1, stop) };
+};
+const readSketch = (part) => {
+  if (!part) return null;
+  const body = part.body.slice();
+  while (body.length > 0 && body[0].trim() === '') body.shift();
+  while (body.length > 0 && body[body.length - 1].trim() === '') body.pop();
+  const opening = new RegExp('^(' + tick + '{3,})(text|diff)$').exec((body[0] || '').trimEnd());
+  if (!opening || body.length < 3 || body[body.length - 1].trim() !== opening[1]) return null;
+  const inner = body.slice(1, -1);
+  if (inner.length > 40 || inner.every((l) => l.trim() === '')) return null;
+  if (inner.some((l) => l.length > 200 || clean(l) !== l || keysInert(l) !== l || l.trim() === opening[1])) return null;
+  let longest = 0;
+  for (const l of inner) { let n = 0; for (const c of l) { n = c === tick ? n + 1 : 0; if (n > longest) longest = n; } }
+  const fence = tick.repeat(Math.max(3, longest + 1));
+  return { kind: opening[2], lines: [fence + opening[2], ...inner, fence] };
+};
+const readDanger = (part) => {
+  if (!part) return null;
+  const body = part.body.filter((l) => l.trim() !== '').map((l) => l.trim());
+  const door = /^door:\\s*(one-way|two-way)$/i;
+  const radius = /^blast radius:\\s*([a-z][a-z-]{0,29})$/i;
+  const why = (l) => typeof l === 'string' && !door.test(l) && !radius.test(l) && l.length <= 300 && clean(l) === l;
+  let i = 0;
+  const d = door.exec(body[i] || '');
+  if (!d) return null;
+  i += 1;
+  const doorWhy = why(body[i]) && !radius.test(body[i]) ? body[i++] : '';
+  const r = radius.exec(body[i] || '');
+  if (!r) return null;
+  i += 1;
+  const radiusWhy = why(body[i]) ? body[i++] : '';
+  if (i !== body.length) return null;
+  return { door: d[1].toLowerCase(), doorWhy, radius: r[1].toLowerCase(), radiusWhy };
+};
+const sketchPart = partAt(/^###\\s+sketch$/i);
+const dangerPart = partAt(/^###\\s+merge danger$/i);
+const sketch = readSketch(sketchPart);
+const danger = readDanger(dangerPart);
 const basis = (r) => {
   if (!r) return '';
   if (r.kind === 'acceptance_criterion') return ' Rests on criterion ' + plain(r.criterion) + '.';
@@ -4493,58 +4556,88 @@ if (ownTests > 0) open.push('The change adds or edits ' + count(ownTests, 'test 
 open.push('The checks ran without network, so nothing here has been tried against the live API.');
 open.push('The review was automated. Of what it says, only the basis of a blocking finding is checked.');
 const sizeText = count(m.files_changed, 'file', 'files') + ' with ' + count(m.lines_added, 'line', 'lines') + ' added and ' + m.lines_deleted + ' deleted';
-const lines = [
+// The body follows the pr skill of the repository: Summary, Evidence and Merge Danger. The author's sketch and merge danger
+// are its own judgement and are marked so. Everything else in the three sections comes from a count or a fixed fact.
+const summaryLines = [
+  '## Summary',
+  '',
   // The first paragraph is for a reader who does not know the code: what the change is for, how large it is, what was run and how it ended.
   'This change is for [' + pick.issue.key + '](' + pick.issue.url + '), ' + plain(pick.issue.title).replace(/[.]+$/, '') + '. It touches ' + sizeText + (folderText ? ': ' + folderText : '') + '. '
     + tick + 'npm run check' + tick + ' passed on a clean copy of the branch, and CI ' + (ci.conclusion === 'success' ? 'passed' : 'ended as ' + ci.conclusion) + '. '
     + (reviewed.note || 'No review was made.'),
   '',
-  '## Where to look first',
+  ...(sketch ? ['The author\\'s sketch of the change, which has not been checked:', '', ...sketch.lines]
+    : [sketchPart ? 'The author\\'s sketch did not keep to the form of one fenced block of at most 40 lines, so it is left in the author\\'s notes.' : 'The author gave no sketch of the change.']),
+  '',
+  '### Where to look first',
   '',
   ...(firstLines.length > 0 ? firstLines : ['The list of files could not be read here. The diff is the place to start.']),
   ...(touched.length > first.length ? ['', count(touched.length - first.length, 'more file is', 'more files are') + ' in the diff.'] : []),
-  '',
-  '## What is not settled',
-  '',
-  ...open.map((l) => '- ' + l),
+];
+const evidenceLines = [
   '',
   '## Evidence',
   '',
   '| Check | Result |',
   '|---|---|',
   '| ' + tick + 'npm run check' + tick + ' on a clean copy of this branch at ' + tick + push.sha.slice(0, 7) + tick + ', without network | exit ' + checks.verify_exit + ' in ' + Math.round((checks.verify_ms || 0) / 1000) + ' s |',
+  ...(pick.tests_tag ? ['| Acceptance tests agreed before the change was written, at tag ' + tick + pick.tests_tag + tick + ', which the author could not change | '
+    + (checks.verify_exit === 0 ? 'passed, as part of ' + tick + 'npm run check' + tick : 'not all passed, see ' + tick + 'npm run check' + tick) + ' |'] : []),
   '| CI check "' + pick.required_check + '" | ' + ci.conclusion + (ci.url ? ' ([details](' + ci.url + '))' : '') + ' |',
   '| Protected paths, dependency changes and size limits | no findings |',
   '| Size | ' + m.files_changed + ' files, ' + m.lines_added + ' lines added, ' + m.lines_deleted + ' deleted |',
-  ...(pick.tests_tag ? ['| Acceptance tests agreed before the change was written | tag ' + tick + pick.tests_tag + tick + ', which the author could not change |'] : []),
   '',
-  '## Review',
+  '### Review',
   '',
   reviewed.note || 'No review was made.',
 ];
+const dangerLines = [
+  '',
+  '## Merge Danger',
+  '',
+  ...(danger ? [
+    'As the author judged it, which has not been checked:',
+    '',
+    '**Door:** ' + danger.door,
+    ...(danger.doorWhy ? ['', plain(danger.doorWhy)] : []),
+    '',
+    '**Blast Radius:** ' + danger.radius,
+    ...(danger.radiusWhy ? ['', plain(danger.radiusWhy)] : []),
+  ] : [dangerPart ? 'The author\\'s merge danger did not keep to its form of a door and a blast radius, so it is left in the author\\'s notes.' : 'The author did not say how dangerous the change is to merge.']),
+  '',
+  '### What is not settled',
+  '',
+  ...open.map((l) => '- ' + l),
+];
 // GitHub refuses a body of more than 65,536 characters, and the review with the most to say is the one a person most needs to see.
-// So the findings get the room first, up to a limit, and the summary what is left. Whether GitHub counts characters or bytes
+// So the findings get the room first, up to a limit, and the author's notes what is left. Whether GitHub counts characters or bytes
 // is not established here, so the limits are counted in UTF-8 bytes, which holds either way.
 const bytes = (t) => { let n = 0; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); n += c < 128 ? 1 : (c < 2048 || (c >= 55296 && c <= 57343) ? 2 : 3); } return n; };
 const size = (list) => list.reduce((n, l) => n + bytes(l) + 1, 0);
+const fixed = size(summaryLines) + size(evidenceLines) + size(dangerLines);
 const fitted = [];
 for (const l of findingLines) {
-  if (size(lines) + size(fitted) + bytes(l) > 40000) break;
+  if (fixed + size(fitted) + bytes(l) > 40000) break;
   fitted.push(l);
 }
+const lines = [...summaryLines, ...evidenceLines];
 if (fitted.length > 0) lines.push('', ...fitted);
 if (fitted.length < findingLines.length) lines.push('', (findingLines.length - fitted.length) + ' more of the ' + findingLines.length + ' findings do not fit here.');
-// Last, so that the two sections above are always read as they were written here.
-lines.push('', '## Summary from the author', '');
-if (assess.summary) {
-  const all = quoted(assess.summary).split('\\n');
+lines.push(...dangerLines);
+// Last, so that the sections above are always read as they were written here. A part taken into them is not quoted again.
+const taken = new Set();
+for (const [part, used] of [[sketchPart, sketch], [dangerPart, danger]]) if (part && used) for (let i = part.from; i < part.to; i += 1) taken.add(i);
+const notes = authorLines.filter((l, i) => !taken.has(i)).join('\\n').trim();
+lines.push('', '## Notes from the author', '');
+if (notes) {
+  const all = quoted(notes).split('\\n');
   const kept = [];
   for (const l of all) {
     if (size(lines) + size(kept) + bytes(l) > 58000) break;
     kept.push(l);
   }
   lines.push('The quoted text is the author\\'s own account of the change. Nothing in it has been checked.' + (kept.length < all.length ? ' Only its beginning is shown.' : ''), '', ...kept);
-} else lines.push('The author left no summary.');
+} else lines.push(assess.summary ? 'The author left nothing beyond the parts above.' : 'The author left no summary.');
 return [{ json: { pull_request: {
   title: pick.pr_title,
   head: pick.branch,

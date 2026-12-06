@@ -13,7 +13,7 @@ const MODULE = readFileSync(HELPERS_FILE, 'utf8');
 const emoji = String.fromCodePoint(0x1f600);
 const tick = String.fromCharCode(96);
 
-ok('the module holds the seven helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'inert', 'plainInert', 'shown', 'plainName', 'weakenedWays']));
+ok('the module holds the nine helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays']));
 ok('the module loads as a module, with each helper exported', await import('../src/lib/text.js').then((m) => [...helpers.keys()].every((k) => k in m)));
 ok('no helper holds a four-digit escape that n8n would turn into the character', [...helpers.values()].every((h) => changedOnTheWay(h.comment + h.body).length === 0));
 
@@ -49,6 +49,15 @@ ok('plainInert puts the text on one line, made inert', quoting.plain('  one\n\tt
 ok('plainInert cuts at 1000 characters between two characters', quoting.plain('x'.repeat(999) + emoji).length === 999 && quoting.plain('y'.repeat(2000)).length === 1000);
 ok('shown quotes a path as code on one line, with a backtick in it made a quote, cut at 200', quoting.shown('a' + tick + 'b\nc') === tick + "a'b c" + tick
   && quoting.shown('p'.repeat(300)).length === 202);
+
+// ---------------------------------------------------------------- clean and keysInert, for text that keeps its lines
+
+const keeping = evaluate(['clean', 'keysInert', 'plainInert as plain', 'cut', 'inert'], { team: 'ROA', pick, tick }, '{ clean, keysInert, plain }');
+const classOf = (name) => { const b = helpers.get(name).body; return b.slice(b.indexOf('/['), b.indexOf(']/gu') + 4); };
+ok('clean takes out the very characters plainInert takes out, by the same list', classOf('clean').length > 200 && classOf('clean') === classOf('plainInert'));
+ok('clean keeps the line breaks, the tabs and the spacing', keeping.clean('a\n\tb  c' + String.fromCharCode(0x200b) + String.fromCharCode(0x202e) + '\r') === 'a\n\tb  c');
+ok('keysInert breaks the key of another issue of the team, in any case, and keeps the rest as it is', keeping.keysInert('ROA-12 roa-13 ROA-11 ABC-4 @x <b> a > b') === 'ROA- 12 roa- 13 ROA-11 ABC-4 @x <b> a > b');
+ok('and breaks a key as inert does', ['ROA-12', 'xROA-12', 'ROA-1x', '(roa-99)', 'ROA-11'].every((t) => keeping.keysInert(t) === quoting.inert(t)));
 
 // ---------------------------------------------------------------- the plain helper for a person's name
 
@@ -109,7 +118,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the five sources name the helpers 72 times between them: cut 35, ran 27, the words for a weakened check 3, inert, plainInert and shown 2 each, plainName once', named === 72, String(named));
+ok('the five sources name the helpers 75 times between them: cut 35, ran 27, the words for a weakened check 3, inert, plainInert, shown and clean 2 each, plainName and keysInert once', named === 75, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));
