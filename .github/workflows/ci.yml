@@ -44,6 +44,9 @@ jobs:
       # The code of the workflows' Code nodes, taken from the sources under workflows/src/ and run with made-up inputs.
       - name: Test the code inside the workflows
         run: node --test "workflows/test/*.test.mjs"
+      # Each source under workflows/src/ is built into its graph, and its export in workflows/ has to be that graph.
+      - name: The exported workflows agree with their sources
+        run: node scripts/check-workflows.mjs
       # The safety policy is merged by hand. Main holds it since pull request 36, and a branch cut before that may not.
       # The service's own tests above run without it. These hold the policy
       # to account and run only when it is there.
@@ -78,8 +81,6 @@ jobs:
         run: python scripts/build-loop-config.py --check
       - name: The backlog agrees with the specification and the grading
         run: python scripts/check-backlog.py
-      - name: The exported workflows agree with their sources
-        run: python scripts/check-workflows.py
       - name: The drawings of the canvas are what the exports give
         run: python scripts/draw-canvas.py --check
       - name: The results page is what the records give

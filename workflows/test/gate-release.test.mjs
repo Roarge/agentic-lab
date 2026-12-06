@@ -5,7 +5,7 @@
 // in scripts/test_results.py.
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, codeNodeMap, run, paramsOf, graphOf, sources, missingEdges, conditionOf as conditionText } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const weekly = codeNodes('weekly-safety-checks.js');
@@ -18,7 +18,7 @@ const RUNBOOK = read('../../docs/runbook.md');
 const DECISIONS = read('../../docs/decisions.md');
 const config = JSON.parse(read('../../config/generated/loop-config.json'));
 const RELEASE = config.gate.release_label;
-const lineOf = (s) => s.replace(/\s+/g, ' ');
+const F = 'issue-to-pull-request.js';
 const sha = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const NOW = '2026-12-05T12:00:00.000Z';
@@ -117,12 +117,14 @@ ok('R1: when the rules allow the issue now, the release is weighed further', w.r
 ok('R1: rules that now hold it for a person send it to the classifier', weigh(c, { statusCode: 200, body: { ...rulesAllow.body, outcome: 'person', rules: ['dependencies'] } }).release_possible === false);
 ok('R1: so do rules that refuse it', weigh(c, { statusCode: 200, body: { ...rulesAllow.body, outcome: 'refuse', rules: ['out-of-scope-road-and-icing'] } }).release_possible === false);
 ok('R1: and a control service that gave no answer', weigh(c, { statusCode: 503, body: { error: 'stopped' } }).release_possible === false && weigh(c, { error: 'no answer' }).release_possible === false);
-ok('R1: the rules are asked before a release is weighed, and a release not taken goes to the classifier',
-  lineOf(SOURCE).includes('reusePossible .onTrue(checkTheRules.to(weighTheEarlierAnswer).to(reuseTheAnswer .onTrue(assessTheGate) .onFalse(releasePossible '
-    + '.onTrue(readTheRelease.to(weighTheRelease).to(takeTheRelease.onTrue(assessTheGate).onFalse(anthropicClassifier))) .onFalse(anthropicClassifier))))'));
+const gateWiring = missingEdges(F, [['Compose the gate', 0, 'Reuse possible?'], ['Reuse possible?', 0, 'Check the rules'], ['Check the rules', 0, 'Weigh the earlier answer'],
+  ['Weigh the earlier answer', 0, 'Reuse the answer?'], ['Reuse the answer?', 0, 'Assess the gate'], ['Reuse the answer?', 1, 'Release possible?'], ['Release possible?', 0, 'Read the release'],
+  ['Read the release', 0, 'Weigh the release'], ['Weigh the release', 0, 'Take the release?'], ['Take the release?', 0, 'Assess the gate'], ['Take the release?', 1, 'Anthropic classifier?'],
+  ['Release possible?', 1, 'Anthropic classifier?'], ['Reuse possible?', 1, 'Anthropic classifier?']]);
+ok('R1: the rules are asked before a release is weighed, and a release not taken goes to the classifier', gateWiring === ''
+  && JSON.stringify(sources(F, 'Read the release')) === JSON.stringify([['Release possible?', 0]]), gateWiring);
 ok('R1: a release is weighed only when Weigh the earlier answer says it may be, and taken only when Weigh the release says so', (() => {
-  const at = (name) => SOURCE.slice(SOURCE.indexOf("name: '" + name + "'"), SOURCE.indexOf("name: '" + name + "'") + 500);
-  return at('Release possible?').includes("leftValue: expr('{{ $json.release_possible === true }}')") && at('Take the release?').includes("leftValue: expr('{{ $json.release === true }}')");
+  return conditionText(F, 'Release possible?') === '$json.release_possible === true' && conditionText(F, 'Take the release?') === '$json.release === true';
 })());
 
 // ---------------------------------------------------------------- R2: bound to the question and the policy of the hold
@@ -208,10 +210,9 @@ notReleased('R3: nor when Weigh the earlier answer did not let it be weighed', l
 r = weighRelease(ww, linearSays({ history: [{ createdAt: PUT_AT, addedLabelIds: ['lbl-release'], actor: { name: ' Name' + String.fromCharCode(0) + 'With' + String.fromCharCode(0x202e) + 'Control' + String.fromCharCode(10) + 'x'.repeat(200), app: false }, botActor: null }] }));
 ok('R3: the name is kept plain and at most 100 characters', r.release === true && !/[\u{0}-\u{1f}\u{202e}]/u.test(r.release_by) && r.release_by.length <= 100 && r.release_by.startsWith('Name With Control x'), JSON.stringify(r.release_by));
 {
-  const at = SOURCE.indexOf("name: 'Read the release'");
-  const text = SOURCE.slice(at, at + 900);
-  ok('R3: Linear is asked with the credential every Linear request uses, and asked a query', at > 0 && text.includes("url: 'https://api.linear.app/graphql'")
-    && text.includes("nodeCredentialType: 'linearApi'") && text.includes("jsonBody: expr('{{ JSON.stringify($json.release_query) }}')") && text.includes("onError: 'continueRegularOutput'"));
+  const n = graphOf(F).node('Read the release');
+  ok('R3: Linear is asked with the credential every Linear request uses, and asked a query', n !== undefined && n.parameters.url === 'https://api.linear.app/graphql'
+    && n.parameters.nodeCredentialType === 'linearApi' && n.parameters.jsonBody === '={{ JSON.stringify($json.release_query) }}' && n.onError === 'continueRegularOutput');
   ok('R3: the query reads labels and history and changes nothing', /^query Release\(\$id: String!\) \{ issue\(id: \$id\) \{ labels\(first: 100\) \{ nodes \{ id name \} \} history\(first: 250, orderBy: createdAt\) \{ pageInfo \{ hasNextPage \} nodes \{ createdAt addedLabelIds removedLabelIds actor \{ name app \} botActor \{ type \} \} \} \} \}$/.test(w.release_query.query)
     && w.release_query.variables.id === 'uuid-ROA-14', JSON.stringify(w.release_query));
   ok('R3: nothing is asked of Linear when no release is possible', weigh(c, { statusCode: 200, body: { ...rulesAllow.body, outcome: 'person' } }).release_query === null);
@@ -225,8 +226,9 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
   for (const f of files) for (const m of read('../src/' + f).matchAll(/issueAddLabel|labelIds|addedLabelIds|issueLabelCreate|issueCreate|issueUpdate\([^)]*labelIds/g)) adds.push(f + ':' + m[0]);
   ok('R3: the only label any workflow puts on an issue is through issueAddLabel in the hand-back, and addedLabelIds is only read',
     adds.filter((x) => x.endsWith(':issueAddLabel')).length === 3 && adds.every((x) => x.startsWith('issue-to-pull-request.js:') && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1])), adds.join(' '));
-  ok('R3: and the label it puts on is the ready label', SOURCE.includes("const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };")
-    && (SOURCE.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);
+  const allCode = [...codeNodeMap(F).values()].join('\n');
+  ok('R3: and the label it puts on is the ready label', code('Choose a hand-back').includes("const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };")
+    && (allCode.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1 && (code('Choose a hand-back').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);
   ok('R3: no other export creates an issue or a label, or sets labels', exports.filter((f) => f !== 'file-backlog-issues-in-linear.json').every((f) => !/issueLabelCreate|labelIds|issueCreate/.test(read('../' + f))), exports.join(' '));
   // The filing workflow creates a new issue with labels, which has no hold to release, and changes nothing of an issue but
   // its description afterwards.
@@ -310,7 +312,7 @@ ok('R5: a released row is never an allow to reuse', compose([heldRow(), released
 // The mark that takes the issue takes the label off in the same request.
 ok('R5, R4: the mark of a released ask takes the label off after it marks the issue', gate.mark.query === 'mutation Start($id: String!, $state: String!, $label: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } issueRemoveLabel(id: $id, labelId: $label) { success } }'
   && gate.mark.variables.id === 'uuid-ROA-14' && gate.mark.variables.state === config.linear.states['In Progress'] && gate.mark.variables.label === 'lbl-release', JSON.stringify(gate.mark));
-ok('R4: Mark in progress sends that mark, and the usual one otherwise', SOURCE.includes(`jsonBody: expr('{{ JSON.stringify(($("Assess the gate").isExecuted && $("Assess the gate").first().json.mark) || $("Pick one issue").first().json.mark_in_progress) }}')`));
+ok('R4: Mark in progress sends that mark, and the usual one otherwise', paramsOf(F, 'Mark in progress').jsonBody === '={{ JSON.stringify(($("Assess the gate").isExecuted && $("Assess the gate").first().json.mark) || $("Pick one issue").first().json.mark_in_progress) }}');
 const markCheck = (res) => run(code('Check the mark'), { 'Parse configuration': base, 'Mark in progress': res }, {})[0].json;
 const marked = { data: { issueUpdate: { success: true, issue: { state: { id: config.linear.states['In Progress'] } } }, issueRemoveLabel: { success: true } } };
 ok('R4: a mark that took the label off is a mark', markCheck(marked).ok === true);

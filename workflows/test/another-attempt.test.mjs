@@ -5,7 +5,7 @@
 // and each scan is answered by the runner's own scan, which `npm test` compiles under dist/.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, run, paramsOf, edge, runsThrough, targets, sources, missingEdges, conditionOf as conditionText } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const { ok, end } = counter();
@@ -21,11 +21,10 @@ const load = async (relative) => {
 const runnerCheck = await load('../../services/runner/dist/src/validate.js');
 const identity = await load('../../services/runner/dist/src/identity.js');
 
-const SOURCE = readFileSync(new URL('../src/issue-to-pull-request.js', import.meta.url), 'utf8');
+const F = 'issue-to-pull-request.js';
 const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
 const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
 const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-04T10:52:43.597Z', replay: null };
-const lineOf = (s) => s.replace(/\s+/g, ' ');
 const takes = (parse) => { try { parse(); return true; } catch (e) { return e.message; } };
 const sha = (c) => c.repeat(40);
 const ESC = String.fromCharCode(27);
@@ -72,8 +71,8 @@ ok('it is scanned with the branch, the title and the summary, in a body the runn
   && read.scan_body.texts.branch === assessRun.scan_body.texts.branch && read.scan_body.texts.summary === 'Adds the client.' && read.scan_body.terms === config.identity_terms
   && takes(() => runnerCheck.parseIdentityScanRequest(read.scan_body)) === true);
 ok('the check comes before the scan, and the scan sends what the node before it built',
-  lineOf(SOURCE).includes('verifyChange.to(readTheCheckOutput).to(scanTexts).to(assessChecks)')
-  && /jsonBody: expr\('\{\{ JSON\.stringify\(\$json\.scan_body\) \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Scan texts'"), SOURCE.indexOf("name: 'Scan texts'") + 900)));
+  runsThrough(F, 'Verify change', 'Read the check output', 'Scan texts', 'Assess checks')
+  && paramsOf(F, 'Scan texts').jsonBody === '={{ JSON.stringify($json.scan_body) }}');
 
 // A line of the output that names a model or a vendor, or holds a letter from outside the alphabets, is not kept, so that
 // nothing the scan would stop can reach the Run log or a later writer through it.
@@ -197,7 +196,8 @@ const assessReview = (p, cause) => {
 };
 ok('the review says when its failure sends the issue round, and the lane then opens no pull request', assessReview(first, 'review_blocking').returned === true && assessReview(last, 'review_blocking').returned === false
   && assessReview(first, '').returned === false && assessReview(pickWith({ rows: [plannedRow()], b: replayBase }), 'review_blocking').returned === false
-  && /leftValue: expr\('\{\{ \$\("Pick one issue"\)\.first\(\)\.json\.replay === false && \$\("Assess the review"\)\.first\(\)\.json\.returned !== true \}\}'\)/.test(SOURCE.slice(SOURCE.indexOf("name: 'Open a pull request?'"), SOURCE.indexOf("name: 'Open a pull request?'") + 700)));
+  && conditionText(F, 'Open a pull request?') === '$("Pick one issue").first().json.replay === false && $("Assess the review").first().json.returned !== true'
+  && edge(F, 'Open a pull request?', 0, 'Compose pull request'));
 // At the cap the issue goes back as before, and the comment says how many attempts were made and how the last ended.
 let capRec = rec(last, checkFailed());
 ok('a failed check at the cap: back in the backlog without the label', capRec.cause === 'check_failed' && goesBack(capRec));
@@ -385,7 +385,8 @@ ok('nor in any comment the record of a later attempt makes', [checkFailed(), rev
 
 // The issue that goes round is in Todo with its label, which is what makes it ready, and the next execution takes it as it
 // takes any ready issue: after the stop switch, and only while no issue of the loop is in progress.
-ok('every execution asks the stop switch before it looks for work', lineOf(SOURCE).includes('.add(readTheStopSwitch) .to(loopStopped.onFalse(lookAtOpenPullRequests))'));
+ok('every execution asks the stop switch before it looks for work', edge(F, 'Read the stop switch', 0, 'Loop stopped?') && targets(F, 'Loop stopped?', 0).length === 0
+  && JSON.stringify(sources(F, 'Look at open pull requests?')) === JSON.stringify([['Loop stopped?', 1]]), JSON.stringify(sources(F, 'Look at open pull requests?')));
 const linearAnswer = (busy) => ({ data: { busy: { nodes: busy }, ready: { nodes: [{ id: 'uuid-ROA-11', identifier: 'ROA-11', number: 11, title: 'Read the forecast', description: 'x', url: 'https://linear.app/x/ROA-11',
   updatedAt: '2026-12-04T09:40:00.000Z', labels: { nodes: [{ name: 'Feature' }] }, inverseRelations: { nodes: [] } }] } } });
 const chosen = (busy) => run(code('Choose the issue'), { 'Parse configuration': base, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] } }, linearAnswer(busy));
@@ -418,9 +419,8 @@ ok('the runbook says where the next attempt starts, what it is told and which br
 
 // The condition of an If node, evaluated with the outputs of the nodes it names.
 const conditionOf = (name) => {
-  const at = SOURCE.indexOf("name: '" + name + "'");
-  const m = at < 0 ? null : /leftValue: expr\('\{\{ ([\s\S]*?) \}\}'\)/.exec(SOURCE.slice(at, at + 1200));
-  return (outputs) => (m ? new Function('$', 'return (' + m[1] + ');')((n) => ({ first: () => ({ json: outputs[n] }) })) : undefined);
+  const m = conditionText(F, name);
+  return (outputs) => (m ? new Function('$', 'return (' + m + ');')((n) => ({ first: () => ({ json: outputs[n] }) })) : undefined);
 };
 const roundRecord = rec(first, checkFailed());
 const capRecord = rec(last, checkFailed());
@@ -431,8 +431,11 @@ ok('the row of an attempt that sends the issue round is written before Linear is
   && rowFirst({ 'Pick one issue': last, 'Build the record': capRecord }) === false && rowFirst({ 'Pick one issue': { ...first, stage: 'update' }, 'Build the record': capRecord }) === true);
 ok('and Linear is told after the row, in a live run, when there is a report', reportAfter({ 'Pick one issue': first, 'Build the record': roundRecord }) === true
   && reportAfter({ 'Pick one issue': last, 'Build the record': capRecord }) === false && reportAfter({ 'Pick one issue': { ...first, replay: true }, 'Build the record': roundRecord }) === false);
-ok('the report after the row follows the check of the row', lineOf(SOURCE).includes('readTheSettles.to( rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow)) )')
-  && lineOf(SOURCE).includes('runLogRow.to(writeRunLog).to(checkTheRow).to( reportAfterTheRow.onTrue(reportAfterRow.to(removeWorkspace)).onFalse(removeWorkspace) )'));
+const reportWiring = missingEdges(F, [['Read the settles', 0, 'Row first?'], ['Row first?', 0, 'Run log row'], ['Row first?', 1, 'Report to Linear?'],
+  ['Report to Linear?', 0, 'Report on the issue'], ['Report on the issue', 0, 'Run log row'], ['Report to Linear?', 1, 'Run log row'], ['Run log row', 0, 'Write run log'],
+  ['Write run log', 0, 'Check the row'], ['Check the row', 0, 'Report after the row?'], ['Report after the row?', 0, 'Report after the row'],
+  ['Report after the row', 0, 'Remove workspace'], ['Report after the row?', 1, 'Remove workspace']]);
+ok('the report after the row follows the check of the row', reportWiring === '' && JSON.stringify(sources(F, 'Report after the row')) === JSON.stringify([['Report after the row?', 0]]), reportWiring);
 // A Run log that does not take the row stops the execution before anything is said, so the issue stays In Progress with its
 // label, out of the queue, and the next execution takes nothing while it is there.
 const lostRow = takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': roundRecord }, [{}]));
@@ -483,8 +486,9 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
 ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
-ok('and ends before the budget, the gate and a writer', lineOf(SOURCE).includes('.to(pickOneIssue) .to(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))')
-  && /\$json\.tests_not_agreed !== true && \$json\.attempts_used !== true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Agreed and under the cap?'"), SOURCE.indexOf("name: 'Agreed and under the cap?'") + 700)));
+ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
+  && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
+  && conditionText(F, 'Agreed and under the cap?') === '$json.tests_not_agreed !== true && $json.attempts_used !== true');
 ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third, last].every((x) => x.attempts_used === false)
   && pickWith({ rows: usedRows, b: replayBase }).attempts_used === false && pickWith({ tags: tagsOf() }).attempts_used === false
   && pickWith({ rows: usedRows, pull: { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false } }).attempts_used === false);
@@ -659,8 +663,8 @@ for (const [label, answer] of [['no answer', { error: 'timeout' }], ['an error',
   const m = markOf(answer);
   ok('an answer with ' + label + ' ends the attempt before the workspace', m.ok === false && m.cause === 'mark_not_taken' && typeof m.detail === 'string' && m.detail.length > 0, JSON.stringify(m));
 }
-ok('the mark is read before the workspace, and an issue Linear did not take goes to the record', lineOf(SOURCE).includes('markInProgress.to(checkTheMark).to(marked.onTrue(')
-  && lineOf(SOURCE).includes('.onFalse(buildTheRecord))).onFalse(scanTheEarlierNotes))') && /\$json\.ok === true/.test(SOURCE.slice(SOURCE.indexOf("name: 'Marked?'"), SOURCE.indexOf("name: 'Marked?'") + 600)));
+ok('the mark is read before the workspace, and an issue Linear did not take goes to the record', runsThrough(F, 'Mark in progress', 'Check the mark', 'Marked?')
+  && missingEdges(F, [['Marked?', 1, 'Build the record'], ['Live run?', 0, 'Mark in progress'], ['Live run?', 1, 'Scan the earlier notes']]) === '' && conditionText(F, 'Marked?') === '$json.ok === true');
 const unmarked = rec(first, { 'Check the mark': markOf({ errors: [{ message: 'x' }] }) });
 ok('its record: failed with a cause of its own, no run, and nothing counted', unmarked.outcome === 'failed' && unmarked.cause === 'mark_not_taken' && unmarked.row.run_id === '' && unmarked.returned === false
   && unmarked.row.detail.includes('Linear did not confirm'), JSON.stringify([unmarked.cause, unmarked.row.detail]));
@@ -710,9 +714,10 @@ ok('a note with a letter the scan does not expect is left out as well', startedW
 ok('a first attempt has no note and nothing to scan, and its task is as it was', first.earlier_notes.length === 0 && Object.keys(first.notes_scan.texts).length === 0
   && startedWith(first, scanned(first)).start_body.prompt === first.run_body.prompt && first.run_body.prompt === fillOld(first));
 ok('the runbook says the notes are scanned as the writer gets them', RUNBOOK.includes('`Scan the earlier notes`') && RUNBOOK.includes('`notes_left_out`'));
-const notesScanNode = SOURCE.slice(SOURCE.indexOf("name: 'Scan the earlier notes'"), SOURCE.indexOf("name: 'Scan the earlier notes'") + 700);
-ok('the scan of the notes asks the runner, and comes before the workspace on every path to a writer', notesScanNode.includes('/identity-scan') && notesScanNode.includes('json.notes_scan')
-  && /fullResponse: true, neverError: true/.test(notesScanNode) && lineOf(SOURCE).includes('marked.onTrue(scanTheEarlierNotes)') && lineOf(SOURCE).includes('.onFalse(scanTheEarlierNotes))')
-  && lineOf(SOURCE).includes('.add(scanTheEarlierNotes).to(createWorkspace)'));
+const notesScanNode = paramsOf(F, 'Scan the earlier notes');
+ok('the scan of the notes asks the runner, and comes before the workspace on every path to a writer', notesScanNode.url.endsWith('/identity-scan') && notesScanNode.jsonBody.includes('json.notes_scan')
+  && notesScanNode.options.response.response.fullResponse === true && notesScanNode.options.response.response.neverError === true
+  && missingEdges(F, [['Marked?', 0, 'Scan the earlier notes'], ['Live run?', 1, 'Scan the earlier notes'], ['Scan the earlier notes', 0, 'Create workspace']]) === ''
+  && JSON.stringify(sources(F, 'Create workspace')) === JSON.stringify([['Scan the earlier notes', 0]]));
 
 end();

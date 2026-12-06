@@ -262,6 +262,7 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 - publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request` and of `Weekly safety checks`
 - publish `Weekly safety checks`
 - push the configuration with `scripts/push-loop-config.py`
+- after a workflow was exported again, run `node scripts/check-workflows.mjs`, which compares each export with the graph built from its source and names every field that differs
 
 ## The router
 

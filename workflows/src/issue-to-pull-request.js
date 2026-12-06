@@ -3266,8 +3266,7 @@ return [{ json: {
 // read the issue as it is now. A merge without a conflict is checked and pushed and asks no model beyond the gate. A conflict is settled by one writer, under a hold made for it once
 // the conflict is known, and the settled branch is checked and reviewed before it is pushed. A push only moves the branch
 // forward, and the pull request keeps its title and description.
-// The condition of each node that asks whether this execution is an update. Every node is written out with its name,
-// since scripts/check-workflows.py finds a node by the name in its config.
+// The condition of each node that asks whether this execution is an update. Every node is written out with its name.
 const isUpdateCondition = () => ({
   conditions: {
     options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
