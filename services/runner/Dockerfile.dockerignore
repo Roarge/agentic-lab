@@ -7,6 +7,8 @@
 !compose.yaml
 !config/models.yaml
 !config/generated/loop-config.json
+# The test stage holds the identity scan's hidden characters equal to those clean() takes out.
+!workflows/src/lib/text.js
 !services/runner/
 services/runner/dist/
 **/node_modules/
