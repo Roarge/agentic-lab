@@ -71,8 +71,9 @@ const update = pickWith({ rows: [plannedRow()], tags: tagsOf(TAG), pull });
 ok('an update carries none', update.stage === 'update' && !('answer_check' in update.run_body), update.stage);
 const lineOfCode = (name) => SOURCE.slice(SOURCE.indexOf("name: '" + name + "'"), SOURCE.indexOf("name: '" + name + "'") + 200000);
 const pickCode = code('Pick one issue');
-ok('nothing but Pick one issue names the check, so a review or a settling run carries none', (SOURCE.match(/answer_check\b/g) || []).length === (pickCode.match(/answer_check\b/g) || []).length
-  && (pickCode.match(/answer_check\b/g) || []).length > 0 && !code('Compose the review').includes('answer_check'));
+const reviewCode = code('Compose the review');
+ok('only Pick one issue names a plan check, and only Compose the review a check of the verdict, so a settling run carries none (D-092)', (SOURCE.match(/answer_check\b/g) || []).length === (pickCode.match(/answer_check\b/g) || []).length + (reviewCode.match(/answer_check\b/g) || []).length
+  && (pickCode.match(/answer_check\b/g) || []).length > 0 && !pickCode.includes("kind: 'review'") && reviewCode.includes("answer_check: { kind: 'review'") && !reviewCode.includes("kind: 'plan'"));
 for (const [label, cfg] of [['no tries', { ...config, planner: { ...config.planner, answer_tries: 0 } }], ['a stored configuration from before the check', { ...config, planner: { ...config.planner, answer_tries: undefined } }],
   ['tries that are not a whole number', { ...config, planner: { ...config.planner, answer_tries: 1.5 } }], ['tries given as text', { ...config, planner: { ...config.planner, answer_tries: '2' } }]]) {
   const p = pickWith({ cfg });

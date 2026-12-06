@@ -618,7 +618,7 @@ ok('without the list of open pull requests nothing is taken, so that none is wri
 chosen = chooseIssue(ready([readyIssue(25)]), null);
 ok('a live run that did not look takes nothing', chosen.length === 0);
 chosen = chooseIssue(ready([readyIssue(30)], [{ identifier: 'ROA-2' }]));
-ok('one attempt at a time, an update included', chosen.length === 0);
+ok('one attempt at a time, an update included: an issue in progress is passed on only to be taken up as a review handed over', chosen.length === 1 && chosen[0].resume === true && chosen[0].issue.key === 'ROA-2');
 chosen = chooseIssue(ready([readyIssue(30, { inverseRelations: { nodes: [{ type: 'blocks', issue: { identifier: 'ROA-1', state: { type: 'started' } } }] } })]));
 ok('a blocked issue is not taken, with a pull request or without', chosen.length === 0);
 const replayBase = { ...base, replay: { issue_key: 'ROA-30', model: 'claude-haiku-5-5', stage: 'write' } };
@@ -693,7 +693,7 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   && !filtersOf('Read the planned tests').some(([key]) => key === 'outcome') && graphOf(F).node('Read the planned tests').executeOnce === true
   && runsThrough(F, 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue'));
 ok('a tag without its row ends the attempt before anything is held or the gate is asked',
-  missingEdges(F, [['Pick one issue', 0, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
+  missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
   && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
   && (conditionText(F, 'Agreed and under the cap?') || '').includes('$json.tests_not_agreed !== true'));
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
@@ -832,12 +832,7 @@ const conflictPrep = prepare(update, answer('conflict', { base: HEAD }));
 const settleHolds = run(code('Plan the settling spend'), { 'Parse configuration': base, 'Pick one issue': update }, conflictPrep).map((i) => i.json);
 const settleRun = settleHolds.find((h) => h.kind === 'run');
 ok('the settling run is held at the writer\'s cost cap under a ref of its own', settleRun && settleRun.usd === config.run.caps.cost_usd && settleRun.ref === 'e501-20261204T105243-run' && settleRun.parts[0].what === 'run');
-ok('the review is held at the reviewer\'s provider', settleHolds.some((h) => h.kind === 'requests' && h.parts.some((x) => x.what === 'review') && h.provider === config.models[config.reviewer.model].provider));
-const settleReview = settleHolds.find((h) => h.kind === 'requests');
-ok('under a ref of its own, since the gate\'s request of the same execution may be held at the same provider', settleReview.ref === 'e501-20261204T105243-settle-' + settleReview.provider
-  && !settleHolds.some((h) => updateHolds.some((u) => u.ref === h.ref)) && settleHolds.every((h) => h.ref.length <= 64));
-const writeReview = writeHolds.flatMap((h) => h.parts).find((x) => x.what === 'review');
-ok('the review is held at what Plan the spend holds for a review', settleHolds.flatMap((h) => h.parts).find((x) => x.what === 'review').usd === writeReview.usd);
+ok('the review of what it settles is not held here, since it runs in an execution of its own (D-092)', settleHolds.length === 1 && !settleHolds.some((h) => updateHolds.some((u) => u.ref === h.ref)) && settleHolds.every((h) => h.ref.length <= 64));
 for (const h of settleHolds) {
   const body = jsonBodyOf('Reserve the settling budget', h);
   ok('the reservation for the ' + h.kind + ' hold is one the control service takes', takes(() => controlCheck.parseReserveRequest(asSent(body), isProvider)), JSON.stringify(body));
@@ -847,7 +842,7 @@ const yes = (h) => ({ statusCode: 200, body: { allowed: true, ref: h.ref, provid
 const assessSettling = (answers, prepValue = conflictPrep) => run(code('Assess the settling budget'), { 'Parse configuration': base, 'Pick one issue': update, 'Prepare run': prepValue, 'Plan the settling spend': settleHolds }, answers)[0].json;
 let settling = assessSettling(settleHolds.map(yes));
 const sb = settling.start_body;
-ok('with both holds the settling run is built for the workspace and the writer\'s provider', settling.ok === true && settling.workspace_id === 'w0123456789abcdef' && settling.provider === update.provider);
+ok('with its hold the settling run is built for the workspace and the writer\'s provider', settling.ok === true && settling.workspace_id === 'w0123456789abcdef' && settling.provider === update.provider);
 ok('the settling run is a body the runner takes', takes(() => runnerCheck.parseRunRequest(sb, hosts)), String(takes(() => runnerCheck.parseRunRequest(sb, hosts))));
 // The runner refuses an author whose name or address git would write otherwise. Every author the configuration can send passes.
 const authors = Object.values(config.models).map((m) => m.pseudonym).filter(Boolean).concat([config.planner.author]);
@@ -877,11 +872,10 @@ const gateAsked = { 'Ask the classifier with the Anthropic key': { statusCode: 2
 const settledRow = { gate_cost_usd: 0.0004, review_cost_usd: 0.08, cost_usd: 0.2, requests: 9, requests_unmetered: 0 };
 const closing = run(code('Close the budget'), {
   'Assess the budget': { held: updateHolds, lost: [] }, 'Assess the settling budget': { held: settleHolds, lost: [] }, 'Build the record': { row: settledRow },
-  'Start writer with the Anthropic key': { statusCode: 202, body: { run_id: 'r1' } }, 'Ask the reviewer': { statusCode: 200 }, ...gateAsked,
+  'Start writer with the Anthropic key': { statusCode: 202, body: { run_id: 'r1' } }, ...gateAsked,
 }, {}).map((i) => i.json);
 ok('the gate\'s hold and the settling holds are all closed, each at what it cost', closing.length === settleHolds.length + 1
-  && closing.find((c) => c.ref === updateHolds[0].ref).usd === 0.0004 && closing.find((c) => c.ref === settleRun.ref).usd === 0.2
-  && Math.abs(closing.find((c) => c.ref === settleReview.ref).usd - 0.08) < 1e-9, JSON.stringify(closing));
+  && closing.find((c) => c.ref === updateHolds[0].ref).usd === 0.0004 && closing.find((c) => c.ref === settleRun.ref).usd === 0.2, JSON.stringify(closing));
 for (const c of closing) ok('the settle for ' + c.ref + ' is one the control service takes', takes(() => controlCheck.parseSettleRequest(asSent(jsonBodyOf('Settle the budget', c)), isProvider)));
 const clean = run(code('Close the budget'), { 'Assess the budget': { held: updateHolds, lost: [] }, 'Build the record': { row: { gate_cost_usd: 0.0003 } }, ...gateAsked }, {}).map((i) => i.json);
 ok('an update that merged cleanly closes the gate\'s hold at what the gate cost, and nothing else', clean.length === 1 && clean[0].ref === updateHolds[0].ref && clean[0].usd === 0.0003, JSON.stringify(clean));
@@ -942,22 +936,33 @@ const writePush = run(code('Check push'), { 'Assess run': { head_sha: MERGED } }
 ok('a write whose branch is on GitHub already with other commits ends with merge_not_fast_forward', writePush.ok === false && writePush.cause === 'merge_not_fast_forward');
 
 // ---- the review of a settled merge
-const change = { statusCode: 200, body: { diff: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', files: [{ status: 'M', path: 'src/a.ts' }], commits: [{ message: 'Settle', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+const change = { statusCode: 200, body: { head: SETTLED, diff: 'diff --git a/src/a.ts b/src/a.ts\n+x\n', files: [{ status: 'M', path: 'src/a.ts' }], commits: [{ message: 'Settle', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+// What the review of a settled merge reads of the earlier nodes: the workspace and its merge, the commit the check passed
+// and the review's own hold.
+const reviewSteps = { 'Prepare run': { ...conflictPrep, review_base: MAIN }, 'Assess the update': { ok: true, head_sha: SETTLED }, 'Plan the spend': [{ kind: 'run', ref: 'e501-20261204T105243-review', parts: [{ what: 'review' }] }] };
 const planRow = { tests_tag: 'tests/ROA-30/v1', head_sha: commitOf('tests/ROA-30/v1'), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-30/a.test.mts', name: 'works' }] }] }) };
-const compose = (pick) => run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change }, planRow)[0].json;
+const compose = (pick) => run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': pick, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change, ...reviewSteps }, planRow)[0].json;
 const composed = compose({ ...update, criteria: ['1', '2'] });
-ok('a settled merge is reviewed without CI, which has not run on it', composed.wanted === true && composed.skipped === '' && composed.request !== null);
-ok('and the reviewer is told the agreed tests may show in the diff as added when they were agreed', composed.request.messages[0].content.includes('Where they appear in the diff, they come from the commit that added them'));
+ok('a settled merge is reviewed without CI, which has not run on it', composed.wanted === true && composed.skipped === '' && composed.start_body !== null, JSON.stringify([composed.cause, composed.detail]));
+const material = composed.start_body.review.material;
+ok('its reviewer is a run the runner takes, with only the tools that read, a check of its verdict and the review\'s own hold', takes(() => runnerCheck.parseRunRequest(composed.start_body, hosts)) === true
+  && composed.start_body.role === 'reviewer' && composed.start_body.answer_check.kind === 'review' && composed.start_body.answer_check.tries === config.reviewer.answer_tries
+  && composed.start_body.reservation_ref === 'e501-20261204T105243-review' && !('cost_usd' in composed.start_body.caps) && composed.start_body.review.base_sha === MAIN && composed.start_body.review.head_sha === SETTLED,
+  String(takes(() => runnerCheck.parseRunRequest(composed.start_body, hosts))));
+ok('and reads the agreed tests and the files that were in conflict from its material', material['tests.md'].includes('"works" in `test/acceptance/ROA-30/a.test.mts`') && material['conflicts.md'].includes('src/a.ts')
+  && material['change.md'].includes('+x') && Object.keys(material).sort().join() === 'change.md,conflicts.md,issue.md,tests.md');
+const movedHead = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': { ...change, body: { ...change.body, head: sha('7') } }, ...reviewSteps }, planRow)[0].json;
+ok('a workspace whose head is not the commit the check passed is not reviewed', movedHead.wanted === false && movedHead.cause === 'review_error' && /not at the commit that was checked/.test(movedHead.detail));
 ok('a written change still waits for CI', compose({ ...write, criteria: ['1'] }).wanted === false);
-const otherPlan = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change }, { ...planRow, head_sha: sha('1') })[0].json;
+const otherPlan = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') }, 'Get the change for review': change, ...reviewSteps }, { ...planRow, head_sha: sha('1') })[0].json;
 ok('a plan from a planning that did not make the tagged commit is not used', otherPlan.wanted === false && /the plan behind tests\/ROA-30\/v1 was not found/.test(otherPlan.detail), JSON.stringify([otherPlan.wanted, otherPlan.detail]));
 // The gate and the reviewer read the issue from the same node, as Linear gave it at the start of this execution.
 const nowRead = { ...issueOf('ROA-30', 'A title changed since'), text: '### 1. It works as it reads now', labels: ['Feature', 'Maintainer'] };
 const gateRequest = run(code('Compose the gate'), { 'Parse configuration': base, 'Pick one issue': update, 'Choose the issue': { issue: nowRead } }, {})[0].json;
-const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: nowRead }, 'Get the change for review': change }, planRow)[0].json;
+const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: nowRead }, 'Get the change for review': change, ...reviewSteps }, planRow)[0].json;
 ok('the reviewer of a settled merge reads the issue text the gate read in the same execution', gateRequest.request.messages[0].content.includes(nowRead.text)
-  && reviewRequest.request.messages[0].content.includes(nowRead.text) && reviewRequest.request.messages[0].content.includes('A title changed since') && gateRequest.model_id === config.gate.classifier.model);
-ok('the review reads the update against the default branch\'s head', paramsOf(F, 'Get the change for review').url.endsWith('/diff?for=review&base={{ $("Prepare run").first().json.review_base }}'));
+  && reviewRequest.start_body.review.material['issue.md'].includes(nowRead.text) && reviewRequest.start_body.review.material['issue.md'].includes('A title changed since') && gateRequest.model_id === config.gate.classifier.model);
+ok('the review reads the update against the default branch\'s head, from the workspace the execution that took it over was handed', paramsOf(F, 'Get the change for review').url.endsWith('/diff?for=review&base={{ ($("Pick one issue").first().json.takeover || $("Prepare run").first().json).review_base }}'));
 
 // ---------------------------------------------------------------- the record and the comment on the issue
 

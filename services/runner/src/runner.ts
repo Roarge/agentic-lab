@@ -916,7 +916,7 @@ export class Runner {
           author_name: c.info.author_name,
           date: c.info.author_date,
         }));
-        return { diff, files, commits };
+        return { base: from, head: ws.head_sha, diff, files, commits };
       }
       return { base: from, head: ws.head_sha, files, diff };
     });

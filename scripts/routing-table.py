@@ -724,7 +724,7 @@ def inputs_digest():
 
 def generated():
     routing, _, loop, seeds = load()
-    log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+    log = results.run_log()
     return table(routing, seeds, load_models(), loop, log, split_of_each_issue(), results.load_findings(log), inputs_digest())
 
 
@@ -1012,7 +1012,7 @@ def main():
     wrong = problems(routing, models, loop, seeds)
     if wrong:
         sys.exit("config/routing.yaml:\n" + "\n".join(f"  {w}" for w in wrong))
-    log = results.lines_of(results.RECORDS / "run-log" / "rows.jsonl")
+    log = results.run_log()
     sources = yaml.safe_load((results.RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
     snapshots = [json.loads((results.RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources]
     the_table = generated()

@@ -279,6 +279,7 @@ describe('a refused token on the routes that reach the remote', () => {
 
     // The lock was released: the workspace takes a locked call at once.
     assert.equal((await runner.diff(id, undefined, false))['head'], head);
+    assert.equal((await runner.diff(id, undefined, true))['head'], head, 'the review form names the head it was read at');
     assert.ok(!logs.join('\n').includes(STALE) && !logs.join('\n').includes(GOOD));
     // 403 stays 502 for a push too.
     const forbidden = await refusedWith(runner.push(id, { branch: 'issue/other', expect_sha: head, force: false }, new Secret(FORBIDDEN)));

@@ -191,7 +191,7 @@ const assessReview = (p, cause) => {
   const outcome = cause === '' ? 'pass' : 'fail';
   const verdict = { statusCode: 200, body: { valid: true, outcome, model_outcome: outcome, downgraded: [], effective: { outcome, next_attempt: '', findings: cause === '' ? [] : [{ severity: 'blocking', message: 'm', rests_on: { kind: 'acceptance_criterion', criterion: '1' } }] } } };
   return run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': p, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
-    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Note the review run': { started: true, run_id: 'rv1' }, 'Get the review run': { statusCode: 200, body: { status: 'done', cost_usd: '0.3', result: { outcome: 'completed', turns: 12, final_message: '{}' }, verdict_findings: [], usage: { requests: { forwarded: 5, in_flight: 0, upstream_failures: 0, unmetered_success_responses: 0, incomplete_streams: 0 }, totals: { tokens: { input: 10, output: 10 } } } } },
     'Validate the verdict': verdict, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
 };
 ok('the review says when its failure sends the issue round, and the lane then opens no pull request', assessReview(first, 'review_blocking').returned === true && assessReview(last, 'review_blocking').returned === false
@@ -301,7 +301,7 @@ for (const label of ['same_author', 'stronger_author']) {
   const checked = checkReviewVerdict(schemas, answer, { criteria: ['1', '2'], tests: [], policy: fixturePolicy, changedPaths: ['src/forecast.ts', 'src/time.ts'], treePaths: undefined });
   const assessed = run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': first,
     'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: config.reviewer.model, effort: 'high' }, started_ms: Date.now() },
-    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Note the review run': { started: true, run_id: 'rv1' }, 'Get the review run': { statusCode: 200, body: { status: 'done', cost_usd: '0.3', result: { outcome: 'completed', turns: 12, final_message: answer }, verdict_findings: [], usage: {} } },
     'Validate the verdict': { statusCode: 200, body: { ...checked, policy_sha256: 'a'.repeat(64) } }, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
   const sent = rec(first, { ...ranOk, 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 1 }, 'Check push': { ok: true, sha: sha('a') },
     'Read CI': { done: true, conclusion: 'success' }, 'Assess the review': assessed });
@@ -339,10 +339,11 @@ const cont = pickWith({ rows: [plannedRow(), reviewedRow()] });
 const change = { statusCode: 200, body: { diff: 'diff --git a/src/forecast.ts b/src/forecast.ts\n@@ -1 +1,2 @@\n+a\n+b\ndiff --git a/test/acceptance/ROA-11/a.test.ts b/test/acceptance/ROA-11/a.test.ts\n@@ -0,0 +1 @@\n+t\n',
   files: [{ status: 'M', path: 'src/forecast.ts' }, { status: 'A', path: 'test/acceptance/ROA-11/a.test.ts' }], commits: [{ message: 'Read the forecast', author_name: 'Ines Calder', date: '2026-12-04' }] } };
 const planOf = { tests_tag: TAG, head_sha: commitOf(TAG), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-11/a.test.ts', name: 'works' }] }] }) };
-const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...cont, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': change,
-  'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
+const reviewRequest = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...cont, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': { ...change, body: { ...change.body, head: sha('5') } },
+  'Read CI': { done: true, conclusion: 'success' }, 'Prepare run': { workspace_id: 'w1', review_base: sha('4') }, 'Assess checks': { ok: true }, 'Assess run': { head_sha: sha('5') },
+  'Plan the spend': [{ kind: 'run', ref: 'e1-review', parts: [{ what: 'review' }] }] }, planOf)[0].json;
 ok('the reviewer is told nothing of the earlier review or of what a check printed', reviewRequest.wanted === true
-  && !JSON.stringify(reviewRequest.request).includes('The cache is never read') && !JSON.stringify(reviewRequest.request).includes('An earlier attempt'));
+  && !JSON.stringify(reviewRequest.start_body).includes('The cache is never read') && !JSON.stringify(reviewRequest.start_body).includes('An earlier attempt'), JSON.stringify([reviewRequest.cause, reviewRequest.detail]));
 const prOf = (p) => run(code('Compose pull request'), { 'Pick one issue': { ...p, pr_title: 'Read the forecast (ROA-11)', required_check: 'check', default_branch: 'main', issue: { ...p.issue, url: 'https://linear.app/x/ROA-11' } },
   'Assess run': { ...assessRun, metrics: { files_changed: 1, lines_added: 2, lines_deleted: 0, turns: 10 }, harness: '{}', summary: 'Reads the cache.' }, 'Assess checks': { verify_exit: 0, verify_ms: 5000 },
   'Check push': { sha: sha('5') }, 'Read CI': { conclusion: 'success' }, 'Assess the review': { note: 'A review of the change against the issue passed, with 0 comments.', review: { made: true, outcome: 'pass', findings: [], comments: 0, downgraded: 0 } },
@@ -391,16 +392,20 @@ const linearAnswer = (busy) => ({ data: { busy: { nodes: busy }, ready: { nodes:
   updatedAt: '2026-12-04T09:40:00.000Z', labels: { nodes: [{ name: 'Feature' }] }, inverseRelations: { nodes: [] } }] } } });
 const chosen = (busy) => run(code('Choose the issue'), { 'Parse configuration': base, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] } }, linearAnswer(busy));
 ok('an issue that went round is taken again like any ready issue', chosen([]).length === 1 && chosen([])[0].json.issue.key === 'ROA-11');
-ok('and not while another issue of the loop is in progress', chosen([{ identifier: 'ROA-12' }]).length === 0);
+const busy = chosen([{ id: 'uuid-ROA-12', identifier: 'ROA-12', number: 12, title: 'Busy', description: 'x', url: 'https://linear.app/x/ROA-12', team: { id: 't' }, labels: { nodes: [] } }]);
+ok('and an issue of the loop in progress is passed on only to be taken up as a review handed over, never a ready issue beside it', busy.length === 1 && busy[0].json.resume === true && busy[0].json.issue.key === 'ROA-12');
+const resumed = (rows) => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue: issueOf(), pull_request: null, resume: true }, 'Read the planned tests': rows }, tagsOf(TAG));
+ok('which Pick one issue ends quietly unless the latest row of the issue hands its review over', resumed([plannedRow(), attemptRow()]).length === 0 && resumed([plannedRow()]).length === 0
+  && resumed([plannedRow(), attemptRow({ outcome: 'reviewing' })]).length === 0);
 const later = pickWith({ rows: [plannedRow(), attemptRow({ verify_output: OUTPUT })] });
 ok('a later attempt asks the gate in its own execution, as a first does', later.attempt === 2 && later.ask_gate === true && first.ask_gate === true);
 const spendOf = (p, executionId) => run(code('Plan the spend'), { 'Parse configuration': base, 'Pick one issue': p, 'Choose the issue': { issue: issueOf() } }, {}, { executionId }).map((x) => x.json);
 const heldFirst = spendOf(first, 901);
 const heldLater = spendOf(later, 902);
 const shape = (holds) => JSON.stringify(holds.map((h) => [h.kind, h.provider, h.parts.map((x) => x.what)]));
-ok('and holds its own spend for the gate, the run and the review, under references of its own execution', shape(heldLater) === shape(heldFirst) && heldLater.length >= 2
+ok('and holds its own spend for the gate and the run, under references of its own execution, and its review in the execution that takes it up', shape(heldLater) === shape(heldFirst) && heldLater.length >= 2
   && heldLater.every((h) => h.ref.startsWith('e902-')) && heldFirst.every((h) => h.ref.startsWith('e901-')) && heldLater.some((h) => h.kind === 'run' && h.usd === config.run.caps.cost_usd)
-  && heldLater.some((h) => h.parts.some((x) => x.what === 'gate')) && heldLater.some((h) => h.parts.some((x) => x.what === 'review')), shape(heldLater));
+  && heldLater.some((h) => h.parts.some((x) => x.what === 'gate')) && !heldLater.some((h) => h.parts.some((x) => x.what === 'review')), shape(heldLater));
 const laterSteps = { ...checkFailed(), 'Assess run': { ...ranOk['Assess run'], metrics: { cost_usd: 0.25, requests: 3, requests_unmetered: 0 } }, 'Assess the gate': { ok: true, gate: { outcome: 'allow', cost_usd: 0.002 } },
   'Assess the budget': { ok: true, held: heldLater } };
 const laterRec = rec(later, laterSteps);
@@ -441,7 +446,8 @@ ok('the report after the row follows the check of the row', reportWiring === '' 
 const lostRow = takes(() => run(code('Check the row'), { 'Pick one issue': first, 'Build the record': roundRecord }, [{}]));
 ok('a row that is not taken stops the execution with nothing said in Linear, and says the issue is still in progress', typeof lostRow === 'string' && lostRow.includes('Nothing was said in Linear about this attempt')
   && lostRow.includes('In Progress with the ready label'), lostRow);
-ok('so the issue is never ready again while its attempt is missing from the count', chosen([{ identifier: 'ROA-11' }]).length === 0);
+ok('so the issue is never ready again while its attempt is missing from the count', chosen([{ id: 'uuid-ROA-11', identifier: 'ROA-11', number: 11, title: 'Read the forecast', description: 'x', url: 'u', team: { id: 't' }, labels: { nodes: [] } }])[0].json.resume === true
+  && resumed([plannedRow(), attemptRow()]).length === 0);
 const reportOf = (answer) => takes(() => run(code('Check the report'), { 'Pick one issue': first, 'Build the record': roundRecord, 'Report after the row': answer }, { statusCode: 200 }));
 ok('a report Linear did not take after the row stops the execution, so a notice says so', reportOf({ data: { commentCreate: { success: true }, issueUpdate: { success: true } } }) === true
   && reportOf({ errors: [{ message: 'x' }] }) !== true && reportOf({}) !== true);
@@ -486,7 +492,7 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
 ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
-ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
+ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
   && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
   && conditionText(F, 'Agreed and under the cap?') === '$json.tests_not_agreed !== true && $json.attempts_used !== true');
 ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third, last].every((x) => x.attempts_used === false)
@@ -717,7 +723,7 @@ ok('the runbook says the notes are scanned as the writer gets them', RUNBOOK.inc
 const notesScanNode = paramsOf(F, 'Scan the earlier notes');
 ok('the scan of the notes asks the runner, and comes before the workspace on every path to a writer', notesScanNode.url.endsWith('/identity-scan') && notesScanNode.jsonBody.includes('json.notes_scan')
   && notesScanNode.options.response.response.fullResponse === true && notesScanNode.options.response.response.neverError === true
-  && missingEdges(F, [['Marked?', 0, 'Scan the earlier notes'], ['Live run?', 1, 'Scan the earlier notes'], ['Scan the earlier notes', 0, 'Create workspace']]) === ''
+  && missingEdges(F, [['Marked?', 0, 'Review handed over?'], ['Review handed over?', 1, 'Scan the earlier notes'], ['Live run?', 1, 'Scan the earlier notes'], ['Scan the earlier notes', 0, 'Create workspace']]) === ''
   && JSON.stringify(sources(F, 'Create workspace')) === JSON.stringify([['Scan the earlier notes', 0]]));
 
 end();

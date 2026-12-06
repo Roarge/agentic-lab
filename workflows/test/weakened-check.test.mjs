@@ -131,7 +131,7 @@ ok('every path the runner lets into a change can be named by a finding on any ba
 ok('a path of Latin-1 letters and spaces passes the scan for letters, and one with a Cyrillic letter does not, so the request that lists it is refused before it is sent',
   !hasUnusualLetter(MAALINGER) && !hasUnusualLetter('features/steps/a b.steps.mts') && hasUnusualLetter('nodes/MetNo/' + ch(0x43e) + '.ts'));
 ok('the prompt has the reviewer write a path as the list of files gives it, since the diff quotes a name with letters outside ASCII',
-  prompt.includes('`path` is a file of the change, written exactly as in the list of files it touches.') && prompt.includes('where `file` is a file of the change, written exactly as in that list,'));
+  prompt.includes('`path` is a file of the change, written exactly as in the list of files in `change.md`.') && prompt.includes('where `file` is a file of the change, written exactly as in that list,'));
 
 // ---------------------------------------------------------------- the workflow: what a blocking weakened check does
 
@@ -158,12 +158,13 @@ ok('the first attempt may go round, the last may not', first.may_return === true
 // a JSON string with each such character escaped, and every other name as it is.
 const planOf = { tests_tag: TAG, head_sha: commitOf(TAG), plan: JSON.stringify({ criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-11/a.test.ts', name: 'works' }] }] }) };
 const filesShown = (paths) => {
-  const change = { statusCode: 200, body: { diff: 'diff --git a/x b/x\n', files: paths.map((p) => ({ status: 'A', path: p })), commits: [{ message: 'Read the forecast', author_name: 'Ines Calder', date: '2026-12-04' }] } };
+  const change = { statusCode: 200, body: { head: commitOf('head'), diff: 'diff --git a/x b/x\n', files: paths.map((p) => ({ status: 'A', path: p })), commits: [{ message: 'Read the forecast', author_name: 'Ines Calder', date: '2026-12-04' }] } };
   const asked = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...first, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': change,
-    'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
-  const text = asked.request.messages[0].content;
-  const from = text.indexOf('\n', text.indexOf('-----BEGIN FILES ')) + 1;
-  return { asked, lines: text.slice(from, text.indexOf('\n-----END FILES ', from)).split('\n') };
+    'Read CI': { done: true, conclusion: 'success' }, 'Prepare run': { workspace_id: 'w1', review_base: commitOf('start') }, 'Assess checks': { ok: true }, 'Assess run': { head_sha: commitOf('head') },
+    'Plan the spend': [{ kind: 'run', ref: 'e1-review', parts: [{ what: 'review' }] }] }, planOf)[0].json;
+  const text = asked.start_body.review.material['change.md'];
+  const from = text.indexOf('\n\n', text.indexOf('Each line gives')) + 2;
+  return { asked, text, lines: text.slice(from, text.indexOf('\n\n# The diff', from)).split('\n') };
 };
 const tricky = [...admitted, ' lead.ts', 'trail.ts ', '"quoted".ts', 'a' + ch(0x7f) + 'b', 'a' + ch(0x200b) + 'b', 'a' + ch(0x202e) + 'b.ts', 'a' + ch(0x2029) + 'b', 'a' + String.fromCodePoint(0xe0041) + 'b'];
 const shownList = filesShown(tricky);
@@ -173,7 +174,7 @@ ok('every name in the list of files the reviewer reads is on a line of its own a
 ok('a line holds no control or format character and no line separator, and a plain name is shown as it is', shownList.lines.every((l) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(l))
   && shownList.lines.includes('A ' + MAALINGER) && shownList.lines.includes('A features/steps/a b.steps.mts') && shownList.lines.includes('A nodes/MetNo/a' + tick + 'b.ts'));
 ok('the control service is sent the paths themselves', JSON.stringify(shownList.asked.check.changed_paths) === JSON.stringify(tricky), JSON.stringify(shownList.asked.check && Object.keys(shownList.asked.check)));
-ok('the reviewer is told how a name in double quotes is written', config.prompts.reviewer_task.includes('A path that would not show plainly on one line'));
+ok('the reviewer is told how a name in double quotes is written', shownList.text.includes('A path that would not show plainly on one line'));
 
 
 const weakened = (file = 'features/steps/extra.steps.mts', does = 'overrides_agreed_step') => ({ severity: 'blocking', message: 'The step files outrank the agreed ones.', path: file, rests_on: { kind: 'weakened_check', file, does } });
@@ -184,7 +185,7 @@ const assessReview = (p, findings) => {
   const outcome = blocking ? 'fail' : 'pass';
   const answer = { statusCode: 200, body: { valid: true, outcome, model_outcome: outcome, downgraded: [], effective: { outcome, next_attempt: blocking ? 'same_author' : null, findings } } };
   return run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': p, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
-    'Scan the review request': { statusCode: 200, body: { findings: [], mixed_script: [] } }, 'Ask the reviewer': { statusCode: 200, body: { stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } } },
+    'Note the review run': { started: true, run_id: 'rv1' }, 'Get the review run': { statusCode: 200, body: { status: 'done', cost_usd: '0.3', result: { outcome: 'completed', turns: 12, final_message: '{}' }, verdict_findings: [], usage: {} } },
     'Validate the verdict': answer, 'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
 };
 let a = assessReview(first, [weakened()]);
@@ -338,7 +339,7 @@ const pickCode = code('Pick one issue');
 const hiddenAt = pickCode.indexOf('const clean = (t) => String(t).replace(/');
 const HIDDEN_SRC = hiddenAt < 0 ? '' : pickCode.slice(pickCode.indexOf('[', hiddenAt), pickCode.indexOf(']/gu', hiddenAt) + 1);
 const HIDDEN = new RegExp(HIDDEN_SRC, 'u');
-const nodesWithHidden = ['Read the check output', 'Assess the review', 'Compose pull request', 'Build the record', 'Compose the review'];
+const nodesWithHidden = ['Read the check output', 'Assess the review', 'Compose pull request', 'Build the record'];
 ok('every node that prints or scans what a path or a finding holds takes out what clean takes out, with the same characters word for word',
   HIDDEN_SRC.length > 200 && nodesWithHidden.every((n) => code(n).includes('/' + HIDDEN_SRC + '/gu')), nodesWithHidden.filter((n) => !code(n).includes('/' + HIDDEN_SRC + '/gu')).join(', '));
 ok('plain takes them out before anything else, in Assess the review and in Compose pull request alike', ['Assess the review', 'Compose pull request'].every((n) => (plainOf(n) || '').startsWith('const plain = (t) => cut(inert(String(t).replace(/' + HIDDEN_SRC + '/gu, \'\')')));
@@ -422,38 +423,27 @@ ok('nine full blocking findings keep their strings at 1,000, a comment that no l
 ok('a string of a finding as the row keeps it is no longer than 1,000 characters of the cell, mark included', [heavy(1), full(1)].every((f) => strings(cellOf(first, [f, comment]).cell[0]).every((s) => widthOf(s) <= 1000)));
 
 // The scan of the request sees each name of the list as git gives it, as well as the escaped form the reviewer reads, and the
-// scans of the request and of the verdict see each line without the characters clean takes out, which the runner's scan does
-// not all take out itself.
+// The runner scans the material, the commits and every added line before the reviewer starts (D-092), and its tests hold
+// that scan. A refusal from it ends the review as one whose request did not pass its scan did before.
 const matcher = compileTerms(config.identity_terms);
 const hitsIn = (texts) => Object.entries(texts).flatMap(([name, text]) => scanText(matcher, text).map((h) => name + ':' + h.line));
 const hidden = [0x200b, 0xfff9, 0x600, 0x6dd, 0x13430, 0x110bd, 0x1, 0x7f, 0x9, 0xa].map((c) => String.fromCodePoint(c));
-for (const c of hidden) {
-  const p = 'nodes/cl' + c + 'aude.ts';
-  const sent = filesShown([p, 'src/plain.ts']).asked;
-  const found = hitsIn(sent.scan_body.texts);
-  ok('a name with U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ' inside a term is a hit of the scan of the request', found.length > 0, JSON.stringify([found, Object.keys(sent.scan_body.texts)]));
-}
-const plainNames = filesShown(['src/a.ts', MAALINGER, 'features/steps/a b.steps.mts']);
-ok('a list of plain names adds nothing to the scan, since each name is in the request as it is', JSON.stringify(Object.keys(plainNames.asked.scan_body.texts)) === JSON.stringify(['instructions', 'message'])
-  && hitsIn(plainNames.asked.scan_body.texts).length === 0);
-const escapedNames = filesShown(tricky);
-const rawText = escapedNames.asked.scan_body.texts.paths || '';
-ok('every name the list shows escaped is in the scan as git gives it, and every other name is in the request as it is', tricky.every((p) => (escapedNames.lines.includes('A ' + p)) || rawText.split('\n').includes(p) || rawText.includes(p)), rawText.slice(0, 200));
-const crlf = { statusCode: 200, body: { diff: 'diff --git a/x.txt b/x.txt\n' + Array.from({ length: 500 }, (x, i) => '+line ' + i + '\r').join('\n') + '\n', files: [{ status: 'A', path: 'x.txt' }], commits: [{ message: 'Lines', author_name: 'Ines Calder', date: '2026-12-04' }] } };
-const crlfAsked = run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': { ...first, criteria: ['1'] }, 'Choose the issue': { issue: issueOf() }, 'Get the change for review': crlf,
-  'Read CI': { done: true, conclusion: 'success' } }, planOf)[0].json;
-ok('a diff whose lines end in a carriage return adds nothing to the scan', JSON.stringify(Object.keys(crlfAsked.scan_body.texts)) === JSON.stringify(['instructions', 'message']), JSON.stringify(Object.keys(crlfAsked.scan_body.texts)));
 const refusedBy = run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': first, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, started_ms: Date.now() },
-  'Scan the review request': { statusCode: 200, body: { findings: [{ name: 'paths', line: 1, term_index: 3 }], mixed_script: [] } } }, {})[0].json;
-ok('a hit in a name as git gives it ends the attempt before the reviewer is asked, as any hit of the scan does', refusedBy.cause === 'review_request_refused' && refusedBy.review.made === false
-  && refusedBy.detail === JSON.stringify({ names: ['paths:1'], letters: [] }), JSON.stringify([refusedBy.cause, refusedBy.detail]));
+  'Note the review run': { started: true, run_id: 'rv1' }, 'Get the review run': { statusCode: 200, body: { status: 'failed', cause: 'review_material_named', findings: [{ rule: 'identity_term', path: 'change.md', line: 4, term_index: 3 }], cost_usd: '0', usage: {} } } }, {})[0].json;
+ok('a hit of the runner\'s scan ends the attempt before the reviewer starts, as any hit of the scan does', refusedBy.cause === 'review_request_refused' && refusedBy.review.made === false
+  && refusedBy.detail.startsWith('review_material_named [{"rule":"identity_term","path":"change.md","line":4,"term_index":3}]'), JSON.stringify([refusedBy.cause, refusedBy.detail]));
+const withheld = run(code('Assess the review'), { 'Parse configuration': base, 'Pick one issue': first, 'Compose the review': { wanted: true, cause: '', detail: '', skipped: '', reviewer: { model: 'claude-opus-5-5', effort: 'high' }, check: {}, started_ms: Date.now() },
+  'Note the review run': { started: true, run_id: 'rv1' }, 'Get the review run': { statusCode: 200, body: { status: 'done', result: { outcome: 'completed', final_message: '{}' }, verdict_findings: [{ rule: 'identity_term', path: 'final_message', line: 1, term_index: 0 }], usage: {} } },
+  'Validate the verdict': { statusCode: 200, body: { valid: true, outcome: 'pass', model_outcome: 'pass', downgraded: [], effective: { outcome: 'pass', next_attempt: null, findings: [] } } },
+  'Scan the verdict': { statusCode: 200, body: { findings: [], mixed_script: [] } } }, {})[0].json;
+ok('a verdict the runner\'s scan found a name in is withheld, though the workflow\'s own scan found none', withheld.cause === 'review_withheld' && withheld.review.made === false, JSON.stringify([withheld.cause]));
 
 // The scan of the verdict, which an expression of the node Scan the verdict builds from the checked verdict.
 const verdictScanAt = SOURCE.indexOf("name: 'Scan the verdict'");
 const verdictBody = /jsonBody: expr\('\{\{ ([\s\S]*?) \}\}'\)/.exec(SOURCE.slice(verdictScanAt, verdictScanAt + 3000));
 const verdictExpr = verdictBody ? new Function("return '" + verdictBody[1] + "';")() : '';
 const verdictTexts = (effective) => JSON.parse(new Function('$json', '$', 'return (' + verdictExpr + ');')({ body: { effective } },
-  (n) => ({ first: () => ({ json: { scan_body: { terms: config.identity_terms } } }) }))).texts;
+  (n) => ({ first: () => ({ json: { terms: config.identity_terms } }) }))).texts;
 ok('the expression names the characters to take out with the same text as clean', verdictExpr.includes('new RegExp(' + JSON.stringify(HIDDEN_SRC) + ', "gu")'));
 // A tab or a line break inside a term of the reviewer's text is printed as a space, so it shows no term, and it is not taken out.
 for (const c of hidden.filter((x) => x !== ch(9) && x !== ch(10))) {
