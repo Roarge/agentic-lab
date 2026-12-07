@@ -7,7 +7,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 ### Changed
 
 - Section 2 of the specification gives Text Forecast Get the action label "Get a text forecast for an area", which the node's lint accepts, in place of "Get a text forecast for Norwegian areas", which it refuses. m16 (ROA-75) now asks for three operation values and the Ocean Forecast label only, no longer depends on x01, and was filed again in Linear with the title "Operation values and an action label differ from the specification" (D-102).
-- `scripts/check-backlog.py` fails on an action label, in section 2 or in a column `action` of an issue's Examples tables, that the lint rule `node-param-operation-option-action-miscased` would refuse (D-102).
+- `scripts/check-backlog.py` fails on an action label that the lint rule `node-param-operation-option-action-miscased` would refuse, in section 2, in a column `action` of an issue's table or quoted after "action" or "action label" in a step or in prose, and on a row of such a table whose cells do not match its head. The reading is in `scripts/action_labels.py`, with its cases in `scripts/test_action_labels.py` (D-102).
 
 ### Fixed
 
