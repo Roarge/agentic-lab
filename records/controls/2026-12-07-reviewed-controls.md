@@ -1,6 +1,6 @@
 # Reviewed controls, 7 December 2026
 
-The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97.
+The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests once in pull request 103.
 
 ## What a review handover carries
 
@@ -69,3 +69,29 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | The steps for a row at `reviewing` with no execution running applied also to a handover row a later row names in `review_of`, where ending it by hand would undo the fourth step | Nit | The paragraph applies only while no later row names the row |
 | The fourth step sent an update taken over to the steps for an update that is no takeover, which offer Todo with the label | Nit | The step says where the report of an update taken over puts the issue, and that those steps do not apply |
 | This record gave no commit for the builder's tests and left the third pass blank | Nit | Both as above |
+
+## The type check of a planner's tests
+
+| | |
+|---|---|
+| Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors only from code still to be written under `nodes/` or `credentials/` is never refused (D-108) |
+| Code | `services/runner/src/typecheck.ts`, with its use in `answers.ts`, `testsbefore.ts` and `runner.ts`, and `services/runner/test/typecheck.test.ts` |
+| Built by | `claude-opus-5-5`, effort not recorded |
+| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused |
+| Attacked by | Model and effort not recorded, given the code and the properties to break and not the builder's account of it |
+| Passes | One, at `6ade67e`. Its findings were fixed in the same pull request |
+
+### The review of pull request 103, at `6ade67e`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A field not written yet, read by taking apart a value of the node's type, as `const { etag } = first!` or in a loop over `storedEntries(...)`, was the set's own, since the walk never read the value a pattern takes apart | Must fix | A member a type lacks is judged by the object's own type, its name and the call that gives it, whether read with a dot, with brackets or in a pattern |
+| TS2554 for two extra arguments or more was the set's own, since the error then covers the call itself, which the walk only read as a parent | Must fix | A call at the error is read as a call |
+| The return of a function of the node, given to a variable of another declared type, was the set's own, though the change may give the function that type | Must fix | At a variable's name or type the walk reads the value it is given, as a call when it is one |
+| A project file that is not JSON, or that leaves out the set's files, gave a check that passed with nothing checked | Must fix | Either gives no verdict, `config_errors` or `set_not_in_project`, which ends the check before the tag as `tests_check_error` |
+| A broken base or option of the default branch's configuration gave errors such as TS5097 in the set's files, counted as its own, so every set would be refused and its planner told to mend what it cannot touch | Must fix | An error of the configuration or an option, without a file or TS5000 to TS6999, gives no verdict, `config_errors` |
+| A misspelt member of a library's type, as `expect(storedEntries({})).toHaveLenght(1)`, was explained by the node's type among its type arguments | Nit | A member is judged by the object's own type without its type arguments |
+| A set that declares a library's module again raised errors in other files, which judged nothing | Nit | Errors outside that are there only with the set refuse it, found by building the program again without the set |
+| `// @ts-nocheck` and `@ts-ignore` silence the set's errors | Nit | Not refused, since they silence the writer's check alike, and named in D-108 |
+| A test of the runner removed a symbolic link with `rmSync`, which Node 24.11 refuses on the host | Nit | `unlinkSync` |
+| The workflow words a `typecheck_` error as a suite that could not be read | Nit | Left as it is, since it is the workflow's text and the change does not touch the workflow. The runbook says how to read it |

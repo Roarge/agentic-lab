@@ -249,12 +249,12 @@ describe('a report counts only as the one block of standard output that carries 
 describe('the type check of the head in the answer (D-108)', () => {
   const own = 'test/acceptance/ROA-7/';
   const fit = classify([], [file(own + 'a.test.mts', [['a', 'failed', 'AssertionError: x']])], 'ROA-7');
-  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 3, listed });
+  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 3, listed, problem: null, raised: 0, raised_listed: [] });
 
   it('keeps a set fit when no error is its own, and says what the check found', () => {
     const a = withTypeErrors(fit, report([{ file: own + 'a.steps.mts', line: 1, column: 1, code: 2307, message: 'Cannot find module', own: false }]));
     assert.deepEqual([a.fit, a.reasons, a.refused], [true, [], []]);
-    assert.deepEqual(a.typecheck, { project: 'tsconfig.typecheck.json', set_files: 1, errors: 1, own: 0 });
+    assert.deepEqual(a.typecheck, { project: 'tsconfig.typecheck.json', set_files: 1, errors: 1, own: 0, raised: 0 });
   });
 
   it('refuses a set with an error of its own, and names it by file, line, column and code after the tests already named', () => {
@@ -267,6 +267,28 @@ describe('the type check of the head in the answer (D-108)', () => {
     const b = withTypeErrors(unfit, report([{ file: own + 'a.steps.mts', line: 2, column: 1, code: 2304, message: 'm', own: true }]));
     assert.deepEqual(b.reasons, ['none_fail', 'skipped', 'type_errors']);
     assert.equal(b.refused.length, 20);
+  });
+});
+
+describe('errors the set raises outside it, in the answer (D-108)', () => {
+  const own = 'test/acceptance/ROA-7/';
+  const fit = classify([], [file(own + 'a.test.mts', [['a', 'failed', 'AssertionError: x']])], 'ROA-7');
+
+  it('refuses a set that raises errors in other files, and names them after its own', () => {
+    const report: TypecheckReport = {
+      project: 'tsconfig.json',
+      problem: null,
+      set_files: 2,
+      errors: 0,
+      own: 0,
+      outside: 214,
+      raised: 214,
+      listed: [],
+      raised_listed: [{ file: 'test/other.mts', line: 1, column: 10, code: 2305, message: 'm' }],
+    };
+    const a = withTypeErrors(fit, report);
+    assert.deepEqual([a.fit, a.reasons, a.refused], [false, ['type_errors'], [{ file: 'test/other.mts', name: '1:10 TS2305', kind: 'type_error' }]]);
+    assert.deepEqual(a.typecheck, { project: 'tsconfig.json', set_files: 2, errors: 0, own: 0, raised: 214 });
   });
 });
 

@@ -21,7 +21,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { readUntrusted, UnsafeFileError } from './fsutil.js';
-import { typeErrorLines, type TypecheckOutcome } from './typecheck.js';
+import { setFaults, typeErrorLines, type TypecheckOutcome } from './typecheck.js';
 
 /** What a run request asks to have checked, and how often the answer may be asked for again. */
 export type AnswerCheckRequest = PlanCheckRequest | ReviewCheckRequest;
@@ -81,7 +81,7 @@ export interface AnswerCheckRecord {
    * The type check of the planner's copy made beside the plan (D-108): the errors in files of the set and those the
    * missing implementation cannot explain, or why none was made. Absent for a check that had none.
    */
-  typecheck?: { errors: number; own: number } | { error: string };
+  typecheck?: { errors: number; own: number; raised: number } | { error: string };
 }
 
 /** The rule an answer check records when the planner's test files have type errors of their own (D-108). */
@@ -486,8 +486,8 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
       })();
       const [answer, types] = await Promise.all([asked, typed]);
       const typeLines = types?.kind === 'checked' ? typeErrorLines(types.report) : [];
-      const typeOwn = types?.kind === 'checked' ? types.report.own : 0;
-      if (types !== null) record.typecheck = types.kind === 'checked' ? { errors: types.report.errors, own: types.report.own } : { error: types.error };
+      const typeOwn = types?.kind === 'checked' ? setFaults(types.report) : 0;
+      if (types !== null) record.typecheck = types.kind === 'checked' ? { errors: types.report.errors, own: types.report.own, raised: types.report.raised } : { error: types.error };
       if (answer.kind === 'checked') {
         const valid = answer.valid && typeOwn === 0;
         record.valid = valid;

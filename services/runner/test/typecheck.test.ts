@@ -33,6 +33,9 @@ function project(files: Record<string, string>): string {
   return root;
 }
 
+/** The report of a repository where nothing was checked. */
+const NOTHING: TypecheckReport = { project: null, problem: null, set_files: 0, errors: 0, own: 0, outside: 0, raised: 0, listed: [], raised_listed: [] };
+
 const TSCONFIG = JSON.stringify({
   compilerOptions: { strict: true, noEmit: true, target: 'es2022', lib: ['es2022'], module: 'preserve', moduleResolution: 'bundler', allowImportingTsExtensions: true, types: [] },
   include: ['nodes/**/*', 'test/**/*'],
@@ -44,10 +47,29 @@ const TSCONFIG = JSON.stringify({
 const REPO: Record<string, string> = {
   'tsconfig.typecheck.json': TSCONFIG,
   'nodes/Thing/impl.ts': 'export class Thing {\n  run(): number {\n    return 1;\n  }\n}\nexport function make(a: number, opts?: { size: number }): number {\n  return a + (opts?.size ?? 0);\n}\n',
+  'nodes/Thing/store.ts': [
+    'export interface StoredResponse {\n  url: string;\n}',
+    'export function storedEntries(data: object): StoredResponse[] {\n  void data;\n  return [];\n}',
+    "export const creditSource = { name: 'MET' };",
+    'export function fieldNames(text: string): string[] {\n  return text.split(\',\');\n}',
+    'export function normalisedUrl(url: string): string {\n  return url;\n}',
+    'export function prepareDate(text: string): string {\n  return text;\n}',
+    '',
+  ].join('\n'),
   'node_modules/hooks/package.json': '{"name":"hooks","types":"index.d.ts"}\n',
-  'node_modules/hooks/index.d.ts': 'export type HookFunction = (state: unknown) => Promise<void>;\nexport declare function After(f: HookFunction): void;\nexport declare function expectIt(v: unknown): { toBe(w: unknown): void };\n',
+  'node_modules/hooks/index.d.ts': [
+    'export type HookFunction = (state: unknown) => Promise<void>;',
+    'export declare function After(f: HookFunction): void;',
+    'export declare function expectIt(v: unknown): { toBe(w: unknown): void };',
+    'export interface Assertion<T> {\n  toBe(w: T): void;\n  toHaveLength(n: number): void;\n}',
+    'export declare function expect<T>(v: T): Assertion<T>;',
+    'export interface Mock<T extends (...a: never[]) => unknown> {\n  (...a: Parameters<T>): ReturnType<T>;\n  mockReturnValue(v: ReturnType<T>): void;\n}',
+    'export declare function fn<T extends (...a: never[]) => unknown>(f: T): Mock<T>;',
+    '',
+  ].join('\n'),
   'test/acceptance/ROA-1/a.steps.mts': [
-    "import { After, expectIt } from 'hooks';",
+    "import { After, expect, expectIt, fn } from 'hooks';",
+    "import { creditSource, fieldNames, normalisedUrl, prepareDate, storedEntries } from '../../../nodes/Thing/store.ts';",
     "import { trigger } from '../../../nodes/Thing/trigger.ts'; // implementation: a module not written yet",
     "import { Thing, make, makeMore } from '../../../nodes/Thing/impl.ts'; // implementation: a name not exported yet",
     "import { help } from '../../support/missing.mts'; // own: a module outside the implementation",
@@ -59,7 +81,17 @@ const REPO: Record<string, string> = {
     'After((state: unknown) => { void state; }); // own: a hook that returns no promise',
     'expectIt(1).toBeFancy(); // own: a member a library does not have',
     "const count: number = 'three'; // own: the set's own types",
-    'void trigger; void makeMore; void help; void thing; void count;',
+    "const [first] = storedEntries({}); const { etag } = first!; // implementation: a field not written yet, taken apart",
+    "for (const { etag: tag } of storedEntries({})) void tag; // implementation: a field not written yet, taken apart in a loop",
+    "const { brandNew } = creditSource; // implementation: a field an object of the implementation does not have yet",
+    "fieldNames('a,b', ',', { trim: true }); // implementation: two arguments the function does not take yet",
+    "const day: Date | undefined = prepareDate('2026-12-07'); // implementation: a return the change gives another type",
+    "prepareDate('2026-12-07').getTime(); // implementation: a member of a return the change gives another type",
+    "void creditSource['newKey']; // implementation: a key the object does not have yet",
+    "expect(storedEntries({})).toHaveLenght(1); // own: a library's member misspelt, on a type made of the implementation's",
+    "fn(normalisedUrl).mockReturnValu('x'); // own: a library's member misspelt, on a mock of the implementation",
+    "const { toHaveLenght } = expect(storedEntries({})); // own: a library's member misspelt, taken apart",
+    'void trigger; void makeMore; void help; void thing; void count; void etag; void brandNew; void day; void toHaveLenght;',
     '',
   ].join('\n'),
   'test/acceptance/ROA-2/other.mts': "const wrong: number = 'x';\nvoid wrong;\n",
@@ -113,13 +145,73 @@ describe('which type errors in a set are its own (D-108)', () => {
     const root = project({ ...rest, 'tsconfig.json': config ?? '' });
     assert.equal(typecheckSet(ts, root, 'ROA-1', 200, 500).project, 'tsconfig.json');
     const bare = project(rest);
-    assert.deepEqual(typecheckSet(ts, bare, 'ROA-1', 200, 500), { project: null, set_files: 0, errors: 0, own: 0, outside: 0, listed: [] });
+    assert.deepEqual(typecheckSet(ts, bare, 'ROA-1', 200, 500), NOTHING);
   });
 
   it('lists at most the number it is given, the set\'s own first, and cuts a long message', () => {
     const report = typecheckSet(ts, project(REPO), 'ROA-1', 2, 30);
     assert.equal(report.listed.length, 2);
     assert.ok(report.listed.every((e) => e.own && e.message.length <= 30 && e.message.endsWith('...')));
+  });
+});
+
+describe('a type check that cannot judge the set gives no verdict (D-108)', () => {
+  const SET = "import { make } from '../../../nodes/Thing/impl.ts';\nmake(1);\n";
+  const base = { ...REPO, 'test/acceptance/ROA-1/a.steps.mts': SET };
+  const config = (over: Record<string, unknown>, extra: Record<string, unknown> = {}): string => {
+    const parsed = JSON.parse(TSCONFIG) as { compilerOptions: Record<string, unknown> };
+    return JSON.stringify({ ...parsed, ...extra, compilerOptions: { ...parsed.compilerOptions, ...over } });
+  };
+
+  it('gives a problem for a project file that is not JSON, that names a file or an option that is not there, or a bad option', () => {
+    const cases: Record<string, string> = {
+      'not JSON': '{ "compilerOptions": ',
+      'a base that is not there': config({}, { extends: './missing.json' }),
+      'an option that is not there': config({ noSuchOption: true }),
+      'a value an option does not take': config({ module: 'bogus' }),
+    };
+    for (const [name, text] of Object.entries(cases)) {
+      const report = typecheckSet(ts, project({ ...base, 'tsconfig.typecheck.json': text }), 'ROA-1', 200, 500);
+      assert.equal(report.problem, 'config_errors', name + ': ' + JSON.stringify(report));
+    }
+  });
+
+  it('gives a problem for an error that an option causes in every file, never one of the set\'s own', () => {
+    // Without allowImportingTsExtensions, each import of a .ts file is TS5097, in the set and outside it alike.
+    const report = typecheckSet(ts, project({ ...base, 'tsconfig.typecheck.json': config({ allowImportingTsExtensions: false }) }), 'ROA-1', 200, 500);
+    assert.deepEqual([report.problem, report.own], ['config_errors', 0]);
+  });
+
+  it('gives a problem when the project does not hold every file of the set', () => {
+    const none = typecheckSet(ts, project({ ...base, 'tsconfig.typecheck.json': config({}, { include: ['nodes/**/*'] }) }), 'ROA-1', 200, 500);
+    assert.deepEqual([none.problem, none.set_files], ['set_not_in_project', 0]);
+    const some = typecheckSet(ts, project({ ...base, 'tsconfig.typecheck.json': config({}, { include: ['nodes/**/*', 'test/**/*.mts'] }), 'test/acceptance/ROA-1/b.test.ts': 'export {};\n' }), 'ROA-1', 200, 500);
+    assert.deepEqual([some.problem, some.set_files], ['set_not_in_project', 1]);
+    // A set without a TypeScript file, only a feature, is held as it is.
+    const { 'test/acceptance/ROA-1/a.steps.mts': _, ...noTs } = base;
+    void _;
+    const features = typecheckSet(ts, project({ ...noTs, 'test/acceptance/ROA-1/a.feature': 'Feature: x\n' }), 'ROA-1', 200, 500);
+    assert.deepEqual([features.problem, features.set_files], [null, 0]);
+  });
+});
+
+describe('errors the set raises outside its own files (D-108)', () => {
+  const OUTSIDE = "import { After } from 'hooks';\nAfter(async () => {});\n";
+
+  it('counts an error elsewhere that is there only with the set, such as a library the set declares again', () => {
+    const report = typecheckSet(ts, project({
+      ...REPO,
+      'test/other.mts': OUTSIDE,
+      'test/acceptance/ROA-1/a.steps.mts': "import { make } from '../../../nodes/Thing/impl.ts';\nmake(1);\n",
+      'test/acceptance/ROA-1/hooks.d.ts': "declare module 'hooks' {\n  export const unrelated: number;\n}\n",
+    }), 'ROA-1', 200, 500);
+    assert.deepEqual([report.own, report.raised, report.outside], [0, 1, 2], JSON.stringify(report));
+    assert.deepEqual(report.raised_listed.map((e) => [e.file, e.line, e.code]), [['test/other.mts', 1, 2305]]);
+  });
+
+  it('raises nothing for errors elsewhere that are there without the set too', () => {
+    const report = typecheckSet(ts, project({ ...REPO, 'test/other.mts': OUTSIDE, 'test/acceptance/ROA-1/a.steps.mts': "import { make } from '../../../nodes/Thing/impl.ts';\nmake(1);\n" }), 'ROA-1', 200, 500);
+    assert.deepEqual([report.raised, report.outside, report.raised_listed], [0, 1, []]);
   });
 });
 
@@ -145,7 +237,14 @@ describe('the script the runner mounts into a verify container', () => {
 
   it('reports no project for a repository without the typescript package', () => {
     const r = run(project(REPO), 'ROA-1');
-    assert.deepEqual(readTypecheck(r.code, false, r.stdout, 'ROA-1'), { kind: 'checked', report: { project: null, set_files: 0, errors: 0, own: 0, outside: 0, listed: [] } });
+    assert.deepEqual(readTypecheck(r.code, false, r.stdout, 'ROA-1'), { kind: 'checked', report: NOTHING });
+  });
+
+  it('gives no verdict on a problem of the project, which the runner reads as a check that could not be made', () => {
+    const root = project({ ...REPO, 'tsconfig.typecheck.json': '{ "compilerOptions": ' });
+    symlinkSync(TYPESCRIPT, path.join(root, 'node_modules', 'typescript'));
+    const r = run(root, 'ROA-1');
+    assert.deepEqual(readTypecheck(r.code, false, r.stdout, 'ROA-1'), { kind: 'unavailable', error: 'config_errors' });
   });
 
   it('is made only for an issue key', () => {
@@ -157,6 +256,9 @@ describe('the script the runner mounts into a verify container', () => {
 describe('the report as the runner reads it', () => {
   const report = (over: Partial<TypecheckReport> = {}): TypecheckReport => ({
     project: 'tsconfig.typecheck.json',
+    problem: null,
+    raised: 0,
+    raised_listed: [],
     set_files: 1,
     errors: 1,
     own: 1,
@@ -189,8 +291,24 @@ describe('the report as the runner reads it', () => {
       report({ project: '../x' }),
       { ...report(), set_files: -1 },
       { ...report(), listed: [{ ...report().listed[0]!, own: 'yes' }] },
+      { ...report(), problem: 'something_else' },
+      report({ raised: 2, outside: 1 }),
+      report({ outside: 1, raised: 0, raised_listed: [{ file: 'test/other.mts', line: 1, column: 1, code: 2305, message: 'm' }] }),
+      report({ outside: 1, raised: 1, raised_listed: [{ file: 'test/acceptance/ROA-1/a.mts', line: 1, column: 1, code: 2305, message: 'm' }] }),
+      report({ outside: 1, raised: 1, raised_listed: [{ file: '/etc/x', line: 1, column: 1, code: 2305, message: 'm' }] }),
+      { ...report(), raised_listed: undefined },
     ];
     for (const r of bad) assert.deepEqual(readTypecheck(0, false, out(r), 'ROA-1'), { kind: 'unavailable', error: 'report_unreadable' }, JSON.stringify(r));
+  });
+
+  it('gives the problem the script named as the reason the check could not be made, and counts nothing', () => {
+    assert.deepEqual(readTypecheck(0, false, out(report({ problem: 'config_errors' })), 'ROA-1'), { kind: 'unavailable', error: 'config_errors' });
+    assert.deepEqual(readTypecheck(0, false, out(report({ problem: 'set_not_in_project' })), 'ROA-1'), { kind: 'unavailable', error: 'set_not_in_project' });
+  });
+
+  it('takes errors raised outside the set, at a plain path outside it', () => {
+    const r = report({ outside: 2, raised: 1, raised_listed: [{ file: 'test/other.mts', line: 1, column: 10, code: 2305, message: 'm' }] });
+    assert.deepEqual(readTypecheck(0, false, out(r), 'ROA-1'), { kind: 'checked', report: r });
   });
 
   it('makes a message one plain line', () => {
@@ -203,18 +321,27 @@ describe('what the planner is told of its type errors', () => {
   const e = (n: number, own: boolean) => ({ file: 'test/acceptance/ROA-1/a.mts', line: n, column: 1, code: 2345, message: `Error ${String(n)}.`, own });
 
   it('names only the set\'s own errors, with the project file, and nothing when there are none', () => {
-    const lines = typeErrorLines({ project: 'tsconfig.typecheck.json', set_files: 1, errors: 2, own: 1, outside: 0, listed: [e(3, true), e(4, false)] });
+    const lines = typeErrorLines({ ...NOTHING, project: 'tsconfig.typecheck.json', set_files: 1, errors: 2, own: 1, listed: [e(3, true), e(4, false)] });
     assert.deepEqual(lines, [
       '- The type check of `tsconfig.typecheck.json` found 1 error in your test files that code still to be written under `nodes/` or `credentials/` cannot explain. Mend them in the test files and commit:',
       '  - `test/acceptance/ROA-1/a.mts` line 3, column 1: TS2345 Error 3.',
     ]);
-    assert.deepEqual(typeErrorLines({ project: 'tsconfig.json', set_files: 1, errors: 1, own: 0, outside: 0, listed: [e(4, false)] }), []);
+    assert.deepEqual(typeErrorLines({ ...NOTHING, project: 'tsconfig.json', set_files: 1, errors: 1, own: 0, listed: [e(4, false)] }), []);
   });
 
   it('names at most 20 and says how many more there are', () => {
     const listed = Array.from({ length: 30 }, (_, i) => e(i + 1, true));
-    const lines = typeErrorLines({ project: 'tsconfig.json', set_files: 1, errors: 30, own: 30, outside: 0, listed });
+    const lines = typeErrorLines({ ...NOTHING, project: 'tsconfig.json', set_files: 1, errors: 30, own: 30, listed });
     assert.equal(lines.length, 22);
     assert.equal(lines.at(-1), '  - And 10 more.');
+  });
+
+  it('names the errors the set raised in other files, and how many more there are', () => {
+    const raised = { file: 'test/other.mts', line: 1, column: 10, code: 2305, message: "Module 'hooks' has no exported member 'After'." };
+    assert.deepEqual(typeErrorLines({ ...NOTHING, project: 'tsconfig.json', set_files: 1, outside: 7, raised: 7, raised_listed: [raised] }), [
+      '- With your test files, the type check of `tsconfig.json` finds 7 errors in other files of the repository that it does not find without them. Change your test files so that they declare nothing the rest of the repository clashes with, and commit:',
+      "  - `test/other.mts` line 1, column 10: TS2305 Module 'hooks' has no exported member 'After'.",
+      '  - And 6 more.',
+    ]);
   });
 });

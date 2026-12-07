@@ -386,7 +386,7 @@ describe('the watch on a planning run\'s answers', () => {
 
 describe('the type check of the planner\'s tests beside its plan (D-108)', () => {
   const typeError = { file: 'test/acceptance/ROA-14/trigger.steps.mts', line: 84, column: 7, code: 2345, message: "Argument of type '(state: State) => void' is not assignable to parameter of type 'HookFunction'.", own: true };
-  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 0, listed });
+  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 0, listed, problem: null, raised: 0, raised_listed: [] });
   const TYPE_LINES =
     '- The type check of `tsconfig.typecheck.json` found 1 error in your test files that code still to be written under `nodes/` or `credentials/` cannot explain. Mend them in the test files and commit:\n' +
     "  - `test/acceptance/ROA-14/trigger.steps.mts` line 84, column 7: TS2345 Argument of type '(state: State) => void' is not assignable to parameter of type 'HookFunction'.";
@@ -424,8 +424,8 @@ describe('the type check of the planner\'s tests beside its plan (D-108)', () =>
     assert.deepEqual(
       records.map((r) => [r.valid, r.findings, r.rules, r.typecheck]),
       [
-        [false, 1, [TYPE_ERROR_RULE], { errors: 2, own: 1 }],
-        [true, 0, [], { errors: 1, own: 0 }],
+        [false, 1, [TYPE_ERROR_RULE], { errors: 2, own: 1, raised: 0 }],
+        [true, 0, [], { errors: 1, own: 0, raised: 0 }],
       ],
     );
   });
@@ -441,7 +441,7 @@ describe('the type check of the planner\'s tests beside its plan (D-108)', () =>
     assert.deepEqual(
       records.map((r) => [r.valid, r.findings, r.rules, r.typecheck]),
       [
-        [false, 2, ['maxLength', TYPE_ERROR_RULE], { errors: 1, own: 1 }],
+        [false, 2, ['maxLength', TYPE_ERROR_RULE], { errors: 1, own: 1, raised: 0 }],
         [false, 1, ['maxLength'], { error: 'timed_out' }],
       ],
     );
@@ -458,9 +458,25 @@ describe('the type check of the planner\'s tests beside its plan (D-108)', () =>
       records.map((r) => [r.valid, r.rules, r.detail, r.typecheck]),
       [
         [true, [], undefined, { error: 'no_slot' }],
-        [false, [TYPE_ERROR_RULE], 'the control service did not answer', { errors: 1, own: 1 }],
+        [false, [TYPE_ERROR_RULE], 'the control service did not answer', { errors: 1, own: 1, raised: 0 }],
       ],
     );
+  });
+
+  it('asks again for a plan whose tests raise type errors in other files, though none is in the tests themselves', async () => {
+    const raised = { file: 'test/other.mts', line: 1, column: 10, code: 2305, message: "Module 'quickpickle' has no exported member 'After'." };
+    const { checks, records } = await watched(
+      [{ kind: 'checked', valid: true, findings: [] }, { kind: 'checked', valid: true, findings: [] }],
+      [{ kind: 'checked', report: { ...report([]), outside: 214, raised: 214, raised_listed: [raised] } }, { kind: 'checked', report: report([]) }],
+    );
+    assert.equal(checks[0]?.['valid'], false);
+    assert.match(String(checks[0]?.['message']), /finds 214 errors in other files of the repository that it does not find without them/);
+    assert.match(String(checks[0]?.['message']), /`test\/other\.mts` line 1, column 10: TS2305 /);
+    assert.equal(checks[1]?.['valid'], true);
+    assert.deepEqual(records.map((r) => [r.valid, r.findings, r.rules, r.typecheck]), [
+      [false, 214, [TYPE_ERROR_RULE], { errors: 0, own: 0, raised: 214 }],
+      [true, 0, [], { errors: 0, own: 0, raised: 0 }],
+    ]);
   });
 
   it('never type checks a reviewer\'s verdict', async () => {

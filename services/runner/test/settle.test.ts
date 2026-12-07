@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -101,7 +101,8 @@ class RunDocker implements Docker {
       const r = spawnSync(process.execPath, [file], { cwd: copy, encoding: 'utf8' });
       return { stdout: r.stdout, code: r.status ?? 1 };
     } finally {
-      if (this.withTypescript) rmSync(path.join(modules, 'typescript'));
+      // A symlink is unlinked: rmSync refuses one to a directory on some versions of Node 24.
+      if (this.withTypescript) unlinkSync(path.join(modules, 'typescript'));
       if (made) rmSync(modules, { recursive: true });
     }
   }
@@ -1102,7 +1103,7 @@ describe('the type check of the agreed tests, after the planning run and during 
     assert.ok('fit' in answer, JSON.stringify(answer));
     assert.deepEqual([answer.fit, answer.reasons], [false, ['type_errors']]);
     assert.deepEqual(answer.refused, [{ file: `test/acceptance/${KEY}/a.test.mts`, name: '2:7 TS2322', kind: 'type_error' }]);
-    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 2, own: 1 });
+    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 2, own: 1, raised: 0 });
     assert.equal(s.docker.suites.length, 2);
     assert.equal(s.docker.typechecks.length, 1);
     const spec = s.docker.specs.get(s.docker.typechecks[0] ?? '');
@@ -1116,7 +1117,19 @@ describe('the type check of the agreed tests, after the planning run and during 
     const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: MISSING });
     const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
     assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
-    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 1, own: 0 });
+    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 1, own: 0, raised: 0 });
+  });
+
+  it('ends the check as an error, never as fit, when the project file of the head cannot be read', async () => {
+    // The default branch's own project file is broken, so the set changes nothing outside it.
+    const s = await setup();
+    const broken = { ...NODE, 'tsconfig.json': '{ "compilerOptions": ' };
+    const ws = await s.runner.createWorkspace(request(remoteWith(broken, { ...broken, [`test/acceptance/${KEY}/a.test.mts`]: MISSING }, broken)), token());
+    const id = ws.workspace_id;
+    s.docker.suite = suite;
+    s.docker.withTypescript = true;
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.deepEqual('error' in answer ? answer.error : answer, 'typecheck_config_errors');
   });
 
   it('ends the check as an error, never as fit, when the type check gives no report', async () => {
@@ -1155,7 +1168,7 @@ describe('the type check of the agreed tests, after the planning run and during 
     assert.doesNotMatch(verdict?.message ?? '', /trigger\.ts/, 'an error the missing implementation explains is not named');
     assert.deepEqual(
       s.store.runs.get(runId)?.answer_checks?.map((c) => [c.n, c.valid, c.rules, c.typecheck]),
-      [[1, false, ['type_error'], { errors: 2, own: 1 }]],
+      [[1, false, ['type_error'], { errors: 2, own: 1, raised: 0 }]],
     );
     const spec = s.docker.specs.get(s.docker.typechecks[0] ?? '');
     assert.equal(spec?.HostConfig?.Mounts?.find((m) => m.Target === '/workspace')?.VolumeOptions?.Subpath, path.posix.join('ws', id, 'work'));

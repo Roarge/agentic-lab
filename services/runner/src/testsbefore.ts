@@ -23,7 +23,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
-import type { TypecheckReport } from './typecheck.js';
+import { setFaults, type TypecheckReport } from './typecheck.js';
 
 export type TestKind = 'passed' | 'assertion' | 'missing_module' | 'undefined_step' | 'ambiguous_step' | 'load' | 'skipped' | 'unclassified';
 
@@ -45,6 +45,8 @@ export interface TypecheckSummary {
   errors: number;
   /** The errors that the missing implementation cannot explain. Any of them refuses the set. */
   own: number;
+  /** The errors outside the set that are there only with it. Any of them refuses the set too. */
+  raised: number;
 }
 
 export interface TestsBeforeAnswer {
@@ -383,16 +385,17 @@ export function classify(base: ReportFile[], head: ReportFile[], issueKey: strin
 
 /**
  * The answer with the type check of the head added (D-108). An error in a file of the set that the missing implementation
- * cannot explain refuses the set with the reason type_errors, and the first of them are named among the refused, as the
- * file and `line:column TS<code>`, after the tests already named and up to MOST_NAMED in all.
+ * cannot explain refuses the set with the reason type_errors, and so does an error in another file that is there only with
+ * the set. The first of them are named among the refused, as the file and `line:column TS<code>`, after the tests already
+ * named and up to MOST_NAMED in all.
  */
 export function withTypeErrors(answer: TestsBeforeAnswer, report: TypecheckReport): TestsBeforeAnswer {
-  const typecheck: TypecheckSummary = { project: report.project, set_files: report.set_files, errors: report.errors, own: report.own };
-  if (report.own === 0) return { ...answer, typecheck };
+  const typecheck: TypecheckSummary = { project: report.project, set_files: report.set_files, errors: report.errors, own: report.own, raised: report.raised };
+  if (setFaults(report) === 0) return { ...answer, typecheck };
   const refused = [...answer.refused];
-  for (const e of report.listed) {
+  for (const e of [...report.listed.filter((x) => x.own), ...report.raised_listed]) {
     if (refused.length >= MOST_NAMED) break;
-    if (e.own) refused.push({ file: e.file, name: `${String(e.line)}:${String(e.column)} TS${String(e.code)}`, kind: 'type_error' });
+    refused.push({ file: e.file, name: `${String(e.line)}:${String(e.column)} TS${String(e.code)}`, kind: 'type_error' });
   }
   return { ...answer, fit: false, reasons: [...answer.reasons, 'type_errors'], refused, typecheck };
 }
