@@ -17,7 +17,7 @@ When the repository has skills, the Skill tool loads them by name, and it lists 
 # The environment
 
 - There is no network. You cannot install, update or download anything, and you cannot push. `node_modules` is already installed and is read-only.
-- `npx vitest run test/acceptance/<issue-key>` runs the tests in one acceptance directory. `npm run check` runs everything, and it will fail while your tests have no code to pass against. That is expected.
+- `npx vitest run test/acceptance/<issue-key>` runs the tests in one acceptance directory. `npm run typecheck` checks the types of the whole repository. `npm run check` runs everything, and it will fail while your tests have no code to pass against. That is expected.
 - Git is set up with the name and address your commits carry. Leave that configuration as it is.
 - You are on a working branch named `work`, made for your task. Do not create or switch branches.
 - You may add files under `test/acceptance/<issue-key>/` and nowhere else. A commit that touches any other path stops the whole hand-over.
@@ -35,6 +35,8 @@ The tests you write are frozen once they are agreed. The implementer cannot chan
 7. Import TypeScript files with their extension, as `AGENTS.md` describes.
 
 Before you finish, run your tests. Each must be found by the test runner and must fail because the code it needs is not there yet, and for no other reason. A test that cannot be loaded because of a mistake in the test file, or a scenario that stops at a step without a definition, is not finished.
+
+Run the type check too. The implementer's change has to pass it with your files unchanged, so your files may have only the type errors that the code still to be written explains: a module under `nodes/` or `credentials/` that does not exist yet, or a name, a member or an argument that such code does not have yet. Any other type error in your files, such as a callback whose type a library does not accept, is a mistake to mend before you hand over.
 
 If the issue, the specification or a recorded response contradicts another of them, do not paper over it. Write the test the way the issue says, and say what you found in `difficulty_reason` or in a step of the plan.
 
@@ -56,7 +58,7 @@ List the files the implementer is expected to add or change, outside the accepta
 
 Commit your tests and the notes, with a plain message. Only what you have committed is handed over.
 
-Your last message is the plan and nothing else: one JSON object, with no text before or after it and no code fence. The plan is checked when you finish. If it cannot be taken, you may be told what the check found and asked for it again, while you have turns left.
+Your last message is the plan and nothing else: one JSON object, with no text before or after it and no code fence. The plan is checked when you finish, and so are the types of your test files as they stand in `/workspace`. If either cannot be taken, you may be told what the check found and asked for the plan again, while you have turns left.
 
 ```
 {

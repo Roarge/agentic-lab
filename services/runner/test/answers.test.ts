@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { againMessage, ANSWER_MAX_BYTES, type AnswerCheck, type AnswerCheckRecord, type AnswerChecker, httpAnswerChecker, KNOWN_PLAN_RULES, readCheckAnswer, watchAnswers } from '../src/answers.js';
+import { againMessage, ANSWER_MAX_BYTES, type AnswerCheck, type AnswerCheckRecord, type AnswerChecker, httpAnswerChecker, KNOWN_PLAN_RULES, readCheckAnswer, TYPE_ERROR_RULE, watchAnswers } from '../src/answers.js';
+import type { TypecheckOutcome, TypecheckReport } from '../src/typecheck.js';
 
 const dirs: string[] = [];
 after(() => {
@@ -380,5 +381,100 @@ describe('the watch on a planning run\'s answers', () => {
         [null, 'answer-2.txt is not UTF-8'],
       ],
     );
+  });
+});
+
+describe('the type check of the planner\'s tests beside its plan (D-108)', () => {
+  const typeError = { file: 'test/acceptance/ROA-14/trigger.steps.mts', line: 84, column: 7, code: 2345, message: "Argument of type '(state: State) => void' is not assignable to parameter of type 'HookFunction'.", own: true };
+  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 0, listed });
+  const TYPE_LINES =
+    '- The type check of `tsconfig.typecheck.json` found 1 error in your test files that code still to be written under `nodes/` or `credentials/` cannot explain. Mend them in the test files and commit:\n' +
+    "  - `test/acceptance/ROA-14/trigger.steps.mts` line 84, column 7: TS2345 Argument of type '(state: State) => void' is not assignable to parameter of type 'HookFunction'.";
+
+  async function watched(answers: AnswerCheck[], types: TypecheckOutcome[], spec: typeof SPEC = SPEC): Promise<{ checks: (Record<string, unknown> | undefined)[]; records: AnswerCheckRecord[]; typechecks: number }> {
+    const { outDir, taskDir } = setup();
+    const checker = recordingChecker(answers);
+    const records: AnswerCheckRecord[] = [];
+    let typechecks = 0;
+    const typecheck = (): Promise<TypecheckOutcome> => {
+      typechecks += 1;
+      return Promise.resolve(types.shift() ?? { kind: 'unavailable', error: 'none left' });
+    };
+    const watch = watchAnswers({ outDir, taskDir, spec, checker, typecheck, intervalMs: 10, onCheck: (r) => records.push(r) });
+    const checks: (Record<string, unknown> | undefined)[] = [];
+    try {
+      for (let n = 1; n <= spec.tries; n++) {
+        answer(outDir, n, `{"n":${String(n)}}`);
+        checks.push(await until(() => checkFile(taskDir, n)));
+      }
+    } finally {
+      await watch.stop();
+    }
+    return { checks, records, typechecks };
+  }
+
+  it('asks again for a plan that is taken when its tests have a type error of their own, and tells what the check found', async () => {
+    const { checks, records, typechecks } = await watched(
+      [{ kind: 'checked', valid: true, findings: [] }, { kind: 'checked', valid: true, findings: [] }],
+      [{ kind: 'checked', report: report([typeError, { ...typeError, line: 3, code: 2307, own: false }]) }, { kind: 'checked', report: report([{ ...typeError, line: 3, code: 2307, own: false }]) }],
+    );
+    assert.equal(typechecks, 2);
+    assert.deepEqual(checks[0], { n: 1, sha256: sha('{"n":1}'), valid: false, message: `The check found:\n\n${TYPE_LINES}\n\nSend the plan again.` });
+    assert.deepEqual(checks[1], { n: 2, sha256: sha('{"n":2}'), valid: true });
+    assert.deepEqual(
+      records.map((r) => [r.valid, r.findings, r.rules, r.typecheck]),
+      [
+        [false, 1, [TYPE_ERROR_RULE], { errors: 2, own: 1 }],
+        [true, 0, [], { errors: 1, own: 0 }],
+      ],
+    );
+  });
+
+  it('gives the plan\'s findings and the type errors together, and the plan\'s alone when the type check could not be made', async () => {
+    const finding = { pointer: '/difficulty_reason', rule: 'maxLength', message: 'is longer than 300 characters' };
+    const { checks, records } = await watched(
+      [{ kind: 'checked', valid: false, findings: [finding] }, { kind: 'checked', valid: false, findings: [finding] }],
+      [{ kind: 'checked', report: report([typeError]) }, { kind: 'unavailable', error: 'timed_out' }],
+    );
+    assert.equal(checks[0]?.['message'], `The check found:\n\n- \`/difficulty_reason\` is longer than 300 characters.\n${TYPE_LINES}\n\nSend the plan again.`);
+    assert.equal(checks[1]?.['message'], 'The check found:\n\n- `/difficulty_reason` is longer than 300 characters.\n\nSend the plan again.');
+    assert.deepEqual(
+      records.map((r) => [r.valid, r.findings, r.rules, r.typecheck]),
+      [
+        [false, 2, ['maxLength', TYPE_ERROR_RULE], { errors: 1, own: 1 }],
+        [false, 1, ['maxLength'], { error: 'timed_out' }],
+      ],
+    );
+  });
+
+  it('takes a plan whose type check could not be made, as before, and asks again on type errors when the plan could not be checked', async () => {
+    const { checks, records } = await watched(
+      [{ kind: 'checked', valid: true, findings: [] }, { kind: 'unavailable', detail: 'the control service did not answer' }],
+      [{ kind: 'unavailable', error: 'no_slot' }, { kind: 'checked', report: report([typeError]) }],
+    );
+    assert.deepEqual(checks[0], { n: 1, sha256: sha('{"n":1}'), valid: true });
+    assert.deepEqual(checks[1], { n: 2, sha256: sha('{"n":2}'), valid: false, message: `The check found:\n\n${TYPE_LINES}\n\nSend the plan again.` });
+    assert.deepEqual(
+      records.map((r) => [r.valid, r.rules, r.detail, r.typecheck]),
+      [
+        [true, [], undefined, { error: 'no_slot' }],
+        [false, [TYPE_ERROR_RULE], 'the control service did not answer', { errors: 1, own: 1 }],
+      ],
+    );
+  });
+
+  it('never type checks a reviewer\'s verdict', async () => {
+    const { outDir, taskDir } = setup();
+    let typechecks = 0;
+    const review = { kind: 'review' as const, criteria: ['1'], tries: 1, again_prompt: '{{findings}}', tests: [], changed_paths: [] };
+    const checker: AnswerChecker = { check: () => Promise.resolve({ kind: 'checked', valid: true, findings: [] }) };
+    const watch = watchAnswers({ outDir, taskDir, spec: review, checker, typecheck: () => { typechecks += 1; return Promise.resolve({ kind: 'checked', report: report([typeError]) }); }, intervalMs: 10, onCheck: () => undefined });
+    try {
+      answer(outDir, 1, '{}');
+      assert.equal((await until(() => checkFile(taskDir, 1)))['valid'], true);
+    } finally {
+      await watch.stop();
+    }
+    assert.equal(typechecks, 0);
   });
 });

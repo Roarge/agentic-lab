@@ -10,12 +10,18 @@
 // asks for the answer again, while tries and turns remain. The control
 // service stays the authority: the answer the run hands over is validated
 // again after the run, where it was before.
+//
+// Beside each answer of a plan, the runner type checks the planner's own copy
+// as it stands (D-108). A type error in the planner's test files that the
+// missing implementation cannot explain is a reason to ask again, and the
+// message names it with the compiler's words, which quote the planner's code.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import { readUntrusted, UnsafeFileError } from './fsutil.js';
+import { typeErrorLines, type TypecheckOutcome } from './typecheck.js';
 
 /** What a run request asks to have checked, and how often the answer may be asked for again. */
 export type AnswerCheckRequest = PlanCheckRequest | ReviewCheckRequest;
@@ -71,7 +77,15 @@ export interface AnswerCheckRecord {
   /** The rules that failed, each once, in the order found. */
   rules: string[];
   detail?: string;
+  /**
+   * The type check of the planner's copy made beside the plan (D-108): the errors in files of the set and those the
+   * missing implementation cannot explain, or why none was made. Absent for a check that had none.
+   */
+  typecheck?: { errors: number; own: number } | { error: string };
 }
+
+/** The rule an answer check records when the planner's test files have type errors of their own (D-108). */
+export const TYPE_ERROR_RULE = 'type_error';
 
 /**
  * The most bytes of an answer the runner reads. The harness hands over at
@@ -356,7 +370,7 @@ function plainPointer(pointer: string, kind: 'plan' | 'review'): boolean {
  * such findings there are. No text of the control service's answer reaches
  * the container.
  */
-export function againMessage(template: string, findings: readonly CheckFinding[], criteria: readonly string[], kind: 'plan' | 'review' = 'plan'): string {
+export function againMessage(template: string, findings: readonly CheckFinding[], criteria: readonly string[], kind: 'plan' | 'review' = 'plan', more: readonly string[] = []): string {
   const known = findings.filter((f) => isKnownRule(f.rule, kind));
   const lines = known.slice(0, MAX_FINDINGS_SHOWN).map((f) => {
     const subject = f.pointer === '' ? 'The answer as a whole' : plainPointer(f.pointer, kind) ? `\`${f.pointer}\`` : 'A part of the answer';
@@ -365,6 +379,8 @@ export function againMessage(template: string, findings: readonly CheckFinding[]
   });
   if (known.length > MAX_FINDINGS_SHOWN) lines.push(`- And ${String(known.length - MAX_FINDINGS_SHOWN)} more.`);
   if (known.length < findings.length) lines.push('- And a fault of another kind, which cannot be described here.');
+  // Lines the runner wrote itself from another check, such as the type check of a planner's tests (D-108).
+  lines.push(...more);
   return template.replace('{{findings}}', () => lines.join('\n'));
 }
 
@@ -380,6 +396,12 @@ export interface AnswerWatchOptions {
   taskDir: string;
   spec: AnswerCheckSpec;
   checker: AnswerChecker;
+  /**
+   * The type check of the planner's copy, made beside the check of each answer of a plan (D-108). Its errors in the
+   * planner's test files that the missing implementation cannot explain are a reason to ask again, with the plan's
+   * findings or alone.
+   */
+  typecheck?: () => Promise<TypecheckOutcome>;
   intervalMs?: number;
   onCheck: (record: AnswerCheckRecord) => void;
 }
@@ -446,20 +468,43 @@ export function watchAnswers(o: AnswerWatchOptions): AnswerWatch {
     const body: Record<string, unknown> = { n: k, sha256: null, valid: null };
     if (text !== null && bytes !== null) {
       body['sha256'] = createHash('sha256').update(bytes).digest('hex');
-      let answer: AnswerCheck;
-      try {
-        answer = await o.checker.check(o.spec, text);
-      } catch {
-        answer = { kind: 'unavailable', detail: 'the check could not be made' };
-      }
+      const spec = o.spec;
+      const asked = (async (): Promise<AnswerCheck> => {
+        try {
+          return await o.checker.check(spec, text);
+        } catch {
+          return { kind: 'unavailable', detail: 'the check could not be made' };
+        }
+      })();
+      const typed = (async (): Promise<TypecheckOutcome | null> => {
+        if (o.typecheck === undefined || spec.kind !== 'plan') return null;
+        try {
+          return await o.typecheck();
+        } catch {
+          return { kind: 'unavailable', error: 'failed' };
+        }
+      })();
+      const [answer, types] = await Promise.all([asked, typed]);
+      const typeLines = types?.kind === 'checked' ? typeErrorLines(types.report) : [];
+      const typeOwn = types?.kind === 'checked' ? types.report.own : 0;
+      if (types !== null) record.typecheck = types.kind === 'checked' ? { errors: types.report.errors, own: types.report.own } : { error: types.error };
       if (answer.kind === 'checked') {
-        record.valid = answer.valid;
-        record.findings = answer.findings.length;
-        record.rules = [...new Set(answer.findings.map((f) => f.rule))];
-        body['valid'] = answer.valid;
-        if (!answer.valid) body['message'] = againMessage(o.spec.again_prompt, answer.findings, o.spec.criteria, o.spec.kind);
+        const valid = answer.valid && typeOwn === 0;
+        record.valid = valid;
+        record.findings = answer.findings.length + typeOwn;
+        record.rules = [...new Set(answer.findings.map((f) => f.rule)), ...(typeOwn > 0 ? [TYPE_ERROR_RULE] : [])];
+        body['valid'] = valid;
+        if (!valid) body['message'] = againMessage(spec.again_prompt, answer.findings, spec.criteria, spec.kind, typeLines);
       } else {
         detail = answer.detail;
+        // The plan could not be checked, and the tests have type errors of their own: that alone is reason to ask again.
+        if (typeOwn > 0) {
+          record.valid = false;
+          record.findings = typeOwn;
+          record.rules = [TYPE_ERROR_RULE];
+          body['valid'] = false;
+          body['message'] = againMessage(spec.again_prompt, [], spec.criteria, spec.kind, typeLines);
+        }
       }
     }
     if (detail !== undefined) record.detail = detail;

@@ -8,17 +8,19 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
+import type { AnswerChecker } from '../src/answers.js';
 import { type Config, loadConfig } from '../src/config.js';
 import type { Docker } from '../src/docker.js';
 import { CONFLICT_REF, markLines, MERGED_REF } from '../src/merge.js';
 import type { ReservationAnswer, Reservations } from '../src/reservation.js';
 import { MERGE_UNSETTLED, Runner, RunnerError, yamaPtraceScope } from '../src/runner.js';
-import { EXPORT_SCRIPT, NONCE_MOUNT } from '../src/sandbox.js';
+import { EXPORT_SCRIPT, NONCE_MOUNT, TYPECHECK_SCRIPT_MOUNT } from '../src/sandbox.js';
 import { blockId, blockMac, REPORT_MARK } from '../src/testsbefore.js';
 import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
@@ -46,6 +48,8 @@ after(() => {
 });
 
 const MERGER = { name: 'Merge Fixture', email: 'merge@example.invalid' };
+/** This repository's compiler, which a type check in these tests reads as the repository's own. */
+const TYPESCRIPT = path.dirname(createRequire(import.meta.url).resolve('typescript/package.json'));
 /** The author line of the writer's own commits in the work copy, a fixture like the From: line of a hand-built mailbox. */
 const WRITER_LINE = 'Writer Fixture <writer@example.invalid> 1700000000 +0000';
 const token = (): Secret => new Secret('t'.repeat(24));
@@ -59,7 +63,7 @@ class Ledger implements Reservations {
 
 // ------------------------------------------------------------- a Docker for a whole run
 
-type WriterAction = (work: string) => void;
+type WriterAction = (work: string, out: string) => void;
 
 /**
  * Answers the runner's calls for networks and containers. Starting the
@@ -69,13 +73,38 @@ type WriterAction = (work: string) => void;
  */
 class RunDocker implements Docker {
   readonly codes = new Map<string, number>();
-  readonly specs = new Map<string, { Env?: string[]; HostConfig?: { Mounts?: { Target: string; VolumeOptions?: { Subpath?: string } }[] } }>();
+  readonly specs = new Map<string, { Env?: string[]; HostConfig?: { Mounts?: { Target: string; ReadOnly?: boolean; VolumeOptions?: { Subpath?: string } }[] } }>();
   writer: WriterAction = () => undefined;
   /** Stands for the suite in a verify container that runs it for a report: given the copy and the nonce file, its output. */
   suite: ((copy: string, nonceFile: string) => { stdout: string; code: number }) | null = null;
   readonly suites: string[] = [];
   readonly stdouts = new Map<string, string>();
+  /**
+   * Stands for a type check (D-108): given the copy and the script, its output. Null runs the runner's real script here,
+   * on the copy, with this repository's compiler in the copy's node_modules when withTypescript is set.
+   */
+  typecheck: ((copy: string, script: string) => { stdout: string; code: number }) | null = null;
+  withTypescript = false;
+  readonly typechecks: string[] = [];
+  /** Set to a list to have the agent wait for the check of its first answer and keep it there. */
+  verdicts: string[] | null = null;
   constructor(readonly data: string) {}
+
+  #realTypecheck(copy: string, script: string): { stdout: string; code: number } {
+    const file = path.join(temp(), 'typecheck.mjs');
+    writeFileSync(file, readFileSync(script, 'utf8').replaceAll("'/workspace", `'${copy}`));
+    const modules = path.join(copy, 'node_modules');
+    const made = !existsSync(modules);
+    if (made) mkdirSync(modules);
+    if (this.withTypescript) symlinkSync(TYPESCRIPT, path.join(modules, 'typescript'));
+    try {
+      const r = spawnSync(process.execPath, [file], { cwd: copy, encoding: 'utf8' });
+      return { stdout: r.stdout, code: r.status ?? 1 };
+    } finally {
+      if (this.withTypescript) rmSync(path.join(modules, 'typescript'));
+      if (made) rmSync(modules, { recursive: true });
+    }
+  }
 
   #mount(name: string, target: string): string {
     const rel = this.specs.get(name)?.HostConfig?.Mounts?.find((m) => m.Target === target)?.VolumeOptions?.Subpath;
@@ -106,8 +135,17 @@ class RunDocker implements Docker {
         this.codes.set(name, r.code);
         return answer(204);
       }
+      if (this.specs.get(name)?.HostConfig?.Mounts?.some((m) => m.Target === TYPECHECK_SCRIPT_MOUNT) === true) {
+        const copy = this.#mount(name, '/workspace');
+        const script = path.join(this.#mount(name, TYPECHECK_SCRIPT_MOUNT), 'typecheck.mjs');
+        const r = this.typecheck === null ? this.#realTypecheck(copy, script) : this.typecheck(copy, script);
+        this.typechecks.push(name);
+        this.stdouts.set(name, r.stdout);
+        this.codes.set(name, r.code);
+        return answer(204);
+      }
       if (name.endsWith('-agent')) {
-        this.writer(this.#mount(name, '/workspace'));
+        this.writer(this.#mount(name, '/workspace'), this.#mount(name, '/out'));
         this.codes.set(name, 0);
       } else if (name.endsWith('-export')) {
         const env = Object.fromEntries((this.specs.get(name)?.Env ?? []).map((e) => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
@@ -118,6 +156,16 @@ class RunDocker implements Docker {
         this.codes.set(name, r.status ?? 1);
       }
       return answer(204);
+    }
+    if (method === 'POST' && p.includes('/wait') && name.endsWith('-agent') && this.verdicts !== null) {
+      // The agent waits for the check of its first answer, as the harness does, and the test keeps what it was told.
+      const file = path.join(this.#mount(name, '/task'), 'answer-1.json');
+      const verdicts = this.verdicts;
+      return (async () => {
+        for (let i = 0; i < 500 && !existsSync(file); i++) await new Promise((r) => setTimeout(r, 20));
+        verdicts.push(existsSync(file) ? readFileSync(file, 'utf8') : '');
+        return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
+      })();
     }
     if (method === 'POST' && p.includes('/wait')) return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
     if (method === 'GET' && p.endsWith('/json')) return answer(200, { State: { Running: false, ExitCode: this.codes.get(name) ?? 0, OOMKilled: false } });
@@ -151,7 +199,7 @@ interface Setup {
   docker: RunDocker;
 }
 
-async function setup(): Promise<Setup> {
+async function setup(checker?: AnswerChecker): Promise<Setup> {
   const data = temp();
   const config = loadConfig({
     RUNNER_BIND: '127.0.0.1',
@@ -166,7 +214,7 @@ async function setup(): Promise<Setup> {
   const store = new Store(data);
   await store.load();
   const docker = new RunDocker(data);
-  return { runner: new Runner(config, docker, store, () => undefined, testTable(), new Ledger()), store, config, data, docker };
+  return { runner: new Runner(config, docker, store, () => undefined, testTable(), new Ledger(), checker), store, config, data, docker };
 }
 
 let refs = 0;
@@ -1006,5 +1054,111 @@ describe('the check of the agreed tests reads only a report that code of the set
       yamaPtraceScope.file = real;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ------------------------------------------------------------- the type check of the agreed tests
+
+describe('the type check of the agreed tests, after the planning run and during it (D-108)', () => {
+  const KEY = 'ROA-7';
+  const scopeDir = mkdtempSync(path.join(tmpdir(), 'yama-one-'));
+  const realScope = yamaPtraceScope.file;
+  before(() => {
+    writeFileSync(path.join(scopeDir, 'scope'), '1\n');
+    yamaPtraceScope.file = path.join(scopeDir, 'scope');
+  });
+  after(() => {
+    yamaPtraceScope.file = realScope;
+    rmSync(scopeDir, { recursive: true, force: true });
+  });
+  const NODE: Files = {
+    'package.json': '{"name":"node"}\n',
+    'tsconfig.json': JSON.stringify({ compilerOptions: { strict: true, noEmit: true, target: 'es2022', lib: ['es2022'], module: 'preserve', moduleResolution: 'bundler', allowImportingTsExtensions: true, types: [] }, include: ['nodes/**/*', 'test/**/*'] }),
+    'nodes/Thing/impl.ts': 'export function make(a: number): number {\n  return a;\n}\n',
+  };
+  const MISSING = "import { trigger } from '../../../nodes/Thing/trigger.ts';\nvoid trigger;\n";
+  const OWN = "import { trigger } from '../../../nodes/Thing/trigger.ts';\nconst count: number = 'three';\nvoid trigger; void count;\n";
+  const failing = { name: `/workspace/test/acceptance/${KEY}/a.test.mts`, status: 'failed', message: '', assertionResults: [{ fullName: 'a', title: 'a', status: 'failed', failureMessages: ['AssertionError: expected 1 to be 2'] }] };
+  const suite = (copy: string, nonceFile: string): { stdout: string; code: number } => {
+    const nonce = readFileSync(nonceFile, 'utf8').trim();
+    rmSync(nonceFile);
+    const own = existsSync(path.join(copy, 'test', 'acceptance', KEY, 'a.test.mts'));
+    const body = Buffer.from(JSON.stringify({ testResults: own ? [failing] : [] })).toString('base64');
+    return { stdout: `\n${REPORT_MARK}BEGIN ${blockId(nonce)}>>>\n${body}\n${REPORT_MARK}END ${blockId(nonce)} ${blockMac(nonce, body)}>>>\n`, code: own ? 1 : 0 };
+  };
+
+  async function workspaceWith(set: Files, checker?: AnswerChecker): Promise<{ s: Setup; id: string }> {
+    const s = await setup(checker);
+    const r = remoteWith(NODE, { ...NODE, ...set }, NODE);
+    const ws = await s.runner.createWorkspace(request(r), token());
+    s.docker.suite = suite;
+    s.docker.withTypescript = true;
+    return { s, id: ws.workspace_id };
+  }
+
+  it('refuses a set whose test file has a type error of its own, in a read-only copy at the head, after both suites', async () => {
+    const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: OWN });
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('fit' in answer, JSON.stringify(answer));
+    assert.deepEqual([answer.fit, answer.reasons], [false, ['type_errors']]);
+    assert.deepEqual(answer.refused, [{ file: `test/acceptance/${KEY}/a.test.mts`, name: '2:7 TS2322', kind: 'type_error' }]);
+    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 2, own: 1 });
+    assert.equal(s.docker.suites.length, 2);
+    assert.equal(s.docker.typechecks.length, 1);
+    const spec = s.docker.specs.get(s.docker.typechecks[0] ?? '');
+    assert.equal(spec?.HostConfig?.Mounts?.find((m) => m.Target === '/workspace')?.ReadOnly, true);
+    assert.equal(spec?.HostConfig?.Mounts?.find((m) => m.Target === TYPECHECK_SCRIPT_MOUNT)?.ReadOnly, true);
+    // The copy and the script are gone once the check has ended.
+    assert.deepEqual(readdirSync(path.join(s.data, 'ws', id, 'verify')), [], 'the copies of the check are removed');
+  });
+
+  it('passes a set whose only type error is a module under nodes/ that is not written yet', async () => {
+    const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: MISSING });
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    assert.deepEqual(answer.typecheck, { project: 'tsconfig.json', set_files: 1, errors: 1, own: 0 });
+  });
+
+  it('ends the check as an error, never as fit, when the type check gives no report', async () => {
+    for (const [r, error] of [
+      [{ stdout: '', code: 1 }, 'typecheck_failed'],
+      [{ stdout: 'nothing here\n', code: 0 }, 'typecheck_no_report'],
+    ] as const) {
+      const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: MISSING });
+      s.docker.typecheck = () => r;
+      const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+      assert.deepEqual('error' in answer ? answer.error : answer, error);
+    }
+  });
+
+  it('tells a planner in its run of a type error its tests have, from its own copy mounted read-only', async () => {
+    const taken: AnswerChecker = { check: () => Promise.resolve({ kind: 'checked', valid: true, findings: [] }) };
+    const { s, id } = await workspaceWith({}, taken);
+    s.docker.verdicts = [];
+    const runId = await runWriter(
+      s,
+      id,
+      (work, out) => {
+        mkdirSync(path.join(work, 'test', 'acceptance', KEY), { recursive: true });
+        writeFileSync(path.join(work, 'test', 'acceptance', KEY, 'a.test.mts'), OWN);
+        writeFileSync(path.join(out, 'answer-1.txt'), '{"issue_key":"ROA-7"}');
+      },
+      {
+        role: 'planner',
+        policy: { allowed_paths: [`test/acceptance/${KEY}/**`], forbidden_paths: [], max_files: 20, max_changed_lines: 800 },
+        answer_check: { kind: 'plan', issue_key: KEY, criteria: ['1'], tries: 1, again_prompt: 'The check found:\n\n{{findings}}\n\nSend the plan again.' },
+      },
+    );
+    const verdict = JSON.parse(s.docker.verdicts[0] ?? 'null') as { valid: boolean; message: string } | null;
+    assert.equal(verdict?.valid, false, JSON.stringify([verdict, s.store.runs.get(runId)?.answer_checks]));
+    assert.match(verdict?.message ?? '', new RegExp(`- \`test/acceptance/${KEY}/a\\.test\\.mts\` line 2, column 7: TS2322 Type 'string' is not assignable to type 'number'\\.`));
+    assert.doesNotMatch(verdict?.message ?? '', /trigger\.ts/, 'an error the missing implementation explains is not named');
+    assert.deepEqual(
+      s.store.runs.get(runId)?.answer_checks?.map((c) => [c.n, c.valid, c.rules, c.typecheck]),
+      [[1, false, ['type_error'], { errors: 2, own: 1 }]],
+    );
+    const spec = s.docker.specs.get(s.docker.typechecks[0] ?? '');
+    assert.equal(spec?.HostConfig?.Mounts?.find((m) => m.Target === '/workspace')?.VolumeOptions?.Subpath, path.posix.join('ws', id, 'work'));
+    assert.equal(spec?.HostConfig?.Mounts?.find((m) => m.Target === '/workspace')?.ReadOnly, true);
   });
 });

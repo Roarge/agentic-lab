@@ -11,8 +11,9 @@ import http from 'node:http';
 import { watchDisk } from '../src/disk.js';
 import { containerStdout, httpDocker } from '../src/docker.js';
 import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
-import { dataVolume, NONCE_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
-import { blockId, blockMac, changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
+import { dataVolume, NONCE_MOUNT, REPORTER_MOUNT, TYPECHECK_SCRIPT_MOUNT, verifySpec } from '../src/sandbox.js';
+import { blockId, blockMac, changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, withTypeErrors, type ReportFile } from '../src/testsbefore.js';
+import type { TypecheckReport } from '../src/typecheck.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
 
 // A report the runner's reporter wrote for the node's suite with Vitest 5.1.2 and QuickPickle, with a set of tests under
@@ -232,7 +233,40 @@ describe('a report counts only as the one block of standard output that carries 
 
   it('leaves the mounts of a plain verify as they were', () => {
     const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', depsRel: null, command: ['npm'], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
-    assert.deepEqual((spec.HostConfig.Mounts ?? []).map((m) => m.Target), ['/workspace']);
+    assert.deepEqual((spec.HostConfig.Mounts ?? []).map((m) => [m.Target, m.ReadOnly]), [['/workspace', false]]);
+  });
+
+  it('mounts the copy and the script of a type check read-only, with no nonce and nothing else (D-108)', () => {
+    const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', copyReadOnly: true, depsRel: 'deps/k/node_modules', typecheckRel: 'c-typecheck', command: ['node', `${TYPECHECK_SCRIPT_MOUNT}/typecheck.mjs`], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
+    const mounts = (spec.HostConfig.Mounts ?? []).map((m) => [m.Target, m.ReadOnly, m.VolumeOptions?.Subpath]);
+    assert.deepEqual(mounts, [['/workspace', true, 'c'], [TYPECHECK_SCRIPT_MOUNT, true, 'c-typecheck'], ['/workspace/node_modules', true, 'deps/k/node_modules']]);
+    // The same hardening as any verify container: no network, every capability dropped.
+    assert.equal(spec.HostConfig.NetworkMode, 'none');
+    assert.deepEqual(spec.HostConfig.CapDrop, ['ALL']);
+  });
+});
+
+describe('the type check of the head in the answer (D-108)', () => {
+  const own = 'test/acceptance/ROA-7/';
+  const fit = classify([], [file(own + 'a.test.mts', [['a', 'failed', 'AssertionError: x']])], 'ROA-7');
+  const report = (listed: TypecheckReport['listed']): TypecheckReport => ({ project: 'tsconfig.typecheck.json', set_files: 1, errors: listed.length, own: listed.filter((e) => e.own).length, outside: 3, listed });
+
+  it('keeps a set fit when no error is its own, and says what the check found', () => {
+    const a = withTypeErrors(fit, report([{ file: own + 'a.steps.mts', line: 1, column: 1, code: 2307, message: 'Cannot find module', own: false }]));
+    assert.deepEqual([a.fit, a.reasons, a.refused], [true, [], []]);
+    assert.deepEqual(a.typecheck, { project: 'tsconfig.typecheck.json', set_files: 1, errors: 1, own: 0 });
+  });
+
+  it('refuses a set with an error of its own, and names it by file, line, column and code after the tests already named', () => {
+    const a = withTypeErrors(fit, report([{ file: own + 'a.steps.mts', line: 84, column: 7, code: 2345, message: 'm', own: true }, { file: own + 'a.steps.mts', line: 1, column: 1, code: 2307, message: 'm', own: false }]));
+    assert.deepEqual([a.fit, a.reasons], [false, ['type_errors']]);
+    assert.deepEqual(a.refused, [{ file: own + 'a.steps.mts', name: '84:7 TS2345', kind: 'type_error' }]);
+    assert.equal(a.typecheck?.own, 1);
+    // Beside another reason, both are given and the list stays within its bound.
+    const unfit = classify([], [file(own + 'a.test.mts', Array.from({ length: 25 }, (_, i) => [`s${String(i)}`, 'skipped'] as [string, string]))], 'ROA-7');
+    const b = withTypeErrors(unfit, report([{ file: own + 'a.steps.mts', line: 2, column: 1, code: 2304, message: 'm', own: true }]));
+    assert.deepEqual(b.reasons, ['none_fail', 'skipped', 'type_errors']);
+    assert.equal(b.refused.length, 20);
   });
 });
 

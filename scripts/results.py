@@ -1001,7 +1001,8 @@ def failures(out, log):
         out += ["Writer runs the harness did not report as completed, or that reached a limit: "
                 + ", ".join(f"row {r['id']} (`{r['model']}`, {h.get('outcome')}, counted as {r['outcome']})" for r, h in capped) + ".", ""]
     # A planner's answer is checked during its run when the workflow asks for it, and the run is asked for it
-    # again while a check finds a fault (D-074). The run stays one row, and its cost holds the turns that mended it.
+    # again while a check finds a fault (D-074), in the plan or, with the rule type_error, in the types of its
+    # tests (D-108). The run stays one row, and its cost holds the turns that mended it.
     mended = []
     for r in log:
         if r["stage"] != "plan" or not r["harness"]:
@@ -1017,7 +1018,7 @@ def failures(out, log):
         if faults:
             mended.append((r, faults, len(checks)))
     if mended:
-        out += ["Planning runs in which a check during the run found a fault in the plan, so that the run was asked for it again: "
+        out += ["Planning runs in which a check during the run found a fault in the plan or in the types of its tests, so that the run was asked for the plan again: "
                 + ", ".join(f"row {r['id']} (`{r['model']}`, a fault in {faults} of {checked} answers checked, counted as {r['outcome']}"
                             + (f" with `{r['cause']}`" if r["cause"] else "") + ")" for r, faults, checked in mended)
                 + ". What the turns after a check cost is in the run's own row and counts against its issue.", ""]

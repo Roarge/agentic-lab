@@ -215,6 +215,8 @@ export function exportSpec(o: { image: string; instance: string; run: string; vo
 export const NONCE_MOUNT = '/runner-nonce';
 /** Where it finds the runner's own reporter, read-only (D-099). */
 export const REPORTER_MOUNT = '/runner-reporter';
+/** Where a verify container that checks types finds the runner's script, read-only (D-108). */
+export const TYPECHECK_SCRIPT_MOUNT = '/runner-typecheck';
 
 export function verifySpec(o: {
   image: string;
@@ -227,14 +229,19 @@ export function verifySpec(o: {
   nonceRel?: string;
   /** A directory that holds the runner's reporter, mounted read-only at REPORTER_MOUNT. */
   reporterRel?: string;
+  /** A directory that holds the runner's type check script, mounted read-only at TYPECHECK_SCRIPT_MOUNT. */
+  typecheckRel?: string;
+  /** The copy mounted read-only, for a container that only reads it, such as a type check of a planner's own copy. */
+  copyReadOnly?: boolean;
   command: string[];
   memoryBytes: number;
   pidsLimit: number;
   nanoCpus: number;
 }): ContainerSpec {
-  const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', false)];
+  const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', o.copyReadOnly === true)];
   if (o.nonceRel !== undefined) mounts.push(o.volume.subpath(o.nonceRel, NONCE_MOUNT, false));
   if (o.reporterRel !== undefined) mounts.push(o.volume.subpath(o.reporterRel, REPORTER_MOUNT, true));
+  if (o.typecheckRel !== undefined) mounts.push(o.volume.subpath(o.typecheckRel, TYPECHECK_SCRIPT_MOUNT, true));
   const tmpfs: Record<string, string> = {
     '/tmp': 'rw,noexec,nosuid,size=256m',
     '/home/agent': `rw,nosuid,size=256m,uid=${String(AGENT_UID)},gid=${String(AGENT_UID)}`,
