@@ -4,6 +4,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-07
 
+### Added
+
+- Two bug reports for the node, both graded simple and outside the set of thirty (D-105). m17, filed in Linear as ROA-77 with ROA-32 and ROA-29 blocking it: a Tide answer that is a 204 or a 200 with an empty body must give no items in every Output mode, with or without Continue On Fail, where the node now fails with the message of R-ER-09. m18, filed as ROA-76 with ROA-32, ROA-18 and ROA-23 blocking it: with Selected Fields, a Sun and Moon or Ocean Forecast item must list in `source.derived` only the derived fields it still holds, and carry neither `derived` nor `derivedNote` when it holds none.
+
 ### Changed
 
 - `Hand over the review` in `Issue to pull request` keeps of `Prepare run` only `ok`, `cause`, `detail`, `workspace_id`, `base_sha`, `review_base`, `merge` and `merge_paths`, which the execution that takes the review over reads, and of `Assess the settling budget` only `ok`, `cause` and `detail`. The handover row no longer holds the body of the writer's run, the settling writer's task or the provider of either (D-103).
