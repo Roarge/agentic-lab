@@ -37,6 +37,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **A second subject.** Another community node, or a different kind of package, to see whether the routing table transfers.
 - **A second harness.** The same tasks through a different open-source coding harness, to separate the model from the harness in the results.
 - **MET's example contacts with a scheme in front.** R-ID-05 names three example contacts, and the first change for ROA-5 (4 December 2026) refuses them only as whole values, so the same host behind `https://` is accepted. The requirement could say that a Contact whose host is one of them is refused. That is a change to `subjects/met-norway/` and a new issue, and it waits until a reviewer has looked at the pull request.
+- **One helper for stored requests in the node.** The MET Norway Weather node and the alert trigger each read the store, send `If-Modified-Since`, take a 304 and check an answer with code of their own, and the review of ROA-34 found the trigger's copy short of the rules in four places (D-110). A helper both call would keep them alike. It is a refactor of the node and not a behaviour anyone asks for, so it is not filed as an issue.
 - **Frost.** MET Norway's observation API is a separate service with its own registration. A later backlog could add it as a second credential type.
 
 ## This repository
