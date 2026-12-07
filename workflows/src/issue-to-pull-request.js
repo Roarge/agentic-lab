@@ -6044,7 +6044,7 @@ const rowFirst = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ (!!$("Pick one issue").first().json.takeover && $("Build the record").first().json.report !== null) || $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -6058,7 +6058,7 @@ const reportAfterTheRow = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ ((!!$("Pick one issue").first().json.takeover && $("Build the record").first().json.report !== null) || $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -6086,9 +6086,9 @@ const reportAfterRow = node({
   }
 });
 
-// The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
-// issue round or whose review found a weakened check, whose row is not there says nothing in Linear: the execution stops,
-// and the issue is left In Progress.
+// The table answers an insert with the row it took, under the id it gave it. An update, an attempt that would send its
+// issue round or whose review found a weakened check, or a takeover with a report, whose row is not there says nothing in
+// Linear: the execution stops, and the issue is left In Progress.
 const checkTheRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -6112,7 +6112,8 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
-      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
+      : (pick.takeover && record.report !== null ? ' Nothing was said in Linear about this attempt, which took up the review handed over in the row ' + pick.takeover.row_id + ', and the issue is still In Progress with the ready label. That row is still at reviewing.'
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')))));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
   const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
@@ -6136,8 +6137,8 @@ return $input.all();`
   }
 });
 
-// The report of an update, or of an attempt that sends its issue round or whose review found a weakened check, comes after
-// its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
+// The report of an update, of an attempt that sends its issue round or whose review found a weakened check, and of a
+// takeover comes after its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
 // ready label, and that keeps the loop from taking another. The execution then ends in an error, so that a notice says so.
 const checkTheReport = node({
   type: 'n8n-nodes-base.code',
@@ -6450,8 +6451,9 @@ const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
   anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
-// The row of an update, or of an attempt that sends its issue round, comes before its report. Every other stage reports
-// first, and its row keeps Linear's answer.
+// The row of an update, of an attempt that sends its issue round, and of a takeover that reports (D-104) comes before its
+// report. A takeover's row is the one that counts its attempt and takes the handover up, so Linear is told nothing until
+// the Run log has it. Every other stage reports first, and its row keeps Linear's answer.
 const report = readTheSettles.to(
   rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
 );

@@ -26,3 +26,23 @@ The form is that of [the record for 5 December 2026](2026-12-05-reviewed-control
 No blocking finding. Each new case was run against the source before it and failed there. Two errors of wording in D-103, a node named that does not exist and the stamp placed in the wrong node, were corrected at `9e70d34` before the merge. One point stays open: the walk does not look for the older forms `items[0]` and `$items()`, which no node on the walked path uses.
 
 The change is deployed since 08:16 UTC on 7 December 2026, with `Issue to pull request` at version `b466b78e` and the workflow stamp `140f64a032fc61da`. n8n's export equals the committed one.
+
+## The takeover of a handed-over review
+
+| | |
+|---|---|
+| Guards | That an execution taking a review over marks its issue In Progress through Linear and goes on only on Linear's confirmation, reuses no gate answer from a row that did not ask, and never leaves its issue In Progress with nothing at work on it or tells Linear before the Run log holds the row of its attempt (D-092, D-104) |
+| Code | `Pick one issue`, `Compose the gate`, `Build the record`, `Row first?`, `Report after the row?` and `Check the row` in `workflows/src/issue-to-pull-request.js`, with `workflows/test/takeover.test.mjs` |
+| Built by | `claude-opus-5-5`, effort not recorded |
+| Builder's tests at the end | Pull request 99 at `64b89e6`: `takeover.test.mjs` 36 cases, 6 of which fail on the source before it, and the workflow tests 19 files, all run locally |
+| Attacked by | Not recorded |
+| Passes | One review of pull request 99, whose findings were fixed in the same pull request |
+
+### The review of pull request 99
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A takeover of a write that sent its issue back to Todo told Linear before its row was written, so a Run log that did not take the row left the issue in Todo with no row of the attempt and the handover at `reviewing` | Must fix | `Row first?` and `Report after the row?` send every takeover with a report down the path where the row comes first, and `Check the row` names the handover row when it stops one, with cases on the built graph that fail at `64b89e6` |
+| The runbook and D-104 described what a failed takeover leaves as for a write alone, and as if a takeover's row kept Linear's answer | Nit | Both say what a write and an update each leave, and that a refused report shows as the error at `Check the report` |
+| D-104 did not say that sending the issue round on a refused budget is deliberate, nor what it costs | Nit | D-104 says so, with the change a short ledger outage throws away and what bounds the repeat for an update |
+| The change log said the test runs every node a takeover runs | Nit | The change log and D-104 name what the test runs, what it evaluates and what it is given |

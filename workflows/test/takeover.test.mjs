@@ -7,7 +7,7 @@
 // takeover is one the n8n stand-in here reports as not executed, as n8n does, and its first item cannot be read.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { cases as counter, codeNodes, paramsOf, run, runsThrough } from './lib.mjs';
+import { cases as counter, codeNodes, conditionOf, missingEdges, paramsOf, run, runsThrough, sources } from './lib.mjs';
 
 const F = 'issue-to-pull-request.js';
 const code = codeNodes(F);
@@ -185,6 +185,24 @@ const noBudget = run(code('Build the record'), { ...markRan, 'Assess the budget'
 ok('a takeover whose review could not be held goes back to Todo with its label', noBudget.outcome === 'failed' && noBudget.cause === 'budget_unavailable' && back(noBudget), JSON.stringify(noBudget.report));
 const noBudgetHere = run(code('Build the record'), { 'Parse configuration': taking, 'Pick one issue': handPick, 'Assess the budget': unheld }, {}, { executionId: 3152 })[0].json;
 ok('while an attempt that held nothing before its start still says nothing and stays ready', noBudgetHere.cause === 'budget_unavailable' && noBudgetHere.report === null);
+
+// The row of a takeover counts its attempt and takes the handover up, so it is written before Linear is told anything:
+// Row first? sends the record to the Run log, and Linear hears of it only from Report after the row, once Check the row
+// has seen the row taken. A takeover whose row the Run log did not take stops there, with the issue as it was.
+const condition = (name, ran) => evaluate('={{ ' + conditionOf(F, name) + ' }}', ran);
+const order = missingEdges(F, [['Read the settles', 0, 'Row first?'], ['Row first?', 0, 'Run log row'], ['Row first?', 1, 'Report to Linear?'], ['Run log row', 0, 'Write run log'],
+  ['Write run log', 0, 'Check the row'], ['Check the row', 0, 'Report after the row?'], ['Report after the row?', 0, 'Report after the row']]);
+ok('the row-first path runs from the settles through the row and its check to the report', order === '' && JSON.stringify(sources(F, 'Report on the issue')) === JSON.stringify([['Report to Linear?', 0]]), order);
+for (const [label, rec, ran] of [['whose mark Linear did not confirm', notMarked, markRan], ['whose review could not be held', noBudget, markRan],
+  ['whose handover went on a released hold', releasedTake, { ...markRan, 'Pick one issue': releasedPick }], ['that opened its pull request', record, recordRan]]) {
+  const at = { ...ran, 'Build the record': rec };
+  ok('a takeover ' + label + ' writes its row before Linear is told', rec.report !== null && condition('Row first?', at) === true && condition('Report after the row?', at) === true,
+    JSON.stringify([rec.cause, condition('Row first?', at), condition('Report after the row?', at)]));
+}
+const rowLost = attempt(() => run(code('Check the row'), { 'Pick one issue': takePick, 'Build the record': noBudget }, {}));
+ok('and a row the Run log did not take stops the takeover with nothing said in Linear', /^threw: .*Nothing was said in Linear about this attempt, which took up the review handed over in the row 629/.test(String(rowLost)), String(rowLost).slice(0, 300));
+ok('an attempt that is no takeover and has a report still reports first', condition('Row first?', { 'Pick one issue': handPick, 'Build the record': noBudgetHere }) === false
+  && condition('Row first?', { 'Pick one issue': handPick, 'Build the record': releasedHere }) === false);
 
 // ---------------------------------------------------------------- a settled update taken over
 
