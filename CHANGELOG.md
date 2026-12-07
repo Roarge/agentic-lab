@@ -6,7 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
-- A bug report for the node, m16: Weather Alert Get Many, Get Sun Events and Get Moon Events must take the operation values `getAll`, `getSunEvents` and `getMoonEvents` of R-UI-01, and Ocean Forecast Get and Text Forecast Get the action labels of section 2, with the same requests and parameters as now (D-101). It is graded simple and stands outside the set of thirty.
+- A bug report for the node, m16, filed in Linear as ROA-75 with ROA-14, ROA-18, ROA-20 and ROA-23 blocking it: Weather Alert Get Many, Get Sun Events and Get Moon Events must take the operation values `getAll`, `getSunEvents` and `getMoonEvents` of R-UI-01, and Ocean Forecast Get and Text Forecast Get the action labels of section 2, with the same requests and parameters as now (D-101). It is graded simple and stands outside the set of thirty.
 
 ## 2026-12-06
 

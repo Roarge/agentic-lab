@@ -1996,4 +1996,4 @@ The Run log keeps the commits, the counts of each kind and the reasons in the ro
 - a Contact refused under R-ID-07, and the inland answer of Ocean Forecast under R-OC-02, which leave `execute` as raised under Continue On Fail, so the input items after them are not run, where R-ER-11 of h09 asks for an error item
 - the package scan of R-REL-03, which fetches the package from npm, as the node's notes on ROA-11 record, and so has nothing to read until the package is published
 
-**Applied.** The backlog check and the policy's test of the backlog expect 42 tasks, and the router's table is built again from the changed grading file (D-082).
+**Applied.** The backlog check and the policy's test of the backlog expect 42 tasks, and the router's table is built again from the changed grading file (D-082). m16 was filed as ROA-75 on 7 December 2026, with ROA-14, ROA-18, ROA-20 and ROA-23 blocking it, all four Done. It was left in Backlog without the ready label, because GitHub Actions has started no job of the account since about 22:37 UTC on 6 December, each refused for a failed payment or the spending limit, and a writer waits on CI.
