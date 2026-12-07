@@ -34,9 +34,9 @@ The change is deployed since 08:16 UTC on 7 December 2026, with `Issue to pull r
 | Guards | That an execution taking a review over marks its issue In Progress through Linear and goes on only on Linear's confirmation, reuses no gate answer from a row that did not ask, never leaves its issue In Progress with nothing at work on it, never tells Linear before the Run log holds the row of its attempt, and, when the Run log refuses that row, says what to put right and gives a row that counts the attempt once (D-092, D-104) |
 | Code | `Pick one issue`, `Compose the gate`, `Build the record`, `Row first?`, `Report after the row?` and `Check the row` in `workflows/src/issue-to-pull-request.js`, with `workflows/test/takeover.test.mjs` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 99 at the head after the third pass: `takeover.test.mjs` 51 cases, of which 18 fail on the source before the pull request, 12 at `64b89e6` and 8 at `f889fba`. The workflow tests 19 files, the policy tests 288, `check-workflows.mjs` with no problem, and the Python tests and the checks CI runs, all run locally |
+| Builder's tests at the end | Pull request 99 at `7a29606`: `takeover.test.mjs` 51 cases, of which 18 fail on the source before the pull request, 12 at `64b89e6` and 8 at `f889fba`. The workflow tests 19 files, the policy tests 288, `check-workflows.mjs` with no problem, and the Python tests and the checks CI runs, all run locally |
 | Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it |
-| Passes | Three: at `64b89e6`, at `f889fba`, and at the head that fixes the second pass's findings. The findings of the first two were fixed in the same pull request |
+| Passes | Three, at `64b89e6`, `f889fba` and `7a29606`. The findings of each were fixed in the same pull request |
 
 ### The first pass, at `64b89e6`
 
@@ -58,6 +58,14 @@ The change is deployed since 08:16 UTC on 7 December 2026, with `Issue to pull r
 | This record gave the builder's tests at `64b89e6` and did not name the reviewer | Nit | Both as above |
 | D-104 left `Compose the gate` and `Hand over the review` out of the nodes the test runs | Nit | Both are named |
 
-### The third pass
+### The third pass, at `7a29606`
 
-Not recorded at the time of writing. Its findings, if any, are to be entered here.
+No defect in the code. The messages of `Check the row` for an attempt that is no takeover were the same as before apart from `review_of` at null, its read of `Parse configuration` was safe, and the next `Pick one issue` was the same for every end. The findings were in the runbook and this record, and the fixes change no code.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The row to enter of a takeover holds no model, pseudonym, effort, figures of the run or columns of the gate, and once it names the handover row the results page and the routing table leave that row out, so entering it as it is would have taken the attempt's run, its cost and its gate out of both | Must fix | The runbook's first step for the stop says to copy those fields from the handover row, and that the review's own cost stays empty, as in any row the Run log refused |
+| After a takeover that ended as `review_blocking` or `review_weakened_check`, the entered row had no `review_findings`, so the next writer would not have been told what the review found | Must fix | The same step says to copy `review_findings` from the output of `Build the record` in that execution |
+| The steps for a row at `reviewing` with no execution running applied also to a handover row a later row names in `review_of`, where ending it by hand would undo the fourth step | Nit | The paragraph applies only while no later row names the row |
+| The fourth step sent an update taken over to the steps for an update that is no takeover, which offer Todo with the label | Nit | The step says where the report of an update taken over puts the issue, and that those steps do not apply |
+| This record gave no commit for the builder's tests and left the third pass blank | Nit | Both as above |
