@@ -6109,11 +6109,23 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const data = res && res.data && typeof res.data === 'object' ? res.data : null;
   const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
   const record = $('Build the record').first().json;
-  const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
+  // A takeover's row is written before its report, whatever its stage (D-104). The report was not sent, and the handover
+  // row it names is still at reviewing. Where the report would have put the issue is read from the report itself.
+  const states = pick.takeover ? $('Parse configuration').first().json.config.linear.states : {};
+  const report = record.report && typeof record.report === 'object' ? record.report : null;
+  const vars = report && report.variables && typeof report.variables === 'object' ? report.variables : {};
+  const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
+  const query = report && typeof report.query === 'string' ? report.query : '';
+  const would = report === null ? ' There was no report to send, so the issue stays as it is.'
+    : ' The report would have moved it to ' + stateName + (query.includes('issueRemoveLabel') ? ' without the ready label' : ' with the ready label')
+      + (query.includes('commentCreate') ? ', with a comment' : '') + ', so put it there by hand.';
+  const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
+      + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would
+      + ' Enter the row below with its review_of, and remove the workspace.'
+    : pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
-      : (pick.takeover && record.report !== null ? ' Nothing was said in Linear about this attempt, which took up the review handed over in the row ' + pick.takeover.row_id + ', and the issue is still In Progress with the ready label. That row is still at reviewing.'
-      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.')))));
+      : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
   const what = (pick.stage === 'write' && Number.isInteger(row.attempt) ? ['attempt ' + row.attempt] : []).concat(['the outcome ' + (row.outcome || 'not known')]);
@@ -6121,8 +6133,10 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
   // A writer's row is what counts its attempt, names its branch and keeps its tests, so the fields those rest on are given
-  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps.
-  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'started_at', 'execution_id'];
+  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps. A
+  // takeover's row, of a write or an update, is given too, with the handover it took up in review_of: without it the
+  // handover row and this one would count as two attempts (D-104).
+  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'review_of', 'started_at', 'execution_id'];
   const enter = {};
   for (const k of keep) enter[k] = row[k] === undefined ? null : row[k];
   enter.detail = 'entered by hand: the Run log did not take this row';
@@ -6130,7 +6144,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
     + linear
     + ' The answer: ' + cut(JSON.stringify(written), 200) + '.'
-    + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
+    + (pick.stage === 'write' || pick.takeover ? ' The row to enter: ' + JSON.stringify(enter) : ''));
 }
 return $input.all();`
     }

@@ -199,10 +199,46 @@ for (const [label, rec, ran] of [['whose mark Linear did not confirm', notMarked
   ok('a takeover ' + label + ' writes its row before Linear is told', rec.report !== null && condition('Row first?', at) === true && condition('Report after the row?', at) === true,
     JSON.stringify([rec.cause, condition('Row first?', at), condition('Report after the row?', at)]));
 }
-const rowLost = attempt(() => run(code('Check the row'), { 'Pick one issue': takePick, 'Build the record': noBudget }, {}));
-ok('and a row the Run log did not take stops the takeover with nothing said in Linear', /^threw: .*Nothing was said in Linear about this attempt, which took up the review handed over in the row 629/.test(String(rowLost)), String(rowLost).slice(0, 300));
-ok('an attempt that is no takeover and has a report still reports first', condition('Row first?', { 'Pick one issue': handPick, 'Build the record': noBudgetHere }) === false
-  && condition('Row first?', { 'Pick one issue': handPick, 'Build the record': releasedHere }) === false);
+// A row the Run log did not take stops the takeover at Check the row, before the report and before the workspace is removed.
+// Whatever its stage and its end, the error names the handover row, says the report was not sent and where it would have
+// put the issue, and gives the row to enter with review_of, which ties it to the handover.
+const stopped = (ran, rec) => String(attempt(() => run(code('Check the row'), { ...ran, 'Parse configuration': taking, 'Build the record': rec }, {})));
+const rowToEnter = (message) => { try { return JSON.parse(message.slice(message.indexOf('The row to enter: ') + 'The row to enter: '.length)); } catch (e) { return null; } };
+const tellsAll = (message, row, where) => message.startsWith('threw: ') && message.includes('took up the review handed over in the row ' + row + ', which is still at reviewing')
+  && message.includes('The report to Linear was not sent, and the issue is still In Progress with the ready label.') && message.includes('The report would have moved it to ' + where)
+  && !message.includes('Nothing was said in Linear') && rowToEnter(message) !== null && rowToEnter(message).review_of === row;
+ok('a takeover whose mark was not confirmed, stopped at Check the row, says what to put right and gives its row', tellsAll(stopped(markRan, notMarked), 629, 'Todo with the ready label,'), stopped(markRan, notMarked).slice(0, 600));
+ok('so does one whose review could not be held', tellsAll(stopped(markRan, noBudget), 629, 'Todo with the ready label,'), stopped(markRan, noBudget).slice(0, 600));
+ok('and one that opened its pull request', tellsAll(stopped(recordRan, record), 629, 'In Review without the ready label, with a comment'), stopped(recordRan, record).slice(0, 600));
+const blocking = { ok: false, cause: 'review_blocking', detail: '1 blocking', note: 'A review of the change against the issue found 1 blocking finding.', weakened_text: '', skipped: '', returned: true,
+  review: { ...reviewed.review, outcome: 'fail', model_outcome: 'fail', blocking: 1, comments: 0, findings: [{ severity: 'blocking', path: 'src/forecast.ts', message: 'It reads the wrong field.', rests_on: { kind: 'acceptance_criterion', criterion: '1' } }] } };
+const roundRan = { ...afterRun, 'Assess the review': blocking };
+const round = run(code('Build the record'), roundRan, {}, { executionId: 3151 })[0].json;
+ok('a takeover whose review sends the issue round is one the stop names as a takeover too', round.returned === true
+  && tellsAll(stopped(roundRan, round), 629, 'Todo with the ready label, with a comment'), stopped(roundRan, round).slice(0, 600));
+const weakened = { ...blocking, cause: 'review_weakened_check', returned: false, weakened_text: ' `vitest.config.ts` changes how tests are found, selected, run or reported.',
+  review: { ...blocking.review, findings: [{ severity: 'blocking', message: 'Runs fewer tests.', rests_on: { kind: 'weakened_check', file: 'vitest.config.ts', does: 'changes_test_run' } }],
+    weakened: [{ file: 'vitest.config.ts', does: 'changes_test_run' }] } };
+const draft = { statusCode: 201, body: { number: 42, draft: true, node_id: 'PR_42', head: { sha: HEAD } } };
+const weakRan = { ...afterRun, 'Assess the review': weakened, 'Open pull request': draft, 'Check the pull request head': run(code('Check the pull request head'), { ...afterRun, 'Open pull request': draft }, draft)[0].json };
+const weak = run(code('Build the record'), weakRan, {}, { executionId: 3151 })[0].json;
+ok('and so is one whose review found a weakened check', weak.cause === 'review_weakened_check' && tellsAll(stopped(weakRan, weak), 629, 'Backlog without the ready label, with a comment'), stopped(weakRan, weak).slice(0, 600));
+
+// The row entered by hand from the error counts the attempt once, with the handover row it names, so the next attempt has
+// the number after it. Entered without review_of, the handover row would count as an attempt of its own.
+const entered = { ...rowToEnter(stopped(markRan, notMarked)), id: 630 };
+const takenRow = { ...handRow, outcome: 'reviewing', taken_by: '3151' };
+const nextPick = (rows) => run(code('Pick one issue'), { 'Parse configuration': later, 'Choose the issue': { issue: nowIssue, pull_request: null }, 'Read the planned tests': rows }, tags)[0].json;
+ok('the row entered from the error counts the takeover\'s attempt once', nextPick([planned, takenRow, entered]).attempt === 2, String(nextPick([planned, takenRow, entered]).attempt));
+ok('as the row the Run log would have taken does', nextPick([planned, takenRow, takeRow]).attempt === 2 && nextPick([planned, takenRow, { ...entered, review_of: null }]).attempt === 3);
+
+// An attempt that is no takeover reports first when it has a report: here a write whose mark Linear did not confirm.
+const plainBack = run(code('Build the record'), { 'Parse configuration': handing, 'Pick one issue': handPick, 'Assess the budget': { ok: true, held: [] }, 'Assess the gate': askedGate,
+  'Check the mark': unsent }, {}, { executionId: 3152 })[0].json;
+ok('an attempt that is no takeover and has a report still reports first', plainBack.report !== null && back({ ...plainBack, report: { ...plainBack.report, variables: { ...plainBack.report.variables, id: nowIssue.id } } })
+  && condition('Row first?', { 'Pick one issue': handPick, 'Build the record': plainBack }) === false && condition('Report after the row?', { 'Pick one issue': handPick, 'Build the record': plainBack }) === false);
+const plainStop = String(attempt(() => run(code('Check the row'), { 'Parse configuration': handing, 'Pick one issue': handPick, 'Build the record': plainBack }, {})));
+ok('and its stop at Check the row names no handover', plainStop.startsWith('threw: ') && !plainStop.includes('handed over') && rowToEnter(plainStop) !== null && rowToEnter(plainStop).review_of === null, plainStop.slice(0, 300));
 
 // ---------------------------------------------------------------- a settled update taken over
 
@@ -241,5 +277,10 @@ ok('CI is read for that commit', attempt(() => evaluate(paramsOf(F, 'Get check r
 const upRecord = run(code('Build the record'), { ...ciRan, 'Read CI': { done: true, conclusion: 'success', url: '', polls: 2 } }, {}, { executionId: 3161 })[0].json;
 ok('and the update ends as updated, with the pull request In Review', upRecord.outcome === 'updated' && upRecord.cause === '' && upRecord.row.review_of === 640 && upRecord.row.head_sha === SETTLED
   && upRecord.report.variables.state === states['In Review'] && upRecord.row.pr_number === 7, JSON.stringify([upRecord.outcome, upRecord.cause, upRecord.detail]));
+
+const upStopRan = { ...ciRan, 'Read CI': { done: true, conclusion: 'success', url: '', polls: 2 } };
+const upStop = stopped(upStopRan, upRecord);
+ok('an update taken over whose row was refused after its push names the handover and gives its row', tellsAll(upStop, 640, 'In Review without the ready label, with a comment')
+  && upStop.includes('the outcome updated') && rowToEnter(upStop).stage === 'update' && rowToEnter(upStop).head_sha === SETTLED, upStop.slice(0, 700));
 
 end();

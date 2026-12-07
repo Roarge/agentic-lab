@@ -31,18 +31,33 @@ The change is deployed since 08:16 UTC on 7 December 2026, with `Issue to pull r
 
 | | |
 |---|---|
-| Guards | That an execution taking a review over marks its issue In Progress through Linear and goes on only on Linear's confirmation, reuses no gate answer from a row that did not ask, and never leaves its issue In Progress with nothing at work on it or tells Linear before the Run log holds the row of its attempt (D-092, D-104) |
+| Guards | That an execution taking a review over marks its issue In Progress through Linear and goes on only on Linear's confirmation, reuses no gate answer from a row that did not ask, never leaves its issue In Progress with nothing at work on it, never tells Linear before the Run log holds the row of its attempt, and, when the Run log refuses that row, says what to put right and gives a row that counts the attempt once (D-092, D-104) |
 | Code | `Pick one issue`, `Compose the gate`, `Build the record`, `Row first?`, `Report after the row?` and `Check the row` in `workflows/src/issue-to-pull-request.js`, with `workflows/test/takeover.test.mjs` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 99 at `64b89e6`: `takeover.test.mjs` 36 cases, 6 of which fail on the source before it, and the workflow tests 19 files, all run locally |
-| Attacked by | Not recorded |
-| Passes | One review of pull request 99, whose findings were fixed in the same pull request |
+| Builder's tests at the end | Pull request 99 at the head after the third pass: `takeover.test.mjs` 51 cases, of which 18 fail on the source before the pull request, 12 at `64b89e6` and 8 at `f889fba`. The workflow tests 19 files, the policy tests 288, `check-workflows.mjs` with no problem, and the Python tests and the checks CI runs, all run locally |
+| Attacked by | `claude-opus-5-5`, effort not recorded, given the code and the properties to break and not the builder's account of it |
+| Passes | Three: at `64b89e6`, at `f889fba`, and at the head that fixes the second pass's findings. The findings of the first two were fixed in the same pull request |
 
-### The review of pull request 99
+### The first pass, at `64b89e6`
 
 | Defect | Severity | Fix |
 |---|---|---|
-| A takeover of a write that sent its issue back to Todo told Linear before its row was written, so a Run log that did not take the row left the issue in Todo with no row of the attempt and the handover at `reviewing` | Must fix | `Row first?` and `Report after the row?` send every takeover with a report down the path where the row comes first, and `Check the row` names the handover row when it stops one, with cases on the built graph that fail at `64b89e6` |
+| A takeover of a write that sent its issue back to Todo told Linear before its row was written, so a Run log that did not take the row left the issue in Todo with no row of the attempt and the handover at `reviewing` | Must fix | `Row first?` and `Report after the row?` send every takeover with a report down the path where the row comes first, with cases on the built graph that fail at `64b89e6` |
 | The runbook and D-104 described what a failed takeover leaves as for a write alone, and as if a takeover's row kept Linear's answer | Nit | Both say what a write and an update each leave, and that a refused report shows as the error at `Check the report` |
 | D-104 did not say that sending the issue round on a refused budget is deliberate, nor what it costs | Nit | D-104 says so, with the change a short ledger outage throws away and what bounds the repeat for an update |
 | The change log said the test runs every node a takeover runs | Nit | The change log and D-104 name what the test runs, what it evaluates and what it is given |
+
+### The second pass, at `f889fba`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| The row to enter that `Check the row` gives had no `review_of`, so a takeover row entered from it left the handover row counted as an attempt of its own, and the next attempt took a number one too high | Must fix | `review_of` is among the fields of every row to enter, with a case that enters the row from the error and finds the next attempt numbered 2 |
+| `Check the row` named the handover row only for a takeover of a write that reported nothing else. An update, an attempt sent round and a weakened check took earlier branches, and an update gave no row to enter | Must fix | Every takeover's error names the handover row, says the report was not sent and where it would have put the issue, and gives the row to enter, with a case for each of six ends |
+| The runbook's steps for a takeover stopped at `Check the row` did not work: setting the handover back to `review_due` leaves it behind the entered row, Backlog was the wrong place after a mark or budget, and the workspace was said to be removed | Must fix | The runbook separates a takeover that ended from one stopped at `Check the row`, and gives for the stop four steps that hold: enter the row with `review_of`, leave the handover row, remove the workspace, put the issue where the report would have |
+| The case that an attempt which is no takeover still reports first used records without a report | Nit | It uses a write whose mark was not confirmed, which has a report |
+| This record gave the builder's tests at `64b89e6` and did not name the reviewer | Nit | Both as above |
+| D-104 left `Compose the gate` and `Hand over the review` out of the nodes the test runs | Nit | Both are named |
+
+### The third pass
+
+Not recorded at the time of writing. Its findings, if any, are to be entered here.
