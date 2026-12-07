@@ -7,6 +7,13 @@ names an issue, the Depends on section agrees with depends_on, every recorded
 response it names exists and is listed, and none of the words that must not
 reach the node's contributors occurs.
 
+Every action label passes the node's lint rule
+n8n-nodes-base/node-param-operation-option-action-miscased, because a label the
+rule refuses can be neither shipped nor tested (D-102). scripts/action_labels.py
+reads them: the table of section 2 of the specification, a column `action` of an
+issue's table, whose rows must have as many cells as its head, and a quoted text
+after "action" or "action label" in the rest of the sentence.
+
 For the grading: each issue text agrees with tasks/grading.yaml, every
 requirement is owned by exactly one task, the graded tasks of the set number ten
 per tier with six for calibration and four held back, a task outside the set has
@@ -26,6 +33,8 @@ import re
 import sys
 
 import yaml
+
+import action_labels
 
 BASE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "subjects", "met-norway")
 ISSUES = os.path.join(BASE, "issues")
@@ -55,6 +64,10 @@ errors = []
 
 def err(f, msg):
     errors.append(f"{os.path.basename(f)}: {msg}")
+
+
+for problem in action_labels.in_spec(open(os.path.join(BASE, "spec", "specification.md"), encoding="utf-8").read()):
+    errors.append(f"specification.md: {problem}")
 
 for f in files:
     text = open(f, encoding="utf-8").read()
@@ -119,6 +132,8 @@ for f in files:
                 err(f, f"front matter lists {fx} but the text never names it")
         elif not re.search(r"(?<![\w-])" + re.escape(stem) + r"(?![\w-])", body):
             err(f, f"front matter lists {fx} but the text never names it")
+    for problem in action_labels.in_issue(body, text.count("\n", 0, m.start(2)) + 1):
+        err(f, problem)
     low = text.lower()
     for w in FORBIDDEN:
         if re.search(r"\b" + w, low):

@@ -22,7 +22,7 @@ Each operation must send exactly the request below, relative to `https://api.met
 | Sun and Moon | Get Sun Events | Get sun events for a location and date | `/sunrise/3.0/sun` |
 | Sun and Moon | Get Moon Events | Get moon events for a location and date | `/sunrise/3.0/moon` |
 | Ocean Forecast | Get | Get an ocean forecast for a point at sea | `/oceanforecast/2.0/complete` |
-| Text Forecast | Get | Get a text forecast for Norwegian areas | `/textforecast/3.0/<type>.json` |
+| Text Forecast | Get | Get a text forecast for an area | `/textforecast/3.0/<type>.json` |
 | Tide | Get | Get a tide forecast for a harbour | `/tidalwater/1.1/?harbor=<name>` |
 | Air Quality | Get | Get an air quality forecast for a location | `/airqualityforecast/0.1/` |
 | Subseasonal Forecast | Get | Get a subseasonal forecast for a location | `/subseasonal/1.0/complete` |

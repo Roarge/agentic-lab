@@ -1,9 +1,9 @@
 ---
 id: m16
-title: Operation values and two action labels differ from the specification
+title: Operation values and an action label differ from the specification
 kind: Bug
 requester: Maintainer
-depends_on: [m06, m07, m08, x01]
+depends_on: [m06, m07, m08]
 requirements: []
 also_verifies: [R-UI-01, R-AL-01, R-SM-01]
 fixtures: [metalerts/ma-current-en-marine.json, sunrise/sr-sun-bergen-winter.json, sunrise/sr-moon-bergen-winter.json]
@@ -11,7 +11,7 @@ fixtures: [metalerts/ma-current-en-marine.json, sunrise/sr-sun-bergen-winter.jso
 
 ## What is wanted
 
-R-UI-01 and section 2 of the specification fix the value and the action label of every operation. Three values and two labels in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts` differ from them. Weather Alert Get Many has the value `getMany`, where R-UI-01 lists `getAll`. Get Sun Events and Get Moon Events have the values `sun` and `moon`, where it lists `getSunEvents` and `getMoonEvents`. The action label of Ocean Forecast Get is "Get an ocean forecast for a location" and that of Text Forecast Get is "Get a text forecast for an area", where section 2 gives "Get an ocean forecast for a point at sea" and "Get a text forecast for Norwegian areas".
+R-UI-01 and section 2 of the specification fix the value and the action label of every operation. Three values and one label in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts` differ from them. Weather Alert Get Many has the value `getMany`, where R-UI-01 lists `getAll`. Get Sun Events and Get Moon Events have the values `sun` and `moon`, where it lists `getSunEvents` and `getMoonEvents`. The action label of Ocean Forecast Get is "Get an ocean forecast for a location", where section 2 gives "Get an ocean forecast for a point at sea".
 
 The values matter most. A saved workflow keeps the value of each node's operation, so once the package is published, changing a value would break every workflow that uses it. The package has not been published yet, so no saved workflow depends on these values, and they can be put right now without breaking anyone's workflow.
 
@@ -35,7 +35,6 @@ Scenario Outline: The Operation option of a resource
     | Sun and Moon   | Get Sun Events  | getSunEvents  | Get sun events for a location and date   |
     | Sun and Moon   | Get Moon Events | getMoonEvents | Get moon events for a location and date  |
     | Ocean Forecast | Get             | get           | Get an ocean forecast for a point at sea |
-    | Text Forecast  | Get             | get           | Get a text forecast for Norwegian areas  |
 
 Scenario Outline: The default operation of a resource
   Given a MET Norway Weather node with Resource "<resource>"
@@ -99,13 +98,13 @@ The change comes with tests that run the scenarios above through the node, with 
 - {{m06}}: Weather Alert Get Many.
 - {{m07}}: Get Sun Events and Get Moon Events.
 - {{m08}}: Ocean Forecast Get.
-- {{x01}}: Text Forecast Get.
 
 ## Out of scope
 
 - Weather Alert Get and Get Examples, whose values R-UI-01 also lists, come with {{h04}} and {{h07}}.
 - The descriptions of operations and parameters belong to {{h10}}.
 - The display names of resources and operations already match section 2 and stay as they are.
+- The action label of Text Forecast Get, "Get a text forecast for an area", already matches section 2 and stays as it is.
 
 ## References
 
