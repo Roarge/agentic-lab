@@ -230,6 +230,9 @@ issues:
   m15:
     key: ROA-74
     uuid: 8ebd3987-041d-4de5-b0fe-9250ad9c6731
+  m16:
+    key: ROA-75
+    uuid: 4f020163-5212-4333-87ef-6e5d662cc8a4
 relations:
 - - h01
   - h02
@@ -314,6 +317,8 @@ relations:
 - - m06
   - m11
 - - m06
+  - m16
+- - m06
   - s06
 - - m06
   - s07
@@ -322,11 +327,15 @@ relations:
 - - m07
   - h09
 - - m07
+  - m16
+- - m07
   - s08
 - - m07
   - s13
 - - m08
   - h09
+- - m08
+  - m16
 - - m09
   - h09
 - - m10
@@ -381,3 +390,5 @@ relations:
   - h10
 - - x01
   - m13
+- - x01
+  - m16

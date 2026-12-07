@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-07
+
+### Added
+
+- A bug report for the node, m16, filed in Linear as ROA-75 with ROA-14, ROA-18, ROA-20 and ROA-23 blocking it: Weather Alert Get Many, Get Sun Events and Get Moon Events must take the operation values `getAll`, `getSunEvents` and `getMoonEvents` of R-UI-01, and Ocean Forecast Get and Text Forecast Get the action labels of section 2, with the same requests and parameters as now (D-101). It is graded simple and stands outside the set of thirty.
+
 ## 2026-12-06
 
 ### Changed
@@ -9,6 +15,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - Inside a term of the runner's identity scan, the minus sign U+2212, written plainly or as `&minus;`, matches like any other dash, so `claude&minus;opus` is found for the term `claude-opus`.
 - The runner reads the report of the agreed tests from the verify container's standard output, as one block whose markers carry SHA-256 of a nonce of the run and whose end carries an HMAC of the body keyed with it, and no longer from a file. The nonce is never printed. A forged block, a second block, a marker with another id or a MAC that does not match ends the check. The check is refused when `kernel.yama.ptrace_scope` is 0 or missing, and the runner runs the suite with `--pool=forks`. A head that changes anything outside the set's own directory, such as the Vitest configuration or a setup file, is refused before any suite runs (D-100).
 - The runner's identity scan decodes twenty named references to symbols that no renderer shows as a letter, such as `&mdash;`, `&hellip;`, `&ldquo;`, `&trade;` and `&euro;`, and no longer counts them as unusual letters. A term written next to one is still found. They are known by their exact names only, so `&COPY;` or `&Mdash;` still counts as an unusual letter, and so does every reference to a letter, such as `&eacute;`. A name such as `&constructor;` is no longer taken for a known one.
+- `scripts/results.py` names `tests_broken_by_default` among the causes whose rows are never an attempt, so such a row stays out of the count by its cause and not only because it has no run (D-099).
 - `workflows/test/fixtures/guards.json` holds each pin on one line under the name of its node, so a diff of a pin shows the name beside it. The pins themselves are unchanged.
 
 ### Added
