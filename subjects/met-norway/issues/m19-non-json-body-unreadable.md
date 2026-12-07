@@ -27,17 +27,17 @@ All scenarios use a usable credential and one input item, and Continue On Fail i
 
 Each operation runs with the settings of this table in every scenario:
 
-| resource             | operation       | settings                                                                  |
-| -------------------- | --------------- | ------------------------------------------------------------------------- |
-| Forecast             | Get             | Latitude 60.3913, Longitude 5.3221, Altitude 12 and Detail "Compact"      |
-| Nowcast              | Get             | Latitude 60.3913 and Longitude 5.3221                                     |
-| Weather Alert        | Get Many        | Language "en" and Geographic Domain "marine"                              |
-| Sun and Moon         | Get Sun Events  | Latitude 60.3913, Longitude 5.3221, Date "2026-12-04" and Offset "+01:00" |
-| Sun and Moon         | Get Moon Events | Latitude 60.3913, Longitude 5.3221, Date "2026-12-04" and Offset "+01:00" |
-| Ocean Forecast       | Get             | Latitude 60.4 and Longitude 4.5                                           |
-| Air Quality          | Get             | Location Type "Coordinates", Latitude 60.3913 and Longitude 5.3221        |
-| Subseasonal Forecast | Get             | Latitude 60.3913, Longitude 5.3221 and Altitude 12                        |
-| Text Forecast        | Get             | Forecast Type "Land Overview"                                             |
+| resource | operation | settings |
+|---|---|---|
+| Forecast | Get | Latitude 60.3913, Longitude 5.3221, Altitude 12 and Detail "Compact" |
+| Nowcast | Get | Latitude 60.3913 and Longitude 5.3221 |
+| Weather Alert | Get Many | Language "en" and Geographic Domain "marine" |
+| Sun and Moon | Get Sun Events | Latitude 60.3913, Longitude 5.3221, Date "2026-12-04" and Offset "+01:00" |
+| Sun and Moon | Get Moon Events | Latitude 60.3913, Longitude 5.3221, Date "2026-12-04" and Offset "+01:00" |
+| Ocean Forecast | Get | Latitude 60.4 and Longitude 4.5 |
+| Air Quality | Get | Location Type "Coordinates", Latitude 60.3913 and Longitude 5.3221 |
+| Subseasonal Forecast | Get | Latitude 60.3913, Longitude 5.3221 and Altitude 12 |
+| Text Forecast | Get | Forecast Type "Land Overview" |
 
 ### 1. A body that is not JSON is unreadable on every JSON operation [R-ER-09]
 

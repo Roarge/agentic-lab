@@ -239,6 +239,9 @@ issues:
   m17:
     key: ROA-77
     uuid: 18efbc72-be82-441f-b62a-431a9f2cac2a
+  m19:
+    key: ROA-78
+    uuid: 77ebb6c2-b2ed-47e8-b342-70a36e6fa83d
 relations:
 - - h01
   - h02
@@ -246,6 +249,8 @@ relations:
   - h03
 - - h01
   - h04
+- - h01
+  - m19
 - - h02
   - h07
 - - h02
@@ -260,12 +265,16 @@ relations:
   - h07
 - - h08
   - m13
+- - h08
+  - m19
 - - h09
   - h10
 - - h09
   - m17
 - - h09
   - m18
+- - h09
+  - m19
 - - h10
   - x02
 - - m01
@@ -406,3 +415,5 @@ relations:
   - h10
 - - x01
   - m13
+- - x01
+  - m19
