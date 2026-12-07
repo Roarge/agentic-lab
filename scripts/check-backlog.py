@@ -168,6 +168,10 @@ ACCEPTED_WITHOUT_PATH |= {("m14", "R-ER-11")}
 # m15 gives an answer whose body cannot be decoded the error of R-ER-09, and its error item under Continue On
 # Fail, in the handling of answers that h08 and m13 left. h09 is not needed for this (D-098).
 ACCEPTED_WITHOUT_PATH |= {("m15", "R-ER-11")}
+# h04 gives an answer to Weather Alert Get with no alert element the unreadable answer of R-ER-09, and its error
+# item under Continue On Fail, in the handling that h08 and h09 left on the default branch before h04 was
+# planned again. Its dependencies stay as they were filed (D-106).
+ACCEPTED_WITHOUT_PATH |= {("h04", "R-ER-09"), ("h04", "R-ER-11")}
 tasks = GRADING["tasks"]
 by_id = {t["id"]: t for t in tasks}
 front = {}
