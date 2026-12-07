@@ -242,6 +242,15 @@ issues:
   m19:
     key: ROA-78
     uuid: 77ebb6c2-b2ed-47e8-b342-70a36e6fa83d
+  m20:
+    key: ROA-79
+    uuid: c3d08bde-74c7-46dd-a9b6-44e5d2f12e8d
+  m22:
+    key: ROA-80
+    uuid: 13cedbdf-e871-44ab-a6de-a0753efaa28a
+  m21:
+    key: ROA-81
+    uuid: 4bba7a4d-182d-45e6-91e4-4ea27b89b184
 relations:
 - - h01
   - h02
@@ -251,10 +260,14 @@ relations:
   - h04
 - - h01
   - m19
+- - h01
+  - m20
 - - h02
   - h07
 - - h02
   - m13
+- - h02
+  - m20
 - - h04
   - h03
 - - h05
@@ -263,10 +276,20 @@ relations:
   - m17
 - - h06
   - h07
+- - h06
+  - m20
+- - h06
+  - m21
+- - h07
+  - m20
+- - h07
+  - m22
 - - h08
   - m13
 - - h08
   - m19
+- - h08
+  - m22
 - - h09
   - h10
 - - h09
@@ -377,6 +400,12 @@ relations:
   - m14
 - - m13
   - m15
+- - m19
+  - m22
+- - m20
+  - m21
+- - m20
+  - m22
 - - s01
   - m03
 - - s01

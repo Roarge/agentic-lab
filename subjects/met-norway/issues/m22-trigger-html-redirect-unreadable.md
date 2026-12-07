@@ -28,7 +28,7 @@ The answers of this table are described and not recorded. Each has only the head
 | answer | status | headers | body |
 |---|---|---|---|
 | an HTML page | 200 | Content-Type "text/html; charset=utf-8" and Last-Modified "Thu, 03 Dec 2026 21:34:00 GMT" | `<!DOCTYPE html><html><head><title>MetAlerts</title></head><body></body></html>` |
-| a redirect to the documentation | 302 | Location "https://api.met.no/weatherapi/metalerts/2.0/documentation" | empty |
+| a redirect to the documentation | 302 | Location `https://api.met.no/weatherapi/metalerts/2.0/documentation` | empty |
 | a body that is not JSON | 200 | Content-Type "text/plain;charset=UTF-8" and Last-Modified "Thu, 03 Dec 2026 21:34:00 GMT" | `not json` |
 
 ### 1. A poll raises the error of section 9 and keeps what it had stored [R-ER-08, R-ER-09, R-TR-06, R-CA-11]
