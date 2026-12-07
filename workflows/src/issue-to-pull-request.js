@@ -1432,7 +1432,12 @@ if ($('Choose the issue').first().json.resume === true) {
   // backlog without the ready label, the row ends with an outcome of its own, and the loop goes on with other work.
   const otherWorkflow = typeof latest.workflow_sha !== 'string' || latest.workflow_sha === '' || latest.workflow_sha !== WORKFLOW_SHA;
   const otherConfig = typeof latest.config_sha !== 'string' || latest.config_sha === '' || latest.config_sha !== base.config_sha;
-  const changed = [judged.title !== issue.title ? 'title' : '', judged.text !== issue.text ? 'text' : '', !same(judged.labels.map(String).sort(), issue.labels.map(String).sort()) ? 'labels' : ''].filter(Boolean);
+  // The labels are compared as the gate's question holds them: all but the label with which a person releases a hold, which
+  // Compose the gate leaves out of what it asks (D-079). The mark of a released ask takes that label off, so the issue the
+  // takeover reads no longer has it, and counted as a change it would refuse the review of every released write (D-109).
+  const releaseLabel = config.gate && typeof config.gate.release_label === 'string' && config.gate.release_label !== '' ? config.gate.release_label : null;
+  const asked = (labels) => labels.map(String).filter((l) => l !== releaseLabel).sort();
+  const changed = [judged.title !== issue.title ? 'title' : '', judged.text !== issue.text ? 'text' : '', !same(asked(judged.labels), asked(issue.labels)) ? 'labels' : ''].filter(Boolean);
   const bt = String.fromCharCode(96);
   const refused = otherWorkflow ? 'changed_workflow' : (otherConfig ? 'changed_config' : (changed.length > 0 ? 'changed_issue' : ''));
   // What earlier tries of a send-back did: how many there were and whether the comment was posted.
@@ -4205,7 +4210,7 @@ pick.run_body = { ...pick.run_body };
 for (const k of ['system_prompt', 'prompt', 'identity_terms', 'policy']) delete pick.run_body[k];
 const handover = { 'Pick one issue': pick };
 // The issue as this execution read it, which the gate judged. The execution that takes the review over gives the reviewer this
-// text, and goes on only while Linear still shows the same title, text and labels.
+// text, and goes on only while Linear still shows the same title, text and labels, the release label of a hold left out (D-109).
 const read = $('Choose the issue').first().json.issue;
 handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels.map(String) } };
 const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',

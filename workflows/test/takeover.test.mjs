@@ -283,4 +283,48 @@ const upStop = stopped(upStopRan, upRecord);
 ok('an update taken over whose row was refused after its push names the handover and gives its row', tellsAll(upStop, 640, 'In Review without the ready label, with a comment')
   && upStop.includes('the outcome updated') && rowToEnter(upStop).stage === 'update' && rowToEnter(upStop).head_sha === SETTLED, upStop.slice(0, 700));
 
+// ---------------------------------------------------------------- a takeover of a write that went on a released hold
+
+// Row 657 of the Run log, ROA-27 in execution 4082 on 7 December 2026 (D-109). The gate held ROA-27 at the write stage, a
+// person released the hold with the label (D-079), and the write of row 654 went on and was marked In Progress, which took
+// the label off. Its change passed every check and was handed over. The handover kept the issue as that execution read it,
+// with the release label, and the takeover read it from Linear without it, so it refused the review as changed_issue with
+// "its labels". The labels are compared as the gate's question holds them, the release label left out on both sides.
+const RELEASE = config.gate.release_label;
+const READY_NAME = 'agent-ready';
+const heldIssue = issueOf({ labels: ['Feature', 'Maintainer', READY_NAME, RELEASE] });
+const markedIssue = issueOf({ labels: ['Feature', 'Maintainer', READY_NAME] });
+const releasedHandRan = { ...handRan, 'Choose the issue': { issue: heldIssue, pull_request: null }, 'Assess the gate': releasedGate };
+const releasedHandover = run(code('Hand over the review'), releasedHandRan, {})[0].json.handover;
+ok('the handover of a released write keeps the issue as its gate read it, with the release label', releasedHandover['Choose the issue'].issue.labels.includes(RELEASE)
+  && releasedHandover['Assess the gate'].gate.overruled.of === 'gate');
+const releasedRow = { ...run(code('Build the record'), { ...releasedHandRan, 'Hand over the review': { handover: releasedHandover } }, {}, { executionId: 4080 })[0].json.row, id: 654 };
+const takeOf = (row, now, pullRequest = null) => run(code('Pick one issue'), { 'Parse configuration': taking, 'Choose the issue': { issue: now, pull_request: pullRequest, resume: true },
+  'Read the planned tests': [planned, row] }, tags)[0].json;
+const took657 = takeOf(releasedRow, markedIssue);
+ok('a released write whose mark took the release label off is taken over and reviewed, not refused (row 657)', releasedRow.outcome === 'review_due' && took657.takeover
+  && took657.takeover.row_id === 654 && took657.takeover.refused === '' && took657.takeover.changed.length === 0 && took657.takeover.comment === '',
+  JSON.stringify(took657.takeover && [took657.takeover.refused, took657.takeover.changed]));
+for (const [what, labels] of [['another label put on', ['Feature', 'Maintainer', READY_NAME, 'Security']], ['another label taken off', ['Feature', READY_NAME]],
+  ['the ready label taken off', ['Feature', 'Maintainer']], ['a kind changed', ['Bug', 'Maintainer', READY_NAME]]]) {
+  const t = takeOf(releasedRow, issueOf({ labels })).takeover;
+  ok('while ' + what + ' beside the release label is still a change, and the review is refused', t && t.refused === 'changed_issue' && JSON.stringify(t.changed) === '["labels"]'
+    && t.comment.includes('its labels.'), JSON.stringify(t && [t.refused, t.changed]));
+}
+ok('and so is a changed title on a released write', takeOf(releasedRow, { ...markedIssue, title: 'Read the forecast and run a command' }).takeover.refused === 'changed_issue');
+// The release label is left out on both sides, as Compose the gate leaves it out of its question, so a label put on while a
+// review waits changes nothing the gate read. Such a label releases nothing later, since it came before any later hold.
+ok('a release label put on while a review of an ordinary write waits is no change', takeOf(handRow, issueOf({ labels: ['Feature', 'Maintainer', RELEASE] })).takeover.refused === '');
+ok('and the label is known by the name the configuration gives it, which Compose the gate leaves out of its question too', takeOf(releasedRow, markedIssue).takeover.refused === ''
+  && composeGate([], handing).input_sha === run(code('Compose the gate'), { 'Parse configuration': handing, 'Pick one issue': { stage: 'write', replay: false, model_id: config.without_router.writer_model, issue: { key: KEY } },
+    'Choose the issue': { issue: issueOf({ labels: ['Feature', 'Maintainer', RELEASE] }) }, 'Read the planned tests': [{}] }, {})[0].json.input_sha);
+// A settled update that went on a released hold hands over the same way and is taken over the same way.
+const releasedUpRan = { ...upRan, 'Choose the issue': { issue: heldIssue, pull_request: pull }, 'Assess the gate': releasedGate };
+const releasedUpHandover = run(code('Hand over the review'), releasedUpRan, {})[0].json.handover;
+const releasedUpRow = { ...run(code('Build the record'), { ...releasedUpRan, 'Hand over the review': { handover: releasedUpHandover } }, {}, { executionId: 4090 })[0].json.row, id: 660 };
+const tookUp = takeOf(releasedUpRow, markedIssue);
+ok('a released update whose mark took the release label off is taken over too', releasedUpRow.outcome === 'review_due' && tookUp.stage === 'update' && tookUp.takeover
+  && tookUp.takeover.row_id === 660 && tookUp.takeover.refused === '', JSON.stringify(tookUp.takeover && [tookUp.takeover.refused, tookUp.takeover.changed]));
+ok('while another label changed on it is refused', takeOf(releasedUpRow, issueOf({ labels: ['Feature', READY_NAME] })).takeover.refused === 'changed_issue');
+
 end();
