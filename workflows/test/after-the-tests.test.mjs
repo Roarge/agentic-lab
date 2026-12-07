@@ -3,6 +3,7 @@
 // whose default branch moved. A node there that reads $json gets what "Assess the tests" gave, and no longer what the
 // node before the check gave. Execution 2859 of 7 December 2026 tagged nothing because "Tag the tests" read the body of
 // the tag from $json, which the check had replaced.
+import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodes, graphOf, paramsOf, run, sources } from './lib.mjs';
 
 const FILE = 'issue-to-pull-request.js';
@@ -104,5 +105,32 @@ for (const [name, stage] of reached) {
   const missing = reads(g.node(name)).filter((k) => !(k in given[stage]));
   ok(name + ' (' + stage + ') reads of $json only what "Assess the tests" gives', missing.length === 0, missing.join(', '));
 }
+
+// ---------------------------------------------------------------- a review handed over
+
+// An execution that takes the review over did not run the check of the tests, and its row keeps what the check found in
+// the execution that handed the review over (D-092, D-099).
+const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
+const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-07T06:00:00.000Z', replay: null };
+const kinds = { passed: 0, assertion: 3, missing_module: 0, undefined_step: 0, ambiguous_step: 0, load: 0, skipped: 0, unclassified: 1 };
+const handPick = { stage: 'write', issue: { key: 'ROA-11' }, runner: 'http://runner-api:8090', run_body: { prompt: 'secret task', system_prompt: 's' } };
+const handPrep = { ok: true, workspace_id: 'w-hand', provider: 'anthropic', start_body: { prompt: 'the writer task', reservation_ref: 'res-9' }, base_sha: A,
+  merge: { outcome: 'merged', default_sha: 'd'.repeat(40), head_sha: 'e'.repeat(40), conflicts: [], appended: [] } };
+const handTests = run(code('Assess the tests'), { 'Pick one issue': handPick, 'Prepare run': handPrep }, { statusCode: 200, body: { ...fit, kinds,
+  unclassified: [{ file: 'test/x.test.mts', name: 'named test', kind: 'unclassified' }] } })[0].json;
+const handover = run(code('Hand over the review'), { 'Pick one issue': handPick, 'Prepare run': handPrep, 'Assess the tests': handTests,
+  'Choose the issue': { issue: { key: 'ROA-11', title: 't', text: 'x', labels: ['Feature'] } } }, {})[0].json.handover;
+ok('the handover keeps the check of the tests', !!handover['Assess the tests'] && handover['Assess the tests'].ok === true
+  && handover['Assess the tests'].tests_before.kinds.assertion === 3, JSON.stringify(handover['Assess the tests']));
+ok('without the writer\'s task or the names of tests', !JSON.stringify(handover['Assess the tests'] || {}).includes('the writer task')
+  && !JSON.stringify(handover['Assess the tests'] || {}).includes('named test'));
+const harness = '{"skills":null}';
+const takenRecord = run(code('Build the record'), { 'Parse configuration': base, 'Assess the budget': { ok: true, held: [] }, 'Assess the gate': { ok: true, gate: { outcome: 'allow' } },
+  'Pick one issue': { ...handPick, tests_tag: TAG, takeover: { execution_id: '77', row_id: 5, handover: { ...handover, 'Assess run': { ok: true, cause: '', head_sha: B, summary: '', final_message: '', metrics: {}, findings: '{}', harness } } } } },
+  {}, { executionId: 951 })[0].json;
+let takenHarness = {};
+try { takenHarness = JSON.parse(takenRecord.row.harness); } catch (e) { takenHarness = {}; }
+ok('the row of the execution that took the review over keeps tests_before', !!takenHarness.tests_before && takenHarness.tests_before.kinds.assertion === 3
+  && takenHarness.tests_before.head_sha === B && takenHarness.skills === null, String(takenRecord.row && takenRecord.row.harness));
 
 end();

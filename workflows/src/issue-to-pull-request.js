@@ -4199,8 +4199,14 @@ const handover = { 'Pick one issue': pick };
 const read = $('Choose the issue').first().json.issue;
 handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels.map(String) } };
 const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',
-  'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag'];
+  'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag', 'Assess the tests'];
 for (const name of NODES) if (ran(name)) handover[name] = $(name).last().json;
+// The check of the agreed tests is kept for the record of the execution that takes the review over, without the writer's
+// task it handed on and without the names of tests.
+if (handover['Assess the tests']) {
+  const t = handover['Assess the tests'];
+  handover['Assess the tests'] = { ok: t.ok, cause: t.cause, detail: t.detail, plan: t.plan, tests_before: t.tests_before };
+}
 // The gate's answer is kept without the request that was put to it.
 if (handover['Assess the gate']) { handover['Assess the gate'] = { ...handover['Assess the gate'] }; delete handover['Assess the gate'].request; }
 return [{ json: { handover } }];`
