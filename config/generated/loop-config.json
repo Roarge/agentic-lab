@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "26b74fba8e5ce706e0fd673aa9d1cf9fe8f185373fd6e07fac3f5109b95364df",
+  "inputs_sha256": "9849d82a45cea2b978d73342be2bc47b8baab0ae1e0f4154a8d3ab8da7f9a8ba",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",

@@ -2,6 +2,16 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-08
+
+### Added
+
+- Three bug reports for the node's alert trigger from the review of ROA-34, outside the set of thirty, filed in Backlog without the ready label (D-110). m20, filed in Linear as ROA-79 with ROA-25, ROA-26, ROA-33 and ROA-34 blocking it, graded medium: the trigger keeps its stored answer, `Last-Modified`, next allowed time and ids for each feed URL, so a change of Language or filter sends no `If-Modified-Since` from another feed and makes the first poll of the new feed a first poll, `Expires` defers the next poll, and a 203 stops `If-Modified-Since`. m21, filed as ROA-81 with ROA-79 and ROA-33 blocking it, graded simple: a 304 refreshes only the ids of the feed's last full answer, so an id that left the feed is forgotten after 7 days. m22, filed as ROA-80 with ROA-79, ROA-78, ROA-22 and ROA-34 blocking it, graded simple: a poll or manual run answered with an HTML page, a refused redirect or a body that is not JSON raises the error of R-ER-08 or R-ER-09 and stores nothing.
+
+### Changed
+
+- `docs/ideas.md` has one helper for stored requests shared by the node and its trigger, a refactor left unfiled (D-110).
+
 ## 2026-12-07
 
 ### Added
