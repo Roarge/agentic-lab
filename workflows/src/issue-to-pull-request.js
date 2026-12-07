@@ -3289,7 +3289,8 @@ const tagTheTests = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.tag_body) }}'),
+      // The check of the tests stands between the plan's check and the tag, so the body is read from the node that makes it.
+      jsonBody: expr('{{ JSON.stringify($("Check the plan").first().json.tag_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
     }
   }
@@ -3408,7 +3409,11 @@ if (res.statusCode !== 200 || (typeof b.fit !== 'boolean' && summary.error === '
   cause = plan ? 'tests_unfit' : 'tests_broken_by_default';
   detail = cut(summary.reasons.join(', ') + ': ' + named(b.refused).join('; '), 600);
 }
-return [{ json: { ok: cause === '', cause, detail, plan, tests_before: summary, unclassified: named(b.unclassified) } }];`
+// A writer's set that is fit goes on to "Anthropic model?" and the start of the writer, which read the provider, the
+// workspace and the body of the run from the item before them, as "Prepare run" made it.
+const prep = plan ? null : $('Prepare run').first().json;
+const start = prep ? { workspace_id: prep.workspace_id, provider: prep.provider, start_body: prep.start_body } : {};
+return [{ json: { ok: cause === '', cause, detail, plan, tests_before: summary, unclassified: named(b.unclassified), ...start } }];`
     }
   }
 });
@@ -4194,8 +4199,14 @@ const handover = { 'Pick one issue': pick };
 const read = $('Choose the issue').first().json.issue;
 handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text: read.text, labels: read.labels.map(String) } };
 const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',
-  'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag'];
+  'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag', 'Assess the tests'];
 for (const name of NODES) if (ran(name)) handover[name] = $(name).last().json;
+// The check of the agreed tests is kept for the record of the execution that takes the review over, without the writer's
+// task it handed on and without the names of tests.
+if (handover['Assess the tests']) {
+  const t = handover['Assess the tests'];
+  handover['Assess the tests'] = { ok: t.ok, cause: t.cause, detail: t.detail, plan: t.plan, tests_before: t.tests_before };
+}
 // The gate's answer is kept without the request that was put to it.
 if (handover['Assess the gate']) { handover['Assess the gate'] = { ...handover['Assess the gate'] }; delete handover['Assess the gate'].request; }
 return [{ json: { handover } }];`

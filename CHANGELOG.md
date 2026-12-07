@@ -4,6 +4,12 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-07
 
+### Fixed
+
+- `Tag the tests` in `Issue to pull request` reads the body of the tag from `Check the plan` by name. Since the check of the agreed tests came between the two, it read the body from the check's answer, found none and sent no request, so the planning of ROA-75 in execution 2859 ended as `tag_not_known` with the detail "no answer" (D-099). `Assess the tests` hands on the workspace, the provider and the body of the run that `Prepare run` made, which `Anthropic model?` and the start of the writer read from the item before them, so a writer whose default branch moved starts on its own workspace with its own key. `workflows/test/after-the-tests.test.mjs` holds every read of the item that follows the check to what the check gives.
+- `Hand over the review` hands on what `Assess the tests` found, without the writer's task and without the names of tests, so the row of the execution that takes the review over keeps `tests_before` in its harness (D-092, D-099).
+- Both fixes are deployed since 05:52 UTC on 7 December 2026, with `Issue to pull request` at version `c037a4c2` and the workflow stamp `8f933d2b38dea918`. The export and its source agree.
+
 ### Added
 
 - A bug report for the node, m16, filed in Linear as ROA-75 with ROA-14, ROA-18, ROA-20 and ROA-23 blocking it: Weather Alert Get Many, Get Sun Events and Get Moon Events must take the operation values `getAll`, `getSunEvents` and `getMoonEvents` of R-UI-01, and Ocean Forecast Get and Text Forecast Get the action labels of section 2, with the same requests and parameters as now (D-101). It is graded simple and stands outside the set of thirty.

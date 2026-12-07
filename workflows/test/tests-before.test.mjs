@@ -10,7 +10,9 @@ const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const kinds = (extra = {}) => ({ passed: 1, assertion: 4, missing_module: 1, undefined_step: 0, ambiguous_step: 0, load: 0, skipped: 0, unclassified: 0, ...extra });
 const fit = { base_sha: A, head_sha: B, duration_ms: 181000, fit: true, reasons: [], tests: 6, kinds: kinds(), outside_broken: 0, refused: [], unclassified: [] };
-const assess = (stage, res) => run(code('Assess the tests'), { 'Pick one issue': { stage, issue: { key: 'ROA-11' } } }, res)[0].json;
+// A writer's check hands on what "Prepare run" made for the start of the writer, so that node has run before it.
+const prepared = { ok: true, workspace_id: 'w1', provider: 'anthropic', start_body: { prompt: 'write it' } };
+const assess = (stage, res) => run(code('Assess the tests'), { 'Pick one issue': { stage, issue: { key: 'ROA-11' } }, 'Prepare run': prepared }, res)[0].json;
 
 let r = assess('plan', { statusCode: 200, body: fit });
 ok('a fit set of a plan goes on', r.ok === true && r.cause === '' && r.plan === true, JSON.stringify(r));
@@ -63,7 +65,7 @@ const writePick = pickWith([plannedRow], [{ ref: 'refs/tags/' + TAG, object: { s
 const gated = { 'Assess the gate': { ok: true, gate: { outcome: 'allow' } } };
 const record = (pick, steps) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': pick, 'Assess the budget': { ok: true, held: [] }, ...gated, ...steps }, {}, { executionId: 950 })[0].json;
 const said = (rec) => (rec.report && rec.report.variables ? String(rec.report.variables.body || '') : '');
-const assessed = (pick, body) => run(code('Assess the tests'), { 'Pick one issue': pick }, { statusCode: 200, body })[0].json;
+const assessed = (pick, body) => run(code('Assess the tests'), { 'Pick one issue': pick, 'Prepare run': prepared }, { statusCode: 200, body })[0].json;
 
 // A planning run whose set is not fit: the planner ran, the plan held, and the tests were not tagged.
 const planUnfit = record(planPick, {
