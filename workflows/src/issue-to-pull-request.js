@@ -1398,6 +1398,13 @@ if (!mc || !mc.author || !Array.isArray(mc.append_only) || !Array.isArray(mc.clo
 // This execution takes the attempt up as that one left it, from what the row kept, and reviews the change. Any other issue
 // In Progress is under way or waits for a person, and nothing is done.
 const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
+// The mark that takes the issue out of the ready queue, made from the issue as Linear gives it in this execution. Linear's
+// answer names the state the issue is in afterwards, which Check the mark reads. A takeover sends it as well (D-104): its
+// issue is In Progress already, and Linear answers the same update with the same state.
+const markOf = (id) => ({
+  query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
+  variables: { id, state: config.linear.states['In Progress'] },
+});
 if ($('Choose the issue').first().json.resume === true) {
   const rows = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
   const latest = rows.filter((r) => r.source === 'loop' && r.issue_key === issue.key).sort(order).pop();
@@ -1441,7 +1448,8 @@ if ($('Choose the issue').first().json.resume === true) {
   })[refused]
     + (was.stage === 'update' ? 'The pull request was not brought up to date. ' : 'Its branch ' + bt + String(was.branch || '') + bt + ' stays on GitHub without a pull request. ')
     + 'The issue is back in the backlog and is no longer marked as ready. With the ready label back, a new attempt starts, and the check reads the issue as it is now.';
-  return [{ json: { ...was, ask_gate: false, takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover,
+  // The handover leaves the mark of the execution that handed over behind, so the takeover makes its own (D-104).
+  return [{ json: { ...was, ask_gate: false, mark_in_progress: markOf(issue.id), takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover,
     refused, changed, comment, send_back: sendBack } } }];
 }
 // The newest agreed version of the issue's acceptance tests, if there is one.
@@ -1724,11 +1732,7 @@ return [{ json: {
   earlier_notes: quotable.map((n) => ({ name: n.name, text: n.shown })),
   prompts,
   notes_scan: { terms: config.identity_terms, texts: Object.fromEntries(quotable.map((n) => [n.name, n.shown])) },
-  mark_in_progress: {
-    // Linear's answer names the state the issue is in afterwards, which is what takes it out of the ready queue.
-    query: 'mutation Start($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success issue { state { id } } } }',
-    variables: { id: issue.id, state: config.linear.states['In Progress'] },
-  },
+  mark_in_progress: markOf(issue.id),
 } }];`
     }
   }
@@ -2120,10 +2124,13 @@ const live = base.replay === null && pick.replay === false && ['plan', 'write', 
 // tokens or cost. A row that reused an answer has neither, so it is never taken for one, even when its gate_reused_from
 // reads back empty, and an answer lasts reuse_hours from the execution that asked for it.
 const answered = (r) => r.gate_classifier === 'allow' && (Number(r.gate_cost_usd) > 0 || Number(r.gate_input_tokens) > 0 || Number(r.gate_output_tokens) > 0);
+// The row of an execution that took a review over carries the gate's answer of the execution that handed it over, which
+// asked. It asked nothing itself, so it is never a source, and the answer lasts from the row that asked (D-104).
+const tookOver = (r) => Number(r.review_of) > 0;
 // Rows that cannot be read leave nothing to reuse.
 // text.js: ran
 const reusable = live && hours > 0 && Number.isFinite(now) && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json).filter((r) => r.source === 'loop'
-  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r)
+  && ['plan', 'write', 'update'].includes(r.stage) && r.issue_key === issue.key && r.gate_outcome === 'allow' && !(Number(r.gate_reused_from) > 0) && answered(r) && !tookOver(r)
   && Number.isInteger(r.id) && r.id > 0 && typeof r.gate_hash === 'string' && new RegExp('^[0-9a-f]{64}:[0-9a-f]{64}:[0-9a-f]{64}$').test(r.gate_hash)
   && r.gate_hash.slice(0, 64) === inputSha && Number.isFinite(at(r)) && at(r) <= now && now - at(r) <= hours * 3600000)
   .sort((x, y) => at(x) - at(y) || x.id - y.id) : [];
@@ -5728,13 +5735,16 @@ if (handing) {
       body: (pick.tests_tag || update ? 'This issue was not taken further. ' : 'This issue was not started. ') + 'The check that every issue passes first got no answer in ' + (tries.earlier === 0 ? '1 try' : (tries.earlier + 1) + ' tries') + '.' + keptSaid + ' It is back in the backlog and is no longer marked as ready.',
     },
   };
-} else if (cause === 'mark_not_taken' && gated && gated.gate && gated.gate.overruled && gated.gate.overruled.of === 'gate') {
+} else if (cause === 'mark_not_taken' && ran('Assess the gate') && gated && gated.gate && gated.gate.overruled && gated.gate.overruled.of === 'gate') {
   // A released ask whose mark Linear did not confirm says nothing and leaves the issue as it is (D-079). The likeliest cause
   // is a second execution started together with one that took the same release and the issue first, and moving the issue
   // back to Todo would take it from under that one. A mark that landed with nothing at work on it is moved back by hand.
-} else if (cause === 'mark_not_taken') {
+} else if (cause === 'mark_not_taken' || (budgetAway && pick.takeover)) {
   // Linear did not confirm the mark, and nothing was started. The issue is asked back into Todo with its label as it was,
   // so that a mark that landed after all does not leave it In Progress, out of the queue, with no execution at work on it.
+  // A takeover is In Progress from the start, and one whose review could not be held goes back the same way, since an
+  // issue In Progress whose latest row hands nothing over is taken up by no execution and holds the loop (D-104). A
+  // released ask of the execution that handed over was used by that execution's mark, and this one weighed none.
   report = {
     query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'] },
@@ -6034,7 +6044,7 @@ const rowFirst = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ (!!$("Pick one issue").first().json.takeover && $("Build the record").first().json.report !== null) || $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -6048,7 +6058,7 @@ const reportAfterTheRow = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ ($("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ ((!!$("Pick one issue").first().json.takeover && $("Build the record").first().json.report !== null) || $("Pick one issue").first().json.stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -6076,9 +6086,9 @@ const reportAfterRow = node({
   }
 });
 
-// The table answers an insert with the row it took, under the id it gave it. An update, or an attempt that would send its
-// issue round or whose review found a weakened check, whose row is not there says nothing in Linear: the execution stops,
-// and the issue is left In Progress.
+// The table answers an insert with the row it took, under the id it gave it. An update, an attempt that would send its
+// issue round or whose review found a weakened check, or a takeover with a report, whose row is not there says nothing in
+// Linear: the execution stops, and the issue is left In Progress.
 const checkTheRow = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -6099,7 +6109,20 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const data = res && res.data && typeof res.data === 'object' ? res.data : null;
   const took = res !== null && !res.errors && data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
   const record = $('Build the record').first().json;
-  const linear = pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
+  // A takeover's row is written before its report, whatever its stage (D-104). The report was not sent, and the handover
+  // row it names is still at reviewing. Where the report would have put the issue is read from the report itself.
+  const states = pick.takeover ? $('Parse configuration').first().json.config.linear.states : {};
+  const report = record.report && typeof record.report === 'object' ? record.report : null;
+  const vars = report && report.variables && typeof report.variables === 'object' ? report.variables : {};
+  const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
+  const query = report && typeof report.query === 'string' ? report.query : '';
+  const would = report === null ? ' There was no report to send, so the issue stays as it is.'
+    : ' The report would have moved it to ' + stateName + (query.includes('issueRemoveLabel') ? ' without the ready label' : ' with the ready label')
+      + (query.includes('commentCreate') ? ', with a comment' : '') + ', so put it there by hand.';
+  const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
+      + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would
+      + ' Enter the row below with its review_of, and remove the workspace.'
+    : pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
       : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
@@ -6110,8 +6133,10 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   if (pick.stage === 'update' && row.head_sha) what.push('head ' + String(row.head_sha).slice(0, 12));
   if (row.workspace_id) what.push('workspace ' + row.workspace_id);
   // A writer's row is what counts its attempt, names its branch and keeps its tests, so the fields those rest on are given
-  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps.
-  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'started_at', 'execution_id'];
+  // last, whole, for a person to enter as they are. The execution's own error has them, past what the notice keeps. A
+  // takeover's row, of a write or an update, is given too, with the handover it took up in review_of: without it the
+  // handover row and this one would count as two attempts (D-104).
+  const keep = ['source', 'stage', 'issue_key', 'attempt', 'outcome', 'cause', 'branch', 'tests_tag', 'base_sha', 'head_sha', 'run_id', 'workspace_id', 'pr_number', 'pr_url', 'review_of', 'started_at', 'execution_id'];
   const enter = {};
   for (const k of keep) enter[k] = row[k] === undefined ? null : row[k];
   enter.detail = 'entered by hand: the Run log did not take this row';
@@ -6119,15 +6144,15 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
     + (what.length > 1 ? what.slice(0, -1).join(', ') + ' and ' + what[what.length - 1] : what[0]) + '.'
     + linear
     + ' The answer: ' + cut(JSON.stringify(written), 200) + '.'
-    + (pick.stage === 'write' ? ' The row to enter: ' + JSON.stringify(enter) : ''));
+    + (pick.stage === 'write' || pick.takeover ? ' The row to enter: ' + JSON.stringify(enter) : ''));
 }
 return $input.all();`
     }
   }
 });
 
-// The report of an update, or of an attempt that sends its issue round or whose review found a weakened check, comes after
-// its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
+// The report of an update, of an attempt that sends its issue round or whose review found a weakened check, and of a
+// takeover comes after its row, and the workspace is removed either way. A report that Linear did not take leaves the issue In Progress with the
 // ready label, and that keeps the loop from taking another. The execution then ends in an error, so that a notice says so.
 const checkTheReport = node({
   type: 'n8n-nodes-base.code',
@@ -6440,8 +6465,9 @@ const record = buildTheRecord.to(closeTheBudget);
 const settle = closeTheBudget.to(
   anythingToSettle.onTrue(settleTheBudget.to(readTheSettles)).onFalse(readTheSettles)
 );
-// The row of an update, or of an attempt that sends its issue round, comes before its report. Every other stage reports
-// first, and its row keeps Linear's answer.
+// The row of an update, of an attempt that sends its issue round, and of a takeover that reports (D-104) comes before its
+// report. A takeover's row is the one that counts its attempt and takes the handover up, so Linear is told nothing until
+// the Run log has it. Every other stage reports first, and its row keeps Linear's answer.
 const report = readTheSettles.to(
   rowFirst.onTrue(runLogRow).onFalse(reportToLinear.onTrue(reportOnIssue.to(runLogRow)).onFalse(runLogRow))
 );

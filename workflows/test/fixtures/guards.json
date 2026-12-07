@@ -154,7 +154,7 @@
     "outputs": [[["Read the release", 0]], [["Anthropic classifier?", 0]]]
    },
    "Report after the row?": {
-    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ ($(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\") && $(\"Pick one issue\").first().json.replay === false && $(\"Build the record\").first().json.report !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ ((!!$(\"Pick one issue\").first().json.takeover && $(\"Build the record\").first().json.report !== null) || $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\") && $(\"Pick one issue\").first().json.replay === false && $(\"Build the record\").first().json.report !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Report after the row", 0]], [["Remove workspace", 0]]]
    },
    "Report to Linear?": {
@@ -194,7 +194,7 @@
     "outputs": [[["Review in an execution of its own?", 0]], [["Push the update", 0]]]
    },
    "Row first?": {
-    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ (!!$(\"Pick one issue\").first().json.takeover && $(\"Build the record\").first().json.report !== null) || $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Run log row", 0]], [["Report to Linear?", 0]]]
    },
    "Run finished?": {
