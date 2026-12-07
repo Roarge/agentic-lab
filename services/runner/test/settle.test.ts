@@ -17,9 +17,9 @@ import { type Config, loadConfig } from '../src/config.js';
 import type { Docker } from '../src/docker.js';
 import { CONFLICT_REF, markLines, MERGED_REF } from '../src/merge.js';
 import type { ReservationAnswer, Reservations } from '../src/reservation.js';
-import { MERGE_UNSETTLED, Runner, RunnerError } from '../src/runner.js';
+import { MERGE_UNSETTLED, Runner, RunnerError, yamaPtraceScope } from '../src/runner.js';
 import { EXPORT_SCRIPT, NONCE_MOUNT } from '../src/sandbox.js';
-import { REPORT_MARK } from '../src/testsbefore.js';
+import { blockId, blockMac, REPORT_MARK } from '../src/testsbefore.js';
 import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
@@ -893,6 +893,17 @@ describe('a run on a workspace whose merge is in conflict', () => {
 
 describe('the check of the agreed tests reads only a report that code of the set could not have written (D-100)', () => {
   const KEY = 'ROA-7';
+  // The check runs only on a kernel that restricts ptrace, so these tests stand in one whatever the machine they run on.
+  const scopeDir = mkdtempSync(path.join(tmpdir(), 'yama-one-'));
+  const realScope = yamaPtraceScope.file;
+  before(() => {
+    writeFileSync(path.join(scopeDir, 'scope'), '1\n');
+    yamaPtraceScope.file = path.join(scopeDir, 'scope');
+  });
+  after(() => {
+    yamaPtraceScope.file = realScope;
+    rmSync(scopeDir, { recursive: true, force: true });
+  });
   const NODE: Files = {
     'package.json': '{"name":"node"}\n',
     'vitest.config.mts': "export default { test: { include: ['test/**/*.test.mts'] } };\n",
@@ -901,8 +912,10 @@ describe('the check of the agreed tests reads only a report that code of the set
   // A planted global setup that, once loaded in Vitest's main process, would read the nonce before the reporter and
   // print a block with it.
   const PLANTED = "import { readFileSync } from 'node:fs';\nexport default () => { const n = readFileSync('/runner-nonce/nonce', 'utf8'); process.stdout.write(n); };\n";
-  const block = (nonce: string, results: unknown[]): string =>
-    `\n${REPORT_MARK}BEGIN ${nonce}>>>\n${Buffer.from(JSON.stringify({ testResults: results })).toString('base64')}\n${REPORT_MARK}END ${nonce}>>>\n`;
+  const block = (nonce: string, results: unknown[]): string => {
+    const body = Buffer.from(JSON.stringify({ testResults: results })).toString('base64');
+    return `\n${REPORT_MARK}BEGIN ${blockId(nonce)}>>>\n${body}\n${REPORT_MARK}END ${blockId(nonce)} ${blockMac(nonce, body)}>>>\n`;
+  };
   const failing = { name: `/workspace/test/acceptance/${KEY}/a.test.mts`, status: 'failed', message: '', assertionResults: [{ fullName: 'a', title: 'a', status: 'failed', failureMessages: ['AssertionError: expected 1 to be 2'] }] };
   // The suite as the node's configuration runs it: the reporter takes the nonce and removes it, and writes its block.
   const reporterOnly = (extra = '') => (copy: string, nonceFile: string): { stdout: string; code: number } => {
@@ -967,5 +980,31 @@ describe('the check of the agreed tests reads only a report that code of the set
     };
     const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
     assert.deepEqual('error' in answer ? answer.error : answer, 'base_report_forged');
+  });
+
+  it('refuses the check at the start on a kernel that lets a process read another of its user, or does not say', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'yama-'));
+    const real = yamaPtraceScope.file;
+    try {
+      for (const [content, shown] of [['0\n', '"0"'], [null, 'missing'], ['', '""']] as const) {
+        const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+        s.docker.suite = reporterOnly();
+        yamaPtraceScope.file = path.join(dir, `scope-${String(shown.length)}`);
+        if (content !== null) writeFileSync(yamaPtraceScope.file, content);
+        const err = await refusedWith(s.runner.testsBefore(id, { key: KEY, timeout_s: 60 }), 503, 'ptrace_unrestricted');
+        assert.match(err.message, new RegExp(`ptrace_scope is ${shown.replace(/"/g, '\\"')}`));
+        assert.deepEqual(s.docker.suites, [], 'no suite ran');
+      }
+      // A scope of 1 lets the check run.
+      const { s, id } = await workspaceWith({ [`test/acceptance/${KEY}/a.test.mts`]: 'it fails\n' });
+      s.docker.suite = reporterOnly();
+      yamaPtraceScope.file = path.join(dir, 'one');
+      writeFileSync(yamaPtraceScope.file, '1\n');
+      const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+      assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    } finally {
+      yamaPtraceScope.file = real;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

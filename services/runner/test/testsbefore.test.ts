@@ -12,7 +12,7 @@ import { watchDisk } from '../src/disk.js';
 import { containerStdout, httpDocker } from '../src/docker.js';
 import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
 import { dataVolume, NONCE_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
-import { changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
+import { blockId, blockMac, changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
 
 // A report the runner's reporter wrote for the node's suite with Vitest 5.1.2 and QuickPickle, with a set of tests under
@@ -148,8 +148,10 @@ describe('readReport', () => {
 describe('a report counts only as the one block of standard output that carries the nonce of the run (D-100)', () => {
   const nonce = 'f'.repeat(64);
   const guessed = '0'.repeat(64);
-  const block = (n: string, json = JSON.stringify({ testResults: [] })): string =>
-    `\n${REPORT_MARK}BEGIN ${n}>>>\n${Buffer.from(json).toString('base64')}\n${REPORT_MARK}END ${n}>>>\n`;
+  // A block as the reporter writes it for nonce n: the markers carry SHA-256 of n, and the end the HMAC of the body.
+  const blockOf = (n: string, body: string, mac = blockMac(n, body)): string => `\n${REPORT_MARK}BEGIN ${blockId(n)}>>>\n${body}\n${REPORT_MARK}END ${blockId(n)} ${mac}>>>\n`;
+  const block = (n: string, json = JSON.stringify({ testResults: [] })): string => blockOf(n, Buffer.from(json).toString('base64'));
+  const id = blockId(nonce);
   const run = (stdout: string | null, exit_code: number | null = 1): ReturnType<typeof suiteOutcome> => suiteOutcome({ exit_code, timed_out: false, stdout, nonce });
 
   it('reads the block of a run that exited with 0 or 1, among other output', () => {
@@ -165,10 +167,37 @@ describe('a report counts only as the one block of standard output that carries 
 
   it('refuses a second block, even with the right nonce, and a lone marker of either kind', () => {
     assert.deepEqual(run(block(nonce) + block(nonce)), { error: 'report_forged' });
-    assert.deepEqual(run(block(nonce) + `${REPORT_MARK}BEGIN ${nonce}>>>\n`), { error: 'report_forged' });
-    assert.deepEqual(run(`${REPORT_MARK}END ${nonce}>>>\n` + block(nonce)), { error: 'report_forged' });
-    assert.deepEqual(run(`${REPORT_MARK}BEGIN ${nonce}>>>\nAAAA\n`), { error: 'report_forged' });
+    assert.deepEqual(run(block(nonce) + `${REPORT_MARK}BEGIN ${id}>>>\n`), { error: 'report_forged' });
+    assert.deepEqual(run(`${REPORT_MARK}END ${id} ${'0'.repeat(64)}>>>\n` + block(nonce)), { error: 'report_forged' });
+    assert.deepEqual(run(`${REPORT_MARK}BEGIN ${id}>>>\nAAAA\n`), { error: 'report_forged' });
     assert.deepEqual(run(`${REPORT_MARK}BEGIN\n` + block(nonce)), { error: 'report_forged' });
+  });
+
+  it('never puts the nonce in the output, and refuses a block whose MAC does not match its body', () => {
+    assert.ok(!block(nonce).includes(nonce));
+    const body = Buffer.from(JSON.stringify({ testResults: [] })).toString('base64');
+    const other = Buffer.from(JSON.stringify({ testResults: [{ name: 'x' }] })).toString('base64');
+    // A block with the right id and no MAC, with a MAC made with another key, and with another body under the real MAC.
+    assert.deepEqual(run(`\n${REPORT_MARK}BEGIN ${id}>>>\n${body}\n${REPORT_MARK}END ${id}>>>\n`), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, body, blockMac(id, body))), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, other, blockMac(nonce, body))), { error: 'report_forged' });
+  });
+
+  it('gives a process that steals the real block the means to keep it from the runner, and none to forge one', () => {
+    // What a thief that read the real block from the pipe knows: the id, the body and its MAC. It never sees the nonce.
+    const body = Buffer.from(JSON.stringify({ testResults: [] })).toString('base64');
+    const stolen = blockOf(nonce, body);
+    const forgedBody = Buffer.from(JSON.stringify({ testResults: [{ name: '/workspace/test/acceptance/ROA-7/a.test.mts', status: 'failed', message: '', assertionResults: [] }] })).toString('base64');
+    const mac = blockMac(nonce, body);
+    // A new body under the stolen MAC, or under a MAC keyed with the id, is refused, alone or after the stolen block.
+    assert.deepEqual(run(blockOf(nonce, forgedBody, mac)), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, forgedBody, blockMac(id, forgedBody))), { error: 'report_forged' });
+    assert.deepEqual(run(stolen + blockOf(nonce, forgedBody, mac)), { error: 'report_forged' });
+    // Kept from the runner, the block is simply missing. Printed back twice, it is refused. Printed back once, it is the
+    // real report, unchanged.
+    assert.deepEqual(run('nothing'), { error: 'no_report' });
+    assert.deepEqual(run(stolen + stolen), { error: 'report_forged' });
+    assert.deepEqual(run(stolen), { files: [] });
   });
 
   it('finds no report in output without a block, and does not read one past the cap', () => {
@@ -180,7 +209,7 @@ describe('a report counts only as the one block of standard output that carries 
     for (const exit_code of [2, 3, 7, 70, 137, 255, -1, null]) assert.deepEqual(run(block(nonce), exit_code), { error: 'no_report' }, String(exit_code));
     assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: true, stdout: block(nonce), nonce }), { error: 'timed_out' });
     assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: false, cause: 'disk_limit', stdout: block(nonce), nonce }), { error: 'disk_limit' });
-    assert.deepEqual(run(`\n${REPORT_MARK}BEGIN ${nonce}>>>\nnot base64!\n${REPORT_MARK}END ${nonce}>>>\n`), { error: 'report_unreadable' });
+    assert.deepEqual(run(blockOf(nonce, 'not base64!')), { error: 'report_unreadable' });
     assert.deepEqual(run(block(nonce, '{')), { error: 'report_unreadable' });
   });
 
@@ -257,6 +286,8 @@ describe("the runner's reporter", () => {
       const r = runReporter(dir, nonce, modules);
       assert.equal(r.status, 0);
       assert.equal(r.nonceLeft, false, 'the nonce file is gone once the reporter is loaded');
+      assert.ok(!r.stdout.includes(nonce), 'the nonce is never printed');
+      assert.ok(r.stdout.includes(blockId(nonce)));
       const out = suiteOutcome({ exit_code: 1, timed_out: false, stdout: r.stdout, nonce });
       assert.ok('files' in out, JSON.stringify(out));
       assert.equal(out.files[0]?.tests[0]?.messages[0]?.split('\n')[0], 'Error: Scenario finished with 1 errors:');

@@ -18,6 +18,8 @@
 // of it is undefined_step, ambiguous_step, load or skipped, or when a test outside it breaks. An unclassified failure
 // beside a failure of a known kind is recorded and does not refuse the set.
 
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
 export type TestKind = 'passed' | 'assertion' | 'missing_module' | 'undefined_step' | 'ambiguous_step' | 'load' | 'skipped' | 'unclassified';
 
 export const REFUSING_KINDS: readonly TestKind[] = ['undefined_step', 'ambiguous_step', 'load', 'skipped'];
@@ -89,23 +91,38 @@ export interface SuiteRun {
   nonce: string;
 }
 
+/** What the markers of a run's block carry in place of the nonce, which is never printed: SHA-256 of the nonce, in hex. */
+export function blockId(nonce: string): string {
+  return createHash('sha256').update(nonce, 'utf8').digest('hex');
+}
+
+/** The MAC the end marker carries: HMAC-SHA256 of the block's base64 body, keyed with the nonce, in hex. */
+export function blockMac(nonce: string, body: string): string {
+  return createHmac('sha256', nonce).update(body, 'utf8').digest('hex');
+}
+
 /**
- * The one report block in a run's standard output, or why there is none to read (D-100). Every marker in the output must
- * carry the run's nonce, and there must be exactly one begin and one end, in that order. A marker with another nonce, a
- * second block or a block that does not close is refused, so a block printed by test code fails the run whether or not
- * the runner's own block is there beside it.
+ * The one report block in a run's standard output, or why there is none to read (D-100). The nonce itself never appears
+ * in the output. Every marker must carry the run's block id, SHA-256 of the nonce, and there must be exactly one begin and
+ * one end, in that order, and the end must carry the HMAC of the body keyed with the nonce. A marker with another id, a
+ * second block, a block that does not close or a MAC that does not match is refused. Code in the container that reads the
+ * real block learns the id and a MAC of that body alone, so it can keep the block from the runner but cannot make one.
  */
 export function reportBlock(stdout: string, nonce: string): { report: string } | { error: string } {
   if (!NONCE.test(nonce)) throw new ReportError('not a nonce');
-  const marks: { kind: string; at: number; end: number }[] = [];
+  const id = blockId(nonce);
+  const marks: { kind: string; at: number; end: number; mac: string }[] = [];
   for (let at = stdout.indexOf(REPORT_MARK); at !== -1; at = stdout.indexOf(REPORT_MARK, at + 1)) {
-    const m = /^(BEGIN|END) ([0-9a-f]{64})>>>/.exec(stdout.slice(at + REPORT_MARK.length, at + REPORT_MARK.length + 80));
-    if (m === null || m[2] !== nonce) return { error: 'report_forged' };
-    marks.push({ kind: m[1] ?? '', at, end: at + REPORT_MARK.length + m[0].length });
+    const m = /^(?:(BEGIN) ([0-9a-f]{64})|(END) ([0-9a-f]{64}) ([0-9a-f]{64}))>>>/.exec(stdout.slice(at + REPORT_MARK.length, at + REPORT_MARK.length + 150));
+    if (m === null || (m[2] ?? m[4]) !== id) return { error: 'report_forged' };
+    marks.push({ kind: m[1] ?? m[3] ?? '', at, end: at + REPORT_MARK.length + m[0].length, mac: m[5] ?? '' });
   }
   if (marks.length === 0) return { error: 'no_report' };
   if (marks.length !== 2 || marks[0]?.kind !== 'BEGIN' || marks[1]?.kind !== 'END') return { error: 'report_forged' };
   const body = stdout.slice(marks[0].end, marks[1].at).trim();
+  const want = Buffer.from(blockMac(nonce, body), 'hex');
+  const got = Buffer.from(marks[1].mac, 'hex');
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return { error: 'report_forged' };
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(body) || body.length % 4 !== 0) return { error: 'report_unreadable' };
   return { report: Buffer.from(body, 'base64').toString('utf8') };
 }
@@ -134,11 +151,13 @@ export function suiteOutcome(r: SuiteRun): { files: ReportFile[] } | { error: st
  * any test file is loaded, it reads the run's nonce from `nonceFile` and removes the file, so no test finds it there. At
  * the end of the run it writes, for each file, the state and the errors of the file and of each of its tests, as the name
  * and message of each error and then its stack, in the shape readReport reads, to its own standard output as one block
- * in base64 between two markers that carry the nonce. Without a nonce, or when the block cannot be written, it ends the
+ * in base64 between two markers that carry SHA-256 of the nonce, the end one with the HMAC of the body keyed with the nonce.
+ * The nonce itself is never written. Without a nonce, or when the block cannot be written, it ends the
  * suite with REPORTER_FAILED_EXIT. It imports nothing, so it runs without the node's dependencies.
  */
 export function testsReporter(nonceFile: string): string {
-  return `import { readFileSync, unlinkSync, writeSync } from 'node:fs';
+  return `import { createHash, createHmac } from 'node:crypto';
+import { readFileSync, unlinkSync, writeSync } from 'node:fs';
 const text = (e) => {
   const name = typeof e?.name === 'string' ? e.name : '';
   const message = String(e?.message ?? '');
@@ -178,7 +197,9 @@ export default class {
         testResults.push({ name: m.moduleId, status: m.state() === 'failed' ? 'failed' : 'passed', message: m.errors().map(text).join('\\n'), assertionResults: tests });
       }
       const body = Buffer.from(JSON.stringify({ testResults }), 'utf8').toString('base64');
-      writeAll('\\n${REPORT_MARK}BEGIN ' + nonce + '>>>\\n' + body + '\\n${REPORT_MARK}END ' + nonce + '>>>\\n');
+      const id = createHash('sha256').update(nonce, 'utf8').digest('hex');
+      const mac = createHmac('sha256', nonce).update(body, 'utf8').digest('hex');
+      writeAll('\\n${REPORT_MARK}BEGIN ' + id + '>>>\\n' + body + '\\n${REPORT_MARK}END ' + id + ' ' + mac + '>>>\\n');
     } catch {
       process.exit(${String(REPORTER_FAILED_EXIT)});
     }

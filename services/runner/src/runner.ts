@@ -273,6 +273,9 @@ export function verifyDiskDirs(copy: string, nonceDir?: string): string[] {
   return nonceDir === undefined ? [copy] : [copy, nonceDir];
 }
 
+/** Where the runner reads Yama's ptrace_scope. Only tests change it, to stand in a kernel with another setting. */
+export const yamaPtraceScope = { file: '/proc/sys/kernel/yama/ptrace_scope' };
+
 export type TestsBeforeResult = { base_sha: string; head_sha: string; duration_ms: number } & ({ error: string } | TestsBeforeAnswer);
 
 export interface VerifyResult {
@@ -973,6 +976,13 @@ export class Runner {
     const base = ws.merge !== undefined ? ws.merge.default_sha : ws.base_sha;
     const head = ws.head_sha;
     if (base === head) throw new RunnerError(409, 'the workspace has no commit beyond the default branch', 'nothing_to_check');
+    // A test that could attach to Vitest's main process could read the nonce from its memory. Yama's ptrace_scope of 1 or
+    // more forbids that between processes of one user, so the check runs only on a kernel that sets it (D-100).
+    const scope = await fs.readFile(yamaPtraceScope.file, 'utf8').then((t) => t.trim()).catch(() => null);
+    if (scope === null || !/^[1-3]$/.test(scope)) {
+      this.#log('tests_before_done', { workspace_id: id, error: 'ptrace_unrestricted' });
+      throw new RunnerError(503, `the kernel lets a process read the memory of another of its user (kernel.yama.ptrace_scope is ${scope === null ? 'missing' : JSON.stringify(scope)}), so a test could read the nonce`, 'ptrace_unrestricted');
+    }
     const started = Date.now();
     const suite = async (commit: string): Promise<{ files: ReportFile[] } | { error: string }> => {
       const vid = newId('v');
