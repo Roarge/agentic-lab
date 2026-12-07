@@ -74,9 +74,10 @@
 <path d="M2288,1536.0 C2352.0,1536.0 2352.0,1536.0 2416,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4752,4512.0 C4842,4512.0 4842,4608.0 4752,4608.0 L2096,4608.0 C2006,4608.0 2006,3840.0 2096,3840.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M1072,3648.0 C1136.0,3648.0 1136.0,3648.0 1200,3648.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3856,2784.0 C3920.0,2784.0 3920.0,2784.0 3984,2784.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1744,3456.0 C1808.0,3456.0 1808.0,3456.0 1872,3456.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M176,3436.8 C240.0,3436.8 240.0,3456.0 304,3456.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
-<path d="M176,3475.2 C688.0,3475.2 688.0,2592.0 1200,2592.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,3475.2 C1744.0,3475.2 1744.0,2784.0 3312,2784.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M848,1516.8 C960.0,1516.8 960.0,1536.0 1072,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M848,1555.2 C938,1555.2 938,1824.0 848,1824.0 L80,1824.0 C-10,1824.0 -10,1728.0 80,1728.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M176,4992.0 C240.0,4992.0 240.0,4992.0 304,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -97,6 +98,7 @@
 <path d="M624,3840.0 C688.0,3840.0 688.0,3840.0 752,3840.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4528,2592.0 C4618,2592.0 4618,5088.0 4528,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M3312,864.0 C3402,864.0 3402,960.0 3312,960.0 L2544,960.0 C2454,960.0 2454,672.0 2544,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M3632,2784.0 C3696.0,2784.0 3696.0,2784.0 3760,2784.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M2640,3456.0 C2704.0,3456.0 2704.0,3456.0 2768,3456.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M7664,1056.0 C7754,1056.0 7754,1152.0 7664,1152.0 L1424,1152.0 C1334,1152.0 1334,672.0 1424,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M1072,4300.8 C1136.0,4300.8 1136.0,4320.0 1200,4320.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
@@ -180,7 +182,7 @@
 <path d="M2864,1056.0 C2928.0,1056.0 2928.0,1056.0 2992,1056.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M624,3648.0 C688.0,3648.0 688.0,3648.0 752,3648.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M176,1536.0 C240.0,1536.0 240.0,1536.0 304,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
-<path d="M4080,2572.8 C4144.0,2572.8 4144.0,2592.0 4208,2592.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M4080,2572.8 C4170,2572.8 4170,2880.0 4080,2880.0 L3536,2880.0 C3446,2880.0 3446,2784.0 3536,2784.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
 <path d="M4080,2611.2 C4170,2611.2 4170,5088.0 4080,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M3088,2572.8 C3200.0,2572.8 3200.0,2592.0 3312,2592.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M3088,2611.2 C3178,2611.2 3178,3936.0 3088,3936.0 L80,3936.0 C-10,3936.0 -10,3840.0 80,3840.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
@@ -210,6 +212,8 @@
 <path d="M6320,864.0 C6384.0,864.0 6384.0,672.0 6448,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,672.0 C1136.0,672.0 1136.0,672.0 1200,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3088,864.0 C3152.0,864.0 3152.0,864.0 3216,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,2764.8 C3472.0,2764.8 3472.0,2784.0 3536,2784.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3408,2803.2 C3498,2803.2 3498,2899.2 3408,2899.2 L1200,2899.2 C1110,2899.2 1110,2592.0 1200,2592.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M1616,2092.8 C1680.0,2092.8 1680.0,2112.0 1744,2112.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M1616,2131.2 C1706,2131.2 1706,2227.2 1616,2227.2 L1520,2227.2 C1430,2227.2 1430,1536.0 1520,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M3088,4992.0 C3152.0,4992.0 3152.0,4992.0 3216,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -278,6 +282,10 @@
 <path d="M2288,2131.2 C2378,2131.2 2378,2227.2 2288,2227.2 L1520,2227.2 C1430,2227.2 1430,1536.0 1520,1536.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M2640,844.8 C2730,844.8 2730,1152.0 2640,1152.0 L2544,1152.0 C2454,1152.0 2454,1056.0 2544,1056.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
 <path d="M2640,883.2 C2704.0,883.2 2704.0,864.0 2768,864.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M4080,2764.8 C4144.0,2764.8 4144.0,2784.0 4208,2784.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M4080,2803.2 C4170,2803.2 4170,5088.0 4080,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M4304,2764.8 C4394,2764.8 4394,2860.8 4304,2860.8 L4208,2860.8 C4118,2860.8 4118,2592.0 4208,2592.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M4304,2803.2 C4394,2803.2 4394,2899.2 4304,2899.2 L1200,2899.2 C1110,2899.2 1110,2592.0 1200,2592.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M2864,3436.8 C2954,3436.8 2954,4608.0 2864,4608.0 L752,4608.0 C662,4608.0 662,4512.0 752,4512.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
 <path d="M2864,3475.2 C2954,3475.2 2954,5088.0 2864,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
 <path d="M1968,3436.8 C2032.0,3436.8 2032.0,3456.0 2096,3456.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
@@ -351,6 +359,9 @@
 <text x="1024.0" y="3655.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="1024.0" y="3718" font-size="16" text-anchor="middle" fill="#111111">Assess the settling</text>
 <text x="1024.0" y="3737" font-size="16" text-anchor="middle" fill="#111111">budget</text>
+<rect x="3760" y="2736" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3808.0" y="2791.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3808.0" y="2854" font-size="16" text-anchor="middle" fill="#111111">Assess the tests</text>
 <rect x="1648" y="3408" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="1696.0" y="3463.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="1696.0" y="3526" font-size="16" text-anchor="middle" fill="#111111">Assess the update</text>
@@ -412,6 +423,9 @@
 <rect x="3216" y="816" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="3264.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="3264.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Check the takeover</text>
+<rect x="3536" y="2736" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="3584.0" y="2791.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="3584.0" y="2854" font-size="16" text-anchor="middle" fill="#111111">Check the tests</text>
 <rect x="2544" y="3408" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="2592.0" y="3463.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="2592.0" y="3526" font-size="16" text-anchor="middle" fill="#111111">Check the update push</text>
@@ -693,6 +707,9 @@
 <rect x="2992" y="816" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="3040.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="3040.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Read the taken row</text>
+<rect x="3312" y="2736" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3360.0" y="2791.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3360.0" y="2854" font-size="16" text-anchor="middle" fill="#111111">Recheck the tests?</text>
 <rect x="1520" y="2064" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
 <text x="1568.0" y="2119.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
 <text x="1568.0" y="2182" font-size="16" text-anchor="middle" fill="#111111">Release possible?</text>
@@ -835,6 +852,12 @@
 <rect x="2544" y="816" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
 <text x="2592.0" y="871.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
 <text x="2592.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Takeover refused?</text>
+<rect x="3984" y="2736" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="4032.0" y="2791.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="4032.0" y="2854" font-size="16" text-anchor="middle" fill="#111111">Tests fit?</text>
+<rect x="4208" y="2736" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="4256.0" y="2791.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="4256.0" y="2854" font-size="16" text-anchor="middle" fill="#111111">Tests for a plan?</text>
 <rect x="2768" y="3408" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
 <text x="2816.0" y="3463.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
 <text x="2816.0" y="3526" font-size="16" text-anchor="middle" fill="#111111">Update pushed?</text>
