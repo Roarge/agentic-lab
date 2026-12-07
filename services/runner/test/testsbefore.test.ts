@@ -221,6 +221,8 @@ describe('a report counts only as the one block of standard output that carries 
   it('reads no file as the report, and gives the reporter read-only and the nonce in a directory of its own', () => {
     assert.ok(TESTS_COMMAND.every((w) => !w.includes('/workspace') && !w.includes('outputFile')), TESTS_COMMAND.join(' '));
     assert.ok(TESTS_COMMAND.some((w) => w === `--reporter=${REPORTER_MOUNT}/reporter.mjs`));
+    // The runner forces the forks pool, so no test runs in the main process, whatever the node's configuration says.
+    assert.deepEqual(TESTS_COMMAND.filter((w) => w.startsWith('--pool')), ['--pool=forks']);
     const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', depsRel: null, nonceRel: 'c-nonce', reporterRel: 'c-reporter', command: [...TESTS_COMMAND], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
     const mounts = (spec.HostConfig.Mounts ?? []).map((m) => [m.Target, m.ReadOnly, m.VolumeOptions?.Subpath]);
     assert.deepEqual(mounts, [['/workspace', false, 'c'], [NONCE_MOUNT, false, 'c-nonce'], [REPORTER_MOUNT, true, 'c-reporter']]);

@@ -264,7 +264,9 @@ const STOP_WAIT_MS = 6_000;
  * between two markers that carry a nonce of the run, which it reads from a file the runner wrote and removes before any
  * test file loads. No file of the container is read as the report.
  */
-export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
+// The pool is the runner's choice and not the node's: with forks, tests run in child processes and never in the process
+// that holds the nonce (D-100).
+export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', '--pool=forks', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
 /** The most bytes of standard output the runner reads for a report. The node's suite of 6 December 2026 writes about 250 KB. */
 const TESTS_STDOUT_MAX_BYTES = 32 * 1024 * 1024;
 
