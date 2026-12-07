@@ -7,6 +7,11 @@ names an issue, the Depends on section agrees with depends_on, every recorded
 response it names exists and is listed, and none of the words that must not
 reach the node's contributors occurs.
 
+Every action label, in the table of section 2 of the specification and in a
+column `action` of an issue's Examples table, passes the node's lint rule
+n8n-nodes-base/node-param-operation-option-action-miscased, because a label the
+rule refuses can be neither shipped nor tested (D-102).
+
 For the grading: each issue text agrees with tasks/grading.yaml, every
 requirement is owned by exactly one task, the graded tasks of the set number ten
 per tier with six for calibration and four held back, a task outside the set has
@@ -49,12 +54,64 @@ GATE_CONCERNS = ["out_of_scope", "ci_or_release", "licence", "dependencies", "se
 GRADING = yaml.safe_load(open(os.path.join(BASE, "tasks", "grading.yaml"), encoding="utf-8"))
 gate_cases = {t["id"]: t for t in GRADING.get("gate_cases") or []}
 
+
+
+def action_label_problem(label):
+    """What n8n-nodes-base/node-param-operation-option-action-miscased (version 2.0.0,
+    with sentence-case 3.0.4) refuses in an action label, or None. The rule drops every
+    word without a lowercase letter, such as ID or UTC, and every word holding a backslash and a quote,
+    and compares the rest with its sentence case. That is a capital on the first word
+    alone, and words of letters and digits only, since sentence case drops any other
+    character. So a proper noun after the first word fails, and so do a comma, a hyphen,
+    an apostrophe, brackets around a lowercase word and a letter such as ø."""
+    words = [w for w in label.split(" ") if w != w.upper() and "\\'" not in w]
+    for n, w in enumerate(words):
+        if not re.fullmatch(r"[A-Za-z0-9]+", w):
+            return f"'{w}' holds a character sentence case drops"
+        if w != (w[0].upper() + w[1:].lower() if n == 0 else w.lower()):
+            return f"'{w}' is not in sentence case"
+    return None
+
+
+def action_labels_in_spec():
+    spec = open(os.path.join(BASE, "spec", "specification.md"), encoding="utf-8").read()
+    m = re.search(r"^\| Resource \| Operation \| Action label \|.*?\n((?:\|.*\n)+)", spec, re.M)
+    if not m:
+        errors.append("specification.md: no table of action labels in section 2")
+        return
+    for row in m.group(1).splitlines()[1:]:
+        label = row.split("|")[3].strip()
+        problem = action_label_problem(label)
+        if problem:
+            errors.append(f"specification.md: action label \"{label}\": {problem}")
+
+
+def action_labels_in_examples(f, body):
+    head = None
+    for line in body.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else None
+        if cells is None:
+            head = None
+            continue
+        if head is None:
+            head = cells
+            continue
+        if "action" in head and len(cells) == len(head):
+            label = cells[head.index("action")]
+            problem = action_label_problem(label)
+            if problem:
+                err(f, f"action label \"{label}\": {problem}")
+
+
 files = sorted(glob.glob(os.path.join(ISSUES, "*.md")))
 ids = {os.path.basename(f).split("-")[0] for f in files}
 errors = []
 
 def err(f, msg):
     errors.append(f"{os.path.basename(f)}: {msg}")
+
+
+action_labels_in_spec()
 
 for f in files:
     text = open(f, encoding="utf-8").read()
@@ -119,6 +176,7 @@ for f in files:
                 err(f, f"front matter lists {fx} but the text never names it")
         elif not re.search(r"(?<![\w-])" + re.escape(stem) + r"(?![\w-])", body):
             err(f, f"front matter lists {fx} but the text never names it")
+    action_labels_in_examples(f, body)
     low = text.lower()
     for w in FORBIDDEN:
         if re.search(r"\b" + w, low):

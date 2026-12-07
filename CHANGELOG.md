@@ -4,6 +4,11 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-07
 
+### Changed
+
+- Section 2 of the specification gives Text Forecast Get the action label "Get a text forecast for an area", which the node's lint accepts, in place of "Get a text forecast for Norwegian areas", which it refuses. m16 (ROA-75) now asks for three operation values and the Ocean Forecast label only, no longer depends on x01, and was filed again in Linear with the title "Operation values and an action label differ from the specification" (D-102).
+- `scripts/check-backlog.py` fails on an action label, in section 2 or in a column `action` of an issue's Examples tables, that the lint rule `node-param-operation-option-action-miscased` would refuse (D-102).
+
 ### Fixed
 
 - `Tag the tests` in `Issue to pull request` reads the body of the tag from `Check the plan` by name. Since the check of the agreed tests came between the two, it read the body from the check's answer, found none and sent no request, so the planning of ROA-75 in execution 2859 ended as `tag_not_known` with the detail "no answer" (D-099). `Assess the tests` hands on the workspace, the provider and the body of the run that `Prepare run` made, which `Anthropic model?` and the start of the writer read from the item before them, so a writer whose default branch moved starts on its own workspace with its own key. `workflows/test/after-the-tests.test.mjs` holds every read of the item that follows the check to what the check gives.
