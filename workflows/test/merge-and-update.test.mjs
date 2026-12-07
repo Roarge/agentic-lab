@@ -955,6 +955,14 @@ const movedHead = run(code('Compose the review'), { 'Parse configuration': base,
 ok('a workspace whose head is not the commit the check passed is not reviewed', movedHead.wanted === false && movedHead.cause === 'review_error' && /not at the commit that was checked/.test(movedHead.detail));
 // The execution that hands a review over keeps the issue as its gate read it, and the one that takes it up gives the reviewer that.
 const handedOver = run(code('Hand over the review'), { 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') } }, {})[0].json.handover;
+// A settled update hands over the hold for its settling with its outcome alone, and the workspace without the provider, so
+// neither carries the settling writer's task or the routing.
+const settledHandover = run(code('Hand over the review'), { 'Pick one issue': { ...update, criteria: ['1'] }, 'Choose the issue': { issue: issueOf('ROA-30') },
+  'Prepare run': { ...conflictPrep, provider: 'anthropic', start_body: null, review_base: MAIN }, 'Assess the settling budget': { ok: true, cause: '', detail: '', held: settleHolds, lost: [], reserved_usd: 1.3,
+    workspace_id: conflictPrep.workspace_id, provider: 'anthropic', start_body: { prompt: 'settle the conflict in src/a.ts', reservation_ref: 'res-settle' } } }, {})[0].json.handover;
+ok('a settled update hands over neither the settling writer\'s task nor the provider', JSON.stringify(settledHandover['Assess the settling budget']) === JSON.stringify({ ok: true, cause: '', detail: '' })
+  && !('provider' in settledHandover['Prepare run']) && !('start_body' in settledHandover['Prepare run']) && !JSON.stringify(settledHandover).includes('settle the conflict')
+  && JSON.stringify(settledHandover['Prepare run'].merge) === JSON.stringify(conflictPrep.merge) && settledHandover['Prepare run'].review_base === MAIN, JSON.stringify(settledHandover['Assess the settling budget']));
 const judgedIssue = handedOver['Choose the issue'].issue;
 ok('a handover keeps the issue the gate read: its title, text and labels', judgedIssue.key === 'ROA-30' && judgedIssue.text === issueOf('ROA-30').text && judgedIssue.title === issueOf('ROA-30').title
   && JSON.stringify(judgedIssue.labels) === JSON.stringify(issueOf('ROA-30').labels.map(String)), JSON.stringify(judgedIssue));
