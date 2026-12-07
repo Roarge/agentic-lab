@@ -6,6 +6,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- `Hand over the review` in `Issue to pull request` keeps of `Prepare run` only `ok`, `cause`, `detail`, `workspace_id`, `base_sha`, `review_base`, `merge` and `merge_paths`, which the execution that takes the review over reads, and of `Assess the settling budget` only `ok`, `cause` and `detail`. The handover row no longer holds the body of the writer's run, the settling writer's task or the provider of either (D-103).
+- `Pick one issue` never counts a row of `tests_broken_by_default` as an attempt, by its cause and not only because such a row has no run, as `scripts/results.py` already did (D-099, D-103).
+- `workflows/test/after-the-tests.test.mjs` finds reads of the item before a node by brackets and through `$input` as well as by a dot, and fails on a read whose name cannot be known. Its Fireworks case of `Anthropic model?` asserts the provider itself and fails on the source from before pull request 94 (D-103).
+- The export of `Issue to pull request` was written from its source, with the workflow stamp `140f64a032fc61da`. It is not deployed (D-103).
 - Section 2 of the specification gives Text Forecast Get the action label "Get a text forecast for an area", which the node's lint accepts, in place of "Get a text forecast for Norwegian areas", which it refuses. m16 (ROA-75) now asks for three operation values and the Ocean Forecast label only, no longer depends on x01, and was filed again in Linear with the title "Operation values and an action label differ from the specification" (D-102).
 - `scripts/check-backlog.py` fails on an action label that the lint rule `node-param-operation-option-action-miscased` would refuse, in section 2, in a column `action` of an issue's table or quoted after "action" or "action label" in a step or in prose, and on a row of such a table whose cells do not match its head. The reading is in `scripts/action_labels.py`, with its cases in `scripts/test_action_labels.py` (D-102).
 

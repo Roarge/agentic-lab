@@ -1479,8 +1479,11 @@ const sameTests = (r) => r.tests_tag === testsTag && testsSha !== '' && r.base_s
 // The row that handed a review over and the row of the execution that took it up are one attempt, and the later row is
 // the one that counts (D-092). A handover that nothing took up counts on its own.
 const takenUp = new Set(planned.map((r) => Number(r.review_of)).filter((n) => Number.isSafeInteger(n) && n > 0));
+// Causes whose rows are never an attempt, whatever else they record: a writer whose agreed tests the default branch broke
+// since planning ends before any model, and counts against neither the writer nor the planner (D-099).
+const NEVER_COUNTED = ['tests_broken_by_default'];
 const earlier = stage === 'write' && !replay && testsTag !== '' ? planned.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === issue.key
-  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id))) : [];
+  && sameTests(r) && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id)) && !NEVER_COUNTED.includes(r.cause)) : [];
 const attempt = earlier.length + 1;
 // The most attempts the loop makes at an issue against one version of its tests. A stored configuration from before the
 // cap stops here, before anything is held.
@@ -4201,6 +4204,21 @@ handover['Choose the issue'] = { issue: { key: read.key, title: read.title, text
 const NODES = ['Prepare run', 'Note the run', 'Assess run', 'Assess checks', 'Check push', 'Read CI', 'Assess the gate', 'Count the tries',
   'Check the settling', 'Assess the settling budget', 'Assess the update', 'Check the plan', 'Check the tag', 'Assess the tests'];
 for (const name of NODES) if (ran(name)) handover[name] = $(name).last().json;
+// The workspace is kept with only what the execution that takes the review over reads of it: Pick one issue the workspace and
+// the base of the review, Compose the review the merge, and Build the record the outcome, the start and the merge. The body
+// of the writer's run, with its task, and the provider stay behind, and so does what only the writer's start and the checks
+// before the handover read.
+if (handover['Prepare run']) {
+  const p = handover['Prepare run'];
+  handover['Prepare run'] = { ok: p.ok, cause: p.cause, detail: p.detail, workspace_id: p.workspace_id, base_sha: p.base_sha, review_base: p.review_base,
+    merge: p.merge, merge_paths: p.merge_paths };
+}
+// The hold for settling a merge is kept for its outcome alone, which Build the record reads. The settling writer's task and
+// the provider stay behind.
+if (handover['Assess the settling budget']) {
+  const s = handover['Assess the settling budget'];
+  handover['Assess the settling budget'] = { ok: s.ok, cause: s.cause, detail: s.detail };
+}
 // The check of the agreed tests is kept for the record of the execution that takes the review over, without the writer's
 // task it handed on and without the names of tests.
 if (handover['Assess the tests']) {
