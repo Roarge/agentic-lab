@@ -74,12 +74,12 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 
 | | |
 |---|---|
-| Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors only from code still to be written under `nodes/` or `credentials/` is never refused (D-108) |
+| Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors that depend only on code under `nodes/` or `credentials/` is never refused (D-108) |
 | Code | `services/runner/src/typecheck.ts`, with its use in `answers.ts`, `testsbefore.ts` and `runner.ts`, and `services/runner/test/typecheck.test.ts` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused |
+| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused. At the third pass's fix: the runner's tests, 38 tags passing, `6e85d0be` refused and every probe of the three reviews judged as below |
 | Attacked by | Model and effort not recorded, given the code and the properties to break and not the builder's account of it |
-| Passes | Two, at `6ade67e` and `dd813b9`. The findings of each were fixed in the same pull request |
+| Passes | Three, at `6ade67e`, `dd813b9` and `aa5209d`. The findings of each were fixed in the same pull request |
 
 ### The review of pull request 103, at `6ade67e`
 
@@ -104,3 +104,12 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | TS6133 and its kin, a name declared and never read under the node's `noUnusedLocals`, fell in the range taken for errors of the configuration, so the set's own mistake gave no verdict and the runbook sent a person to mend the default branch | Must fix | Only TS5000 to TS5999, errors without a file and errors of the options are the configuration's. TS6000 to TS6999 in a file of the set are the set's own, and the runbook's steps for `typecheck_config_errors` say how to tell the two apart |
 | A name declared nowhere was explained by a value of the node beside it, as `undeclaredHelper(creditSource)` and `expect(isObject(storedEntries({}))).toBe(true)` | Must fix | TS2304, TS2552, TS2580 and TS2582 are always the set's own |
 | Wrong keys or values for collections of the node's type, wrong arguments to library calls beside a value of the node, and misspelt members reached through the node pass | Nit | Kept as known gaps, named in D-108 with the reason the rule leans towards passing |
+
+### The review of pull request 103, at `aa5209d`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A return the change gives another type was still the set's own when a local, a field of the state typed `ReturnType<typeof ...>`, a helper of the set or a method of its world carried it to the error, as `const d = prepareDate(node, x)` and then `d!.getTime()` | Must fix | The walk is gone. The program is built a second time with every module under `nodes/` and `credentials/` a stand-in whose every export is `any`, and an error is the set's own only when it is there too |
+| An object with a field the change adds was the set's own under a return type around it, as `function makeEntry(): StoredResponse { return { ..., etag } }`, `async later(): Promise<MetResponse>` or `vi.fn(async (): Promise<MetResponse> => ...)` | Must fix | The same second program, where `StoredResponse` and `MetResponse` are `any` |
+| `ts.isFunctionLike` matched a function type, so type arguments such as `vi.fn<() => MetResponse>()` went unread | Nit | Gone with the walk |
+| The gaps of the second pass, a wrong key for a `Map` of the node's type and a wrong argument to a library beside the node's value | Nit | Now the set's own, since they stay with the stand-in. A wrong value given where the node's type is asked for and a misspelt member reached through the node's value pass by design, named in D-108 |

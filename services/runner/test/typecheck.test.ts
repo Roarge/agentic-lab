@@ -55,6 +55,11 @@ const REPO: Record<string, string> = {
     'export function fieldNames(text: string): string[] {\n  return text.split(\',\');\n}',
     'export function normalisedUrl(url: string): string {\n  return url;\n}',
     'export function prepareDate(text: string): string {\n  return text;\n}',
+    'export function nextAllowedTime(at: number): number {\n  return at;\n}',
+    'export interface MetResponse {\n  statusCode: number;\n}',
+    'export class EtagCache {\n  size = 0;\n}',
+    'export default function standard(): number {\n  return 1;\n}',
+    'export namespace Kinds {\n  export type Old = number;\n}',
     '',
   ].join('\n'),
   'node_modules/hooks/package.json': '{"name":"hooks","types":"index.d.ts"}\n',
@@ -99,7 +104,7 @@ const REPO: Record<string, string> = {
 };
 
 // The cases of the second review, in a file of their own: a return of the node that the change gives another type, used
-// in an expression, which is explained, a name declared nowhere, which never is, and the gaps the rule leaves open.
+// in an expression, which is explained, a name declared nowhere, which never is, and errors on the node's types.
 const SET_B = [
     "import { After, expect, fn } from 'hooks';",
     "import { creditSource, httpDateToIso, normalisedUrl, storedEntries, type StoredResponse } from '../../../nodes/Thing/store.ts';",
@@ -117,15 +122,60 @@ const SET_B = [
     "undeclaredHelper(creditSource); // own: a name declared nowhere, beside a value of the node",
     "expect(isObject(storedEntries({}))).toBe(true); // own: a name declared nowhere, around a call of the node",
     "After((state: { e: StoredResponse }) => { void storedEntries([state.e]); }); // own: a hook that returns no promise, whatever it reads",
-    '// Known gaps, explained though the set is at fault, since a value of the node is in the statement.',
+    '// What is wrong whatever the node becomes is the set\'s own, and what depends on the node\'s types is left to the writer\'s check.',
     'const m = new Map<string, StoredResponse>();',
-    "m.set(1 as unknown as string & number, storedEntries({})[0]!); void (m as Map<number, StoredResponse>).set('1', storedEntries({})[0]!); // implementation: a wrong key for a map of the node's type",
-    "const list: StoredResponse[] = []; list.push('x'); // implementation: a wrong value pushed onto a list of the node's type",
-    "expect(storedEntries({})).toHaveLength('one'); // implementation: a wrong argument to a library, beside a value of the node",
-    "void httpDateToIso('x')!.toUpperCas(); // implementation: a misspelt member of a library's type, reached through the node",
+    'm.set(1, storedEntries({})[0]!); // own: a wrong key for a map, whatever the node\'s type',
+    "expect(storedEntries({})).toHaveLength('one'); // own: a wrong argument to a library, whatever the node's type",
+    "const list: StoredResponse[] = []; list.push('x'); // implementation: a value the node's type may take",
+    "void httpDateToIso('x')!.toUpperCas(); // implementation: a member the node's return may have",
     'void sum; void a; void c; void g; void h; void l; void fn;',
     '',
   ].join('\n');
+
+// The cases of the third review: a changed return carried by a local, a field of the state or a helper of the set, and
+// an object given a field the change adds where a return type around it asks for the node's type. Then every way a set
+// may import from the implementation, each with a name the module does not have yet.
+const SET_C = [
+  "import { After, expect, fn } from 'hooks';",
+  "import standard, { EtagCache, httpDateToIso, nextAllowedTime, prepareDate, storedEntries, type MetResponse, type StoredResponse, Kinds } from '../../../nodes/Thing/store.ts';",
+  "import * as store from '../../../nodes/Thing/store.ts';",
+  "import type { NewShape } from '../../../nodes/Thing/store.ts';",
+  "import { later } from './helper.mts';",
+  "import { fromStar, renamed } from './stars.mts';",
+  'interface State { next?: ReturnType<typeof nextAllowedTime>; entry?: StoredResponse }',
+  'const state: State = {};',
+  'const dateOf = (text: string) => prepareDate(text);',
+  'class World {\n  isoOf(text: string) {\n    return httpDateToIso(text);\n  }\n}',
+  'const next = nextAllowedTime(1);',
+  'void next.at; // implementation: a member of a local that holds a changed return',
+  'state.next = next;',
+  'void state.next.at; // implementation: a member of a field typed by a changed return',
+  "const d = prepareDate('x');",
+  'void d.getTime(); // implementation: a member of a local that holds a changed return',
+  "void dateOf('x').getTime(); // implementation: a member of the set's helper around the node",
+  "void new World().isoOf('x')!.getTime(); // implementation: a member of a method around the node",
+  "function makeEntry(): StoredResponse {\n  return { url: 'u', fetchedAt: 1, etag: 'x' }; // implementation: a field the change adds, under a return type\n}",
+  "async function makeLater(): Promise<MetResponse> {\n  return { statusCode: 200, etag: 'e' }; // implementation: a field the change adds, under a promise\n}",
+  "const f2 = fn(async (): Promise<MetResponse> => ({ statusCode: 200, etag: 'e' })); // implementation: a field under the return type of a callback",
+  "const f3 = fn<() => MetResponse>((): MetResponse => ({ statusCode: 200, etag: 'e' })); // implementation: a field under a return type, inside a function type's argument",
+  'const cache = new EtagCache(); void cache.read(); // implementation: a method the class does not have yet',
+  'void standard().length; // implementation: a member of the default export\\\'s changed return',
+  "void store.brandNew(1); // implementation: a name the module does not export yet, through its namespace",
+  "const shape: StoredResponse<number> = { url: 'u', fetchedAt: 1 }; // implementation: a type the change makes generic",
+  'const fresh: NewShape = 1;',
+  "const kind: Kinds.New = 1; // implementation: a type the module's namespace does not have yet",
+  "const dyn = await import('../../../nodes/Thing/store.ts'); void dyn.alsoNew(); // implementation: a name through a dynamic import",
+  "const typed: import('../../../nodes/Thing/store.ts').NotYet = 1; // implementation: a type through an import type",
+  'void later(); void fromStar(); void renamed(); // implementation: names re-exported by the set\\\'s own helper',
+  "After((s: State) => { void s.entry; }); // own: a hook that returns no promise, whatever the node's types",
+  "expect(state.entry).toBeFancy(); // own: a member a library does not have, on a value of the node",
+  'void makeEntry; void makeLater; void f2; void f3; void shape; void fresh; void kind; void typed; void d;',
+  '',
+].join('\n');
+const SET_C_SUPPORT: Record<string, string> = {
+  'test/acceptance/ROA-1/helper.mts': "export { later } from '../../../nodes/Thing/later.ts';\n",
+  'test/acceptance/ROA-1/stars.mts': "export * from '../../../nodes/Thing/stars.ts';\nexport { storedEntries as renamed } from '../../../nodes/Thing/store.ts';\n",
+};
 
 /** The expectation each case's comment gives, by line. */
 function expected(source: string): Map<number, boolean> {
@@ -139,28 +189,30 @@ function expected(source: string): Map<number, boolean> {
 
 describe('which type errors in a set are its own (D-108)', () => {
   it('counts an error as the set\'s own unless the implementation still to be written can explain it', () => {
-    const sets: Record<string, string> = { ...REPO, 'test/acceptance/ROA-1/b.steps.mts': SET_B };
+    const sets: Record<string, string> = { ...REPO, 'test/acceptance/ROA-1/b.steps.mts': SET_B, 'test/acceptance/ROA-1/c.steps.mts': SET_C, ...SET_C_SUPPORT };
     const root = project(sets);
     const report = typecheckSet(ts, root, 'ROA-1', 200, 500);
-    const files = ['test/acceptance/ROA-1/a.steps.mts', 'test/acceptance/ROA-1/b.steps.mts'];
+    const files = ['test/acceptance/ROA-1/a.steps.mts', 'test/acceptance/ROA-1/b.steps.mts', 'test/acceptance/ROA-1/c.steps.mts'];
     const want = new Map<string, boolean>(files.flatMap((f) => [...expected(sets[f] ?? '').entries()].map(([line, own]) => [`${f}:${String(line)}`, own] as const)));
     const got = new Map<string, boolean>();
     for (const e of report.listed) {
       const at = `${e.file}:${String(e.line)}`;
       // Every error on a line has the answer the line's comment gives.
-      assert.equal(want.get(at), e.own, `${at} TS${String(e.code)} ${e.message}`);
+      // A line without a case, such as an import of a name not written yet, and the helpers that only re-export from modules
+      // not written yet, have no error of their own.
+      assert.equal(want.get(at) ?? false, e.own, `${at} TS${String(e.code)} ${e.message}`);
       got.set(at, e.own);
     }
     // And every case has an error.
     assert.deepEqual([...want.keys()].filter((k) => !got.has(k)), []);
     assert.equal(report.project, 'tsconfig.typecheck.json');
-    assert.equal(report.set_files, 2);
+    assert.equal(report.set_files, 5);
     assert.equal(report.own, report.listed.filter((e) => e.own).length);
     // The other set's error is outside and judges nothing here.
     assert.deepEqual([report.outside, report.raised], [1, 0]);
     // The set's own come first, each with a plain message on one line.
     assert.deepEqual(report.listed.map((e) => e.own), [...report.listed.map((e) => e.own)].sort((a, b) => Number(b) - Number(a)));
-    for (const e of report.listed) assert.ok(!e.message.includes('\n') && files.includes(e.file));
+    for (const e of report.listed) assert.ok(!e.message.includes('\n') && (files.includes(e.file) || e.file.endsWith('helper.mts') || e.file.endsWith('stars.mts')));
   });
 
   it('counts a name declared and never read as the set\'s own, never as an error of the configuration', () => {

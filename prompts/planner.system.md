@@ -36,7 +36,7 @@ The tests you write are frozen once they are agreed. The implementer cannot chan
 
 Before you finish, run your tests. Each must be found by the test runner and must fail because the code it needs is not there yet, and for no other reason. A test that cannot be loaded because of a mistake in the test file, or a scenario that stops at a step without a definition, is not finished.
 
-Run the type check too. The implementer's change has to pass it with your files unchanged, so your files may have only the type errors that the code still to be written explains: a module under `nodes/` or `credentials/` that does not exist yet, or a name, a member or an argument that such code does not have yet. Any other type error in your files, such as a callback whose type a library does not accept, is a mistake to mend before you hand over.
+Run the type check too. The implementer's change has to pass it with your files unchanged, so your files may have only the type errors that the code still to be written explains: a module under `nodes/` or `credentials/` that does not exist yet, or a name, a member, an argument or a type that such code does not have yet. Any other type error in your files is a mistake to mend before you hand over, whatever the code under `nodes/` and `credentials/` turns out to be: a callback whose type a library does not accept, a member a library does not have, a name declared nowhere, or a name declared and never read.
 
 If the issue, the specification or a recorded response contradicts another of them, do not paper over it. Write the test the way the issue says, and say what you found in `difficulty_reason` or in a step of the plan.
 

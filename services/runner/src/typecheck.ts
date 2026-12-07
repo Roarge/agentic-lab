@@ -4,23 +4,17 @@
 // tests, so a test file with a type error of its own fails every writer's check. Before the implementation exists, a
 // test file legitimately fails the compiler where it imports a module or a name that is not written yet. This module
 // tells the two apart. It runs the compiler in a verify container, through the repository's own `typescript` package and
-// its own project file, and judges each error in a file of the set in this order:
+// its own project file, twice. The first program is the repository as it is. In the second, every module under nodes/
+// and credentials/, written or not, is a stand-in whose every export is `any`. An error in a file of the set is the set's
+// own when both programs have it, at the same place and with the same code: it is wrong whatever the implementation turns
+// out to be, as a type error against a library's types or the set's own, a name declared nowhere, a name declared and
+// never read, a syntax error or a missing package. An error that depends on the shape of the implementation is gone in
+// the second program and is left to the writer's own check.
 //
-//   - a name declared nowhere (TS2304, TS2552, TS2580, TS2582) is the set's own, and so is any of TS6000 to TS6999,
-//   - an error about a module, or a name a module exports, is explained when that module lies under nodes/ or
-//     credentials/, and is the set's own otherwise,
-//   - a member a type does not have is judged by the object alone: its own type without type arguments, its name and
-//     the call that gives it, so a misspelt member of a library's type is never explained by the implementation's type
-//     inside it,
-//   - any other error is explained when a name, a call or an expression in the statement it lies in resolves to a
-//     declaration under nodes/ or credentials/, with the arguments of its type. A function inside the statement is not
-//     read, so a callback a library refuses stays the set's own.
-//
-// The rule leans towards passing, since a broken set that slips through is caught at a writer's recheck, while a sound
-// set refused costs a new planning (D-108). An error in another file that is there only with the set's files is the
-// set's fault as well. A project file that cannot be read, an error of the configuration or an option, or a set the
-// project does not wholly hold gives no verdict at all. The compiler never runs the code it reads, so nothing in the set
-// can write the report.
+// An error in another file that is there only with the set's files is the set's fault as well, found by a third program
+// without them. A project file that cannot be read, an error of the configuration or an option, or a set the project
+// does not wholly hold gives no verdict at all. The compiler never runs the code it reads, so nothing in the set can
+// write the report.
 
 import type * as TS from 'typescript';
 
@@ -146,7 +140,6 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   if (parsed === undefined || unrecoverable || parsed.errors.some((d) => d.category === ts.DiagnosticCategory.Error)) return { ...report, problem: 'config_errors' };
   const options = { ...parsed.options, noEmit: true };
   const program = ts.createProgram({ rootNames: parsed.fileNames, options, ...(parsed.projectReferences === undefined ? {} : { projectReferences: parsed.projectReferences }) });
-  const checker = program.getTypeChecker();
 
   // Every file of the set that the compiler would read has to be in the project, or the check says nothing of it.
   const onDisk = ts.sys.directoryExists(root + '/' + own) ? ts.sys.readDirectory(root + '/' + own, ['.ts', '.mts', '.cts', '.tsx']) : [];
@@ -160,200 +153,69 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   const diagnostics = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
   if (diagnostics.some(configError)) return { ...report, problem: 'config_errors' };
 
-  // The errors about a module or a name it exports: a module that cannot be found, has no such export, or is no module.
-  const moduleCodes = new Set([2307, 2792, 2305, 2724, 2614, 2613, 2459, 2460, 1192, 2306]);
-  // The errors about a member a type does not have.
-  const memberCodes = new Set([2339, 2551, 7053]);
-  // A name declared nowhere. Code still to be written shows as a module or an export that is not there, never as this.
-  const undeclaredCodes = new Set([2304, 2552, 2580, 2582]);
-
-  const nodeAt = (sf: TS.SourceFile, start: number, end: number): TS.Node => {
-    let found: TS.Node = sf;
-    const visit = (n: TS.Node): void => {
-      if (n.getStart(sf) <= start && end <= n.getEnd()) {
-        found = n;
-        ts.forEachChild(n, visit);
-      }
-    };
-    ts.forEachChild(sf, visit);
-    return found;
-  };
-
-  const specifierOf = (n: TS.Node): string | null => {
-    for (let cur: TS.Node | undefined = n; cur !== undefined; cur = cur.parent) {
-      if (ts.isStringLiteralLike(cur)) {
-        const p = cur.parent;
-        if (ts.isImportDeclaration(p) || ts.isExportDeclaration(p) || ts.isExternalModuleReference(p) || ts.isLiteralTypeNode(p) || ts.isCallExpression(p)) return cur.text;
-      }
-      if ((ts.isImportDeclaration(cur) || ts.isExportDeclaration(cur)) && cur.moduleSpecifier !== undefined && ts.isStringLiteralLike(cur.moduleSpecifier)) return cur.moduleSpecifier.text;
-      if (ts.isImportTypeNode(cur) && ts.isLiteralTypeNode(cur.argument) && ts.isStringLiteralLike(cur.argument.literal)) return cur.argument.literal.text;
-      if (ts.isSourceFile(cur) || ts.isBlock(cur)) return null;
+  // The set's own errors are those that remain when every module under nodes/ and credentials/ is a stand-in whose every
+  // export is `any`, whether the module exists yet or not. What depends on the shape of the implementation is gone there,
+  // and what is left is wrong whatever the implementation turns out to be. The stand-in exports each name the set's files
+  // hold, as a value, as a type with up to five type arguments and, for a name the set qualifies, as a namespace of types,
+  // and its default export is `any` too.
+  const setFiles = program.getSourceFiles().filter((sf) => inSet(sf.fileName));
+  const reserved = new Set(
+    'break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with implements interface let package private protected public static yield await arguments eval undefined'.split(' '),
+  );
+  const typeKeywords = new Set('any unknown never string number boolean symbol bigint object void undefined null intrinsic'.split(' '));
+  const names = new Set<string>();
+  const qualified = new Map<string, Set<string>>();
+  const collect = (n: TS.Node): void => {
+    if (ts.isIdentifier(n)) names.add(n.text);
+    if (ts.isQualifiedName(n) && ts.isIdentifier(n.left)) {
+      const inner = qualified.get(n.left.text) ?? new Set<string>();
+      inner.add(n.right.text);
+      qualified.set(n.left.text, inner);
     }
-    return null;
+    ts.forEachChild(n, collect);
   };
-
-  // An expression without the parentheses, assertions of non-null and awaits around it.
-  const bare = (e: TS.Expression): TS.Expression => {
-    let cur = e;
-    while (ts.isParenthesizedExpression(cur) || ts.isNonNullExpression(cur) || ts.isAwaitExpression(cur)) cur = cur.expression;
-    return cur;
+  for (const sf of setFiles) collect(sf);
+  const usable = (n: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n) && !reserved.has(n) && !n.startsWith('__runner');
+  const generics = '<A0 = any, A1 = any, A2 = any, A3 = any, A4 = any>';
+  const lines = ['declare const __runnerStandIn: any;', 'type __runnerStandIn = any;', 'export { __runnerStandIn as default };'];
+  for (const n of [...names].filter(usable).sort()) {
+    lines.push(`export declare const ${n}: any;`);
+    if (!typeKeywords.has(n)) lines.push(`export type ${n}${generics} = any;`);
+    const inner = [...(qualified.get(n) ?? [])].filter((r) => usable(r) && !typeKeywords.has(r));
+    if (inner.length > 0) lines.push(`export declare namespace ${n} {`, ...inner.map((r) => `  export type ${r}${generics} = any;`), '}');
+  }
+  const standInFile = root + '/.runner-stand-in/implementation.d.ts';
+  const standInText = lines.join('\n') + '\n';
+  const host = ts.createCompilerHost(options, true);
+  const cache = ts.createModuleResolutionCache(host.getCurrentDirectory(), (f) => host.getCanonicalFileName(f), options);
+  const standInHost: TS.CompilerHost = {
+    ...host,
+    fileExists: (f) => f === standInFile || host.fileExists(f),
+    readFile: (f) => (f === standInFile ? standInText : host.readFile(f)),
+    getSourceFile: (f, version, onError, fresh) => (f === standInFile ? ts.createSourceFile(f, standInText, version, true) : host.getSourceFile(f, version, onError, fresh)),
+    resolveModuleNameLiterals: (literals, containingFile, redirected, opts, containing) =>
+      literals.map((literal) => {
+        const name = literal.text;
+        const mode = ts.getModeForUsageLocation(containing, literal, opts);
+        const found = ts.resolveModuleName(name, containingFile, opts, host, cache, redirected, mode);
+        const relative = name.startsWith('./') || name.startsWith('../');
+        const target = relative ? plain(dirname(containingFile) + '/' + name) : found.resolvedModule?.resolvedFileName;
+        if (target === undefined || !isImplementation(target)) return found;
+        return { resolvedModule: { resolvedFileName: standInFile, extension: ts.Extension.Dts, isExternalLibraryImport: false, resolvedUsingTsExtension: false } };
+      }),
   };
-
-  // True when the missing implementation can explain an error at this node.
-  const fromImplementation = (sf: TS.SourceFile, d: TS.Diagnostic): boolean => {
-    if (undeclaredCodes.has(d.code) || (d.code >= 6000 && d.code < 7000)) return false;
-    const start = d.start ?? 0;
-    const node = nodeAt(sf, start, start + (d.length ?? 0));
-    if (moduleCodes.has(d.code)) {
-      const spec = specifierOf(node);
-      if (spec !== null) {
-        if (!spec.startsWith('./') && !spec.startsWith('../')) return false;
-        return isImplementation(plain(dirname(sf.fileName) + '/' + spec));
-      }
-    }
-    let found = false;
-    let visits = 0;
-    const seen = new Set<TS.Type>();
-    const declared = (decls: readonly TS.Declaration[] | undefined): void => {
-      for (const decl of decls ?? []) if (isImplementation(decl.getSourceFile().fileName)) found = true;
-    };
-    const symbol = (s: TS.Symbol | undefined): void => {
-      if (s === undefined) return;
-      declared(s.declarations);
-      if ((s.flags & ts.SymbolFlags.Alias) !== 0) {
-        let target: TS.Symbol | undefined;
-        try {
-          target = checker.getAliasedSymbol(s);
-        } catch {
-          target = undefined;
-        }
-        // An import that resolves to nothing comes from a module that is not there, which counts when that module would
-        // lie under nodes/ or credentials/.
-        if (target === undefined || target.declarations === undefined || target.declarations.length === 0) {
-          for (const decl of s.declarations ?? []) {
-            const spec = specifierOf(decl);
-            if (spec !== null && (spec.startsWith('./') || spec.startsWith('../')) && isImplementation(plain(dirname(decl.getSourceFile().fileName) + '/' + spec))) found = true;
-          }
-        } else declared(target.declarations);
-      }
-    };
-    const symbolAt = (n: TS.Node): void => {
-      try {
-        symbol(checker.getSymbolAtLocation(n));
-      } catch {
-        // No symbol here.
-      }
-    };
-    // A type with its arguments, or with `shallow` the type alone and the parts of a union or an intersection, so that a
-    // library's type is never explained by the implementation's type it is made of.
-    const type = (t: TS.Type | undefined, depth: number, shallow = false): void => {
-      if (t === undefined || depth > 3 || ++visits > 400) return;
-      if (!shallow) {
-        if (seen.has(t)) return;
-        seen.add(t);
-      }
-      declared(t.symbol?.declarations);
-      declared(t.aliasSymbol?.declarations);
-      if (t.isUnionOrIntersection()) for (const part of t.types) type(part, depth + 1, shallow);
-      if (shallow) return;
-      for (const a of t.aliasTypeArguments ?? []) type(a, depth + 1);
-      if ((t.flags & ts.TypeFlags.Object) !== 0 && ((t as TS.ObjectType).objectFlags & ts.ObjectFlags.Reference) !== 0) {
-        try {
-          for (const a of checker.getTypeArguments(t as TS.TypeReference)) type(a, depth + 1);
-        } catch {
-          // A reference whose arguments cannot be read adds nothing.
-        }
-      }
-    };
-    const typeAt = (n: TS.Node, shallow = false): void => {
-      try {
-        type(checker.getTypeAtLocation(n), 0, shallow);
-      } catch {
-        // No type here.
-      }
-    };
-    const signature = (p: TS.CallLikeExpression): void => {
-      try {
-        const decl = checker.getResolvedSignature(p)?.declaration;
-        if (decl !== undefined) declared([decl]);
-      } catch {
-        // No signature here.
-      }
-    };
-
-    // A member a type does not have is explained only by that type, or by the value it is, being the implementation's, or
-    // by a call of the implementation that gives the value. A library's type is not explained by its type arguments.
-    const member = ((): TS.Expression | TS.ObjectBindingPattern | null => {
-      if (!memberCodes.has(d.code)) return null;
-      const p = node.parent;
-      if (ts.isElementAccessExpression(node)) return node.expression;
-      if (p !== undefined && ts.isPropertyAccessExpression(p) && p.name === node) return p.expression;
-      if (p !== undefined && ts.isElementAccessExpression(p) && p.argumentExpression === node) return p.expression;
-      if (p !== undefined && ts.isBindingElement(p) && (p.name === node || p.propertyName === node)) {
-        const pattern = p.parent;
-        if (ts.isObjectBindingPattern(pattern)) return pattern;
-      }
-      return null;
-    })();
-    if (member !== null) {
-      if (ts.isObjectBindingPattern(member)) {
-        typeAt(member, true);
-        const decl = member.parent;
-        if (ts.isVariableDeclaration(decl) && decl.initializer !== undefined) {
-          const b = bare(decl.initializer);
-          symbolAt(b);
-          if (ts.isCallExpression(b) || ts.isNewExpression(b)) {
-            symbolAt(b.expression);
-            signature(b);
-          }
-        }
-        return found;
-      }
-      const b = bare(member);
-      typeAt(member, true);
-      symbolAt(b);
-      if (ts.isCallExpression(b) || ts.isNewExpression(b)) {
-        symbolAt(b.expression);
-        if (ts.isPropertyAccessExpression(b.expression)) symbolAt(b.expression.name);
-        signature(b);
-      }
-      return found;
-    }
-
-    // Any other error is explained when a name, a call or an expression anywhere in the statement it lies in resolves to a
-    // declaration of the implementation, with the arguments of its type. The statement ends where a block or a class
-    // holds it, or where it is the body of a function written as an expression. A function inside it is not read, so a
-    // callback that a library refuses, as ROA-33's hook was, stays the set's own whatever it does with the node's types.
-    // When the statement is itself a function, only its name, its parameters and its return type are read.
-    let root: TS.Node = node;
-    while (root.parent !== undefined) {
-      const p: TS.Node = root.parent;
-      if (ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p) || ts.isClassLike(p)) break;
-      if (ts.isFunctionLike(p) && (p as { body?: TS.Node }).body === root) break;
-      root = p;
-    }
-    let scanned = 0;
-    const scan = (n: TS.Node): void => {
-      if (found || ++scanned > 2000) return;
-      if (ts.isFunctionLike(n) && n !== root) return;
-      if (ts.isFunctionLike(n)) {
-        ts.forEachChild(n, (c) => {
-          if (c !== (n as { body?: TS.Node }).body) scan(c);
-        });
-        return;
-      }
-      if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) {
-        symbolAt(n);
-        typeAt(n);
-      } else if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) {
-        signature(n);
-        typeAt(n);
-      } else if (ts.isExpression(n)) typeAt(n);
-      ts.forEachChild(n, scan);
-    };
-    scan(root);
-    return found;
-  };
+  const standIn = ts.createProgram({
+    rootNames: parsed.fileNames.filter((f) => !isImplementation(f)),
+    options,
+    host: standInHost,
+    ...(parsed.projectReferences === undefined ? {} : { projectReferences: parsed.projectReferences }),
+  });
+  const keyOf = (d: TS.Diagnostic): string => [d.file?.fileName ?? '', String(d.start ?? -1), String(d.code)].join(':');
+  const remaining = new Set<string>();
+  for (const sf of standIn.getSourceFiles()) {
+    if (!inSet(sf.fileName)) continue;
+    for (const d of [...standIn.getSyntacticDiagnostics(sf), ...standIn.getSemanticDiagnostics(sf)]) if (d.category === ts.DiagnosticCategory.Error) remaining.add(keyOf(d));
+  }
 
   const mine: TypeErrorFound[] = [];
   const outsideErrors: TS.Diagnostic[] = [];
@@ -365,7 +227,9 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
       continue;
     }
     report.errors += 1;
-    const isOwn = !fromImplementation(d.file, d);
+    // An error is the set's own when the program with the stand-in has it too, at the same place and with the same code.
+    // One that only the stand-in gives, as for type arguments to a call of `any`, judges nothing.
+    const isOwn = remaining.has(keyOf(d));
     if (isOwn) report.own += 1;
     const pos = d.file.getLineAndCharacterOfPosition(d.start ?? 0);
     mine.push({ file, line: pos.line + 1, column: pos.character + 1, code: d.code, message: message(d), own: isOwn });
