@@ -3289,7 +3289,8 @@ const tagTheTests = node({
       sendBody: true,
       contentType: 'json',
       specifyBody: 'json',
-      jsonBody: expr('{{ JSON.stringify($json.tag_body) }}'),
+      // The check of the tests stands between the plan's check and the tag, so the body is read from the node that makes it.
+      jsonBody: expr('{{ JSON.stringify($("Check the plan").first().json.tag_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
     }
   }
@@ -3408,7 +3409,11 @@ if (res.statusCode !== 200 || (typeof b.fit !== 'boolean' && summary.error === '
   cause = plan ? 'tests_unfit' : 'tests_broken_by_default';
   detail = cut(summary.reasons.join(', ') + ': ' + named(b.refused).join('; '), 600);
 }
-return [{ json: { ok: cause === '', cause, detail, plan, tests_before: summary, unclassified: named(b.unclassified) } }];`
+// A writer's set that is fit goes on to "Anthropic model?" and the start of the writer, which read the provider, the
+// workspace and the body of the run from the item before them, as "Prepare run" made it.
+const prep = plan ? null : $('Prepare run').first().json;
+const start = prep ? { workspace_id: prep.workspace_id, provider: prep.provider, start_body: prep.start_body } : {};
+return [{ json: { ok: cause === '', cause, detail, plan, tests_before: summary, unclassified: named(b.unclassified), ...start } }];`
     }
   }
 });
