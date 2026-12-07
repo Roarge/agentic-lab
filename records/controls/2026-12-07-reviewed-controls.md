@@ -1,6 +1,6 @@
 # Reviewed controls, 7 December 2026
 
-The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests once in pull request 103.
+The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests twice in pull request 103.
 
 ## What a review handover carries
 
@@ -77,9 +77,9 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors only from code still to be written under `nodes/` or `credentials/` is never refused (D-108) |
 | Code | `services/runner/src/typecheck.ts`, with its use in `answers.ts`, `testsbefore.ts` and `runner.ts`, and `services/runner/test/typecheck.test.ts` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused |
+| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused |
 | Attacked by | Model and effort not recorded, given the code and the properties to break and not the builder's account of it |
-| Passes | One, at `6ade67e`. Its findings were fixed in the same pull request |
+| Passes | Two, at `6ade67e` and `dd813b9`. The findings of each were fixed in the same pull request |
 
 ### The review of pull request 103, at `6ade67e`
 
@@ -95,3 +95,12 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | `// @ts-nocheck` and `@ts-ignore` silence the set's errors | Nit | Not refused, since they silence the writer's check alike, and named in D-108 |
 | A test of the runner removed a symbolic link with `rmSync`, which Node 24.11 refuses on the host | Nit | `unlinkSync` |
 | The workflow words a `typecheck_` error as a suite that could not be read | Nit | Left as it is, since it is the workflow's text and the change does not touch the workflow. The runbook says how to read it |
+
+### The review of pull request 103, at `dd813b9`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A return of the node that the change gives another type was still the set's own wherever it was used inside an expression: in a sum, a comparison, a condition, an object, after `??` or `!`, or as an argument to a library or to the set's own helper. Nine forms were refused on the node's default branch at `1d2d23e5` | Must fix | The walk is replaced by one rule: any other error is explained when a name, a call or an expression in its statement resolves to a declaration of the implementation, functions inside the statement left unread, so a hook a library refuses stays the set's own |
+| TS6133 and its kin, a name declared and never read under the node's `noUnusedLocals`, fell in the range taken for errors of the configuration, so the set's own mistake gave no verdict and the runbook sent a person to mend the default branch | Must fix | Only TS5000 to TS5999, errors without a file and errors of the options are the configuration's. TS6000 to TS6999 in a file of the set are the set's own, and the runbook's steps for `typecheck_config_errors` say how to tell the two apart |
+| A name declared nowhere was explained by a value of the node beside it, as `undeclaredHelper(creditSource)` and `expect(isObject(storedEntries({}))).toBe(true)` | Must fix | TS2304, TS2552, TS2580 and TS2582 are always the set's own |
+| Wrong keys or values for collections of the node's type, wrong arguments to library calls beside a value of the node, and misspelt members reached through the node pass | Nit | Kept as known gaps, named in D-108 with the reason the rule leans towards passing |

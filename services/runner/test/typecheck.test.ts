@@ -48,7 +48,8 @@ const REPO: Record<string, string> = {
   'tsconfig.typecheck.json': TSCONFIG,
   'nodes/Thing/impl.ts': 'export class Thing {\n  run(): number {\n    return 1;\n  }\n}\nexport function make(a: number, opts?: { size: number }): number {\n  return a + (opts?.size ?? 0);\n}\n',
   'nodes/Thing/store.ts': [
-    'export interface StoredResponse {\n  url: string;\n}',
+    'export interface StoredResponse {\n  url: string;\n  fetchedAt: number;\n}',
+    'export function httpDateToIso(text: string): string | null {\n  return text === \'\' ? null : text;\n}',
     'export function storedEntries(data: object): StoredResponse[] {\n  void data;\n  return [];\n}',
     "export const creditSource = { name: 'MET' };",
     'export function fieldNames(text: string): string[] {\n  return text.split(\',\');\n}',
@@ -97,6 +98,35 @@ const REPO: Record<string, string> = {
   'test/acceptance/ROA-2/other.mts': "const wrong: number = 'x';\nvoid wrong;\n",
 };
 
+// The cases of the second review, in a file of their own: a return of the node that the change gives another type, used
+// in an expression, which is explained, a name declared nowhere, which never is, and the gaps the rule leaves open.
+const SET_B = [
+    "import { After, expect, fn } from 'hooks';",
+    "import { creditSource, httpDateToIso, normalisedUrl, storedEntries, type StoredResponse } from '../../../nodes/Thing/store.ts';",
+    'function takesNumber(x: number): number {\n  return x;\n}',
+    '// Each of these expects httpDateToIso to return a number once the change is made.',
+    "const sum: number = (httpDateToIso('x') ?? 0) + 1; // implementation: a return used in an expression",
+    "void Math.max(httpDateToIso('x') ?? 0, 1); // implementation: a return passed on to a library",
+    "void takesNumber(httpDateToIso('x')!); // implementation: a return passed on to the set's own helper",
+    "void takesNumber(httpDateToIso('x') ?? 0); // implementation: a return passed on with a default",
+    "const a: { t: number } = { t: httpDateToIso('x') }; // implementation: a return in an object",
+    "const c: number = true ? httpDateToIso('x') : 0; // implementation: a return in a condition",
+    "const g: boolean = httpDateToIso('x') > 3; // implementation: a return compared",
+    "const h: number = storedEntries({})[0]!.fetchedAt + normalisedUrl('/a'); // implementation: a return added to a field",
+    "const l: number = httpDateToIso('x')?.valueOf() ?? 0; // implementation: a return read on",
+    "undeclaredHelper(creditSource); // own: a name declared nowhere, beside a value of the node",
+    "expect(isObject(storedEntries({}))).toBe(true); // own: a name declared nowhere, around a call of the node",
+    "After((state: { e: StoredResponse }) => { void storedEntries([state.e]); }); // own: a hook that returns no promise, whatever it reads",
+    '// Known gaps, explained though the set is at fault, since a value of the node is in the statement.',
+    'const m = new Map<string, StoredResponse>();',
+    "m.set(1 as unknown as string & number, storedEntries({})[0]!); void (m as Map<number, StoredResponse>).set('1', storedEntries({})[0]!); // implementation: a wrong key for a map of the node's type",
+    "const list: StoredResponse[] = []; list.push('x'); // implementation: a wrong value pushed onto a list of the node's type",
+    "expect(storedEntries({})).toHaveLength('one'); // implementation: a wrong argument to a library, beside a value of the node",
+    "void httpDateToIso('x')!.toUpperCas(); // implementation: a misspelt member of a library's type, reached through the node",
+    'void sum; void a; void c; void g; void h; void l; void fn;',
+    '',
+  ].join('\n');
+
 /** The expectation each case's comment gives, by line. */
 function expected(source: string): Map<number, boolean> {
   const out = new Map<number, boolean>();
@@ -109,20 +139,40 @@ function expected(source: string): Map<number, boolean> {
 
 describe('which type errors in a set are its own (D-108)', () => {
   it('counts an error as the set\'s own unless the implementation still to be written can explain it', () => {
-    const root = project(REPO);
+    const sets: Record<string, string> = { ...REPO, 'test/acceptance/ROA-1/b.steps.mts': SET_B };
+    const root = project(sets);
     const report = typecheckSet(ts, root, 'ROA-1', 200, 500);
-    const want = expected(REPO['test/acceptance/ROA-1/a.steps.mts'] ?? '');
-    const got = new Map(report.listed.map((e) => [e.line, e.own]));
-    assert.deepEqual([...got.entries()].sort((a, b) => a[0] - b[0]), [...want.entries()].sort((a, b) => a[0] - b[0]), JSON.stringify(report.listed, null, 1));
+    const files = ['test/acceptance/ROA-1/a.steps.mts', 'test/acceptance/ROA-1/b.steps.mts'];
+    const want = new Map<string, boolean>(files.flatMap((f) => [...expected(sets[f] ?? '').entries()].map(([line, own]) => [`${f}:${String(line)}`, own] as const)));
+    const got = new Map<string, boolean>();
+    for (const e of report.listed) {
+      const at = `${e.file}:${String(e.line)}`;
+      // Every error on a line has the answer the line's comment gives.
+      assert.equal(want.get(at), e.own, `${at} TS${String(e.code)} ${e.message}`);
+      got.set(at, e.own);
+    }
+    // And every case has an error.
+    assert.deepEqual([...want.keys()].filter((k) => !got.has(k)), []);
     assert.equal(report.project, 'tsconfig.typecheck.json');
-    assert.equal(report.set_files, 1);
-    assert.equal(report.errors, want.size);
-    assert.equal(report.own, [...want.values()].filter(Boolean).length);
+    assert.equal(report.set_files, 2);
+    assert.equal(report.own, report.listed.filter((e) => e.own).length);
     // The other set's error is outside and judges nothing here.
-    assert.equal(report.outside, 1);
+    assert.deepEqual([report.outside, report.raised], [1, 0]);
     // The set's own come first, each with a plain message on one line.
     assert.deepEqual(report.listed.map((e) => e.own), [...report.listed.map((e) => e.own)].sort((a, b) => Number(b) - Number(a)));
-    for (const e of report.listed) assert.ok(!e.message.includes('\n') && e.file === 'test/acceptance/ROA-1/a.steps.mts');
+    for (const e of report.listed) assert.ok(!e.message.includes('\n') && files.includes(e.file));
+  });
+
+  it('counts a name declared and never read as the set\'s own, never as an error of the configuration', () => {
+    const parsed = JSON.parse(TSCONFIG) as { compilerOptions: Record<string, unknown> };
+    const root = project({
+      ...REPO,
+      'tsconfig.typecheck.json': JSON.stringify({ ...parsed, compilerOptions: { ...parsed.compilerOptions, noUnusedLocals: true, noUnusedParameters: true } }),
+      'test/acceptance/ROA-1/a.steps.mts': "import { storedEntries } from '../../../nodes/Thing/store.ts';\nconst unusedLocal = storedEntries({});\n",
+    });
+    const report = typecheckSet(ts, root, 'ROA-1', 200, 500);
+    assert.equal(report.problem, null);
+    assert.deepEqual(report.listed.map((e) => [e.line, e.code, e.own]), [[2, 6133, true]]);
   });
 
   it('passes a set whose only errors are modules and names the implementation does not have yet, as at ROA-6 to ROA-10', () => {

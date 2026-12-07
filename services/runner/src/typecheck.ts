@@ -4,21 +4,23 @@
 // tests, so a test file with a type error of its own fails every writer's check. Before the implementation exists, a
 // test file legitimately fails the compiler where it imports a module or a name that is not written yet. This module
 // tells the two apart. It runs the compiler in a verify container, through the repository's own `typescript` package and
-// its own project file, and counts an error in a file of the set as the set's own unless the missing implementation can
-// explain it:
+// its own project file, and judges each error in a file of the set in this order:
 //
-//   - an error about a module, or a name a module exports, where that module lies under nodes/ or credentials/, or
-//   - any other error at which the compiler resolves a name or a type to a declaration under nodes/ or credentials/, or
-//     to a name it could not resolve at all.
+//   - a name declared nowhere (TS2304, TS2552, TS2580, TS2582) is the set's own, and so is any of TS6000 to TS6999,
+//   - an error about a module, or a name a module exports, is explained when that module lies under nodes/ or
+//     credentials/, and is the set's own otherwise,
+//   - a member a type does not have is judged by the object alone: its own type without type arguments, its name and
+//     the call that gives it, so a misspelt member of a library's type is never explained by the implementation's type
+//     inside it,
+//   - any other error is explained when a name, a call or an expression in the statement it lies in resolves to a
+//     declaration under nodes/ or credentials/, with the arguments of its type. A function inside the statement is not
+//     read, so a callback a library refuses stays the set's own.
 //
-// A member a type does not have is judged by the object alone: its own type without type arguments, its name and the
-// call that gives it, so a misspelt member of a library's type is never explained by the implementation's type inside it.
-//
-// Every other error in a file of the set is the set's own: a type error against a library's types or the set's own,
-// a syntax error, a name that is not declared anywhere, or a module outside those two directories that is not there.
-// An error in another file that is there only with the set's files is the set's fault as well. A project file that
-// cannot be read, an error of the configuration or an option, or a set the project does not wholly hold gives no
-// verdict at all. The compiler never runs the code it reads, so nothing in the set can write the report.
+// The rule leans towards passing, since a broken set that slips through is caught at a writer's recheck, while a sound
+// set refused costs a new planning (D-108). An error in another file that is there only with the set's files is the
+// set's fault as well. A project file that cannot be read, an error of the configuration or an option, or a set the
+// project does not wholly hold gives no verdict at all. The compiler never runs the code it reads, so nothing in the set
+// can write the report.
 
 import type * as TS from 'typescript';
 
@@ -151,8 +153,9 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   for (const sf of program.getSourceFiles()) if (inSet(sf.fileName)) report.set_files += 1;
   if (onDisk.some((f) => program.getSourceFile(f) === undefined)) return { ...report, problem: 'set_not_in_project' };
 
-  // An error of the configuration, or one about an option, is the repository's, and no set can mend it.
-  const configError = (d: TS.Diagnostic): boolean => d.category === ts.DiagnosticCategory.Error && (d.file === undefined || (d.code >= 5000 && d.code < 7000));
+  // An error of the configuration, or one about an option (TS5000 to TS5999), is the repository's, and no set can mend it.
+  // An error of TS6000 to TS6999 in a file, such as a name declared and never read, belongs to that file.
+  const configError = (d: TS.Diagnostic): boolean => d.category === ts.DiagnosticCategory.Error && (d.file === undefined || (d.code >= 5000 && d.code < 6000));
   if ([...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()].some((d) => d.category === ts.DiagnosticCategory.Error)) return { ...report, problem: 'config_errors' };
   const diagnostics = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
   if (diagnostics.some(configError)) return { ...report, problem: 'config_errors' };
@@ -161,6 +164,8 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   const moduleCodes = new Set([2307, 2792, 2305, 2724, 2614, 2613, 2459, 2460, 1192, 2306]);
   // The errors about a member a type does not have.
   const memberCodes = new Set([2339, 2551, 7053]);
+  // A name declared nowhere. Code still to be written shows as a module or an export that is not there, never as this.
+  const undeclaredCodes = new Set([2304, 2552, 2580, 2582]);
 
   const nodeAt = (sf: TS.SourceFile, start: number, end: number): TS.Node => {
     let found: TS.Node = sf;
@@ -196,6 +201,7 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
 
   // True when the missing implementation can explain an error at this node.
   const fromImplementation = (sf: TS.SourceFile, d: TS.Diagnostic): boolean => {
+    if (undeclaredCodes.has(d.code) || (d.code >= 6000 && d.code < 7000)) return false;
     const start = d.start ?? 0;
     const node = nodeAt(sf, start, start + (d.length ?? 0));
     if (moduleCodes.has(d.code)) {
@@ -266,17 +272,6 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
         // No type here.
       }
     };
-    const at = (n: TS.Node): void => {
-      symbolAt(n);
-      typeAt(n);
-      if (ts.isExpression(n)) {
-        try {
-          type(checker.getContextualType(n), 0);
-        } catch {
-          // No contextual type here.
-        }
-      }
-    };
     const signature = (p: TS.CallLikeExpression): void => {
       try {
         const decl = checker.getResolvedSignature(p)?.declaration;
@@ -284,20 +279,6 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
       } catch {
         // No signature here.
       }
-    };
-    // A call with its callee, its signature and the types of all its arguments.
-    const call = (p: TS.CallExpression | TS.NewExpression | TS.Decorator | TS.TaggedTemplateExpression): void => {
-      const callee = ts.isDecorator(p) ? p.expression : ts.isTaggedTemplateExpression(p) ? p.tag : p.expression;
-      at(callee);
-      if (ts.isPropertyAccessExpression(callee)) at(callee.expression);
-      if (!ts.isDecorator(p)) signature(p);
-      if (ts.isCallExpression(p) || ts.isNewExpression(p)) for (const a of p.arguments ?? []) at(a);
-    };
-    // The value a declaration starts from: the call it may be is looked at as a call.
-    const source = (e: TS.Expression): void => {
-      at(e);
-      const b = bare(e);
-      if (ts.isCallExpression(b) || ts.isNewExpression(b)) call(b);
     };
 
     // A member a type does not have is explained only by that type, or by the value it is, being the implementation's, or
@@ -339,50 +320,38 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
       return found;
     }
 
-    at(node);
-    // The node may itself be an access or a call, when the error covers the whole of it.
-    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) at(node.expression);
-    if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isDecorator(node) || ts.isTaggedTemplateExpression(node)) {
-      call(node);
-      return found;
+    // Any other error is explained when a name, a call or an expression anywhere in the statement it lies in resolves to a
+    // declaration of the implementation, with the arguments of its type. The statement ends where a block or a class
+    // holds it, or where it is the body of a function written as an expression. A function inside it is not read, so a
+    // callback that a library refuses, as ROA-33's hook was, stays the set's own whatever it does with the node's types.
+    // When the statement is itself a function, only its name, its parameters and its return type are read.
+    let root: TS.Node = node;
+    while (root.parent !== undefined) {
+      const p: TS.Node = root.parent;
+      if (ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p) || ts.isClassLike(p)) break;
+      if (ts.isFunctionLike(p) && (p as { body?: TS.Node }).body === root) break;
+      root = p;
     }
-    // Up to the nearest call that the node is part of, never out of a function's body or past a statement.
-    for (let cur: TS.Node = node; cur.parent !== undefined; cur = cur.parent) {
-      const p: TS.Node = cur.parent;
-      if (ts.isBlock(p) || ts.isSourceFile(p) || ts.isModuleBlock(p) || ts.isCaseClause(p) || ts.isDefaultClause(p)) break;
-      if (ts.isFunctionLike(p) && cur !== node && (p as { body?: TS.Node }).body === cur) break;
-      if ((ts.isPropertyAccessExpression(p) || ts.isElementAccessExpression(p)) && p.expression !== cur) at(p.expression);
-      if (ts.isQualifiedName(p) && p.right === cur) at(p.left);
-      if ((ts.isVariableDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isParameter(p) || ts.isPropertySignature(p)) && p.type !== undefined) {
-        try {
-          type(checker.getTypeFromTypeNode(p.type), 0);
-        } catch {
-          // No type here.
-        }
-        // A declared type may name the implementation and still resolve to a plain type, as Parameters<typeof f> does.
-        const names = (n: TS.Node): void => {
-          if (ts.isIdentifier(n)) symbolAt(n);
-          ts.forEachChild(n, names);
-        };
-        names(p.type);
+    let scanned = 0;
+    const scan = (n: TS.Node): void => {
+      if (found || ++scanned > 2000) return;
+      if (ts.isFunctionLike(n) && n !== root) return;
+      if (ts.isFunctionLike(n)) {
+        ts.forEachChild(n, (c) => {
+          if (c !== (n as { body?: TS.Node }).body) scan(c);
+        });
+        return;
       }
-      // An error at the name or the declared type of a variable may come from the value it is given, such as the return
-      // of a function of the implementation that the change gives another type.
-      if ((ts.isVariableDeclaration(p) || ts.isPropertyDeclaration(p) || ts.isParameter(p)) && p.initializer !== undefined && cur !== p.initializer) source(p.initializer);
-      // A variable of a loop over values takes its type from what it loops over.
-      if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && cur === p.initializer) source(p.expression);
-      if (ts.isExpression(p) && !ts.isCallExpression(p) && !ts.isNewExpression(p)) {
-        try {
-          type(checker.getContextualType(p), 0);
-        } catch {
-          // No contextual type here.
-        }
-      }
-      if (ts.isCallExpression(p) || ts.isNewExpression(p) || ts.isDecorator(p) || ts.isTaggedTemplateExpression(p)) {
-        call(p);
-        break;
-      }
-    }
+      if (ts.isIdentifier(n) || ts.isPrivateIdentifier(n)) {
+        symbolAt(n);
+        typeAt(n);
+      } else if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n)) {
+        signature(n);
+        typeAt(n);
+      } else if (ts.isExpression(n)) typeAt(n);
+      ts.forEachChild(n, scan);
+    };
+    scan(root);
     return found;
   };
 
