@@ -211,8 +211,8 @@ export function exportSpec(o: { image: string; instance: string; run: string; vo
 }
 
 /** The verification container: hardened like the agent, with no network at all. */
-/** Where a verify container that writes a report finds the directory for it (D-099). */
-export const REPORT_MOUNT = '/runner-report';
+/** Where a verify container that runs the suite for a report finds the nonce of the run, until its reporter takes it (D-100). */
+export const NONCE_MOUNT = '/runner-nonce';
 /** Where it finds the runner's own reporter, read-only (D-099). */
 export const REPORTER_MOUNT = '/runner-reporter';
 
@@ -223,8 +223,8 @@ export function verifySpec(o: {
   volume: Volume;
   copyRel: string;
   depsRel: string | null;
-  /** A directory the runner made empty for this container alone, outside the copy, mounted at REPORT_MOUNT for a report. */
-  reportRel?: string;
+  /** A directory the runner made for this container alone, outside the copy, that holds the nonce, mounted at NONCE_MOUNT. */
+  nonceRel?: string;
   /** A directory that holds the runner's reporter, mounted read-only at REPORTER_MOUNT. */
   reporterRel?: string;
   command: string[];
@@ -233,7 +233,7 @@ export function verifySpec(o: {
   nanoCpus: number;
 }): ContainerSpec {
   const mounts: Mount[] = [o.volume.subpath(o.copyRel, '/workspace', false)];
-  if (o.reportRel !== undefined) mounts.push(o.volume.subpath(o.reportRel, REPORT_MOUNT, false));
+  if (o.nonceRel !== undefined) mounts.push(o.volume.subpath(o.nonceRel, NONCE_MOUNT, false));
   if (o.reporterRel !== undefined) mounts.push(o.volume.subpath(o.reporterRel, REPORTER_MOUNT, true));
   const tmpfs: Record<string, string> = {
     '/tmp': 'rw,noexec,nosuid,size=256m',

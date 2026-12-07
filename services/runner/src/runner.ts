@@ -9,6 +9,7 @@ import path from 'node:path';
 
 import {
   containerOutput,
+  containerStdout,
   createContainer,
   createNetwork,
   runNetworkIsolated,
@@ -48,7 +49,7 @@ import {
   NODE_MODULES_CACHE_DIRS,
   PROXY_ADMIN_PORT,
   proxySpec,
-  REPORT_MOUNT,
+  NONCE_MOUNT,
   REPORTER_MOUNT,
   verifySpec,
   type Volume,
@@ -60,7 +61,7 @@ import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFU
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
-import { classify, suiteOutcome, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
+import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -257,20 +258,25 @@ export async function alignLockfileTime(copy: string, depsDir: string, key: stri
 const STOP_WAIT_MS = 6_000;
 
 /**
- * The suite as the runner runs it to judge a set of agreed tests (D-099). The reporter is the runner's own, mounted
+ * The suite as the runner runs it to judge a set of agreed tests (D-099, D-100). The reporter is the runner's own, mounted
  * read-only, because Vitest's JSON reporter keeps only the stack of an error and QuickPickle's stack of a scenario has no
- * message, so an undefined step could not be told from any other failure. It writes the report to a directory the runner
- * makes empty for each run, outside the copy of the repository, so no file of the tree under test can stand in for it.
+ * message, so an undefined step could not be told from any other failure. It writes the report to its standard output
+ * between two markers that carry a nonce of the run, which it reads from a file the runner wrote and removes before any
+ * test file loads. No file of the container is read as the report.
  */
-const TESTS_REPORT = 'report.json';
-export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
-/** The most bytes of a report the runner reads. The node's suite of 6 December 2026 writes about 400 KB. */
-const TESTS_REPORT_MAX_BYTES = 16 * 1024 * 1024;
+// The pool is the runner's choice and not the node's: with forks, tests run in child processes and never in the process
+// that holds the nonce (D-100).
+export const TESTS_COMMAND = ['npx', '--no-install', 'vitest', 'run', '--pool=forks', `--reporter=${REPORTER_MOUNT}/${TESTS_REPORTER_FILE}`] as const;
+/** The most bytes of standard output the runner reads for a report. The node's suite of 6 December 2026 writes about 250 KB. */
+const TESTS_STDOUT_MAX_BYTES = 32 * 1024 * 1024;
 
-/** The directories a verify container can write, which its disk watch measures together under one cap (D-099). */
-export function verifyDiskDirs(copy: string, reportDir?: string): string[] {
-  return reportDir === undefined ? [copy] : [copy, reportDir];
+/** The directories a verify container can write, which its disk watch measures together under one cap (D-099, D-100). */
+export function verifyDiskDirs(copy: string, nonceDir?: string): string[] {
+  return nonceDir === undefined ? [copy] : [copy, nonceDir];
 }
+
+/** Where the runner reads Yama's ptrace_scope. Only tests change it, to stand in a kernel with another setting. */
+export const yamaPtraceScope = { file: '/proc/sys/kernel/yama/ptrace_scope' };
 
 export type TestsBeforeResult = { base_sha: string; head_sha: string; duration_ms: number } & ({ error: string } | TestsBeforeAnswer);
 
@@ -972,17 +978,34 @@ export class Runner {
     const base = ws.merge !== undefined ? ws.merge.default_sha : ws.base_sha;
     const head = ws.head_sha;
     if (base === head) throw new RunnerError(409, 'the workspace has no commit beyond the default branch', 'nothing_to_check');
+    // A test that could attach to Vitest's main process could read the nonce from its memory. Yama's ptrace_scope of 1 or
+    // more forbids that between processes of one user, so the check runs only on a kernel that sets it (D-100).
+    const scope = await fs.readFile(yamaPtraceScope.file, 'utf8').then((t) => t.trim()).catch(() => null);
+    if (scope === null || !/^[1-3]$/.test(scope)) {
+      this.#log('tests_before_done', { workspace_id: id, error: 'ptrace_unrestricted' });
+      throw new RunnerError(503, `the kernel lets a process read the memory of another of its user (kernel.yama.ptrace_scope is ${scope === null ? 'missing' : JSON.stringify(scope)}), so a test could read the nonce`, 'ptrace_unrestricted');
+    }
     const started = Date.now();
     const suite = async (commit: string): Promise<{ files: ReportFile[] } | { error: string }> => {
       const vid = newId('v');
       await this.#verifySlots.acquire(vid);
       try {
-        const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, report: TESTS_REPORT });
-        return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), report: typeof r.report === 'string' ? r.report : null });
+        // A nonce for this run of the suite alone. A block of output counts as the report only with it (D-100).
+        const nonce = randomBytes(32).toString('hex');
+        const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, nonce });
+        return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), stdout: r.stdout ?? null, nonce });
       } finally {
         this.#verifySlots.release();
       }
     };
+    // Only the set may differ from the default branch, so that nothing of it can run before the reporter takes the nonce
+    // (D-100). A head that changes anything else is refused before any suite runs.
+    const changed = (await git(['diff', '--name-only', '-z', '--no-renames', base, head, '--'], { cwd: this.#abs(this.#rel(id, 'base')) })).split('\0').filter((p) => p !== '');
+    const outside = changesOutsideTheSet(changed, req.key);
+    if (outside.length > 0) {
+      this.#log('tests_before_done', { workspace_id: id, fit: false, outside_set: outside.length, duration_ms: Date.now() - started });
+      return { base_sha: base, head_sha: head, duration_ms: Date.now() - started, ...outsideTheSetAnswer(outside) };
+    }
     const before = await suite(base);
     const after = 'files' in before ? await suite(head) : null;
     const duration_ms = Date.now() - started;
@@ -1001,7 +1024,7 @@ export class Runner {
     return { ...common, ...answer };
   }
 
-  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest, at?: { commit: string; report: string }): Promise<VerifyResult & { report?: string | null }> {
+  async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest, at?: { commit: string; nonce: string }): Promise<VerifyResult & { stdout?: string | null }> {
     const id = ws.id;
     const copyRel = this.#rel(id, 'verify', vid);
     const copy = this.#abs(copyRel);
@@ -1012,16 +1035,17 @@ export class Runner {
     });
     let containerId: string | null = null;
     const started = Date.now();
-    // The directory for a report, outside the copy and made empty here. One that is there already is refused.
-    const reportRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-report');
+    // The directory that holds the nonce until the reporter takes it, and the one that holds the reporter, outside the copy.
+    const nonceRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-nonce');
     const reporterRel = at === undefined ? undefined : this.#rel(id, 'verify', vid + '-reporter');
     try {
-      if (reportRel !== undefined && reporterRel !== undefined) {
-        // The runner and the container run as the same user, so the directory needs no more than its owner's rights. It is
-        // watched with the copy, under the same cap, so a write to it cannot fill the disk.
-        await fs.mkdir(this.#abs(reportRel), { recursive: false, mode: 0o700 });
+      if (at !== undefined && nonceRel !== undefined && reporterRel !== undefined) {
+        // The runner and the container run as the same user. The reporter reads the nonce and removes it, so the directory
+        // is writable, and it is watched with the copy under one cap, so a write to it cannot fill the disk.
+        await fs.mkdir(this.#abs(nonceRel), { recursive: false, mode: 0o700 });
+        await fs.writeFile(path.join(this.#abs(nonceRel), TESTS_NONCE_FILE), at.nonce + '\n', { flag: 'wx', mode: 0o400 });
         await fs.mkdir(this.#abs(reporterRel), { recursive: false });
-        await fs.writeFile(path.join(this.#abs(reporterRel), TESTS_REPORTER_FILE), testsReporter(`${REPORT_MOUNT}/${TESTS_REPORT}`), { flag: 'wx', mode: 0o444 });
+        await fs.writeFile(path.join(this.#abs(reporterRel), TESTS_REPORTER_FILE), testsReporter(`${NONCE_MOUNT}/${TESTS_NONCE_FILE}`), { flag: 'wx', mode: 0o444 });
       }
       await git(['checkout', '-q', '-f', '--detach', head], { cwd: copy });
       await git(['remote', 'remove', 'origin'], { cwd: copy });
@@ -1042,7 +1066,7 @@ export class Runner {
           volume: this.#volume,
           copyRel,
           depsRel,
-          ...(reportRel === undefined || reporterRel === undefined ? {} : { reportRel, reporterRel }),
+          ...(nonceRel === undefined || reporterRel === undefined ? {} : { nonceRel, reporterRel }),
           command: req.command,
           memoryBytes: this.#config.agentMemoryBytes,
           pidsLimit: this.#config.agentPidsLimit,
@@ -1055,7 +1079,7 @@ export class Runner {
       const timeout = AbortSignal.timeout(req.timeout_s * 1000);
       const full = new AbortController();
       const name = containerId;
-      const disk = watchDisk(verifyDiskDirs(copy, reportRel === undefined ? undefined : this.#abs(reportRel)), this.#diskLimits(), () => {
+      const disk = watchDisk(verifyDiskDirs(copy, nonceRel === undefined ? undefined : this.#abs(nonceRel)), this.#diskLimits(), () => {
         full.abort();
         void stopContainer(this.#docker, name, 2).catch(() => undefined);
       });
@@ -1073,11 +1097,10 @@ export class Runner {
       const raw = await containerOutput(this.#docker, containerId, limit + 1);
       const duration = Date.now() - started;
       this.#log('verify_done', { workspace_id: id, exit_code: code, timed_out: timedOut, disk_limit: disk.reason, duration_ms: duration });
-      // The report a run of the suite wrote into its copy, read as any file a container wrote.
-      const report = reportRel === undefined || at === undefined ? undefined
-        : await readUntrusted(path.join(this.#abs(reportRel), at.report), TESTS_REPORT_MAX_BYTES).then((b) => (b === null ? null : b.toString('utf8'))).catch(() => null);
+      // The standard output of a run of the suite, which holds its report, read whole up to the cap or not at all.
+      const stdout = at === undefined ? undefined : await containerStdout(this.#docker, containerId, TESTS_STDOUT_MAX_BYTES);
       return {
-        ...(report === undefined ? {} : { report }),
+        ...(stdout === undefined ? {} : { stdout }),
         exit_code: code,
         timed_out: timedOut,
         ...(disk.exceeded ? { cause: 'disk_limit' as const } : {}),
@@ -1089,7 +1112,7 @@ export class Runner {
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
       await this.#remove(copy);
-      if (reportRel !== undefined) await this.#remove(this.#abs(reportRel));
+      if (nonceRel !== undefined) await this.#remove(this.#abs(nonceRel));
       if (reporterRel !== undefined) await this.#remove(this.#abs(reporterRel));
     }
   }

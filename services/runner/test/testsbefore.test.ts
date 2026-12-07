@@ -6,10 +6,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, it } from 'node:test';
 
+import http from 'node:http';
+
 import { watchDisk } from '../src/disk.js';
+import { containerStdout, httpDocker } from '../src/docker.js';
 import { TESTS_COMMAND, verifyDiskDirs } from '../src/runner.js';
-import { dataVolume, REPORT_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
-import { classify, failureKind, readReport, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
+import { dataVolume, NONCE_MOUNT, REPORTER_MOUNT, verifySpec } from '../src/sandbox.js';
+import { blockId, blockMac, changesOutsideTheSet, classify, failureKind, outsideTheSetAnswer, readReport, REPORT_MARK, reportBlock, REPORTER_FAILED_EXIT, ReportError, suiteOutcome, TESTS_EXIT_CODES, testsReporter, type ReportFile } from '../src/testsbefore.js';
 import { parseTestsBeforeRequest, ValidationError } from '../src/validate.js';
 
 // A report the runner's reporter wrote for the node's suite with Vitest 5.1.2 and QuickPickle, with a set of tests under
@@ -142,29 +145,89 @@ describe('readReport', () => {
   });
 });
 
-describe('a report counts only from the runner and from a suite that ended as Vitest does after writing one', () => {
-  const report = JSON.stringify({ testResults: [] });
+describe('a report counts only as the one block of standard output that carries the nonce of the run (D-100)', () => {
+  const nonce = 'f'.repeat(64);
+  const guessed = '0'.repeat(64);
+  // A block as the reporter writes it for nonce n: the markers carry SHA-256 of n, and the end the HMAC of the body.
+  const blockOf = (n: string, body: string, mac = blockMac(n, body)): string => `\n${REPORT_MARK}BEGIN ${blockId(n)}>>>\n${body}\n${REPORT_MARK}END ${blockId(n)} ${mac}>>>\n`;
+  const block = (n: string, json = JSON.stringify({ testResults: [] })): string => blockOf(n, Buffer.from(json).toString('base64'));
+  const id = blockId(nonce);
+  const run = (stdout: string | null, exit_code: number | null = 1): ReturnType<typeof suiteOutcome> => suiteOutcome({ exit_code, timed_out: false, stdout, nonce });
 
-  it('reads the report of a run that exited with 0 or 1', () => {
-    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: false, report }), { files: [] });
-    assert.deepEqual(suiteOutcome({ exit_code: 1, timed_out: false, report }), { files: [] });
+  it('reads the block of a run that exited with 0 or 1, among other output', () => {
+    assert.deepEqual(run('a test printed this\n' + block(nonce) + 'and this', 0), { files: [] });
+    assert.deepEqual(run(block(nonce), 1), { files: [] });
   });
 
-  it('does not read a report left by a run that ended in any other way', () => {
-    for (const exit_code of [2, 3, 7, 137, 255, -1, null]) assert.deepEqual(suiteOutcome({ exit_code, timed_out: false, report }), { error: 'no_report' }, String(exit_code));
-    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: true, report }), { error: 'timed_out' });
-    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: false, cause: 'disk_limit', report }), { error: 'disk_limit' });
-    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: false, report: null }), { error: 'no_report' });
-    assert.deepEqual(suiteOutcome({ exit_code: 1, timed_out: false, report: '{' }), { error: 'report_unreadable' });
+  it('refuses a block printed by test code with a guessed nonce, alone or beside the real one', () => {
+    assert.deepEqual(run(block(guessed)), { error: 'report_forged' });
+    assert.deepEqual(run(block(guessed) + block(nonce)), { error: 'report_forged' });
+    assert.deepEqual(run(block(nonce) + block(guessed)), { error: 'report_forged' });
   });
 
-  it('writes the report outside the copy, with a reporter the container can only read', () => {
-    assert.ok(TESTS_COMMAND.every((w) => !w.includes('/workspace')), TESTS_COMMAND.join(' '));
+  it('refuses a second block, even with the right nonce, and a lone marker of either kind', () => {
+    assert.deepEqual(run(block(nonce) + block(nonce)), { error: 'report_forged' });
+    assert.deepEqual(run(block(nonce) + `${REPORT_MARK}BEGIN ${id}>>>\n`), { error: 'report_forged' });
+    assert.deepEqual(run(`${REPORT_MARK}END ${id} ${'0'.repeat(64)}>>>\n` + block(nonce)), { error: 'report_forged' });
+    assert.deepEqual(run(`${REPORT_MARK}BEGIN ${id}>>>\nAAAA\n`), { error: 'report_forged' });
+    assert.deepEqual(run(`${REPORT_MARK}BEGIN\n` + block(nonce)), { error: 'report_forged' });
+  });
+
+  it('never puts the nonce in the output, and refuses a block whose MAC does not match its body', () => {
+    assert.ok(!block(nonce).includes(nonce));
+    const body = Buffer.from(JSON.stringify({ testResults: [] })).toString('base64');
+    const other = Buffer.from(JSON.stringify({ testResults: [{ name: 'x' }] })).toString('base64');
+    // A block with the right id and no MAC, with a MAC made with another key, and with another body under the real MAC.
+    assert.deepEqual(run(`\n${REPORT_MARK}BEGIN ${id}>>>\n${body}\n${REPORT_MARK}END ${id}>>>\n`), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, body, blockMac(id, body))), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, other, blockMac(nonce, body))), { error: 'report_forged' });
+  });
+
+  it('gives a process that steals the real block the means to keep it from the runner, and none to forge one', () => {
+    // What a thief that read the real block from the pipe knows: the id, the body and its MAC. It never sees the nonce.
+    const body = Buffer.from(JSON.stringify({ testResults: [] })).toString('base64');
+    const stolen = blockOf(nonce, body);
+    const forgedBody = Buffer.from(JSON.stringify({ testResults: [{ name: '/workspace/test/acceptance/ROA-7/a.test.mts', status: 'failed', message: '', assertionResults: [] }] })).toString('base64');
+    const mac = blockMac(nonce, body);
+    // A new body under the stolen MAC, or under a MAC keyed with the id, is refused, alone or after the stolen block.
+    assert.deepEqual(run(blockOf(nonce, forgedBody, mac)), { error: 'report_forged' });
+    assert.deepEqual(run(blockOf(nonce, forgedBody, blockMac(id, forgedBody))), { error: 'report_forged' });
+    assert.deepEqual(run(stolen + blockOf(nonce, forgedBody, mac)), { error: 'report_forged' });
+    // Kept from the runner, the block is simply missing. Printed back twice, it is refused. Printed back once, it is the
+    // real report, unchanged.
+    assert.deepEqual(run('nothing'), { error: 'no_report' });
+    assert.deepEqual(run(stolen + stolen), { error: 'report_forged' });
+    assert.deepEqual(run(stolen), { files: [] });
+  });
+
+  it('finds no report in output without a block, and does not read one past the cap', () => {
+    assert.deepEqual(run('only what tests printed'), { error: 'no_report' });
+    assert.deepEqual(run(null), { error: 'output_too_large' });
+  });
+
+  it('does not read a block of a run that ended in any other way', () => {
+    for (const exit_code of [2, 3, 7, 70, 137, 255, -1, null]) assert.deepEqual(run(block(nonce), exit_code), { error: 'no_report' }, String(exit_code));
+    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: true, stdout: block(nonce), nonce }), { error: 'timed_out' });
+    assert.deepEqual(suiteOutcome({ exit_code: 0, timed_out: false, cause: 'disk_limit', stdout: block(nonce), nonce }), { error: 'disk_limit' });
+    assert.deepEqual(run(blockOf(nonce, 'not base64!')), { error: 'report_unreadable' });
+    assert.deepEqual(run(block(nonce, '{')), { error: 'report_unreadable' });
+  });
+
+  it('refuses a nonce that is not one, so no block is ever read against an empty or short one', () => {
+    assert.throws(() => reportBlock(block(''), ''), ReportError);
+    assert.throws(() => reportBlock(block('abc'), 'abc'), ReportError);
+  });
+
+  it('reads no file as the report, and gives the reporter read-only and the nonce in a directory of its own', () => {
+    assert.ok(TESTS_COMMAND.every((w) => !w.includes('/workspace') && !w.includes('outputFile')), TESTS_COMMAND.join(' '));
     assert.ok(TESTS_COMMAND.some((w) => w === `--reporter=${REPORTER_MOUNT}/reporter.mjs`));
-    const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', depsRel: null, reportRel: 'c-report', reporterRel: 'c-reporter', command: [...TESTS_COMMAND], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
+    // The runner forces the forks pool, so no test runs in the main process, whatever the node's configuration says.
+    assert.deepEqual(TESTS_COMMAND.filter((w) => w.startsWith('--pool')), ['--pool=forks']);
+    const spec = verifySpec({ image: 'h', instance: 'i', id: 'v', volume: dataVolume('v'), copyRel: 'c', depsRel: null, nonceRel: 'c-nonce', reporterRel: 'c-reporter', command: [...TESTS_COMMAND], memoryBytes: 1, pidsLimit: 64, nanoCpus: 1e9 });
     const mounts = (spec.HostConfig.Mounts ?? []).map((m) => [m.Target, m.ReadOnly, m.VolumeOptions?.Subpath]);
-    assert.deepEqual(mounts, [['/workspace', false, 'c'], [REPORT_MOUNT, false, 'c-report'], [REPORTER_MOUNT, true, 'c-reporter']]);
-    assert.ok(!REPORT_MOUNT.startsWith('/workspace') && !REPORTER_MOUNT.startsWith('/workspace'));
+    assert.deepEqual(mounts, [['/workspace', false, 'c'], [NONCE_MOUNT, false, 'c-nonce'], [REPORTER_MOUNT, true, 'c-reporter']]);
+    assert.ok(!(spec.Env ?? []).some((e) => /[0-9a-f]{64}/.test(e)), 'no nonce in the environment');
+    assert.ok(!(spec.Cmd ?? []).some((e) => /[0-9a-f]{64}/.test(e)), 'no nonce in the command');
   });
 
   it('leaves the mounts of a plain verify as they were', () => {
@@ -173,23 +236,23 @@ describe('a report counts only from the runner and from a suite that ended as Vi
   });
 });
 
-describe('the report directory is held to the disk cap of the verify container', () => {
+describe('the nonce directory is held to the disk cap of the verify container', () => {
   it('is watched with the copy when there is one, and a plain verify watches the copy alone', () => {
-    assert.deepEqual(verifyDiskDirs('/d/c', '/d/c-report'), ['/d/c', '/d/c-report']);
+    assert.deepEqual(verifyDiskDirs('/d/c', '/d/c-nonce'), ['/d/c', '/d/c-nonce']);
     assert.deepEqual(verifyDiskDirs('/d/c'), ['/d/c']);
   });
 
-  it('ends the run when a large write to the report directory passes the cap, though the copy is small', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'report-cap-'));
+  it('ends the run when a large write to the nonce directory passes the cap, though the copy is small', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'nonce-cap-'));
     try {
       const copy = path.join(dir, 'c');
-      const report = path.join(dir, 'c-report');
+      const nonceDir = path.join(dir, 'c-nonce');
       mkdirSync(copy);
-      mkdirSync(report);
+      mkdirSync(nonceDir);
       writeFileSync(path.join(copy, 'a.txt'), 'x');
-      writeFileSync(path.join(report, 'report.json'), Buffer.alloc(64 * 1024));
+      writeFileSync(path.join(nonceDir, 'filler'), Buffer.alloc(64 * 1024));
       let ended = 0;
-      const watch = watchDisk(verifyDiskDirs(copy, report), { capBytes: 32 * 1024, maxEntries: 1000, walkMs: 5000 }, () => (ended += 1), 1);
+      const watch = watchDisk(verifyDiskDirs(copy, nonceDir), { capBytes: 32 * 1024, maxEntries: 1000, walkMs: 5000 }, () => (ended += 1), 1);
       for (let i = 0; i < 200 && ended === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
       watch.stop();
       assert.equal(ended, 1);
@@ -201,51 +264,123 @@ describe('the report directory is held to the disk cap of the verify container',
 });
 
 describe("the runner's reporter", () => {
-  const load = async (dir: string, out: string): Promise<{ onTestRunEnd: (m: unknown[]) => void }> => {
-    const src = path.join(dir, 'reporter.mjs');
-    writeFileSync(src, testsReporter(out));
-    const Reporter = ((await import(pathToFileURL(src).href)) as { default: new () => { onTestRunEnd: (m: unknown[]) => void } }).default;
-    return new Reporter();
+  // The reporter runs in a child process, as in Vitest's main process, and its standard output is what the runner reads.
+  const runReporter = (dir: string, nonce: string | null, modulesJs: string): { status: number | null; stdout: string; nonceLeft: boolean } => {
+    const nonceFile = path.join(dir, 'nonce');
+    if (nonce !== null) writeFileSync(nonceFile, nonce + '\n');
+    writeFileSync(path.join(dir, 'reporter.mjs'), testsReporter(nonceFile));
+    const end = spawnSync(process.execPath, ['--input-type=module', '-e',
+      `const R = (await import(${JSON.stringify(pathToFileURL(path.join(dir, 'reporter.mjs')).href)})).default; new R().onTestRunEnd(${modulesJs});`]);
+    let nonceLeft = true;
+    try { readFileSync(nonceFile); } catch { nonceLeft = false; }
+    return { status: end.status, stdout: end.stdout.toString('utf8'), nonceLeft };
   };
-  const error = (name: string, message: string, stack: string): Error => Object.assign(new Error(message), { name, stack });
-  const test = (fullName: string, name: string, state: string, errors: Error[] = []): unknown => ({ fullName, name, result: () => ({ state, errors }) });
-  const mod = (moduleId: string, state: string, tests: unknown[], errors: Error[] = []): unknown => ({ moduleId, state: () => state, errors: () => errors, children: { allTests: () => tests } });
+  const modules = `[
+    { moduleId: '/workspace/test/acceptance/ROA-7/a.feature', state: () => 'failed', errors: () => [], children: { allTests: () => [
+      { fullName: 'F > S', name: 'S', result: () => ({ state: 'failed', errors: [Object.assign(new Error('Scenario finished with 1 errors:\\n\\nx (#3)\\nUndefined. No step'), { stack: '    at async /workspace/test/acceptance/ROA-7/a.feature:3:1' })] }) },
+      { fullName: 'F > T', name: 'T', result: () => ({ state: 'passed', errors: [] }) }] } },
+    { moduleId: '/workspace/test/acceptance/ROA-7/b.test.mts', state: () => 'failed', errors: () => [new Error("Cannot find module '../../../nodes/X/Y.ts'")], children: { allTests: () => [] } }]`;
 
-  it('keeps the message that a stack without one would lose, in the shape readReport reads', async () => {
+  it('takes the nonce from its file before any test, and writes one block with it that the runner reads, message and all', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'reporter-'));
     try {
-      const out = path.join(dir, 'report.json');
-      const reporter = await load(dir, out);
-      reporter.onTestRunEnd([
-        mod('/workspace/test/acceptance/ROA-7/a.feature', 'failed', [
-          test('F > S', 'S', 'failed', [error('Error', 'Scenario finished with 1 errors:\n\nx (#3)\nUndefined. No step', '    at async /workspace/test/acceptance/ROA-7/a.feature:3:1')]),
-          test('F > T', 'T', 'passed'),
-        ]),
-        mod('/workspace/test/acceptance/ROA-7/b.test.mts', 'failed', [], [error('Error', "Cannot find module '../../../nodes/X/Y.ts'", 'Error: Cannot find module')]),
-      ]);
-      const files = readReport(readFileSync(out, 'utf8'));
-      assert.equal(files[0]?.tests[0]?.messages[0]?.split('\n')[0], 'Error: Scenario finished with 1 errors:');
-      const a = classify([], files, 'ROA-7');
+      const nonce = 'c'.repeat(64);
+      const r = runReporter(dir, nonce, modules);
+      assert.equal(r.status, 0);
+      assert.equal(r.nonceLeft, false, 'the nonce file is gone once the reporter is loaded');
+      assert.ok(!r.stdout.includes(nonce), 'the nonce is never printed');
+      assert.ok(r.stdout.includes(blockId(nonce)));
+      const out = suiteOutcome({ exit_code: 1, timed_out: false, stdout: r.stdout, nonce });
+      assert.ok('files' in out, JSON.stringify(out));
+      assert.equal(out.files[0]?.tests[0]?.messages[0]?.split('\n')[0], 'Error: Scenario finished with 1 errors:');
+      const a = classify([], out.files, 'ROA-7');
       assert.deepEqual([a.kinds.undefined_step, a.kinds.passed, a.kinds.missing_module], [1, 1, 1]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('ends the suite outside 0 and 1 when a report is there already, and leaves that file as it was', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'reporter-'));
-    try {
-      const out = path.join(dir, 'report.json');
-      writeFileSync(out, 'planted');
-      writeFileSync(path.join(dir, 'reporter.mjs'), testsReporter(out));
-      const end = spawnSync(process.execPath, ['--input-type=module', '-e', `const R = (await import(${JSON.stringify(pathToFileURL(path.join(dir, 'reporter.mjs')).href)})).default; new R().onTestRunEnd([]);`]);
-      assert.equal(end.status, REPORTER_FAILED_EXIT);
-      assert.ok(!TESTS_EXIT_CODES.includes(end.status));
-      assert.deepEqual(suiteOutcome({ exit_code: end.status, timed_out: false, report: readFileSync(out, 'utf8') }), { error: 'no_report' });
-      assert.equal(readFileSync(out, 'utf8'), 'planted');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+  it('ends the suite outside 0 and 1, and writes no block, when it has no nonce', () => {
+    for (const nonce of [null, 'short', 'G'.repeat(64)]) {
+      const dir = mkdtempSync(path.join(tmpdir(), 'reporter-'));
+      try {
+        const r = runReporter(dir, nonce, '[]');
+        assert.equal(r.status, REPORTER_FAILED_EXIT, String(nonce));
+        assert.ok(!TESTS_EXIT_CODES.includes(r.status));
+        assert.ok(!r.stdout.includes(REPORT_MARK));
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     }
+  });
+});
+
+describe('the standard output is read whole or not at all', () => {
+  const frame = (stream: number, text: string): Buffer => {
+    const body = Buffer.from(text);
+    const head = Buffer.alloc(8);
+    head[0] = stream;
+    head.writeUInt32BE(body.length, 4);
+    return Buffer.concat([head, body]);
+  };
+
+  it('asks for stdout alone, and gives it demultiplexed', async () => {
+    let asked = '';
+    const docker = { request: (_m: string, p: string) => { asked = p; return Promise.resolve({ status: 200, body: Buffer.concat([frame(1, 'a'), frame(1, 'b')]) }); } };
+    assert.equal(await containerStdout(docker, 'c1', 100), 'ab');
+    assert.match(asked, /stdout=1&stderr=0/);
+    assert.doesNotMatch(asked, /tail=/);
+  });
+
+  it('gives nothing when the stream was cut at the cap or holds more than the cap', async () => {
+    const cut = { request: () => Promise.resolve({ status: 200, body: frame(1, 'x'.repeat(10)), cut: true }) };
+    assert.equal(await containerStdout(cut, 'c1', 100), null);
+    const long = { request: () => Promise.resolve({ status: 200, body: frame(1, 'x'.repeat(101)) }) };
+    assert.equal(await containerStdout(long, 'c1', 100), null);
+  });
+
+  it('stops reading a body past its cap over HTTP', async () => {
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200);
+      const chunk = Buffer.alloc(64 * 1024, 120);
+      let sent = 0;
+      const more = (): void => {
+        while (sent < 64 && res.write(chunk)) sent += 1;
+        if (sent < 64) res.once('drain', () => { sent += 1; more(); });
+        else res.end();
+      };
+      more();
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    try {
+      const port = (server.address() as { port: number }).port;
+      const res = await httpDocker(`http://127.0.0.1:${String(port)}`).request('GET', '/x', undefined, { maxBodyBytes: 100 * 1024 });
+      assert.equal(res.cut, true);
+      assert.ok(res.body.length <= 100 * 1024 + 64 * 1024, String(res.body.length));
+    } finally {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('changesOutsideTheSet', () => {
+  it('lets through the set\'s own directory and nothing else', () => {
+    assert.deepEqual(changesOutsideTheSet(['test/acceptance/ROA-7/a.feature', 'test/acceptance/ROA-7/x/a.steps.mts'], 'ROA-7'), []);
+    assert.deepEqual(
+      changesOutsideTheSet(['vitest.config.mts', 'test/support/step-scope.mts', 'test/acceptance/ROA-70/a.feature', 'test/acceptance/ROA-7', 'package.json', 'test/acceptance/ROA-7/a.feature'], 'ROA-7'),
+      ['vitest.config.mts', 'test/support/step-scope.mts', 'test/acceptance/ROA-70/a.feature', 'test/acceptance/ROA-7', 'package.json'],
+    );
+  });
+
+  it('refuses a path with an empty or dot segment, and a key that is not an issue key', () => {
+    assert.deepEqual(changesOutsideTheSet(['test/acceptance/ROA-7/../../vitest.config.mts', 'test/acceptance/ROA-7//a'], 'ROA-7').length, 2);
+    assert.throws(() => changesOutsideTheSet([], '../x'), ReportError);
+  });
+
+  it('answers a head that changes such a path as not fit, naming the paths', () => {
+    const a = outsideTheSetAnswer(['vitest.config.mts']);
+    assert.deepEqual([a.fit, a.reasons, a.refused], [false, ['outside_set'], [{ file: 'vitest.config.mts', name: '', kind: 'outside_set' }]]);
   });
 });
 
