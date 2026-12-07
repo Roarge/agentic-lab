@@ -6,7 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
-- Two bug reports for the node, both graded simple and outside the set of thirty (D-105). m17: a Tide answer that is a 204 or a 200 with an empty body must give no items in every Output mode, with or without Continue On Fail, where the node now fails with the message of R-ER-09. m18: with Selected Fields, a Sun and Moon or Ocean Forecast item must list in `source.derived` only the derived fields it still holds, and carry neither `derived` nor `derivedNote` when it holds none.
+- Two bug reports for the node, both graded simple and outside the set of thirty (D-105). m17, filed in Linear as ROA-77 with ROA-32 and ROA-29 blocking it: a Tide answer that is a 204 or a 200 with an empty body must give no items in every Output mode, with or without Continue On Fail, where the node now fails with the message of R-ER-09. m18, filed as ROA-76 with ROA-32, ROA-18 and ROA-23 blocking it: with Selected Fields, a Sun and Moon or Ocean Forecast item must list in `source.derived` only the derived fields it still holds, and carry neither `derived` nor `derivedNote` when it holds none.
 
 ### Changed
 
