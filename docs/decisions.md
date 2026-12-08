@@ -2399,3 +2399,29 @@ R-CA-11 names R-ER-13 and R-ER-14 as the only answers that set the next allowed 
 - Whether an empty 200 replaces the entry stays open, as in m27 and m28. The issue brings no text the node would show, as the message of R-CA-13 is already the node's, so no new text needed the node's lint. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 56 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-89 and put in Todo with the ready label.
+
+## D-121 Four README passages on the terms, the Contact and the spacing of requests are filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `acd89c0a`, the merge of m29 as pull request 68.*
+
+**What happened.** Five candidates from earlier reviews of the node's README were read against the README at `acd89c0a`, the node's code and `docs/requirements.md`, and the README was read in full for others. Four held.
+
+Under "Terms of service", the paragraph after the quotation ends "Do not use the node to send requests to MET Norway by other means.", which forbids something that cannot happen, since a request sent by other means is not sent with the node. The store, the minimum intervals, the pauses and the spacing all belong to the node, so a request sent by other means goes through none of them. The paragraph before the quotation says that the user accepts the terms "when you use it", where the quotation asks that they be accepted before the service is used. Both are kept as one point.
+
+Under the Contact, "MET logs the IP address of your n8n server and the coordinates you request, so MET can reach you through the Contact" gives the logging as the cause of what the Contact does. MET reaches the operator through the Contact, which `buildUserAgent` puts in the User-Agent of every request. R-DOC-01 asks for the logging as a fact.
+
+The README's "The node sends its requests one at a time, at least 200 ms apart, which keeps one node well below that limit" reads as holding across executions. R-REQ-04 asks it of one execution, and `execute` makes a new requester with `createSpacedRequest` for each execution, so two executions that run at the same time are not spaced from each other.
+
+Five items of the list of refused contacts end with a semicolon, the only ones in the README.
+
+Read and left out: "The alert trigger sends at most one request every 10 minutes, whatever poll interval you set" holds for polls, which share `lastRequestAt`. A manual run does not move that time (R-TR-07) and keeps its own minimum of 10 minutes for the example alerts (R-TR-08), so a poll and a manual run may both send within 10 minutes. The README speaks of the poll interval there, as R-DOC-06 asks, and the point was not taken further. No other statement was found false: the Contact rules, the intervals, the pauses, the size limits, the `source` fields, the action labels, the field names of the forecast example and the description of `npm run check` match the code.
+
+The checks of the issue were tried with a throwaway script in the session's scratch directory, which read the README at `acd89c0a` and a copy edited by hand the way the issue asks, with the same splitting into paragraphs, list items and sentences as the node's tests of m25. Each scenario failed on the README as it is and passed on the copy, and the line on the host and the dot that a test of m25 reads held on both. The script and the copy were deleted afterwards.
+
+**Decision.** One issue from a maintainer, outside the set of thirty with the split none (D-071): m31, "README passages on the terms, the Contact and the spacing of requests", graded simple, kind Documentation. It verifies R-DOC-01, R-DOC-02, R-DOC-03 and R-REQ-04 and depends on x02, m25 and m29, whose tests read the README by its headings and must still pass.
+
+- The issue asks only for README text that states what the code and the specification already say. It changes no code, no message and nothing of the specification, and it does not ask for the requests of separate executions to be spaced.
+- Its criteria are checked by phrases, as those of m25 and m29 are, and keep every phrase the tests of x02, m25 and m29 look for, the quotation of R-DOC-02 and "20 requests a second" included.
+- The issue brings no text the node would show, so no new text needed the node's lint. m02, the owner of R-REQ-04, is reached through x02, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 57 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
