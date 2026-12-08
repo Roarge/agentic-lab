@@ -284,6 +284,9 @@ issues:
   m33:
     key: ROA-92
     uuid: 573fd16d-3815-42c7-b27d-6edec4410ce1
+  m34:
+    key: ROA-93
+    uuid: e43c9e33-aa68-45eb-8263-c30239c4721e
 relations:
 - - h01
   - h02
@@ -315,6 +318,8 @@ relations:
   - m26
 - - h03
   - m30
+- - h03
+  - m34
 - - h04
   - h03
 - - h05
@@ -337,6 +342,8 @@ relations:
   - m27
 - - h07
   - m30
+- - h07
+  - m34
 - - h08
   - m13
 - - h08
@@ -479,6 +486,8 @@ relations:
   - m21
 - - m20
   - m22
+- - m20
+  - m34
 - - m22
   - m24
 - - m22
