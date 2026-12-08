@@ -2471,4 +2471,4 @@ The checks of the issue were tried in the same worktree. Each new phrase check f
 - Its criteria are checked by phrases, as those of m32 are, and keep every phrase the tests of x02, m25, m31 and m32 look for and the one form of the list of refused contacts.
 - The issue brings no text the node would show, so no new text needed the node's lint. The owners of R-ID-04 to R-ID-06 are reached through x02, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 59 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 59 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-92 and put in Todo with the ready label.
