@@ -272,6 +272,9 @@ issues:
   m29:
     key: ROA-88
     uuid: 1edb4d9c-f816-4b73-914e-6bbdf814657f
+  m30:
+    key: ROA-89
+    uuid: 4dc7f5d8-8003-4dcd-8824-587d1ed50511
 relations:
 - - h01
   - h02
@@ -301,6 +304,8 @@ relations:
   - m25
 - - h03
   - m26
+- - h03
+  - m30
 - - h04
   - h03
 - - h05
@@ -321,6 +326,8 @@ relations:
   - m23
 - - h07
   - m27
+- - h07
+  - m30
 - - h08
   - m13
 - - h08
@@ -469,6 +476,10 @@ relations:
   - m27
 - - m25
   - m29
+- - m27
+  - m30
+- - m28
+  - m30
 - - s01
   - m03
 - - s01
