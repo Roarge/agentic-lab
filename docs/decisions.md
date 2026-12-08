@@ -2254,3 +2254,14 @@ Every row of m20 and m21, and the HTML and redirect rows of m22, failed on `6e3a
 **Decision.** m21 gets scenario 2, a Scenario Outline with the bodies `{}`, `null` and `{"features":[{}]}`. A first poll at 21:19:31 is answered with `ma-current-nofilter.json`, whose `Expires` is 35 seconds after its `Date`, so the next allowed time and the trigger's 10-minute floor both end at 21:29:31. A 200 at 21:35 with one of the bodies and a `Last-Modified` of 21:34 is stored, and the scenario does not check what that poll emits or raises. That answer has no `Expires`, so the feed and the floor both allow the next poll from 21:45:00. A 304 at 21:46 must carry the `Last-Modified` of 21:34, which shows that the answer was stored, and emit nothing and raise nothing. Its test passes before the change and after it, and the last criterion now says so, while the test of scenario 1 still fails before the change. Whether such a body is unreadable stays open, as in m19 and m22. A body of whitespace alone also reached the throw in the change, and is left out, since it is not valid JSON and R-ER-09 and R-CA-11 keep it from the store, so a row for it would ask for a stored entry the specification does not allow. m21 now also verifies R-TR-05 and R-CA-11, whose owners h07 and h01 it reaches through m20.
 
 **Applied.** The router's table is built again from the changed grading file (D-082). The new text is not yet filed in Linear.
+
+## D-112 m21 says which earlier decision files its change narrows
+
+*2026-12-08. Pull request 57 in the node's repository, closed without merging.*
+
+**What happened.** The second change for ROA-81 (m21), pull request 57 at `51ac3845`, was correct and passed every check, the loop's review and a maintainer's review of its code. Its decision file did not say that it narrows section 2 of `docs/decisions/ROA-34.md` and section 3 of `docs/decisions/ROA-79.md`, which both count every stored id as seen at a 304. The node's `docs/decisions/README.md` says that a file is not rewritten after its change and that a later issue that reverses a choice names the file and heading it reverses, so the omission could not be put right after the merge. The planner's steps asked for it, the issue did not.
+
+**Decision.** The pull request is closed with a comment that says what is missing, and m21 says in its text which two sections its change narrows and that its decision file names them. The agreed tests `tests/ROA-81/v1` stay, since no scenario changed, so the next attempt writes from them without a new plan. The loop has no way for a person to send back a change its review passed with a reason the next writer is told, so the issue text carries it. A fallback for static data without the new list of ids, raised by both reviews, is left out, because the package was never published and no installed workflow holds such data.
+
+**Applied.** The changed text is filed in Linear and ROA-81 is put back in Todo with the ready label.
+
