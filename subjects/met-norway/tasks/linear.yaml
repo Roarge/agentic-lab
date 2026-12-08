@@ -293,6 +293,9 @@ issues:
   m36:
     key: ROA-95
     uuid: 55686abf-afde-4a56-81f5-f9721dbb53b9
+  m37:
+    key: ROA-96
+    uuid: 648f3a3d-472d-40f1-8ff3-108e35a18fea
 relations:
 - - h01
   - h02
@@ -354,6 +357,8 @@ relations:
   - m35
 - - h07
   - m36
+- - h07
+  - m37
 - - h08
   - m13
 - - h08
@@ -500,6 +505,8 @@ relations:
   - m22
 - - m20
   - m34
+- - m20
+  - m37
 - - m22
   - m24
 - - m22
@@ -514,6 +521,8 @@ relations:
   - m33
 - - m26
   - m36
+- - m26
+  - m37
 - - m27
   - m30
 - - m28
