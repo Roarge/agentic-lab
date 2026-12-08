@@ -243,10 +243,11 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   const remaining = first.found;
   // A call of `any` is untyped, so a callback handed to a value of code not written yet has parameters of no type in both
   // programs, and `Array.from`, `Object.values` and `new Set` make `unknown` of such a value. An error of implicit `any`,
-  // or of a value of type `unknown` (TS18046), is the set's own only when it stays where every export of the stand-in is a
+  // or of a value of type `unknown` (TS18046 for a name, TS2571 for any other expression), is the set's own only when it
+  // stays where every export of the stand-in is a
   // `__runnerValue` as well, which gives such callbacks their parameters and such helpers their elements. An array that
   // starts empty and is read inside a function stays the set's own there, whatever it holds.
-  const consulted = new Set([7005, 7006, 7019, 7031, 7034, 18046]);
+  const consulted = new Set([2571, 7005, 7006, 7019, 7031, 7034, 18046]);
   if (diagnostics.some((d) => consulted.has(d.code) && d.file !== undefined && inSet(d.file.fileName) && remaining.has(keyOf(d)))) {
     const typed = withStandIn(standInText('__runnerValue'), first.program).found;
     for (const key of [...remaining]) if (consulted.has(Number(key.slice(key.lastIndexOf(':') + 1))) && !typed.has(key)) remaining.delete(key);

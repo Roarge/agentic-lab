@@ -1,6 +1,6 @@
 # Reviewed controls, 7 December 2026
 
-The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests five times in pull request 103.
+The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests six times in pull request 103.
 
 ## What a review handover carries
 
@@ -77,9 +77,9 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors that depend only on code under `nodes/` or `credentials/` is never refused (D-108) |
 | Code | `services/runner/src/typecheck.ts`, with its use in `answers.ts`, `testsbefore.ts` and `runner.ts`, and `services/runner/test/typecheck.test.ts` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused. At `a6cf604`: the runner's 556 tests, 38 tags passing, `6e85d0be` refused and every probe of the three reviews judged as below. At `3223854`: the same, with the fourth review's probes, ROA-28's first set `d979b731` refused as well. At the fifth pass's fix: the same, with the fifth review's probes |
+| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused. At `a6cf604`: the runner's 556 tests, 38 tags passing, `6e85d0be` refused and every probe of the three reviews judged as below. At `3223854`: the same, with the fourth review's probes, ROA-28's first set `d979b731` refused as well. At `a11de98`: the same, with the fifth review's probes. At the sixth pass's fix: the same, with the sixth review's probes |
 | Attacked by | Model and effort not recorded, given the code and the properties to break and not the builder's account of it |
-| Passes | Five, at `6ade67e`, `dd813b9`, `aa5209d`, `a6cf604` and `3223854`. The findings of each were fixed in the same pull request |
+| Passes | Six, at `6ade67e`, `dd813b9`, `aa5209d`, `a6cf604`, `3223854` and `a11de98`. The findings of each were fixed in the same pull request |
 
 ### The review of pull request 103, at `6ade67e`
 
@@ -134,3 +134,11 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | A set name `__RunnerValue` would have clashed with the stand-in's type, since names were left out only when they started with `__runner` in lower case | Nit | The type is `__runnerValue`, and names that start with `__runner` in any case are left out |
 | The change log still said three reviews, D-108 said the third stand-in's default export is `any`, a comment said an array that only takes values not written yet is excused, and D-108 named `tests/ROA-28/v1` at `d979b731` as a tag after it was deleted | Nit | Corrected |
 | Some 6,000 lines of callbacks ran the check out of memory at about 1 GB after about 26 seconds | Nit | Named in D-108 as a limit. Such a check gives no verdict, which before the tag never passes a set |
+
+### The review of pull request 103, at `a11de98`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A member read on an element that `Array.from`, `Object.values`, `Object.entries` or `new Set` make `unknown` of a value not written yet was still refused where what is read is not a name, as `Array.from(await pollAlerts())[0].id`, since the compiler then reports TS2571 and not TS18046. D-108, the change log and the runbook said such errors never refuse a set | Must fix | TS2571 is put to the third stand-in as well. A member of a value the set declares `unknown`, as `fn.mock.calls[0][0].id` on `vi.fn((x: unknown) => x)`, stays the set's own. The three texts now name the known gaps |
+| A member read after `?.` on such an element, as `Object.values(feed.byId).find(() => true)?.id`, narrows `unknown` to `{}` and gives TS2339, which stays the set's own | Nit | The known gap in D-108 is widened from the `Map` case to every `?.` on such an element. TS2339 is not put to the third stand-in |
+| The disk watch case of the runner failed once on the host at a load of about 9 | Nit | Left as it is, since `disk.ts` and its test are as on the default branch |
