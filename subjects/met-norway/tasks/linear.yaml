@@ -278,6 +278,9 @@ issues:
   m31:
     key: ROA-90
     uuid: e5fd760a-9151-4e39-adf7-b27962337605
+  m32:
+    key: ROA-91
+    uuid: 4244c07c-ae73-40d3-a162-9594e6c6c0e4
 relations:
 - - h01
   - h02
@@ -481,12 +484,18 @@ relations:
   - m29
 - - m25
   - m31
+- - m25
+  - m32
 - - m27
   - m30
 - - m28
   - m30
 - - m29
   - m31
+- - m29
+  - m32
+- - m31
+  - m32
 - - s01
   - m03
 - - s01
@@ -533,3 +542,5 @@ relations:
   - m29
 - - x02
   - m31
+- - x02
+  - m32
