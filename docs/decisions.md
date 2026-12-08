@@ -2265,3 +2265,13 @@ Every row of m20 and m21, and the HTML and redirect rows of m22, failed on `6e3a
 
 **Applied.** The changed text is filed in Linear and ROA-81 is put back in Todo with the ready label.
 
+## D-113 h10 leaves the County description that m12 fixes word for word
+
+*2026-12-08. ROA-35 at its cap of five attempts.*
+
+**What happened.** All five writers' attempts at ROA-35 (h10), from 21:39 on 7 December to 02:18 on 8 December, failed the check on one assertion: scenario 3 of h10, "Descriptions carry an e.g. example", found no "e.g." in the County description of Weather Alert Get Many. That text, "The county code, one or two digits such as 3 or 46. One digit is sent with a leading zero, so 3 goes out as 03. A county code MET does not know gives no alerts rather than a refusal.", is what m12 (ROA-71) asks for word for word, and its tests in `test/acceptance/ROA-71/` require it exactly. A writer may change neither set of tests, so no change could pass both, and each attempt kept the text and failed. On the node's `main` at `dce71723`, 28 parameters of the action node have no "e.g." in their description, and County is the only one whose text a frozen test pins. The five attempts cost USD 0.17 in all, the plan USD 1.35.
+
+**Decision.** Scenario 3 of h10 leaves out County of Weather Alert Get Many, and h10 says why and leaves a change of that text to an issue that changes both. R-AG-03 asks for an "e.g." in every description, so the County description falls short of it in its letters while it gives examples. That stays a known gap rather than a test no writer can pass. More attempts against the same tests could not succeed, so the tag `tests/ROA-35/v1` is deleted and ROA-35 goes back to Todo with the ready label, to be planned again from the changed text with its count of attempts starting afresh.
+
+**Applied.** The changed text is filed in Linear, the tag is deleted on GitHub and ROA-35 is queued.
+

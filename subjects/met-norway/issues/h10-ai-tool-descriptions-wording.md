@@ -60,12 +60,14 @@ For Air Quality the parameters are those shown when Location Type is "Coordinate
 
 ```gherkin
 Scenario: Descriptions carry an e.g. example
-  Given every parameter of the MET Norway Weather node other than Resource and Operation, under every resource and operation
+  Given every parameter of the MET Norway Weather node other than Resource and Operation, under every resource and operation, and other than County of Weather Alert Get Many
   When its description is read
   Then the description is not empty
   And it contains "e.g."
   And a reviewer confirms that it says what the value is and its unit or format
 ```
+
+The County description of Weather Alert Get Many is the text {{m12}} gives word for word, and the tests of {{m12}} hold it to that text. It gives its examples as "such as 3 or 46" and keeps them so.
 
 ### 4. Directions and the radar note are spelled out [R-AG-03]
 
@@ -209,6 +211,7 @@ The Text Forecast descriptions that must say the same are checked in scenario 10
 ## Out of scope
 
 - The Weather Alert Language default and its transliteration note (Frøya becomes Froeya) belong to {{m06}}. The County note on unknown codes belongs to {{m06}} as well.
+- The County description of Weather Alert Get Many stays as {{m12}} gives it, word for word. Giving it an "e.g." example would change a text that the tests of {{m12}} require exactly, so it is left to an issue that changes both.
 - The Resource and Operation parameters follow n8n's standard settings under {{m03}} and are not given descriptions here.
 - The trigger of {{h06}} is covered by scenarios 1, 5 and 6 when it exists, since they read every node in the package.
 - Some error descriptions must quote MET's own text, such as the second line of a 400 body. The specification does not say whether the word rule of R-UI-03 applies to quoted MET text. The scenarios use answers whose text contains none of the words.
