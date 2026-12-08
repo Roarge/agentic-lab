@@ -2576,4 +2576,4 @@ Points were set aside where the requirements, a decision file or an issue leave 
 - A request that fails on the network is left out, since no answer is served, and so are the Contact check and the trigger.
 - Graded simple, as the change is the error handling of two calls in one function. h09 owns both requirements it verifies and is a dependency, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 64 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 64 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-97 and put in Todo with the ready label.
