@@ -2425,3 +2425,29 @@ The checks of the issue were tried with a throwaway script in the session's scra
 - The issue brings no text the node would show, so no new text needed the node's lint. m02, the owner of R-REQ-04, is reached through x02, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 57 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-90 and put in Todo with the ready label. Linear turned the quoted `example.com` in its out-of-scope list into a link, so it is written as code and filed again.
+
+## D-122 README passages on refused contacts, the spacing of one run and who accepts the terms are filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `9e6c15ef`, the merge of m31 as pull request 69.*
+
+**What happened.** Four candidates from the review of m31 were read against the README at `9e6c15ef`, `credentials/contact.ts`, the node's code and `docs/requirements.md`. All four held.
+
+The list after "What the node refuses" names six kinds of Contact. `checkContact` also refuses an empty Contact, a Contact read as an email address with more than one @ or with nothing before the @, a Contact with no host, a host with white space or one of the characters `/`, `\`, `?`, `#`, `@`, `:`, `[` and `]`, and a host with an empty part between dots. The list says "in any letter case" of `MyTestApp` and `mozilla` only, where the code and R-ID-05 compare the example contacts and the generic client names in any letter case too. Every refusal ends in the input error of R-ID-07, whose message the README never gives, while it gives the messages of the pauses word for word.
+
+The items of the same list begin in lower case, as parts of the sentence "when the Contact:", and each ends with a full stop, the second with a sentence of its own after it.
+
+The README's "you must read and accept them before you use it, as the terms themselves say" was on line 41, not 43, after m31 was merged. The quotation below it names "a human in authority" and "read, understood and accepted", and the paragraph names the reader.
+
+The README's "The node sends the requests of one execution one at a time, at least 200 ms apart" holds for one run of a node. `execute` makes a new requester with `createSpacedRequest` each time it is called, and n8n 3.4.3 calls it once for each run of a node: the execution loop of `workflow-execute.js` in `n8n-core`, read in the running n8n container, takes one node from its stack at a time and awaits `runNode`, which calls `nodeType.execute` with that run's index. So within one workflow execution, two MET Norway Weather nodes, or the runs of one node inside a loop, each keep their own spacing, and nothing holds the first request of one run 200 ms after the last request of another. R-REQ-04 says "during one execution". The README is to describe what the code does, and neither the code nor R-REQ-04 changes, so the issue settles nothing the specification leaves open. Whether the requests of separate runs ought to be spaced is named in the issue as out of its scope.
+
+The checks of the issue were tried with a throwaway script in the session's scratch directory, which read the README at `9e6c15ef` and a copy edited by hand the way the issue asks, with the same splitting into headings, paragraphs, list items and sentences as the node's tests of m25. Each new line failed on the README as it is and passed on the copy, and the lines of x02, m25 and m31 that the copy had to keep held on both. The script and the copy were deleted afterwards.
+
+**Decision.** One issue from a maintainer, outside the set of thirty with the split none (D-071): m32, "README passages on refused contacts, request spacing and the terms", graded simple, kind Documentation. It verifies R-DOC-01, R-DOC-02, R-DOC-03, R-ID-04, R-ID-05, R-ID-06, R-ID-07 and R-REQ-04 and depends on x02, m25, m29 and m31, whose tests read the README by its headings and must still pass.
+
+- The issue asks only for README text that states what the code and the specification already say. It changes no code, no message and nothing of the specification, and it does not ask for the requests of separate runs to be spaced.
+- The list of refused contacts may take either form, items that are sentences of their own or items that continue the sentence before the list, as long as every item keeps to the same one. A test can tell the two apart by the first letter and the full stops.
+- For the terms the README names who accepts them in the quotation's words and adds no reading of who counts as a human in authority.
+- Its criteria are checked by phrases, as those of m25, m29 and m31 are, and keep every phrase the tests of x02, m25, m29 and m31 look for, "one execution" and "same time" beside "200 ms" and "subdomains" in the list included.
+- The issue brings no text the node would show, as the message and description of R-ID-07 are already the node's, so no new text needed the node's lint. The owners of R-ID-04 to R-ID-07 and R-REQ-04 are reached through x02, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 58 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
