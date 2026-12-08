@@ -2534,4 +2534,4 @@ One more difference was seen and left alone. The trigger sends `If-Modified-Sinc
 - The issue says that m26 left the trigger out because its store held few entries, and why a trigger whose settings change reaches the limit of 20 bodies all the same. It brings no text the node would show.
 - Graded simple, as the change is one write on one branch of one function. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 62 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 62 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-95 and put in Todo with the ready label.
