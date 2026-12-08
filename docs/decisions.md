@@ -2348,3 +2348,13 @@ A failing status keeps MET's text in the error description for every recorded er
 Every scenario of the two fails on `8905ebee` in the probe or by the code it names, and none brings a text the node would show that it does not already show, so no new text needed the node's lint. All owners of the requirements the two verify are reached through their dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 53 tasks, and the router's table is built again from the changed grading file (D-082). The two issues are not yet filed in Linear.
+
+## D-118 m26 gives its slowest scenario a time limit
+
+*2026-12-08. ROA-85 (m26), tests tag `tests/ROA-85/v1`, node pull request 64 at `4787089f`.*
+
+**What happened.** The first writer's change passed the loop's check and review and opened pull request 64. A maintainer review found the change correct and its own `npm run check` failing twice, with 1,122 of 1,123 tests passed. The failing test was the agreed scenario "An old entry with a body outlives newer entries without one", which stopped at its limit of 5 seconds at 5010 and 5031 ms. Run alone it passed in 3.7 to 3.9 seconds, and with the store's code of `main` it took 2.9 to 3.6 seconds, so the change did not slow it. The tests' README says the run of 199 items takes about 2.7 seconds and that vitest stops a scenario after 5 seconds. The unit tests of the same set have a limit of 60 seconds, and the scenarios have none of their own.
+
+**Decision.** A test that fails at random would stay in `main` and fail later writers' checks. Pull request 64 is closed unmerged, the tag `tests/ROA-85/v1` is deleted, and m26 states the times measured and asks for a limit well above them, such as 60 seconds, for that scenario. ROA-85 goes back to Todo with its ready label and is planned again.
+
+**Applied.** m26 filed again to ROA-85 alone on 8 December.
