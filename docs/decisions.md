@@ -2309,3 +2309,14 @@ No acceptance test of the node holds any of these texts word for word. The tests
 Every row of the three failed on `cb7467de` in the probe or, for m25, fails by reading the texts on that commit. All owners of the requirements the three verify are reached through their dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 51 tasks, and the router's table is built again from the changed grading file (D-082). m24 was filed as ROA-82, m23 as ROA-83 and m25 as ROA-84 on 8 December 2026, in the filing script's order, in Backlog with their kind and requester labels and without the ready label. Linear turned the licence address in m23 into a link, so m23 writes it as code, as m22 does its address, and ROA-83 was filed again.
+
+## D-116 m23 says that an optional step group arrives as null
+
+*2026-12-08. The first agreed tests of ROA-83 (m23), `f7311757`.*
+
+**What happened.** The planning of 13:08 tagged tests whose step for "carries the source of the answer" took "and the warning" as an optional group and expected the warning whenever that argument was neither `undefined` nor empty. `@cucumber/cucumber-expressions` passes an unmatched optional group as `null`, which a probe on the node's own dependencies showed, so the two scenarios answered with a 200 expected the warning of a 203. No correct change could pass them. The first writer's attempt of 13:20 failed the check on exactly those two scenarios.
+
+**Decision.** The tag is deleted, so the issue is planned again when it is next taken. m23 now says that only the scenarios ending in "and the warning" expect it, that an item from a 200 carries none, and that an unmatched optional group arrives as `null`. The planning cost USD 0.93 and the attempt USD 0.02.
+
+**Applied.** The changed text is filed in Linear before the next planning.
+

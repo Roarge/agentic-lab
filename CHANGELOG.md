@@ -11,6 +11,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- m23 (ROA-83) says that only the scenarios ending in "and the warning" expect it and that an unmatched optional step group arrives as null, after a set of agreed tests asked for the warning on items from a 200 (D-116).
 - h10 (ROA-35) names the County parameter it leaves out by its name and the operation it is shown for, after a set of agreed tests compared parameter objects from two instances of the node and so left nothing out (D-114).
 - h10 (ROA-35) no longer asks for an "e.g." in the County description of Weather Alert Get Many, which the tests of m12 (ROA-71) require word for word without one. Its five writers' attempts all failed on that one description. The agreed tests of ROA-35 are dropped so that the issue is planned again (D-113).
 - m21 (ROA-81) says that its change narrows section 2 of the node's `docs/decisions/ROA-34.md` and section 3 of `docs/decisions/ROA-79.md`, and that its decision file names both, as the node's rule for decision files asks (D-112).
