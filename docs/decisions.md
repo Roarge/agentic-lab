@@ -2275,3 +2275,13 @@ Every row of m20 and m21, and the HTML and redirect rows of m22, failed on `6e3a
 
 **Applied.** The changed text is filed in Linear, the tag is deleted on GitHub and ROA-35 is queued.
 
+## D-114 h10 names the County parameter it leaves out by its name and where it is shown
+
+*2026-12-08. The second agreed tests of ROA-35, `b3a9fd40`.*
+
+**What happened.** The planning of 09:05 tagged tests that leave County out of scenario 3 by comparing each parameter object with the County object found for Weather Alert Get Many, `parameter !== county`. The harness loads the node with `new` in each helper, so the two lists hold different objects, the comparison is always true and County is never left out. The writers' attempts of 09:17 and 09:26 both failed the check on the County description as before. A third was running. No change could pass those tests either.
+
+**Decision.** The tag is deleted while the third attempt runs, so the issue is planned again once that attempt sends it back. h10 now says that the parameter left out is the one named `county` shown for Weather Alert Get Many and that a fresh instance gives fresh objects, a fact about the node that a test has to meet, so the next set can tell the parameter apart by its name and display options. The planning cost USD 1.42 and the two attempts USD 0.08.
+
+**Applied.** The changed text is filed in Linear before the next planning.
+

@@ -67,7 +67,7 @@ Scenario: Descriptions carry an e.g. example
   And a reviewer confirms that it says what the value is and its unit or format
 ```
 
-The County description of Weather Alert Get Many is the text {{m12}} gives word for word, and the tests of {{m12}} hold it to that text. It gives its examples as "such as 3 or 46" and keeps them so.
+The County description of Weather Alert Get Many is the text {{m12}} gives word for word, and the tests of {{m12}} hold it to that text. It gives its examples as "such as 3 or 46" and keeps them so. The parameter left out is the one named `county` that is shown for Resource "Weather Alert" and Operation "Get Many", and every other parameter, whatever it is named, is checked. A fresh instance of the node gives fresh parameter objects, so it is told apart by its name and where it is shown.
 
 ### 4. Directions and the radar note are spelled out [R-AG-03]
 
