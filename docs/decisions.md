@@ -2495,3 +2495,21 @@ Some findings were set aside. Get Examples offers no Include Geometry, though R-
 - The issue brings no text the node would show, as both messages are already the node's, so no new text needed the node's lint. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 60 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-93 and put in Todo with the ready label.
+
+## D-125 Get Examples without Include Geometry is filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `63455e49`, the merge of m33 as pull request 71.*
+
+**What happened.** D-124 set aside one finding for an issue of its own: Weather Alert Get Examples offers no Include Geometry. It was checked against R-OUT-11, R-AL-10 and section 7 of the specification, against the node's code and against the operations that already have the parameter, with a throwaway test file in a detached worktree of the node on Node 24, which ran the MET Norway Weather node and the trigger with MET's answers served from `ma-example-en.json`. No request reached MET.
+
+R-OUT-11 says that the Weather Alert and Text Forecast operations must offer Include Geometry, off by default, and Get Examples is a Weather Alert operation that gives simplified items with a geometry in MET's answer. Its Include Geometry is shown for Get Many only, and `execute` sets it to false for Get Examples whatever the parameter holds: with `includeGeometry` forced to true, Get Examples returned 5 items and none held a `geometry`. The trigger's manual run, which asks for the same example path, returned the first example alert with the geometry of its feature when its Include Geometry was on. The node's decision file of h07 gives Get Examples no geometry "since Include Geometry is left to" the key of m06, and m06 added it to Get Many only. That defers the work to another issue and leaves no point of the specification open. h04 notes that the specification does not say whether Weather Alert Get offers the option, since a CAP file has no GeoJSON geometry, and that operation is left out.
+
+The test file ran the three scenarios of the issue. Each fails on `63455e49`, the first because Get Examples shows only Output and Language, the other two at the step that switches Include Geometry on. A sketch of the change, written in the worktree only to see whether the agreed tests of earlier issues allow it, showed Get Many's parameter for Get Examples too and stopped forcing it off. It passed the three scenarios, the node's lint with no error and the node's full suite of 1163 tests, among them the check of h07 that Get Examples at the default gives no item a `geometry`. The file, the sketch and the worktree were deleted afterwards.
+
+**Decision.** One bug from a maintainer, outside the set of thirty with the split none (D-071): m35, "Weather Alert Get Examples offers no Include Geometry", graded simple, kind Bug. It verifies R-OUT-11, R-AL-10, R-CA-02, R-CA-05 and R-CA-06 and depends on m06 and h07.
+
+- The parameter is Get Many's, copied with its display name, name, type, default and description and shown whatever the Output, as decision 9 of m06 in the node has it for Get Many. So the issue brings no choice of its own and no new text the node would show. The description already passes the node's lint and the description checks of h10 and m25, and the lint passed with it shown for Get Examples too.
+- The third scenario switches Include Geometry on between two runs at 21:50:53 and 21:55:00, after the answer's `Expires` and inside the 10 minutes of R-CA-05, so it checks that the parameter is not part of the request (R-CA-02) and that the stored answer comes back with the geometry (R-CA-06).
+- Graded simple, as the change widens where one parameter is shown and stops one value from being forced. All owners of the requirements it verifies are reached through m06 and h07, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 61 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
