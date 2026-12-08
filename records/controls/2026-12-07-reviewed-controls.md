@@ -1,6 +1,6 @@
 # Reviewed controls, 7 December 2026
 
-The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests twice in pull request 103.
+The form is that of [the record for 5 December 2026](2026-12-05-reviewed-controls.md). One control was handed to a reviewer to break twice, once in pull request 94 and once in the follow-up of pull request 97. The takeover of a handed-over review was attacked three times in pull request 99, and the type check of a planner's tests four times in pull request 103.
 
 ## What a review handover carries
 
@@ -77,9 +77,9 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | Guards | That a set of agreed tests whose files have a type error no implementation can mend is never tagged, and that the planner is told within its run, while a sound set with errors that depend only on code under `nodes/` or `credentials/` is never refused (D-108) |
 | Code | `services/runner/src/typecheck.ts`, with its use in `answers.ts`, `testsbefore.ts` and `runner.ts`, and `services/runner/test/typecheck.test.ts` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused. At the third pass's fix: the runner's tests, 38 tags passing, `6e85d0be` refused and every probe of the three reviews judged as below |
+| Builder's tests at the end | Pull request 103 at `6ade67e`: the runner's 543 tests, the other services 519, 118 and 104, the policy tests 291, the workflow tests 19 files and the Python tests 243, all run locally. Every tag of agreed tests on the node's remote passed and `6e85d0be` was refused. At `dd813b9`: the runner's 555 tests, 37 tags passing and `6e85d0be` refused. At `a6cf604`: the runner's 556 tests, 38 tags passing, `6e85d0be` refused and every probe of the three reviews judged as below. At the fourth pass's fix: the same, with the fourth review's probes |
 | Attacked by | Model and effort not recorded, given the code and the properties to break and not the builder's account of it |
-| Passes | Three, at `6ade67e`, `dd813b9` and `aa5209d`. The findings of each were fixed in the same pull request |
+| Passes | Four, at `6ade67e`, `dd813b9`, `aa5209d` and `a6cf604`. The findings of each were fixed in the same pull request |
 
 ### The review of pull request 103, at `6ade67e`
 
@@ -113,3 +113,13 @@ No defect in the code. The messages of `Check the row` for an attempt that is no
 | An object with a field the change adds was the set's own under a return type around it, as `function makeEntry(): StoredResponse { return { ..., etag } }`, `async later(): Promise<MetResponse>` or `vi.fn(async (): Promise<MetResponse> => ...)` | Must fix | The same second program, where `StoredResponse` and `MetResponse` are `any` |
 | `ts.isFunctionLike` matched a function type, so type arguments such as `vi.fn<() => MetResponse>()` went unread | Nit | Gone with the walk |
 | The gaps of the second pass, a wrong key for a `Map` of the node's type and a wrong argument to a library beside the node's value | Nit | Now the set's own, since they stay with the stand-in. A wrong value given where the node's type is asked for and a misspelt member reached through the node's value pass by design, named in D-108 |
+
+### The review of pull request 103, at `a6cf604`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A callback handed to a value of code not written yet had parameters of implicit `any` (TS7006, TS7031) in both programs, since a call of `any` is untyped, so it was the set's own: `alerts.filter((a) => ...)` on the return of a function not written yet, `forEach(({ id }) => ...)`, a callback in an object given to a dynamic import's value, `vi.mocked(newFn).mockImplementation((x) => x)`, `vi.fn<typeof newFn>((x) => x)` and `const f: NewType = (url) => ...` | Must fix | An error of implicit `any` (TS7005, TS7006, TS7019, TS7031, TS7034) that both programs have is the set's own only when a third stand-in, whose every export is a type that may be called, constructed, indexed, iterated and awaited and gives a callback parameters of its own type, has it as well |
+| An array that starts empty and takes only values of code not written yet, read in a function, gave TS7034 and TS7005 | Not a defect | The same errors come when it takes strings, since the compiler cannot follow such an array into a function, so they are the set's own whatever the implementation is. The case is kept as the set's own, beside an array that is not read in a function and gives no error |
+| A project file cut short before its last brace gave `set_not_in_project` and not `config_errors` | Nit | The parse's own diagnostics are read too, so it gives `config_errors` |
+| A name that the set uses only as a string, as `vi.spyOn(store, 'onlyAsString')` or `store['x']` on a namespace import of a module of the node that exists, is not exported by the stand-in, so a sound set is refused while the module lacks that name, and an import of the bare directory `'../../../nodes'` is not replaced | Nit | Named in D-108 as known gaps |
+| A set of some 33,000 names took 38.7 seconds | Nit | Left as it is. Before the tag a check that runs past its time gives no verdict, which never passes a set |
