@@ -2512,4 +2512,4 @@ The test file ran the three scenarios of the issue. Each fails on `63455e49`, th
 - The third scenario switches Include Geometry on between two runs at 21:50:53 and 21:55:00, after the answer's `Expires` and inside the 10 minutes of R-CA-05, so it checks that the parameter is not part of the request (R-CA-02) and that the stored answer comes back with the geometry (R-CA-06).
 - Graded simple, as the change widens where one parameter is shown and stops one value from being forced. All owners of the requirements it verifies are reached through m06 and h07, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 61 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 61 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-94 and put in Todo with the ready label.
