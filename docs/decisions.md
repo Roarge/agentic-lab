@@ -2343,6 +2343,8 @@ A failing status keeps MET's text in the error description for every recorded er
 - m27, "The alert trigger fails on a 204 or an empty answer", graded simple, verifies R-ER-07, R-ER-08, R-OUT-10, R-TR-06, R-TR-08 and R-CA-11 and depends on h07, h08, h09 and m22. The empty 200 was found while the 204 was read, and it is kept in the same issue, as both are answers with no list of alerts. Whether an empty 200 replaces the stored entry, and whether a manual run answered with a 204 holds back the next one, are left open and out of the scenarios, as R-CA-11 and R-TR-08 pull against each other and the MET Norway Weather node stores an empty Forecast answer but never an empty CAP answer.
 - The error description of a JSON body and the "e.g." on the trigger are dropped, for the reasons above.
 
+**Applied.** Before filing, the second scenario of m26 lost its last check. The 199 entries of one run may share a `receivedAt`, so which of them the limit of 200 removes is not settled, and the scenario no longer asks for a request for Latitude 60.002. Filed on 8 December as ROA-85 (m26) and ROA-86 (m27), in Backlog.
+
 Every scenario of the two fails on `8905ebee` in the probe or by the code it names, and none brings a text the node would show that it does not already show, so no new text needed the node's lint. All owners of the requirements the two verify are reached through their dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 53 tasks, and the router's table is built again from the changed grading file (D-082). The two issues are not yet filed in Linear.

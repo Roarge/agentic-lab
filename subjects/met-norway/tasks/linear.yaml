@@ -260,6 +260,12 @@ issues:
   m25:
     key: ROA-84
     uuid: 3334069e-9bef-4857-ac31-fad47b04ecd9
+  m26:
+    key: ROA-85
+    uuid: e0d3712c-a39f-4af6-9b3f-7cfdce3f645b
+  m27:
+    key: ROA-86
+    uuid: f82dc590-a5b0-4df0-b972-81120ad4c167
 relations:
 - - h01
   - h02
@@ -279,8 +285,12 @@ relations:
   - m13
 - - h02
   - m20
+- - h02
+  - m26
 - - h03
   - m25
+- - h03
+  - m26
 - - h04
   - h03
 - - h05
@@ -299,6 +309,8 @@ relations:
   - m22
 - - h07
   - m23
+- - h07
+  - m27
 - - h08
   - m13
 - - h08
@@ -309,6 +321,8 @@ relations:
   - m23
 - - h08
   - m24
+- - h08
+  - m27
 - - h09
   - h10
 - - h09
@@ -319,6 +333,8 @@ relations:
   - m19
 - - h09
   - m24
+- - h09
+  - m27
 - - h10
   - m25
 - - h10
@@ -435,6 +451,8 @@ relations:
   - m22
 - - m22
   - m24
+- - m22
+  - m27
 - - s01
   - m03
 - - s01
