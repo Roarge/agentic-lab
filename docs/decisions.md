@@ -2398,4 +2398,4 @@ R-CA-11 names R-ER-13 and R-ER-14 as the only answers that set the next allowed 
 - Graded medium, as the change touches three paths, `execute` of the MET Norway Weather node and the trigger's poll and manual run, gives the trigger an entry with timing only and gives its manual run a refusal it does not have now.
 - Whether an empty 200 replaces the entry stays open, as in m27 and m28. The issue brings no text the node would show, as the message of R-CA-13 is already the node's, so no new text needed the node's lint. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 56 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 56 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-89 and put in Todo with the ready label.
