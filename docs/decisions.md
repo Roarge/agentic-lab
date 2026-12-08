@@ -2451,3 +2451,24 @@ The checks of the issue were tried with a throwaway script in the session's scra
 - The issue brings no text the node would show, as the message and description of R-ID-07 are already the node's, so no new text needed the node's lint. The owners of R-ID-04 to R-ID-07 and R-REQ-04 are reached through x02, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 58 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-91 and put in Todo with the ready label.
+
+## D-123 The README's lines on the port and the dot at the end of a Contact's host are filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `0b02c544`, the merge of m32 as pull request 70.*
+
+**What happened.** Two candidates from the review of m32 were tried against `checkContact` in `credentials/contact.ts` at `0b02c544`, with a throwaway test in a detached worktree of the node on Node 24, which was removed afterwards.
+
+The first was that MET's example contacts pass when written with one dot at the end. They do: `acmeweathersite.com.`, `support@acmeweathersite.com.` and `github.com./acmeweatherapp` are accepted in any letter case, because the code compares the example contacts with the whole Contact and drops the dot only before the checks of the host. The same holds for a scheme, a port, a path, a slash at the end and a leading `www.`, such as `https://acmeweathersite.com` or `www.acmeweathersite.com`. The generic client names with a dot after them, such as `okhttp.` and `Java./17`, are refused, since their host has no dot, and `MyTestApp` and `mozilla` are found wherever they stand. Every reserved host with a dot at the end, in any letter case and with or without a port, is refused, such as `ops@example.com.` and `example.com.:80`. R-ID-05 refuses "the contacts" it names and allows letter case only, so whether another spelling of them is the same contact is a point the specification leaves open. Asking the code to refuse those spellings would settle it, and that part was dropped. The README's paragraph after the list of refused contacts says "One dot at the end of a host is dropped before these checks" straight after the sentence on MET's example contacts, which tells a reader that `acmeweathersite.com.` is refused. That is a sentence on what the code does, and it was kept.
+
+The second was the list item that refuses a web address whose host has "a `:` that is not followed by a port". The code removes `:` and the digits after it, if any, from the end of the host, so `https://team.org:`, `team.org:`, `https://team.org:/contact` and `https://user@team.org:` are accepted, while `https://team.org:abc`, `https://team.org::`, `https://team.org:80:` and `ops@team.org:` are refused. R-ID-04 to R-ID-06 say nothing of a port. RFC 3986 allows an empty port, and Node's `URL` gives `https://team.org:` the host `team.org` and an empty port, so the host contains a dot and no requirement refuses the Contact. The README is to say what the code does, and the code stays.
+
+The checks of the issue were tried in the same worktree. Each new phrase check failed on the README at `0b02c544` and passed on a copy edited by hand the way the issue asks, and the README tests of x02, m25, m29, m31 and m32 passed on the copy.
+
+**Decision.** One issue from a maintainer, outside the set of thirty with the split none (D-071): m33, "README misstates the port and the dot at the end of a Contact's host", graded simple, kind Bug, since the README states something of the code that is false. It verifies R-DOC-01, R-ID-04, R-ID-05 and R-ID-06 and depends on x02, m25, m31 and m32, whose tests read the part on the credential and must still pass.
+
+- The issue changes no code, no message and nothing of the specification. Whether the other spellings of MET's example contacts, or a web address with a `:` and no port, ought to be refused is named as out of its scope.
+- The README need not list the spellings of MET's example contacts that the node accepts. It says that the dot is dropped before the checks of the host and that the example contacts are compared with the whole Contact apart from letter case.
+- Its criteria are checked by phrases, as those of m32 are, and keep every phrase the tests of x02, m25, m31 and m32 look for and the one form of the list of refused contacts.
+- The issue brings no text the node would show, so no new text needed the node's lint. The owners of R-ID-04 to R-ID-06 are reached through x02, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 59 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
