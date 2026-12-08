@@ -2308,4 +2308,4 @@ No acceptance test of the node holds any of these texts word for word. The tests
 
 Every row of the three failed on `cb7467de` in the probe or, for m25, fails by reading the texts on that commit. All owners of the requirements the three verify are reached through their dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 51 tasks, and the router's table is built again from the changed grading file (D-082). The three issues are not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 51 tasks, and the router's table is built again from the changed grading file (D-082). m24 was filed as ROA-82, m23 as ROA-83 and m25 as ROA-84 on 8 December 2026, in the filing script's order, in Backlog with their kind and requester labels and without the ready label. Linear turned the licence address in m23 into a link, so m23 writes it as code, as m22 does its address, and ROA-83 was filed again.

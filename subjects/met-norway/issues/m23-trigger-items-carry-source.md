@@ -13,7 +13,7 @@ fixtures: [metalerts/ma-current-nofilter.json, metalerts/ma-current-nofilter-ims
 
 A poll of the MET Norway Weather Alert Trigger emits the items that `simplifyAlerts` gives, as they are, in `poll` in `nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.ts`. No `source` object is added to them, so an item from a poll carries neither the credit and licence link MET's licence asks for nor the time it was fetched. The manual run is different: `manualSample` in the same file gives its sample a `source` built with `buildSource` from `nodes/MetNorwayWeather/source.ts`, as the items of Weather Alert Get Many on the MET Norway Weather node have.
 
-R-OUT-04 asks that every item carry `source` with `fetchedAt`, `revalidatedAt`, `expires`, `lastModified`, `fromStore` and `product`, and R-OUT-05 that `source` hold `attribution` "Data from MET Norway" and `licenceUrl` "https://api.met.no/license_data.html". The items of Weather Alert Get Many carry exactly these, with `product` "metalerts/2.0". A poll emits items only from a 200 or a 203 it has just received, since a 304 and a poll before the next allowed time emit nothing, so `fromStore` is false and `revalidatedAt` null on every item of a poll. Under R-ER-10 an item from a 203 also carries `source.warning` reading "MET Norway marks this product version as deprecated or in beta.", as the items of the MET Norway Weather node do through `withStatusWarning` in `nodes/MetNorwayWeather/source.ts`. Neither a poll nor a manual run adds it now.
+R-OUT-04 asks that every item carry `source` with `fetchedAt`, `revalidatedAt`, `expires`, `lastModified`, `fromStore` and `product`, and R-OUT-05 that `source` hold `attribution` "Data from MET Norway" and `licenceUrl` `https://api.met.no/license_data.html`. The items of Weather Alert Get Many carry exactly these, with `product` "metalerts/2.0". A poll emits items only from a 200 or a 203 it has just received, since a 304 and a poll before the next allowed time emit nothing, so `fromStore` is false and `revalidatedAt` null on every item of a poll. Under R-ER-10 an item from a 203 also carries `source.warning` reading "MET Norway marks this product version as deprecated or in beta.", as the items of the MET Norway Weather node do through `withStatusWarning` in `nodes/MetNorwayWeather/source.ts`. Neither a poll nor a manual run adds it now.
 
 The README of the package already says that every item carries a `source` object and explains its fields. This change makes that true of the trigger.
 
@@ -31,7 +31,7 @@ All scenarios use a usable credential. Language is given by its value. "MET answ
 - `fromStore`: false,
 - `product`: "metalerts/2.0",
 - `attribution`: "Data from MET Norway",
-- `licenceUrl`: "https://api.met.no/license_data.html",
+- `licenceUrl`: `https://api.met.no/license_data.html`,
 
 and, where the scenario says so, `warning`: "MET Norway marks this product version as deprecated or in beta.". An item holds no other key in `source`, so neither `derived` nor `derivedNote`.
 
