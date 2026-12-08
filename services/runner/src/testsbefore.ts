@@ -17,8 +17,13 @@
 // The set is refused when it has no test, when none of its tests fails, when every failure is unclassified, when any test
 // of it is undefined_step, ambiguous_step, load or skipped, or when a test outside it breaks. An unclassified failure
 // beside a failure of a known kind is recorded and does not refuse the set.
+//
+// Once both suites have run, the runner type checks the head as well (D-108, typecheck.ts), and a type error in a file
+// of the set that the missing implementation cannot explain refuses the set with the reason type_errors.
 
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+import { setFaults, type TypecheckReport } from './typecheck.js';
 
 export type TestKind = 'passed' | 'assertion' | 'missing_module' | 'undefined_step' | 'ambiguous_step' | 'load' | 'skipped' | 'unclassified';
 
@@ -30,7 +35,18 @@ export const MOST_NAMED = 20;
 export interface NamedTest {
   file: string;
   name: string;
-  kind: TestKind | 'outside_broken' | 'outside_set';
+  kind: TestKind | 'outside_broken' | 'outside_set' | 'type_error';
+}
+
+/** What the answer keeps of the type check of the head (D-108): the project file, and the errors in files of the set. */
+export interface TypecheckSummary {
+  project: string | null;
+  set_files: number;
+  errors: number;
+  /** The errors that the missing implementation cannot explain. Any of them refuses the set. */
+  own: number;
+  /** The errors outside the set that are there only with it. Any of them refuses the set too. */
+  raised: number;
 }
 
 export interface TestsBeforeAnswer {
@@ -44,6 +60,8 @@ export interface TestsBeforeAnswer {
   /** The tests behind each refusal, then the unclassified ones, at most MOST_NAMED of each. */
   refused: NamedTest[];
   unclassified: NamedTest[];
+  /** The type check of the head, when it was made. */
+  typecheck?: TypecheckSummary;
 }
 
 /** One test as a report gives it, with its file relative to the repository. */
@@ -363,4 +381,21 @@ export function classify(base: ReportFile[], head: ReportFile[], issueKey: strin
   for (const k of REFUSING_KINDS) if (kinds[k] > 0) reasons.push(k);
   if (outsideBroken > 0) reasons.push('outside_broken');
   return { fit: reasons.length === 0, reasons, tests, kinds, outside_broken: outsideBroken, refused, unclassified };
+}
+
+/**
+ * The answer with the type check of the head added (D-108). An error in a file of the set that the missing implementation
+ * cannot explain refuses the set with the reason type_errors, and so does an error in another file that is there only with
+ * the set. The first of them are named among the refused, as the file and `line:column TS<code>`, after the tests already
+ * named and up to MOST_NAMED in all.
+ */
+export function withTypeErrors(answer: TestsBeforeAnswer, report: TypecheckReport): TestsBeforeAnswer {
+  const typecheck: TypecheckSummary = { project: report.project, set_files: report.set_files, errors: report.errors, own: report.own, raised: report.raised };
+  if (setFaults(report) === 0) return { ...answer, typecheck };
+  const refused = [...answer.refused];
+  for (const e of [...report.listed.filter((x) => x.own), ...report.raised_listed]) {
+    if (refused.length >= MOST_NAMED) break;
+    refused.push({ file: e.file, name: `${String(e.line)}:${String(e.column)} TS${String(e.code)}`, kind: 'type_error' });
+  }
+  return { ...answer, fit: false, reasons: [...answer.reasons, 'type_errors'], refused, typecheck };
 }

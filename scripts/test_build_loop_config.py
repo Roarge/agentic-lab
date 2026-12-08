@@ -666,9 +666,10 @@ class TestsBeforeTimes(unittest.TestCase):
 
     def test_the_real_configuration_fits_the_hour_with_the_recheck(self):
         t = self.times(self.section())
-        self.assertEqual(t["request_timeout_ms"]["write"], (2 * 300 + 60) * 1000)
-        self.assertEqual(t["request_timeout_ms"]["plan"], (2 * 900 + 60) * 1000)
-        attempt = self.LOOP["run"]["caps"]["wall_clock_s"] + 660 + 900 + 600
+        # Two runs of the suite, their clones and the type check of the head (D-108).
+        self.assertEqual(t["request_timeout_ms"]["write"], (2 * 300 + 60 + 120) * 1000)
+        self.assertEqual(t["request_timeout_ms"]["plan"], (2 * 900 + 60 + 120) * 1000)
+        attempt = self.LOOP["run"]["caps"]["wall_clock_s"] + 780 + 900 + 600
         self.assertLessEqual(attempt + 120, 3600)
 
     def test_refuses_a_writer_whose_attempt_no_longer_fits_with_the_recheck(self):
@@ -677,9 +678,9 @@ class TestsBeforeTimes(unittest.TestCase):
 
     def test_keeps_two_minutes_of_the_hour_for_the_other_steps(self):
         self.times(self.section(), writer=1080)
-        self.times(self.section(), writer=1320)
+        self.times(self.section(), writer=1200)
         with self.assertRaises(SystemExit):
-            self.times(self.section(), writer=1321)
+            self.times(self.section(), writer=1201)
 
     def test_refuses_a_recheck_longer_than_five_minutes_a_run(self):
         with self.assertRaises(SystemExit):

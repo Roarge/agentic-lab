@@ -51,6 +51,7 @@ import {
   proxySpec,
   NONCE_MOUNT,
   REPORTER_MOUNT,
+  TYPECHECK_SCRIPT_MOUNT,
   verifySpec,
   type Volume,
 } from './sandbox.js';
@@ -61,7 +62,8 @@ import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFU
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
 import { REVIEWER_ROLE, type MergeRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
-import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
+import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, withTypeErrors, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
+import { readTypecheck, TYPECHECK_IN_RUN_S, TYPECHECK_SCRIPT_FILE, TYPECHECK_STDOUT_MAX_BYTES, TYPECHECK_TIMEOUT_S, typecheckScript, type TypecheckOutcome } from './typecheck.js';
 
 /** The agent's writable directories passed the disk cap, and the run ends here. */
 class DiskLimitError extends Error {
@@ -1019,9 +1021,113 @@ export class Runner {
       this.#log('tests_before_done', { workspace_id: id, error, duration_ms });
       return { ...common, error };
     }
-    const answer = classify(before.files, after.files, req.key);
-    this.#log('tests_before_done', { workspace_id: id, fit: answer.fit, tests: answer.tests, duration_ms });
-    return { ...common, ...answer };
+    // The type check of the head, in a copy of its own, since the suite has run the set's code in the other (D-108).
+    const types = await this.#typecheckAt(ws, head, req.key);
+    const total_ms = Date.now() - started;
+    if (types.kind === 'unavailable') {
+      const error = 'typecheck_' + types.error;
+      this.#log('tests_before_done', { workspace_id: id, error, duration_ms: total_ms });
+      return { ...common, duration_ms: total_ms, error };
+    }
+    const answer = withTypeErrors(classify(before.files, after.files, req.key), types.report);
+    this.#log('tests_before_done', { workspace_id: id, fit: answer.fit, tests: answer.tests, type_errors: types.report.own, duration_ms: total_ms });
+    return { ...common, duration_ms: total_ms, ...answer };
+  }
+
+  /** The type check of a commit of the workspace, in a fresh copy of the clean clone at that commit (D-108). */
+  async #typecheckAt(ws: WorkspaceRecord, commit: string, key: string): Promise<TypecheckOutcome> {
+    const vid = newId('v');
+    const copyRel = this.#rel(ws.id, 'verify', vid);
+    const copy = this.#abs(copyRel);
+    try {
+      await this.#withLock(ws.id, async () => {
+        await fs.mkdir(path.dirname(copy), { recursive: true });
+        await cloneReachable(this.#abs(this.#rel(ws.id, 'base')), copy);
+      });
+      await git(['checkout', '-q', '-f', '--detach', commit], { cwd: copy });
+      await git(['remote', 'remove', 'origin'], { cwd: copy });
+      // The copy is mounted read-only, so the place where the dependencies go is made here.
+      const nm = await fs.lstat(path.join(copy, 'node_modules')).catch(() => null);
+      if (nm === null) await fs.mkdir(path.join(copy, 'node_modules'));
+      else if (!nm.isDirectory() || nm.isSymbolicLink()) return { kind: 'unavailable', error: 'node_modules_not_a_directory' };
+      return await this.#typecheck(ws, vid, copyRel, key, Date.now() + TYPECHECK_TIMEOUT_S * 1000);
+    } catch {
+      return { kind: 'unavailable', error: 'failed' };
+    } finally {
+      await this.#remove(copy);
+    }
+  }
+
+  /**
+   * Runs the runner's type check script over a copy, mounted read-only, with the workspace's dependencies, in a verify
+   * container (D-108). The deadline covers the wait for a verify slot and the run. The compiler reads the copy and runs
+   * nothing of it, so the one line it prints is the report. Anything else, a time-out included, is no report.
+   */
+  async #typecheck(ws: WorkspaceRecord, vid: string, copyRel: string, key: string, deadline: number): Promise<TypecheckOutcome> {
+    const late = setTimeout(() => this.#verifySlots.cancel(vid, new Error('the type check found no free slot in time')), Math.max(0, deadline - Date.now()));
+    try {
+      await this.#verifySlots.acquire(vid);
+    } catch {
+      return { kind: 'unavailable', error: 'no_slot' };
+    } finally {
+      clearTimeout(late);
+    }
+    const scriptRel = this.#rel(ws.id, 'verify', vid + '-typecheck');
+    let containerId: string | null = null;
+    const started = Date.now();
+    try {
+      const left = Math.floor((deadline - Date.now()) / 1000);
+      if (left < 5) return { kind: 'unavailable', error: 'timed_out' };
+      await fs.mkdir(path.dirname(this.#abs(scriptRel)), { recursive: true });
+      await fs.mkdir(this.#abs(scriptRel), { recursive: false });
+      await fs.writeFile(path.join(this.#abs(scriptRel), TYPECHECK_SCRIPT_FILE), typecheckScript(key), { flag: 'wx', mode: 0o444 });
+      const depsRel = ws.deps.status === 'ready' && ws.deps.key !== null ? path.posix.join('deps', ws.deps.key, 'node_modules') : null;
+      containerId = await createContainer(
+        this.#docker,
+        `${this.#config.namePrefix}-${ws.id}-${vid}`,
+        verifySpec({
+          image: this.#config.verifyImage,
+          instance: this.#config.instance,
+          id: `verify-${vid}`,
+          volume: this.#volume,
+          copyRel,
+          copyReadOnly: true,
+          depsRel,
+          typecheckRel: scriptRel,
+          command: ['node', `${TYPECHECK_SCRIPT_MOUNT}/${TYPECHECK_SCRIPT_FILE}`],
+          memoryBytes: this.#config.agentMemoryBytes,
+          pidsLimit: this.#config.agentPidsLimit,
+          nanoCpus: this.#config.cpus.verify,
+        }),
+      );
+      await startContainer(this.#docker, containerId);
+      let timedOut = false;
+      let code: number | null = null;
+      const timeout = AbortSignal.timeout(left * 1000);
+      try {
+        code = await waitContainer(this.#docker, containerId, timeout);
+      } catch (err) {
+        if (!timeout.aborted) throw err;
+        timedOut = true;
+        await stopContainer(this.#docker, containerId, 2).catch(() => undefined);
+      }
+      const stdout = timedOut ? '' : await containerStdout(this.#docker, containerId, TYPECHECK_STDOUT_MAX_BYTES);
+      const outcome = readTypecheck(code, timedOut, stdout, key);
+      this.#log('typecheck_done', {
+        workspace_id: ws.id,
+        exit_code: code,
+        timed_out: timedOut,
+        duration_ms: Date.now() - started,
+        ...(outcome.kind === 'checked' ? { errors: outcome.report.errors, own: outcome.report.own } : { error: outcome.error }),
+      });
+      return outcome;
+    } catch {
+      return { kind: 'unavailable', error: 'failed' };
+    } finally {
+      if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
+      await this.#remove(this.#abs(scriptRel)).catch(() => undefined);
+      this.#verifySlots.release();
+    }
   }
 
   async #verify(ws: WorkspaceRecord, vid: string, req: VerifyRequest, at?: { commit: string; nonce: string }): Promise<VerifyResult & { stdout?: string | null }> {
@@ -1729,6 +1835,7 @@ export class Runner {
         full.abort();
         void stopContainer(this.#docker, agentName, 2).catch(() => undefined);
       });
+      const planKey = req.answer_check?.kind === 'plan' ? req.answer_check.issue_key : null;
       const answers =
         req.answer_check === undefined
           ? null
@@ -1738,6 +1845,9 @@ export class Runner {
               // A verdict is checked against the paths the change touches, as the runner read them from the review's copy.
               spec: req.answer_check.kind === 'plan' ? req.answer_check : { ...req.answer_check, changed_paths: review?.changedPaths ?? [] },
               checker: this.#answerChecker,
+              // The planner's own copy, as it stands, is type checked beside the plan, so that it is told of a type error
+              // its tests have while it can still mend them (D-108). A reviewer's verdict has no tests of its own.
+              ...(planKey === null ? {} : { typecheck: () => this.#typecheck(ws, newId('v'), workRel, planKey, Date.now() + TYPECHECK_IN_RUN_S * 1000) }),
               onCheck: (record) => {
                 run.answer_checks = [...(run.answer_checks ?? []), record];
                 // Saved with the rest of the run once the agent has stopped.
