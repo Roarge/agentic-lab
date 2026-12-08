@@ -74,6 +74,8 @@ Scenario: An old entry with a body outlives newer entries without one
 
 A body of 600000 bytes is over 512 kB and is not kept, so the run at 12:05 brings the store to 201 URLs with one body, that of Latitude 60.001. Latitude 60.001 has the oldest timing, and an entry without a body goes in its place. The 199 entries of the run at 12:00:01 may share one `receivedAt`, so the scenario does not check which of them goes.
 
+This is the slowest scenario of the issue. With the store's code fixed, a test of it took 3.7 to 3.9 seconds of real time when run alone, and under the node's full `npm run check`, where test files run in parallel, it took over 5 seconds and was stopped by a limit of 5 seconds for a scenario. Its test needs a limit well above that, such as 60 seconds.
+
 ```gherkin
 Scenario: A CAP file outlives the timing of newer URLs
   Given a MET Norway Weather node with an empty store
