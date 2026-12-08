@@ -176,18 +176,20 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
     ts.forEachChild(n, collect);
   };
   for (const sf of setFiles) collect(sf);
-  const usable = (n: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n) && !reserved.has(n) && !n.startsWith('__runner');
-  // The stand-in's text, with `any` for every export, or with a value of the type `__RunnerValue` that may be called,
+  // The globals the stand-in's own declarations name are never exported, so that a set that uses one cannot hide it there.
+  const standInGlobals = new Set(['Symbol', 'Iterator', 'AsyncIterator']);
+  const usable = (n: string): boolean => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(n) && !reserved.has(n) && !standInGlobals.has(n) && !n.toLowerCase().startsWith('__runner');
+  // The stand-in's text, with `any` for every export, or with a value of the type `__runnerValue` that may be called,
   // constructed, indexed, iterated and awaited and gives every callback handed to it parameters of its own type.
   const standInText = (value: string): string => {
     const generics = `<A0 = any, A1 = any, A2 = any, A3 = any, A4 = any>`;
     const lines = [
-      'interface __RunnerValue {',
-      '  (...args: __RunnerValue[]): __RunnerValue;',
-      '  new (...args: __RunnerValue[]): __RunnerValue;',
-      '  [key: string]: __RunnerValue;',
-      '  [Symbol.iterator](): Iterator<__RunnerValue>;',
-      '  [Symbol.asyncIterator](): AsyncIterator<__RunnerValue>;',
+      'interface __runnerValue {',
+      '  (...args: __runnerValue[]): __runnerValue;',
+      '  new (...args: __runnerValue[]): __runnerValue;',
+      '  [key: string]: __runnerValue;',
+      '  [Symbol.iterator](): Iterator<__runnerValue>;',
+      '  [Symbol.asyncIterator](): AsyncIterator<__runnerValue>;',
       '}',
       `declare const __runnerStandIn: ${value};`,
       `type __runnerStandIn = ${value};`,
@@ -240,12 +242,14 @@ export function typecheckSet(ts: typeof TS, root: string, key: string, most: num
   const first = withStandIn(standInText('any'));
   const remaining = first.found;
   // A call of `any` is untyped, so a callback handed to a value of code not written yet has parameters of no type in both
-  // programs, as has an array that only ever takes such values. An error of implicit `any` is the set's own only when it
-  // stays where every export of the stand-in is a `__RunnerValue` as well, which gives such callbacks their parameters.
-  const implicitAny = new Set([7005, 7006, 7019, 7031, 7034]);
-  if (diagnostics.some((d) => implicitAny.has(d.code) && d.file !== undefined && inSet(d.file.fileName) && remaining.has(keyOf(d)))) {
-    const typed = withStandIn(standInText('__RunnerValue'), first.program).found;
-    for (const key of [...remaining]) if (implicitAny.has(Number(key.slice(key.lastIndexOf(':') + 1))) && !typed.has(key)) remaining.delete(key);
+  // programs, and `Array.from`, `Object.values` and `new Set` make `unknown` of such a value. An error of implicit `any`,
+  // or of a value of type `unknown` (TS18046), is the set's own only when it stays where every export of the stand-in is a
+  // `__runnerValue` as well, which gives such callbacks their parameters and such helpers their elements. An array that
+  // starts empty and is read inside a function stays the set's own there, whatever it holds.
+  const consulted = new Set([7005, 7006, 7019, 7031, 7034, 18046]);
+  if (diagnostics.some((d) => consulted.has(d.code) && d.file !== undefined && inSet(d.file.fileName) && remaining.has(keyOf(d)))) {
+    const typed = withStandIn(standInText('__runnerValue'), first.program).found;
+    for (const key of [...remaining]) if (consulted.has(Number(key.slice(key.lastIndexOf(':') + 1))) && !typed.has(key)) remaining.delete(key);
   }
 
   const mine: TypeErrorFound[] = [];
