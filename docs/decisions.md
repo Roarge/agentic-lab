@@ -2555,4 +2555,4 @@ A sketch that added the body to the condition of `manualSample`'s conditional re
 - m36 is not a dependency. Its change touches the branch of `manualSample` that serves the stored sample and this one the branch that sends the request, and the scenario serves no sample from the store before the body is removed, so it holds with m36 merged or not.
 - Graded simple, as the change is one condition in one function. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 63 tasks, and the router's table is built again from the changed grading file (D-082). Not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 63 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-96 and put in Todo with the ready label.
