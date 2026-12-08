@@ -35,6 +35,8 @@ All scenarios use a usable credential. Language is given by its value. "MET answ
 
 and, where the scenario says so, `warning`: "MET Norway marks this product version as deprecated or in beta.". An item holds no other key in `source`, so neither `derived` nor `derivedNote`.
 
+Only the scenarios that end in "and the warning" expect `warning`, and an item from a 200 carries none. A step pattern that takes "and the warning" as an optional group of a regular expression gets `null` for that group, not `undefined`, when the step does not end in it, as `@cucumber/cucumber-expressions` passes an unmatched group.
+
 ### 1. A first poll emits items with their source [R-OUT-04, R-OUT-05]
 
 ```gherkin
