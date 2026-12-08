@@ -2472,3 +2472,26 @@ The checks of the issue were tried in the same worktree. Each new phrase check f
 - The issue brings no text the node would show, so no new text needed the node's lint. The owners of R-ID-04 to R-ID-06 are reached through x02, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 59 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-92 and put in Todo with the ready label.
+
+## D-124 The alert trigger's missing pause after a 429 and hold after a server fault are filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `63455e49`, the merge of m33 as pull request 71.*
+
+**What happened.** The node at `63455e49` was read against the words of `docs/requirements.md` and `docs/specification.md` in the parts that recent issues had not covered: Air Quality, Tide, Text Forecast, Ocean Forecast, Selected Fields, the query each operation sends, and the alert trigger's filters, polls and manual runs. Each suspicion was tried with throwaway test files in a detached worktree of the node on Node 24, which ran the MET Norway Weather node and the trigger with MET's answers served from the recorded responses or described by the file. No request reached MET.
+
+Every operation sent the path and query its recording was made for, with the coordinates rounded to four decimals and the optional parameters only when set, and the trigger sent every filter of R-AL-01 with the county padded to two digits and the colour in lower case. The items of Air Quality, Tide, Text Forecast, Ocean Forecast, Sun and Moon and Weather Alert matched their requirements, and so did Selected Fields with the derived fields of m18.
+
+Two defects held. The MET Norway Weather node records the quiet period of R-ER-13 after a 429 and holds a URL for 60 seconds after a 502, 503 or 504 (R-ER-14), and the trigger does neither. A manual run of the trigger answered with a 503 at 12:00:00 was followed by one at 12:00:30 that asked again, where Get Examples refused the same repeat with "MET Norway allows this request again at <time>". A manual run 2 minutes after a poll answered 429 asked for the example alerts, and a poll 5 minutes after a manual run answered 429 asked for the feed, since the 10 minutes of R-TR-02 count from the last poll and a manual run does not move that time (R-TR-07).
+
+The same files ran the five scenarios of the issue, and each fails on `63455e49` at its step that expects no request. A sketch of the change, written in the worktree only to see whether the agreed tests of earlier issues allow it, passed all five and the node's full suite of 1163 tests. The files, the sketch and the worktree were deleted afterwards.
+
+Some findings were set aside. Get Examples offers no Include Geometry, though R-OUT-11 asks it of the Weather Alert operations and the trigger's manual run adds the geometry of the same example alerts. It is a defect of its own in another part of the node and is left for an issue of its own. The trigger's parameter descriptions give no example with "e.g.", but R-AG-03 sits under use as a tool for AI agents, which the trigger is not. A Selected Fields item that keeps `units` keeps the unit of every field of the simplified item, and whether R-OUT-08 or R-OUT-03 governs that is not settled by their words. The semicolon in section 1 of the node's decision file of m29 was not taken up, because `docs/decisions/README.md` in the node says that a decision file is not rewritten after its change.
+
+**Decision.** One bug from a maintainer, outside the set of thirty with the split none (D-071): m34, "Alert trigger keeps no pause after a 429 or hold after a server fault", graded medium, kind Bug. It verifies R-ER-13, R-ER-14, R-ER-05, R-ER-06, R-TR-08, R-CA-06, R-CA-07, R-CA-11, R-CA-13 and R-TR-02 and depends on h03, h07 and m20.
+
+- The issue reads R-ER-13 and R-ER-14 as rules of the trigger too, as m22, m23 and m24 read R-ER-08 to R-ER-10. R-TR-08 has the manual requests follow R-CA-01 to R-CA-14, and R-CA-11 and R-CA-13 keep the timing that R-ER-13 and R-ER-14 set.
+- A manual run in the quiet period or before the held time returns the stored sample marked as from the store, or raises the message of R-ER-13 or R-CA-13, which the MET Norway Weather node already gives. A poll in the quiet period whose feed has a stored answer emits nothing and raises nothing, as a poll before the feed's next allowed time does. Whether a poll with no stored answer raises the message of R-ER-13 is left out of the scenarios, so the issue does not settle it.
+- Graded medium, as the change touches the trigger's poll and manual run and gives the manual run two refusals it does not have now. It does not depend on m30, which also changes the manual run, since neither asks anything of the other's answers.
+- The issue brings no text the node would show, as both messages are already the node's, so no new text needed the node's lint. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 60 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
