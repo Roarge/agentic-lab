@@ -2513,3 +2513,25 @@ The test file ran the three scenarios of the issue. Each fails on `63455e49`, th
 - Graded simple, as the change widens where one parameter is shown and stops one value from being forced. All owners of the requirements it verifies are reached through m06 and h07, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 61 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-94 and put in Todo with the ready label.
+
+## D-126 The alert trigger's sample from the store, not counted as use, is filed outside the set of thirty
+
+*2026-12-08. The node's `main` at `6cc33e42`, the merge of m34 as pull request 72.*
+
+**What happened.** The review of m34 noted that a manual run of the trigger that returns the stored sample during a quiet period does not move the entry's `usedAt`, while the MET Norway Weather node moves it whenever it serves a stored body. The point was checked against R-CA-12, R-TR-08 and the node's decision files of h03 and m26, against every path of the trigger and of the MET Norway Weather node that serves a stored body, and with a throwaway test file in a detached worktree of the node on Node 24. The file ran the trigger with MET's answers served from `ma-example-en.json` and `ma-current-county99.json` and the 429 of m34 described. No request reached MET.
+
+R-CA-12 removes the least recently used bodies first, and R-TR-08 puts the trigger's manual requests under R-CA-01 to R-CA-14. Section 4 of the node's decision file of h03 says that `usedAt` moves to the current time whenever a stored body is served, and section 1 of the decision file of m26 counts a 304 as use for that reason. Neither file leaves the order open, and the open points of m26 concern older entries only. So a missing refresh is a defect by the words of R-CA-12 and settles no open point.
+
+`manualSample` returns the stored sample from one branch, taken during a quiet period or before the entry's next allowed time, and that branch writes nothing back. Both cases miss the refresh. The trigger's 304 paths, in the poll and in the manual run, store what `revalidatedEntry` gives, with `usedAt` at the receipt time of the 304, and a poll before its feed's next allowed time serves nothing. In the MET Norway Weather node, the run answered from the store calls `touchStored` in all three cases (a quiet period, before the next allowed time, a CAP file), a 304 goes through `revalidatedEntry`, and a repeat of a URL within one execution is answered by the same store branch. No other path was found.
+
+The test file filled the trigger's store to 20 bodies with one manual run with Language "en" and 19 polls with County 01 to 19, ten minutes apart, then served the sample from the store, in one test during the quiet period after a 429 and in the other before its next allowed time. On `6cc33e42` the `usedAt` of the example URL stayed at its first receipt. The 21st body then removed the example URL's body and kept County 01's, and the next manual run in a quiet period raised "Requests to MET Norway are paused until <time>" instead of returning the sample. Both tests fail there. A sketch of the change, which called `touchStored` on that branch and was written in the worktree only to see whether the agreed tests of earlier issues allow it, passed both tests, the node's lint with no error and its full suite of 1173 tests. The file, the sketch and the worktree were deleted afterwards.
+
+One more difference was seen and left alone. The trigger sends `If-Modified-Since` for an entry whose body the limits have removed, where the MET Norway Weather node sends it only when a body is kept. It concerns R-CA-07 and R-CA-08 and not the order of removal, and it was not tried.
+
+**Decision.** One bug from a maintainer, outside the set of thirty with the split none (D-071): m36, "Alert trigger's sample from the store does not count as use", graded simple, kind Bug. It verifies R-CA-12, R-TR-08, R-CA-06 and R-ER-13 and depends on h07, m26 and m34.
+
+- The two scenarios observe what a user sees: the sample is still returned from the store in a later quiet period, after a 21st body has made room. They also read which entry of the trigger's store keeps its body, as the scenarios of m26 count the bodies of the MET Norway Weather node's store. The answers are the recorded `ma-example-en.json` and `ma-current-county99.json`, with the 429 described as in m34.
+- The issue says that m26 left the trigger out because its store held few entries, and why a trigger whose settings change reaches the limit of 20 bodies all the same. It brings no text the node would show.
+- Graded simple, as the change is one write on one branch of one function. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
+
+**Applied.** The backlog check and the policy's test of the backlog expect 62 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
