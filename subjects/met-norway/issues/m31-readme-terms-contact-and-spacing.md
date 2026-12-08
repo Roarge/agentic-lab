@@ -97,7 +97,7 @@ This issue needs no recorded response.
 
 - The node's code, the spacing of its requests and the messages it raises stay as they are. Only what the README says of them changes.
 - The quotation of the terms stays word for word, with its link.
-- The tests of {{x02}} look for "log" or "logs", "IP address" and "coordinates", for "200 characters", "control characters", "MyTestApp", "mozilla", "okhttp", "dalvik", "fhttp", "java", "example.com", "localhost", ".example", ".test", ".invalid" and ".localhost", for "non-personal", and for "20 requests a second" and "installations", so these stay in the README.
+- The tests of {{x02}} look for "log" or "logs", "IP address" and "coordinates", for "200 characters", "control characters", "MyTestApp", "mozilla", "okhttp", "dalvik", "fhttp", "java", `example.com`, "localhost", ".example", ".test", ".invalid" and ".localhost", for "non-personal", and for "20 requests a second" and "installations", so these stay in the README.
 - Other parts of the README stay as they are.
 
 ## References

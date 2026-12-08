@@ -2424,4 +2424,4 @@ The checks of the issue were tried with a throwaway script in the session's scra
 - Its criteria are checked by phrases, as those of m25 and m29 are, and keep every phrase the tests of x02, m25 and m29 look for, the quotation of R-DOC-02 and "20 requests a second" included.
 - The issue brings no text the node would show, so no new text needed the node's lint. m02, the owner of R-REQ-04, is reached through x02, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 57 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 57 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-90 and put in Todo with the ready label. Linear turned the quoted `example.com` in its out-of-scope list into a link, so it is written as code and filed again.
