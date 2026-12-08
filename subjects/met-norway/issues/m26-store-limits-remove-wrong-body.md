@@ -70,11 +70,9 @@ Scenario: An old entry with a body outlives newer entries without one
   Then one request is sent
   When it runs at 2026-12-03T12:10:00Z with Latitude 60.001
   Then no request is sent and the item's source.fromStore is true
-  When it runs at 2026-12-03T12:10:05Z with Latitude 60.002
-  Then one request is sent
 ```
 
-A body of 600000 bytes is over 512 kB and is not kept, so the run at 12:05 brings the store to 201 URLs with one body, that of Latitude 60.001. Latitude 60.001 has the oldest timing, and Latitude 60.002 is the oldest entry without a body, which goes in its place.
+A body of 600000 bytes is over 512 kB and is not kept, so the run at 12:05 brings the store to 201 URLs with one body, that of Latitude 60.001. Latitude 60.001 has the oldest timing, and an entry without a body goes in its place. The 199 entries of the run at 12:00:01 may share one `receivedAt`, so the scenario does not check which of them goes.
 
 ```gherkin
 Scenario: A CAP file outlives the timing of newer URLs
