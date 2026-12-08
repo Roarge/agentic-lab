@@ -10,6 +10,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- m21 (ROA-81) says that its change narrows section 2 of the node's `docs/decisions/ROA-34.md` and section 3 of `docs/decisions/ROA-79.md`, and that its decision file names both, as the node's rule for decision files asks (D-112).
 - m21 (ROA-81) has a second scenario: after a poll whose 200 holds valid JSON with no list of alerts, such as `{}`, `null` or `{"features":[{}]}`, a 304 to the next conditional poll carries that answer's `Last-Modified` and emits nothing and raises nothing. Its test passes before the change and after it. Whether such a body is unreadable is left open, and m21 now also verifies R-TR-05 and R-CA-11. The text is not yet filed in Linear (D-111).
 - `docs/ideas.md` has one helper for stored requests shared by the node and its trigger, a refactor left unfiled (D-110).
 

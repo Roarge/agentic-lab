@@ -17,6 +17,8 @@ R-TR-03 asks that an id be forgotten 7 days after it was last present in the fee
 
 A 304 should move the last-seen time of the ids of the feed's last full answer to the time of the 304, and of no other id. An id that was missing from that answer keeps the time it was last present.
 
+This narrows the choice in section 2 of the decision file of {{h07}}, "A 304 means no new alerts, and its ids count as seen now", and in section 3 of the decision file of {{m20}}, "A 304 and the ids of its URL". As `docs/decisions/README.md` asks of a later issue that reverses a choice, the decision file of this change says so and names both files and headings.
+
 A 200 whose body is valid JSON but holds no list of alerts, such as `{}`, is stored as the answer for the feed URL, as R-CA-11 has it for a 200 whose body parses. A 304 to the next conditional poll should still emit nothing and raise nothing, as section 2 of the decision file of {{h07}} has it for every 304 to a conditional poll.
 
 ## Acceptance criteria
