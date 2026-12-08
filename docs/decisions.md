@@ -2494,4 +2494,4 @@ Some findings were set aside. Get Examples offers no Include Geometry, though R-
 - Graded medium, as the change touches the trigger's poll and manual run and gives the manual run two refusals it does not have now. It does not depend on m30, which also changes the manual run, since neither asks anything of the other's answers.
 - The issue brings no text the node would show, as both messages are already the node's, so no new text needed the node's lint. All owners of the requirements it verifies are reached through its dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 60 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 60 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 8 December as ROA-93 and put in Todo with the ready label.
