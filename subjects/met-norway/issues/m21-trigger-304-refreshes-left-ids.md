@@ -17,7 +17,7 @@ R-TR-03 asks that an id be forgotten 7 days after it was last present in the fee
 
 A 304 should move the last-seen time of the ids of the feed's last full answer to the time of the 304, and of no other id. An id that was missing from that answer keeps the time it was last present.
 
-A 200 whose body is valid JSON but holds no list of alerts, such as `{}`, makes the poll fail after the trigger has stored that answer for the feed URL. A 304 to the next conditional poll should still emit nothing and raise nothing, as section 2 of the decision file of {{h07}} has it for every 304 to a conditional poll.
+A 200 whose body is valid JSON but holds no list of alerts, such as `{}`, is stored as the answer for the feed URL, as R-CA-11 has it for a 200 whose body parses. A 304 to the next conditional poll should still emit nothing and raise nothing, as section 2 of the decision file of {{h07}} has it for every 304 to a conditional poll.
 
 ## Acceptance criteria
 
@@ -55,7 +55,6 @@ Scenario Outline: A 304 after a stored answer that holds no list of alerts
   And MET answers with status 200, content type "application/json;charset=UTF-8", Last-Modified "Thu, 03 Dec 2026 21:34:00 GMT" and the body <body>
   When n8n polls the trigger
   Then exactly one request is sent
-  And the poll raises an error
   When the clock reads 2026-12-03T21:46:00Z
   And MET answers with status 304, an empty body, Date "Thu, 03 Dec 2026 21:46:00 GMT" and Expires "Thu, 03 Dec 2026 21:47:10 GMT"
   And n8n polls the trigger
@@ -69,7 +68,7 @@ Scenario Outline: A 304 after a stored answer that holds no list of alerts
     | {"features":[{}]} |
 ```
 
-The answer of 21:35 and the 304 are described and not recorded. The answer of 21:35 has only the headers it names and `content-length`, and its body is the text of the row, uncompressed. Which error the poll of 21:35 raises is not checked.
+The answer of 21:35 and the 304 are described and not recorded. The answer of 21:35 has only the headers it names and `content-length`, and its body is the text of the row, uncompressed. What the poll of 21:35 emits or raises is not checked.
 
 The answer of 21:35 is valid JSON, which R-CA-11 lets replace the stored entry of the feed, and the `If-Modified-Since` of the last poll is its `Last-Modified`. It has no `Expires`, so its next allowed time is 21:45:00, the 10-minute minimum after it.
 
@@ -91,7 +90,7 @@ The change comes with tests that run every scenario above through the trigger, e
 
 - {{h07}} left open whether a 304 counts as the ids of the last full answer being present again. This issue keeps the choice made there for those ids.
 - What the trigger stores for each feed URL is {{m20}}.
-- Whether a body that is valid JSON but holds no list of alerts, such as `{}`, is unreadable or gives no alerts is not part of this issue. The specification does not say, as {{m19}} and {{m22}} note. Scenario 2 leaves the error of the poll that gets such a body unchecked.
+- Whether a body that is valid JSON but holds no list of alerts, such as `{}`, is unreadable or gives no alerts is not part of this issue. The specification does not say, as {{m19}} and {{m22}} note. Scenario 2 does not check what the poll that gets such a body emits or raises.
 
 ## References
 
