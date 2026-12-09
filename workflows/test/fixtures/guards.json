@@ -72,6 +72,14 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Publish the change?", 0]], [["Build the record", 0]]]
    },
+   "Claim a hand-back?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.claim !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Claim the hand-back", 0]], [["Find ready issues", 0]]]
+   },
+   "Claimed?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.claim_held === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Hand back?", 0]], [["Give back the claim quietly", 0]]]
+   },
    "Comment now?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.comment_now === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Comment on the hand-back", 0]], [["Note what Linear did", 0]]]
@@ -270,7 +278,7 @@
    },
    "Stopped unnoticed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.stopped !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Note the stopped hand-back", 0]], [["Find ready issues", 0]]]
+    "outputs": [[["Note the stopped hand-back", 0]], [["Give back the claim", 0]]]
    },
    "Take a slot?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.need === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -325,6 +333,7 @@
    "Assess the tests": [[["Tests fit?", 0]]],
    "Assess the update": [[["Update verified?", 0]]],
    "Check push": [[["Pushed?", 0]]],
+   "Check the claim": [[["Claimed?", 0]]],
    "Check the hand-back row": [[["Move asked?", 0]]],
    "Check the mark": [[["Marked?", 0]]],
    "Check the plan": [[["Plan valid?", 0]]],
@@ -334,7 +343,7 @@
    "Check the settling": [[["Settled?", 0]]],
    "Check the takeover": [[["Review taken up?", 0]]],
    "Check the update push": [[["Update pushed?", 0]]],
-   "Choose a hand-back": [[["Hand back?", 0]]],
+   "Choose a hand-back": [[["Claim a hand-back?", 0]]],
    "Close the budget": [[["Anything to settle?", 0]]],
    "Compose the gate": [[["Reuse possible?", 0]]],
    "Compose the review": [[["Start the review?", 0]]],
@@ -379,20 +388,24 @@
    "Check the send-back": [["Anything to send back?", 1], ["Send the changed issue back", 0]],
    "Check the tests": [["Plan valid?", 0], ["Recheck the tests?", 0]],
    "Choose a hand-back": [["Any to look at?", 1], ["Read the stop notices", 0]],
+   "Claim the hand-back": [["Claim a hand-back?", 0]],
    "Clear the stop switch": [["Stop asked?", 1]],
    "Comment on the hand-back": [["Comment now?", 0]],
    "Compose pull request": [["Open a pull request?", 0]],
    "Compose the gate": [["Ask the gate?", 0]],
    "Compose the route ask": [["Ask the router?", 0]],
-   "Find ready issues": [["Check what was written", 0], ["Look at open pull requests?", 1], ["Stopped unnoticed?", 1]],
+   "Find ready issues": [["Claim a hand-back?", 1], ["Give back the claim quietly", 0], ["Give back the claim", 0], ["Look at open pull requests?", 1]],
    "From a replay set?": [["Fault in the loop?", 1], ["Write the fault notice", 0]],
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
+   "Give back the claim": [["Check what was written", 0], ["Stopped unnoticed?", 1]],
+   "Give back the claim quietly": [["Claimed?", 1]],
    "Give back the slot of the freed holds": [["Told already?", 0]],
    "Give back the slot quietly": [["Check the ended handover", 0], ["Replay without a slot?", 1], ["Review taken up?", 1]],
    "Go on with the issue": [["Slot held?", 0]],
    "Go on?": [["Gate away in a live run?", 1]],
    "Hand back the issue": [["Move asked?", 0]],
+   "Hand back?": [["Claimed?", 0]],
    "Hand over the review": [["Review in an execution of its own?", 0]],
    "In conflict?": [["Merged?", 1]],
    "List open pull requests": [["Look at open pull requests?", 0]],

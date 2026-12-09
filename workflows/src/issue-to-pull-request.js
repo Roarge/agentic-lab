@@ -13,7 +13,7 @@ const BANDS = [
   [
     {
       title: 'Intake and the stop control',
-      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. A live execution reads the run slots first, passes over an issue that another live execution claims, and takes nothing while every slot is taken or the slots cannot be read. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. A live execution reads the run slots first, passes over an issue that another live execution claims, and takes nothing while every slot is taken or the slots cannot be read. A live execution that holds a slot to write, or to review a write, for an issue with no open pull request counts towards the limit on open pull requests with those already open. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.',
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
         ['Every five minutes', null, null, null, null, 'Clear the stop switch', 'Read the run slots'],
@@ -24,13 +24,13 @@ const BANDS = [
     },
     {
       title: 'Open pull requests',
-      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only once Linear has confirmed both. A hand-back that stops after three tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
+      text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. Before anything of a hand-back is written, the look claims its issue in the control service with a claim that holds no run slot, reads the issue\'s rows again and goes on only when none was written since it read them, so that two executions cannot both hand one pull request back. Without the claim it writes nothing. The claim is given back before an issue is chosen. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only once Linear has confirmed both. A hand-back that stops after three tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
-        [],
+        [null, null, null, null, null, null, null, null, null, 'Claim a hand-back?', 'Claim the hand-back', 'Read the hand-back rows', 'Check the claim', 'Claimed?', 'Give back the claim quietly'],
         ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Note the hand-back', 'Write the hand-back', 'Check the hand-back row'],
         [null, null, null, null, null, null, null, null, 'Read the stop notices', 'Move asked?', 'Hand back the issue', 'Read the move', 'Comment now?', 'Comment on the hand-back', 'Note what Linear did'],
-        [null, null, null, null, null, null, null, null, 'Stopped unnoticed?', 'Hand-back stopped?', 'Note the stopped hand-back', 'Write the hand-back notice', 'Check the notice', 'Write what Linear did', 'Check what was written']
+        [null, null, null, null, null, null, null, null, 'Stopped unnoticed?', 'Hand-back stopped?', 'Note the stopped hand-back', 'Write the hand-back notice', 'Check the notice', 'Write what Linear did', 'Check what was written', 'Give back the claim']
       ]
     }
   ],
@@ -891,10 +891,151 @@ return [{ json: {
   not_known: notKnown,
   hand_back: hand,
   stopped,
+  // The claim of the issue in the control service, taken before anything of a hand-back or of a stop is written (D-154).
+  // It holds no run slot, and its holder is the one this execution takes its slot under, as Ask for a slot makes it, so
+  // that When the loop fails gives it back by the execution's number.
+  claim: hand === null && stopped === null ? null : {
+    holder: 'e' + $execution.id + '-' + String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15),
+    issue_key: (hand || stopped).key,
+    stage: 'hand_back',
+    source: 'loop',
+  },
 } }];`
     }
   }
 });
+
+// A hand-back claims its issue in the control service before it writes anything (D-154, GitHub issue 181). The look read
+// the Run log before it chose, so two executions that look together could both hand the same pull request back. The claim
+// is one step in the control service, and the issue's rows are read again once it is held, so that a look that chose from a
+// reading another hand-back has since changed stands down. The claim holds no run slot, so a hand-back is never held up by
+// the runs that hold the slots.
+const claimAHandBack = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Claim a hand-back?', position: at('Claim a hand-back?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.claim !== null }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const claimTheHandBack = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Claim the hand-back', position: at('Claim the hand-back'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/slots/take'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.claim) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+// The issue's rows of the stage update as they are once the claim is held. A row the look did not read was written by
+// another execution since, which holds or held the claim before this one.
+const readTheHandBackRows = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the hand-back rows', position: at('Read the hand-back rows'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose a hand-back").first().json.claim.issue_key }}') },
+        { keyName: 'stage', condition: 'eq', keyValue: 'update' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
+const checkTheClaim = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the claim', position: at('Check the claim'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// The hand-back goes on only when the control service took this claim, for this holder and issue, and the issue has no row
+// of the stage update that the look did not read. Any other answer, none included, writes nothing of the hand-back: another
+// execution holds the issue, or handed it back since the look, and the next look decides again.
+const look = $('Choose a hand-back').first().json;
+const c = look.claim;
+const a = ran('Claim the hand-back') ? ($('Claim the hand-back').first().json || {}) : {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const taken = a.statusCode === 200 && b.taken === true && b.holder === c.holder && b.issue_key === c.issue_key && b.stage === c.stage && b.source === c.source;
+const before = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
+const now = $input.all().map((i) => i.json || {});
+const read = before !== null && !before.some((r) => r.error !== undefined) && !now.some((r) => r.error !== undefined);
+const seen = new Set((before || []).map((r) => String(r.id)));
+const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && !seen.has(String(r.id))) : [];
+const detail = !taken ? 'not claimed: ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode + (typeof b.code === 'string' ? ' ' + b.code : '') : 'no answer')
+  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' row(s) of the issue written since the look' : ''));
+return [{ json: { ...look, claim_held: detail === '', claim_detail: detail } }];`
+    }
+  }
+});
+
+const claimed = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Claimed?', position: at('Claimed?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.claim_held === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The claim is given back by its holder, before an issue is chosen, so that this execution may take a slot under the same
+// holder, for the issue it handed back among others. A release of a claim that is not held answers released false and
+// changes nothing, so a look that may not hold it gives it back as well. A release that fails leaves the claim to its lease,
+// and a take under the same holder is then refused, which ends this execution without a row.
+const claimReleaseOf = (name) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name, position: at(name),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/slots/release'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ holder: $("Choose a hand-back").first().json.claim.holder }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+// After a look that did not get the claim, or found the issue's rows changed. It writes nothing and goes on.
+const giveBackTheClaimQuietly = claimReleaseOf('Give back the claim quietly');
+// After the second row of a hand-back, or of a stop, is in the Run log.
+const giveBackTheClaim = claimReleaseOf('Give back the claim');
 
 const handBack = ifElse({
   version: 2.2,
@@ -1342,20 +1483,22 @@ const slotsAnswer = $input.first().json || {};
 const slots = slotsAnswer.statusCode === 200 && slotsAnswer.body && typeof slotsAnswer.body === 'object' ? slotsAnswer.body : null;
 const leases = slots && slots.state === 'ok' && Number.isInteger(slots.limit) && slots.limit >= 1 && Array.isArray(slots.held)
   && slots.held.every((l) => l && typeof l === 'object' && typeof l.issue_key === 'string') ? slots.held : null;
-const claimed = new Set((leases || []).filter((l) => l.claimed === true).map((l) => l.issue_key));
+const claimedKeys = new Set((leases || []).filter((l) => l.claimed === true).map((l) => l.issue_key));
+// The claim of a hand-back holds no slot (D-154), and only the leases that hold one count against the limit.
+const slotLeases = (leases || []).filter((l) => l.slot !== false);
 let issue;
 let pull = null;
 let resume = false;
-if (!replay && (leases === null || leases.length >= slots.limit)) return [];
+if (!replay && (leases === null || slotLeases.length >= slots.limit)) return [];
 if (replay) {
   issue = res.data.issue;
   // A replay takes an issue of the loop's own team and no other.
   if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);
-} else if (res.data.busy.nodes.some((i) => !claimed.has(i.identifier))) {
+} else if (res.data.busy.nodes.some((i) => !claimedKeys.has(i.identifier))) {
   // An issue In Progress that no slot claims may wait for the review of its change, which runs in an execution of its own
   // after CI (D-092), and Pick one issue takes it up only when the Run log says so. Any other was left by an execution
   // that stopped, and stops the execution there, so that a person looks first (D-152). One that a slot claims is at work.
-  issue = res.data.busy.nodes.find((i) => !claimed.has(i.identifier));
+  issue = res.data.busy.nodes.find((i) => !claimedKeys.has(i.identifier));
   resume = true;
 } else {
   // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
@@ -1363,9 +1506,16 @@ if (replay) {
   if (!look || look.known !== true) return [];
   const open = new Map(look.pull_requests.map((p) => [p.key, p]));
   const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-  let ready = res.data.ready.nodes.filter((i) => !blocked(i) && !claimed.has(i.identifier));
+  let ready = res.data.ready.nodes.filter((i) => !blocked(i) && !claimedKeys.has(i.identifier));
+  // A live execution that holds a slot to write, or to review a write, opens a pull request at its end, so it counts with
+  // those open already (D-154, GitHub issue 182). One for an issue whose pull request is open is counted once, as open: an
+  // update, the review of an update, and a write between the opening of its pull request and the release of its slot. A
+  // plan, a replay and the claim of a hand-back open none.
+  const limit = config.merge.open_pull_requests;
+  const writing = (leases || []).filter((l) => l.claimed === true && l.source === 'loop' && (l.stage === 'write' || l.stage === 'review') && !open.has(l.issue_key)).length;
+  const atLimit = look.at_limit === true || (limit > 0 && (Number.isInteger(look.count) ? look.count : 0) + writing >= limit);
   // At the limit on open pull requests no new issue is taken, and those that have one are still brought up to date.
-  if (look.at_limit) ready = ready.filter((i) => open.has(i.identifier));
+  if (atLimit) ready = ready.filter((i) => open.has(i.identifier));
   // An issue whose pull request waits to be brought up to date goes first.
   ready.sort((a, b) => (open.has(b.identifier) ? 1 : 0) - (open.has(a.identifier) ? 1 : 0) || a.number - b.number);
   if (ready.length === 0) return [];
@@ -7640,15 +7790,21 @@ const lookLane = lookAtOpenPullRequests
 // label and the move to Todo are asked for first, and the comment only once Linear has confirmed both. A hand-back that
 // stops after its last try writes a notice before its second row. A stop whose try ended before either is noticed by the
 // next look, through the same nodes.
+// Nothing of a hand-back or of a stop is written before its issue is claimed and its rows are read again (D-154). A look
+// without the claim gives back what it may hold and goes on to choose an issue, and so does one with nothing to claim.
 const afterLook = chooseAHandBack.to(
-  handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
-    .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(findReadyIssues))
+  claimAHandBack
+    .onTrue(claimTheHandBack.to(readTheHandBackRows).to(checkTheClaim).to(claimed
+      .onTrue(handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
+        .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(giveBackTheClaim)))
+      .onFalse(giveBackTheClaimQuietly.to(findReadyIssues))))
+    .onFalse(findReadyIssues)
 );
 const afterMove = readTheMove.to(commentNow.onTrue(commentOnTheHandBack.to(noteWhatLinearDid)).onFalse(noteWhatLinearDid));
 const afterHandBack = noteWhatLinearDid.to(
   handBackStopped.onTrue(noteTheStoppedHandBack.to(writeTheHandBackNotice).to(checkTheNotice).to(writeWhatLinearDid)).onFalse(writeWhatLinearDid)
 );
-const afterSecondRow = writeWhatLinearDid.to(checkWhatWasWritten).to(findReadyIssues);
+const afterSecondRow = writeWhatLinearDid.to(checkWhatWasWritten).to(giveBackTheClaim).to(findReadyIssues);
 
 // An update. A merge without a conflict goes to its checks. A conflict is held for and settled by a writer first, and the
 // writer's run is followed by the same nodes as any other run. An update that found its branch up to date ends here.

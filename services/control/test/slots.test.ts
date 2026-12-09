@@ -38,7 +38,7 @@ describe('taking a slot', () => {
       const s = new RunSlots(dir, 2, { now: clock.now });
       const one = s.take(live(H1, 'ROA-1'));
       assert.equal(one.status, 200);
-      assert.deepEqual(one.body, { taken: true, duplicate: false, holder: H1, issue_key: 'ROA-1', claimed: true, stage: 'write', source: 'loop', since: T0, expires_at: new Date(Date.parse(T0) + LEASE_MS).toISOString(), held: 1, limit: 2 });
+      assert.deepEqual(one.body, { taken: true, duplicate: false, holder: H1, issue_key: 'ROA-1', claimed: true, slot: true, stage: 'write', source: 'loop', since: T0, expires_at: new Date(Date.parse(T0) + LEASE_MS).toISOString(), held: 1, limit: 2 });
       assert.equal(s.take(live(H2, 'ROA-2')).status, 200);
       const before = readFileSync(path.join(dir, SLOTS_FILE), 'utf8');
       const third = s.take(live(H3, 'ROA-3'));
@@ -157,6 +157,122 @@ describe('giving a slot back', () => {
   });
 });
 
+// A hand-back claims its issue without a slot (D-154, GitHub issue 181). Two executions that look at the open pull
+// requests together could otherwise both hand the same one back, since each reads the Run log before either writes.
+const handBack = (holder: string, key: string): TakeRequest => ({ holder, issue_key: key, stage: 'hand_back', source: 'loop' });
+const H4 = 'e104-20261209T100003';
+
+describe('a claim without a slot', () => {
+  it('claims the issue of a hand-back while every slot is taken, and holds no slot', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 1, { now: clockAt(T0).now });
+      assert.equal(s.take(live(H1, 'ROA-1')).status, 200);
+      const claim = s.take(handBack(H2, 'ROA-5'));
+      assert.equal(claim.status, 200);
+      assert.deepEqual(claim.body, { taken: true, duplicate: false, holder: H2, issue_key: 'ROA-5', claimed: true, slot: false, stage: 'hand_back', source: 'loop', since: T0,
+        expires_at: new Date(Date.parse(T0) + LEASE_MS).toISOString(), held: 1, limit: 1 });
+      const read = s.view().body['held'] as { holder: string; slot: boolean }[];
+      assert.deepEqual(read.map((l) => [l.holder, l.slot]), [[H1, true], [H2, false]]);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('refuses a second hand-back of the same issue, and a live take of it, until the first is given back', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 2, { now: clockAt(T0).now });
+      assert.equal(s.take(handBack(H1, 'ROA-5')).status, 200);
+      const again = s.take(handBack(H2, 'ROA-5'));
+      assert.equal(again.status, 409);
+      assert.equal(again.body['code'], 'issue_claimed');
+      assert.equal(again.body['held'], 0);
+      assert.equal(s.take(live(H3, 'ROA-5', 'update')).body['code'], 'issue_claimed');
+      // A replay of the issue claims nothing and still runs.
+      assert.equal(s.take(replay(H4, 'ROA-5')).status, 200);
+      assert.equal(s.release({ holder: H1 }).body['released'], true);
+      assert.equal(s.take(handBack(H2, 'ROA-5')).status, 200);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('refuses a hand-back of an issue a live execution holds with its slot', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 2, { now: clockAt(T0).now });
+      assert.equal(s.take(live(H1, 'ROA-5', 'update')).status, 200);
+      const r = s.take(handBack(H2, 'ROA-5'));
+      assert.equal(r.status, 409);
+      assert.equal(r.body['code'], 'issue_claimed');
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('counts no claim without a slot against the limit, in the take and in its answer', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 1, { now: clockAt(T0).now });
+      assert.equal(s.take(handBack(H1, 'ROA-5')).status, 200);
+      const taken = s.take(live(H2, 'ROA-6'));
+      assert.equal(taken.status, 200);
+      assert.equal(taken.body['held'], 1);
+      const full = s.take(live(H3, 'ROA-7'));
+      assert.equal(full.body['code'], 'no_slot');
+      assert.equal(full.body['held'], 1);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('lets one execution claim a hand-back and, once it has given it back, take a slot under the same holder', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 1, { now: clockAt(T0).now });
+      assert.equal(s.take(handBack(H1, 'ROA-5')).status, 200);
+      assert.equal(s.take(live(H1, 'ROA-5', 'update')).body['code'], 'holder_differs');
+      assert.equal(s.release({ holder: H1 }).body['released'], true);
+      assert.equal(s.take(live(H1, 'ROA-5', 'update')).status, 200);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('holds at most 16 claims without a slot, beside 16 slots, and reads them all back after a restart', () => {
+    const dir = tempDir();
+    try {
+      const clock = clockAt(T0);
+      const s = new RunSlots(dir, MAX_RUNS_AT_ONCE, { now: clock.now });
+      for (let i = 0; i < MAX_RUNS_AT_ONCE; i += 1) {
+        assert.equal(s.take(live(`e${String(300 + i)}-20261209T100000`, `ROA-${String(100 + i)}`)).status, 200);
+        assert.equal(s.take(handBack(`e${String(400 + i)}-20261209T100000`, `ROA-${String(200 + i)}`)).status, 200);
+      }
+      const more = s.take(handBack('e500-20261209T100000', 'ROA-300'));
+      assert.equal(more.status, 409);
+      assert.equal(more.body['code'], 'no_claim');
+      assert.equal(more.body['taken'], false);
+      const again = new RunSlots(dir, MAX_RUNS_AT_ONCE, { now: clock.now });
+      assert.equal(again.state, 'ok');
+      assert.equal((again.view().body['held'] as unknown[]).length, 2 * MAX_RUNS_AT_ONCE);
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('frees a claim without a slot by the execution number, as the workflow for a failed execution knows it', () => {
+    const dir = tempDir();
+    try {
+      const s = new RunSlots(dir, 1, { now: clockAt(T0).now });
+      assert.equal(s.take(handBack('e64-20261209T095900', 'ROA-5')).status, 200);
+      assert.deepEqual(s.release({ execution: 'e64' }).body, { released: true, holders: ['e64-20261209T095900'], written: true });
+    } finally {
+      cleanup(dir);
+    }
+  });
+});
+
 describe('the file', () => {
   it('keeps the leases across a restart', () => {
     const dir = tempDir();
@@ -197,6 +313,10 @@ describe('the file', () => {
     ['a lease longer than 70 minutes', JSON.stringify({ leases: [{ holder: H1, issue_key: 'ROA-1', stage: 'write', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.001Z' }] })],
     ['two leases of one holder', JSON.stringify({ leases: [1, 2].map(() => ({ holder: H1, issue_key: 'ROA-1', stage: 'write', source: 'replay', since: T0, expires_at: '2026-12-09T11:10:00.000Z' })) })],
     ['two live claims of one issue', JSON.stringify({ leases: [H1, H2].map((holder) => ({ holder, issue_key: 'ROA-1', stage: 'write', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' })) })],
+    ['a hand-back and a live slot claiming one issue', JSON.stringify({ leases: [['write', H1], ['hand_back', H2]].map(([stage, holder]) => ({ holder, issue_key: 'ROA-1', stage, source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' })) })],
+    ['a hand-back of a replay', JSON.stringify({ leases: [{ holder: H1, issue_key: 'ROA-1', stage: 'hand_back', source: 'replay', since: T0, expires_at: '2026-12-09T11:10:00.000Z' }] })],
+    ['more than 16 slots', JSON.stringify({ leases: Array.from({ length: 17 }, (_, i) => ({ holder: `e${String(300 + i)}-20261209T100000`, issue_key: `ROA-${String(100 + i)}`, stage: 'write', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' })) })],
+    ['more than 16 claims without a slot', JSON.stringify({ leases: Array.from({ length: 17 }, (_, i) => ({ holder: `e${String(300 + i)}-20261209T100000`, issue_key: `ROA-${String(100 + i)}`, stage: 'hand_back', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' })) })],
   ] as const) {
     it(`refuses every take while the file holds ${name}, keeps the file and still answers a read`, () => {
       const dir = tempDir();
@@ -358,6 +478,28 @@ describe('the slot routes', () => {
     }
   });
 
+  it('two hand-backs of one pull request at once, with every slot taken: one claims its issue and the other is refused', async () => {
+    const c = await startControl(tempDir(), {}, {}, { runsAtOnce: 1 });
+    try {
+      assert.equal((await call(`${c.url}/slots/take`, 'POST', live(H1, 'ROA-1'))).status, 200);
+      const one = heldRequest(c.url, '/slots/take', JSON.stringify(handBack(H2, 'ROA-12')));
+      const two = heldRequest(c.url, '/slots/take', JSON.stringify(handBack(H3, 'ROA-12')));
+      await Promise.all([one.started, two.started]);
+      await pause(100);
+      one.finish();
+      two.finish();
+      const answers = await Promise.all([one.reply, two.reply]);
+      assert.deepEqual(answers.map((a) => a.status).sort(), [200, 409]);
+      assert.match(answers.find((a) => a.status === 200)?.text ?? '', /"claimed":true,"slot":false,"stage":"hand_back"/);
+      assert.match(answers.find((a) => a.status === 409)?.text ?? '', /"code":"issue_claimed"/);
+      const held = (await call(`${c.url}/slots`, 'GET')).body['held'] as { issue_key: string; slot: boolean }[];
+      assert.deepEqual(held.map((l) => [l.issue_key, l.slot]), [['ROA-1', true], ['ROA-12', false]]);
+    } finally {
+      await c.close();
+      cleanup(c.dataDir);
+    }
+  });
+
   it('twenty at once against a limit of 3: three are taken', async () => {
     const c = await startControl(tempDir(), {}, {}, { runsAtOnce: 3 });
     try {
@@ -377,7 +519,7 @@ describe('the slot routes', () => {
       const taken = await call(`${c.url}/slots/take`, 'POST', live(H1, 'ROA-1'));
       assert.equal(taken.status, 200);
       const read = await call(`${c.url}/slots`, 'GET');
-      assert.deepEqual(read.body, { limit: 2, lease_minutes: 70, state: 'ok', held: [{ holder: H1, issue_key: 'ROA-1', claimed: true, stage: 'write', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' }] });
+      assert.deepEqual(read.body, { limit: 2, lease_minutes: 70, state: 'ok', held: [{ holder: H1, issue_key: 'ROA-1', claimed: true, slot: true, stage: 'write', source: 'loop', since: T0, expires_at: '2026-12-09T11:10:00.000Z' }] });
       const health = await call(`${c.url}/healthz`, 'GET');
       assert.equal(health.body['slots'], 'ok');
       assert.equal(health.body['runs_at_once'], 2);
@@ -431,9 +573,10 @@ describe('the slot routes', () => {
         [{ ...live(H1, 'ROA-1'), holder: 'e0-20261209T100000' }, 'body.holder is not in the accepted form'],
         [{ ...live(H1, 'ROA-1'), issue_key: 'roa-1' }, 'body.issue_key is not in the accepted form'],
         [{ holder: H1, stage: 'write', source: 'loop' }, 'body.issue_key must be a string'],
-        [{ ...live(H1, 'ROA-1'), stage: 'gate' }, 'body.stage must be one of plan, write, update, review'],
+        [{ ...live(H1, 'ROA-1'), stage: 'gate' }, 'body.stage must be one of plan, write, update, review, hand_back'],
         [{ ...live(H1, 'ROA-1'), source: 'probe' }, 'body.source must be one of loop, replay'],
         [{ ...replay(H1, 'ROA-1'), stage: 'plan' }, 'body.stage of a replay must be write'],
+        [{ ...replay(H1, 'ROA-1'), stage: 'hand_back' }, 'body.stage of a replay must be write'],
         [[], 'body must be a JSON object'],
       ];
       for (const [body, error] of bad) {

@@ -236,9 +236,14 @@ const NEVER_EMPTY = {
   'Plan the settling spend': 'it always holds the settling run',
   'Close the budget': 'it gives { none: true } when there is nothing to close',
   'Check the row': 'it passes on what Write run log gave, an insert that always gives an item',
+  'Check the notice': 'it passes on the one row of Note what Linear did, or the one row the look made for a stop',
 };
-const emptyEnds = [...afterTake].filter((n) => !RELEASES.includes(n)).flatMap((n) => {
+// The claim of a hand-back is a take too (D-154), so the same holds between it and the release of the claim.
+const CLAIM_RELEASES = ['Give back the claim', 'Give back the claim quietly'];
+const afterClaim = reach(['Claim the hand-back'], (n) => CLAIM_RELEASES.includes(n));
+const emptyEndsOf = (span, releases) => [...span].filter((n) => !releases.includes(n)).flatMap((n) => {
   const x = g.node(n);
+  if (!x) return [n + ': no such node'];
   if (x.type === 'n8n-nodes-base.dataTable') return x.parameters.operation === 'insert' || x.alwaysOutputData === true ? [] : [n + ': a ' + x.parameters.operation + ' that may give no item'];
   if (x.type !== 'n8n-nodes-base.code') return [];
   const top = String(x.parameters.jsCode).split('\n').filter((l) => /^(if \(.*\) )?return\b/.test(l));
@@ -246,7 +251,11 @@ const emptyEnds = [...afterTake].filter((n) => !RELEASES.includes(n)).flatMap((n
   if (top.some((l) => /^return\b(?!\s*\[)/.test(l)) && !NEVER_EMPTY[n]) return [n + ': returns a list it builds, which may be empty'];
   return [];
 });
+const emptyEnds = emptyEndsOf(afterTake, RELEASES);
 ok('no node between a take and its release can end the execution by giving no item', emptyEnds.length === 0, shown(emptyEnds));
+const claimEmptyEnds = emptyEndsOf(afterClaim, CLAIM_RELEASES);
+ok('nor between the claim of a hand-back and its release, which spans every node of the hand-back', has(F, 'Claim the hand-back') && afterClaim.has('Write what Linear did')
+  && afterClaim.has('Write the hand-back notice') && claimEmptyEnds.length === 0, shown([afterClaim.size, claimEmptyEnds]));
 const close = attempt(() => run(code('Close the budget'), { 'Build the record': { row: {} } }, [{}]).map((i) => i.json));
 ok('Close the budget gives an item when there is nothing to close', Array.isArray(close) && close.length === 1 && close[0].none === true, shown(close));
 const spendConfig = { models: { 'claude-haiku-5-5': { provider: 'anthropic', prices: { input: 1, output: 5 } }, 'claude-opus-5-5': { provider: 'anthropic', prices: { input: 5, output: 25 } },
