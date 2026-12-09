@@ -1894,11 +1894,11 @@ if (pick.attempts_used !== true && pick.tests_not_agreed !== true) {
   }
 }
 const providers = [...new Set(asks.filter((p) => p !== ''))].sort();
-// The rows of the last day, newest first, whatever the read gave. A time after now, which no row should have, counts as now,
-// so that a wrong clock cannot pause a provider past the minutes.
-const timeOf = (r) => Math.min(Date.parse(String(r.finished_at || r.started_at || '')), now);
+// The rows of the last day, newest first, whatever the read gave. A row dated after now, which no row should be, is left out,
+// so that a wrong clock can neither pause a provider nor keep a pause alive. Once its time has passed it counts as any row.
+const timeOf = (r) => Date.parse(String(r.finished_at || r.started_at || ''));
 const rows = (ran('Read the recent rows') ? $('Read the recent rows').all().map((i) => i.json || {}) : [])
-  .filter((r) => Number.isSafeInteger(Number(r.id)) && Number(r.id) > 0 && Number.isFinite(timeOf(r)) && now - timeOf(r) < DAY)
+  .filter((r) => Number.isSafeInteger(Number(r.id)) && Number(r.id) > 0 && Number.isFinite(timeOf(r)) && timeOf(r) <= now && now - timeOf(r) < DAY)
   .sort((a, b) => Number(b.id) - Number(a.id));
 const named = (v, p) => String(v || '').split(',').map((x) => x.trim()).includes(p);
 // The newest run of tries without an answer from p, newest first: the rows that name it as away, from the newest row that
@@ -1911,7 +1911,7 @@ const runOf = (p) => {
   }
   return streak;
 };
-// Whether the newest row that asked p is one in which it answered.
+// Whether the newest row that asked p is one in which it answered. A row in which it answered and then went away is not.
 const answersNow = (p) => {
   const r = rows.find((x) => named(x.provider_away, p) || named(x.providers_answered, p));
   return r !== undefined && !named(r.provider_away, p) ? r : null;
@@ -1926,6 +1926,13 @@ const openPause = (p) => {
   const mine = told.filter((n) => ofProvider(n, p));
   return mine.length > 0 && mine[mine.length - 1].event === 'provider_paused' ? mine[mine.length - 1] : null;
 };
+// An open notice still tells of the run of tries now under way only while that run reaches back to the notice, or to the start
+// of the rows read with no more than a pause and an hour between them. A run that began well after the notice, once the run
+// it told of has aged out of the day, is a new outage and gets a notice of its own, even when no notice said the provider
+// was back in between.
+const GAP = (pp.minutes + 60) * 60000;
+const stillTold = (open, streak) => open !== null && streak.length > 0
+  && timeOf(streak[streak.length - 1]) <= Math.max(Date.parse(String(open.at || '')) || 0, now - DAY) + GAP;
 const at = new Date(now).toISOString();
 const noticeOf = (event, text) => ({ at, event, text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false });
 const when = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
@@ -1949,7 +1956,7 @@ if (pick.replay !== true) {
     const until = timeOf(lastRow) + pp.minutes * 60000;
     if (pp.minutes === 0 || now >= until) continue;
     if (paused === null) paused = { provider: p, until: new Date(until).toISOString() };
-    if (open === null) notices.push(noticeOf('provider_paused', streak.length + ' executions in a row ended for want of an answer from the provider ' + p + ', from row '
+    if (!stillTold(open, streak)) notices.push(noticeOf('provider_paused', streak.length + ' executions in a row ended for want of an answer from the provider ' + p + ', from row '
       + Number(firstRow.id) + ' to row ' + Number(lastRow.id) + ', the last at ' + when(timeOf(lastRow)) + '. Since ' + pp.after_executions + ' executions in a row pause it, the loop takes no work that needs '
       + p + ' until ' + when(until) + ', ' + pp.minutes + ' minutes after the last of them, and writes no row while it waits. A try after that which gets no answer either pauses it again,'
       + ' and no further notice is written until the provider answers. To end the pause early, set provider_pause.minutes to 0 in config/loop.yaml, build the configuration and push it.'));
@@ -6891,7 +6898,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const record = $('Build the record').first().json;
   // A takeover's row is written before its report, whatever its stage (D-104). The report was not sent, and the handover
   // row it names is still at reviewing. Where the report would have put the issue is read from the report itself.
-  const states = pick.takeover ? $('Parse configuration').first().json.config.linear.states : {};
+  const states = pick.takeover || record.cause === 'run_no_answer' ? $('Parse configuration').first().json.config.linear.states : {};
   const report = record.report && typeof record.report === 'object' ? record.report : null;
   const vars = report && report.variables && typeof report.variables === 'object' ? report.variables : {};
   const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
@@ -6902,10 +6909,13 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
       + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would
       + ' Enter the row below with its review_of, and remove the workspace.'
+    // An execution whose model gave no answer was marked In Progress, and its report went after the row, so nothing was sent.
+    : record.cause === 'run_no_answer' && pick.replay !== true ? ' Nothing was said in Linear about this ' + (pick.stage === 'update' ? 'update' : 'attempt')
+      + ', whose model gave no answer, and the issue is still In Progress with the ready label.'
+      + (pick.no_answer_back === true ? ' Move it back to Todo by hand.' : (pick.stage === 'update' ? ' The report would have failed the update.' : '') + would)
     : pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
-      : record.cause === 'run_no_answer' && pick.replay !== true && pick.no_answer_back === true ? ' Nothing was said in Linear about this attempt, whose model gave no answer, and the issue is still In Progress with the ready label. Move it back to Todo by hand.'
       : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
