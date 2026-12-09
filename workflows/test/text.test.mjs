@@ -13,7 +13,7 @@ const MODULE = readFileSync(HELPERS_FILE, 'utf8');
 const emoji = String.fromCodePoint(0x1f600);
 const tick = String.fromCharCode(96);
 
-ok('the module holds the ten helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'handed', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays']));
+ok('the module holds the eleven helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'handed', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays', 'diffFiles']));
 ok('the module loads as a module, with each helper exported', await import('../src/lib/text.js').then((m) => [...helpers.keys()].every((k) => k in m)));
 ok('no helper holds a four-digit escape that n8n would turn into the character', [...helpers.values()].every((h) => changedOnTheWay(h.comment + h.body).length === 0));
 
@@ -133,7 +133,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the six sources name the helpers 90 times between them: cut 40, ran 32, handed 5, the words for a weakened check 3, inert, plainInert, shown and clean 2 each, plainName and keysInert once', named === 90, String(named));
+ok('the six sources name the helpers 92 times between them: cut 40, ran 32, handed 5, the words for a weakened check 3, inert, plainInert, shown, clean and diffFiles 2 each, plainName and keysInert once', named === 92, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));

@@ -3253,6 +3253,7 @@ const checkThePlan = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: cut
+// text.js: diffFiles
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
@@ -3266,14 +3267,11 @@ else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = cut(JSON.strin
 else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
 else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
 else {
-  // Every test the plan names has to be in the files that were committed.
-  const added = {};
-  let current = '';
-  for (const line of d.diff.split('\\n')) {
-    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
-    if (m) { current = m[2]; added[current] = []; continue; }
-    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));
-  }
+  // Every test the plan names has to be in the files that were committed. A file whose path git quoted is read back, and the
+  // lines of a file are never counted for the file before it (D-137).
+  const added = Object.create(null);
+  const listed = Array.isArray(d.files) ? d.files.map((f) => f && f.path) : null;
+  for (const f of diffFiles(d.diff, listed)) if (f.path !== null) added[f.path] = (added[f.path] || []).concat(f.added);
   const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;
   const missing = [];
   for (const c of b.value.criteria) {
@@ -5130,6 +5128,7 @@ const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).spl
 // the team, keeps the sketch out.
 // text.js: clean
 // text.js: keysInert
+// text.js: diffFiles
 const authorLines = (assess.summary || '').split(/\\r\\n|[\\r\\n\\v\\f]/);
 const heading = (l) => /^#{1,6}(?:\\s|$)/.test(l.trim());
 const partAt = (title) => {
@@ -5195,21 +5194,12 @@ const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocki
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
-// What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
+// What the change touches, counted from the diff the review was given. Each file starts at its header, a path git quoted is
+// read back to the text the runner lists it under, and a file whose path cannot be read is counted for no file (D-137).
 const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
 const diff = got && got.statusCode === 200 && got.body && typeof got.body.diff === 'string' ? got.body.diff : '';
-const touched = [];
-let file = null;
-let inHunk = false;
-for (const line of diff.split('\\n')) {
-  const head = new RegExp('^diff --git a/(.+) b/(.+)$').exec(line);
-  if (head) { file = { path: head[2], added: 0, deleted: 0 }; touched.push(file); inHunk = false; continue; }
-  if (!file) continue;
-  if (line.startsWith('@@')) { inHunk = true; continue; }
-  if (!inHunk) continue;
-  if (line.startsWith('+')) file.added += 1;
-  else if (line.startsWith('-')) file.deleted += 1;
-}
+const listed = got && got.body && Array.isArray(got.body.files) ? got.body.files.map((f) => f && f.path) : null;
+const touched = diffFiles(diff, listed).filter((f) => f.path !== null).map((f) => ({ path: f.path, added: f.added.length, deleted: f.deleted }));
 const isTest = (p) => p.startsWith('test/');
 // Where a file sits, by its first folder.
 const folders = {};
