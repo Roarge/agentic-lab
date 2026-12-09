@@ -2620,4 +2620,4 @@ Points were set aside where the requirements or a decision file leave them open:
 - Each failing run is checked for the message it gives now and not for an error class, so the choice of error stays open.
 - Graded simple, as the change is the handling of one failure in two calls in one file. h03, h07, h06, h02 and h01 own the requirements it verifies and are reached through m34, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 66 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 66 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-99 and put in Todo with the ready label.

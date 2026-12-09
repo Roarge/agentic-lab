@@ -302,6 +302,9 @@ issues:
   m39:
     key: ROA-98
     uuid: 52ffab34-6f14-4a28-a6a0-c375fac2631d
+  m40:
+    key: ROA-99
+    uuid: af9c0e69-9583-4c44-9f1e-dc799d5c2827
 relations:
 - - h01
   - h02
@@ -557,6 +560,10 @@ relations:
   - m33
 - - m34
   - m36
+- - m34
+  - m40
+- - m38
+  - m40
 - - s01
   - m03
 - - s01
