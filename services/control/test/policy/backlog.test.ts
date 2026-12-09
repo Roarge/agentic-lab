@@ -90,9 +90,9 @@ describe('the policy over the backlog', () => {
   // 51 since m23, m24 and m25 (D-115), 53 since m26 and m27 (D-117), 55 since m28 and m29
   // (D-119), 56 since m30 (D-120), 57 since m31 (D-121), 58 since m32 (D-122), 59 since m33
   // (D-123), 60 since m34 (D-124), 61 since m35 (D-125), 62 since m36 (D-126), 63 since m37
-  // (D-127), 64 since m38 (D-128) and 65 since m39 (D-129).
-  it('reads all 65 issue texts', () => {
-    assert.equal(files.length, 65);
+  // (D-127), 64 since m38 (D-128), 65 since m39 (D-129) and 66 since m40 (D-130).
+  it('reads all 66 issue texts', () => {
+    assert.equal(files.length, 66);
   });
 
   for (const f of files) {
