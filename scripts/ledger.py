@@ -5,6 +5,8 @@
   scripts/ledger.py open                          the reservations that are still held
   scripts/ledger.py settle <ref> <provider> <usd> count a spend, with or without a reservation
   scripts/ledger.py ack <provider>                say that a crossed notice line has been passed on
+  scripts/ledger.py slots                         the run slots that are held, and until when (D-151)
+  scripts/ledger.py release-slot <holder>         give back the run slot of an execution that holds it no longer
 
 The ledger belongs to the control service, which listens on the loop
 network only, so every request is made from inside its container with
@@ -14,6 +16,11 @@ network only, so every request is made from inside its container with
 ref that says what it is, and how a reservation that a broken execution
 left held is closed, at the amount held. A settled amount is never
 lowered, so check the figure first.
+
+`release-slot` gives back a run slot that an execution which stopped could not
+give back itself, so that the loop need not wait for the lease to run out. The
+holder is as `slots` lists it, such as e645-20261204T074610. Check first that
+the execution has ended.
 """
 import json
 import re
@@ -96,6 +103,27 @@ def main():
         status, answer = call("POST", "/ledger/settle", body)
         print(status, json.dumps(answer))
         sys.exit(0 if status == 200 else 1)
+    if args == ["slots"]:
+        status, body = call("GET", "/slots")
+        if status != 200:
+            sys.exit(f"status {status}: {json.dumps(body)}")
+        held = body.get("held", [])
+        print(f"{len(held)} of {body['limit']} run slots held, a lease lasts {body['lease_minutes']} minutes, file {body['state']}")
+        if body["state"] == "unreadable":
+            print("no slot is given until a person has looked at slots.json in the control service's data directory, as the runbook says")
+        elif body["state"] == "unwritable":
+            print("no slot is given until the control service restarts, since its file of slots could not be written")
+        for lease in held:
+            claim = " claimed" if lease["claimed"] else ""
+            print(f"{lease['since']}  until {lease['expires_at']}  {lease['holder']}  {lease['issue_key']}{claim}  {lease['stage']} {lease['source']}")
+        return
+    if len(args) == 2 and args[0] == "release-slot":
+        if not re.fullmatch(r"e[1-9][0-9]{0,19}-[0-9]{8}T[0-9]{6}", args[1]):
+            sys.exit("the holder is not in the form scripts/ledger.py slots lists, such as e645-20261204T074610")
+        status, answer = call("POST", "/slots/release", json.dumps({"holder": args[1]}))
+        print(status, json.dumps(answer))
+        # A release the file did not take holds again after a restart, until the lease runs out.
+        sys.exit(0 if status == 200 and answer.get("written") is True else 1)
     if len(args) == 2 and args[0] == "ack":
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", args[1]):
             sys.exit("the provider is not in the expected form")

@@ -5,6 +5,7 @@
 import { isRecord, JsonNumber, MAX_MODEL_OUTPUT } from './json.js';
 import { isModelNote, isRef, isSourceNote, LEDGER_TEXT, MAX_AMOUNT_TEXT, MAX_REQUEST_USD, type LedgerRequest } from './ledger.js';
 import { changePathProblem, isIssueKey, pathProblem } from './paths.js';
+import { EXECUTION, HOLDER, SLOT_SOURCES, SLOT_STAGES, type ReleaseRequest, type TakeRequest } from './slots.js';
 import type { ChangedFile, FileStatus, Issue } from './policy.js';
 
 export class ValidationError extends Error {
@@ -284,4 +285,26 @@ export function parseReleaseRequest(input: unknown): string {
 
 export function parseAckRequest(input: unknown, isProvider: (name: string) => boolean): string {
   return provider(fields(input, 'body', ['provider']), isProvider);
+}
+
+// ---------------------------------------------------------------- run slots
+
+/** A take of a run slot: the holder, the issue, the stage and the source. A replay writes and does nothing else. */
+export function parseTakeRequest(input: unknown): TakeRequest {
+  const obj = fields(input, 'body', ['holder', 'issue_key', 'stage', 'source']);
+  const holder = str(obj, 'holder', 'body', 1, 40, { test: (v) => HOLDER.test(v) });
+  const key = str(obj, 'issue_key', 'body', 1, 20, { test: isIssueKey });
+  const stage = oneOf(obj, 'stage', 'body', SLOT_STAGES);
+  const source = oneOf(obj, 'source', 'body', SLOT_SOURCES);
+  if (source === 'replay' && stage !== 'write') throw new ValidationError('body.stage of a replay must be write');
+  return { holder, issue_key: key, stage, source };
+}
+
+/** A release of a run slot, by its holder or by the execution's number, one of the two. */
+export function parseSlotReleaseRequest(input: unknown): ReleaseRequest {
+  const obj = fields(input, 'body', ['holder', 'execution']);
+  const hasHolder = Object.hasOwn(obj, 'holder');
+  if (hasHolder === Object.hasOwn(obj, 'execution')) throw new ValidationError('body must name a holder or an execution, and not both');
+  if (hasHolder) return { holder: str(obj, 'holder', 'body', 1, 40, { test: (v) => HOLDER.test(v) }) };
+  return { execution: str(obj, 'execution', 'body', 1, 21, { test: (v) => EXECUTION.test(v) }) };
 }
