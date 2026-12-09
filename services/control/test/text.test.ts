@@ -81,14 +81,25 @@ describe('cost on hostile text', () => {
     // Each function is timed on its own between a text and one four times as
     // long, and not against a limit in milliseconds. A limit of 3 seconds on
     // all of them together failed once, after 4,968 ms, while other builds ran
-    // on the same machine, and a loaded machine slows both lengths alike.
-    // Linear work grows about four times and quadratic work sixteen times. A
-    // total let a quadratic fault in one function hide behind the others: a
-    // slice of the words at every fourth position in containsPhrase made it
-    // 11.6 times slower in a review, and the total passed 2 of 3 runs. Each length keeps its
-    // fastest of three rounds, so a round that another process interrupted
-    // does not count, and tokenise, the quickest, is run eight times a round so
-    // that its time is long enough to compare.
+    // on the same machine. Linear work grows about four times and quadratic
+    // work sixteen times. A total let a quadratic fault in one function hide
+    // behind the others: a slice of the words at every fourth position in
+    // containsPhrase made it 11.6 times slower in a review, and the total
+    // passed 2 of 3 runs.
+    //
+    // The time is the processor time of this process, from process.cpuUsage,
+    // and not the time on the clock (D-148). On the clock a loaded machine does
+    // not slow both lengths alike: a run waits for a processor for as long as
+    // other processes hold one, and that wait changes from one moment to the
+    // next. At twice oversubscription one run took 98 ms on the shorter text
+    // and 884 ms on the longer, when tokenise grows four times. Waiting adds
+    // nothing to processor time, while a quadratic fault adds to it as much as
+    // to the clock. Each length keeps its fastest of five rounds, and the
+    // rounds alternate which length goes first, so a round slowed by something
+    // else, a collection of garbage or a sibling thread on the same core, does
+    // not count, and neither length always runs on a warmer or a colder
+    // machine. tokenise, the quickest, is run eight times a round so that its
+    // time is long enough to compare.
     const timed: [string, (n: number) => () => void][] = [
       ['tokenise', (n) => {
         const text = 'a '.repeat(n);
@@ -105,19 +116,26 @@ describe('cost on hostile text', () => {
         return () => nearMatch(t, near);
       }],
     ];
+    /** The processor time f takes, user and system, in milliseconds. */
     const took = (f: () => void): number => {
-      const started = performance.now();
+      const started = process.cpuUsage();
       f();
-      return performance.now() - started;
+      const used = process.cpuUsage(started);
+      return (used.user + used.system) / 1000;
     };
     for (const [name, make] of timed) {
       const shortRun = make(12_500);
       const longRun = make(50_000);
       let short = Infinity;
       let long = Infinity;
-      for (let round = 0; round < 3; round++) {
-        short = Math.min(short, took(shortRun));
-        long = Math.min(long, took(longRun));
+      for (let round = 0; round < 5; round++) {
+        if (round % 2 === 0) {
+          short = Math.min(short, took(shortRun));
+          long = Math.min(long, took(longRun));
+        } else {
+          long = Math.min(long, took(longRun));
+          short = Math.min(short, took(shortRun));
+        }
       }
       assert.ok(long < 8 * short, `${name}: ${String(Math.round(short))} ms, then ${String(Math.round(long))} ms at four times the length`);
     }
