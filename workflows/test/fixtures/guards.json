@@ -456,6 +456,38 @@
    "Wait for the writer": [["Note the run", 0], ["Run finished?", 1]]
   }
  },
+ "report-closed-pull-requests.js": {
+  "guards": {
+   "Any closed?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Find their issues", 0]]]
+   },
+   "Any to comment?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Comment on the issues", 0]]]
+   },
+   "Anything to report?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Move the issues", 0]]]
+   },
+   "Loop stopped?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[], [["List closed pull requests", 0]]]
+   }
+  },
+  "before": {
+   "Pick the closed pull requests": [[["Any closed?", 0]]],
+   "Plan the comments": [[["Any to comment?", 0]]],
+   "Plan the reports": [[["Anything to report?", 0]]],
+   "Read the stop switch": [[["Loop stopped?", 0]]]
+  },
+  "after": {
+   "Comment on the issues": [["Any to comment?", 0]],
+   "Find their issues": [["Any closed?", 0]],
+   "List closed pull requests": [["Loop stopped?", 1]],
+   "Move the issues": [["Anything to report?", 0]]
+  }
+ },
  "run-a-replay-set.js": {
   "guards": {
    "Rows to add?": {
@@ -538,8 +570,50 @@
   }
  },
  "when-the-loop-fails.js": {
-  "guards": {},
-  "before": {},
-  "after": {}
+  "guards": {
+   "Any of its refs?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.any === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read its rows", 0]], [["Compose the notice", 0]]]
+   },
+   "Anything held?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the runs", 0]], [["Read the settles", 0]]]
+   },
+   "Look in the ledger?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.look === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the holds", 0]], [["Compose the notice", 0]]]
+   },
+   "Mark it?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.mark === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Mark the issue", 0]], [["Compose the notice", 0]]]
+   },
+   "Mark the issue?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ask === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the issue", 0]], [["Compose the notice", 0]]]
+   },
+   "Write the row?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.write === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Shape the row", 0]], [["Ask about the issue", 0]]]
+   }
+  },
+  "before": {
+   "Ask about the issue": [[["Mark the issue?", 0]]],
+   "Plan the look": [[["Look in the ledger?", 0]]],
+   "Plan the mark": [[["Mark it?", 0]]],
+   "Plan the settles": [[["Anything held?", 0]]],
+   "Read the settles": [[["Any of its refs?", 0]]],
+   "Run log row": [[["Write the row?", 0]]]
+  },
+  "after": {
+   "Ask about the issue": [["Write the row", 0], ["Write the row?", 1]],
+   "Compose the notice": [["Any of its refs?", 1], ["Look in the ledger?", 1], ["Mark it?", 1], ["Mark the issue", 0], ["Mark the issue?", 1]],
+   "Mark the issue": [["Mark it?", 0]],
+   "Read its rows": [["Any of its refs?", 0]],
+   "Read the holds": [["Look in the ledger?", 0]],
+   "Read the issue": [["Mark the issue?", 0]],
+   "Read the runs": [["Anything held?", 0]],
+   "Read the settles": [["Anything held?", 1], ["Settle the holds", 0]],
+   "Shape the row": [["Write the row?", 0]]
+  }
  }
 }

@@ -1,5 +1,5 @@
 // The HTTP API. JSON in and out, every route POST except the health check,
-// reading the ledger or one ref in it, and reading or clearing the stop.
+// reading the ledger, one ref in it or the refs of one execution, and reading or clearing the stop.
 // Errors have fixed texts and never repeat a value from the request.
 
 import http from 'node:http';
@@ -169,6 +169,13 @@ export interface ControlDeps extends ServerLimits {
  */
 const RESERVATION_TARGET = /^\/ledger\/reservations\/([A-Za-z0-9][A-Za-z0-9._:-]{0,63})$/;
 const RESERVATION_ROUTE = '/ledger/reservations/{ref}';
+/**
+ * The refs of one execution, GET /ledger/executions/<execution>: the letter of
+ * the workflow, e for the loop and p for a probe, and the execution's number
+ * (D-143). Matched as it was sent, like the reservation route.
+ */
+const EXECUTION_TARGET = /^\/ledger\/executions\/([ep][1-9][0-9]{0,19})$/;
+const EXECUTION_ROUTE = '/ledger/executions/{execution}';
 
 const ROUTES: Record<string, readonly string[]> = {
   '/healthz': ['GET'],
@@ -184,6 +191,7 @@ const ROUTES: Record<string, readonly string[]> = {
   '/ledger/release': ['POST'],
   '/ledger/notice/ack': ['POST'],
   [RESERVATION_ROUTE]: ['GET'],
+  [EXECUTION_ROUTE]: ['GET'],
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
@@ -191,13 +199,17 @@ const ROUTES: Record<string, readonly string[]> = {
 // stopped would lose it. Reading the ledger changes nothing, and a stop is
 // when the spend most needs to be seen. Neither lets anything start. A
 // release stays closed: a stop is when runs are killed in flight, and nobody
-// then knows what a run spent.
-const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle']);
+// then knows what a run spent. The refs of one execution are read while the
+// loop is stopped too, since the workflow that settles what a failed
+// execution left held reads them first (D-143).
+const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle', EXECUTION_ROUTE]);
 
 interface Target {
   route: string;
   /** The ref of the reservation route. */
   ref?: string;
+  /** The execution of the execution route. */
+  execution?: string;
   query: boolean;
 }
 
@@ -212,9 +224,11 @@ interface Target {
 function targetOf(raw: string): Target | undefined {
   const reservation = RESERVATION_TARGET.exec(raw);
   if (reservation?.[1] !== undefined) return { route: RESERVATION_ROUTE, ref: reservation[1], query: false };
+  const execution = EXECUTION_TARGET.exec(raw);
+  if (execution?.[1] !== undefined) return { route: EXECUTION_ROUTE, execution: execution[1], query: false };
   const mark = raw.indexOf('?');
   const route = mark === -1 ? raw : raw.slice(0, mark);
-  if (route === RESERVATION_ROUTE || !Object.hasOwn(ROUTES, route)) return undefined;
+  if (route === RESERVATION_ROUTE || route === EXECUTION_ROUTE || !Object.hasOwn(ROUTES, route)) return undefined;
   return { route, query: mark !== -1 };
 }
 
@@ -269,12 +283,15 @@ export function createControlServer(deps: ControlDeps): http.Server {
       if (route === '/ledger') {
         await drain(req, holding);
         answer = ledger.view();
+      } else if (route === EXECUTION_ROUTE) {
+        await drain(req, holding);
+        answer = ledger.execution(target.execution ?? '');
       } else {
         // Parsing, the change and the answer happen in one synchronous step.
         const value = await readJson(req, holding, true);
         answer = ledger.settle(parseSettleRequest(value, isProvider));
       }
-      deps.log('ledger', { op: route === '/ledger' ? 'view' : 'settle', status: answer.status });
+      deps.log('ledger', { op: route === '/ledger' ? 'view' : route === EXECUTION_ROUTE ? 'execution' : 'settle', status: answer.status });
       send(res, answer.status, answer.body);
       return route;
     }

@@ -16,6 +16,7 @@ import {
   parseTestsBeforeRequest,
   parseVerifyRequest,
   parseWorkspaceRequest,
+  RESERVATION_REF,
   RUN_ID,
   ValidationError,
   WORKSPACE_ID,
@@ -73,6 +74,9 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
     const runId = parts[0] === 'agent-runs' ? parts[1] : undefined;
     if (wsId !== undefined && !WORKSPACE_ID.test(wsId)) throw new HttpError(404, 'no such workspace');
     if (runId !== undefined && !RUN_ID.test(runId)) throw new HttpError(404, 'no such run');
+    // A ledger ref is matched on the path as it was split, which decodes nothing, so a ref in another spelling is no ref.
+    const reservationRef = parts[0] === 'reservations' ? parts[1] : undefined;
+    if (reservationRef !== undefined && !RESERVATION_REF.test(reservationRef)) throw new HttpError(404, 'no such reservation');
 
     switch (route) {
       case 'GET /healthz': {
@@ -197,6 +201,12 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
       case 'GET /agent-runs/:id': {
         await drain(req);
         send(res, 200, { ...runner.run(runId ?? ''), transcript: `/agent-runs/${runId ?? ''}/transcript` });
+        return;
+      }
+      case 'GET /reservations/:id': {
+        // The run started under a ledger ref and what its proxy metered, for the settle of a failed execution (D-143).
+        await drain(req);
+        send(res, 200, runner.reservationRun(reservationRef ?? ''));
         return;
       }
       case 'GET /agent-runs/:id/transcript': {
