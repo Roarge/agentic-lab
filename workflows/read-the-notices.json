@@ -1,0 +1,141 @@
+{
+  "connections": {
+    "Check the request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the notices",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Gather the notices": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the notices": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Gather the notices",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Check the request",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Answers scripts/file-findings.py with the rows of the table Notices after a given id, oldest first, at most 500 at a time (D-147). Published only while the script runs.",
+  "name": "Read the notices",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "d98799dd-21c4-4d59-beab-58d3daf7707b",
+      "name": "Receive request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "e3d7dfba-d64d-4f45-bdb7-4ae829fd27b2",
+      "name": "Check the request",
+      "parameters": {
+        "jsCode": "// The request names the last notice it has, as a whole number of 0 or more. Anything else is refused before the table is read.\nconst body = $input.first().json.body;\nconst after = body && typeof body === 'object' ? body.after : undefined;\nif (!Number.isSafeInteger(after) || after < 0) throw new Error('after must be a whole number of 0 or more');\nreturn [{ json: { after } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "da8f9d3a-f3f3-4da8-9dd3-84c38dec4d14",
+      "name": "Read the notices",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Notices",
+          "mode": "id",
+          "value": "FtO2rbB6bUeqEulD"
+        },
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "fcaf6521-f4f6-4828-a3df-b2fc15f7d135",
+      "name": "Gather the notices",
+      "parameters": {
+        "jsCode": "// The notices after the id asked for, oldest first, at most 500, and whether there are more.\nconst MOST = 500;\nconst after = $('Check the request').first().json.after;\nconst rows = $input.all().map((i) => i.json || {}).filter((r) => Number.isSafeInteger(r.id) && r.id > after).sort((a, b) => a.id - b.id);\nconst text = (v) => (typeof v === 'string' ? v : (v === null || v === undefined ? '' : String(v)));\nconst notices = rows.slice(0, MOST).map((r) => ({ id: r.id, at: text(r.at), event: text(r.event), text: text(r.text), workflow: text(r.workflow), execution_id: text(r.execution_id) }));\nreturn [{ json: { notices, more: rows.length > MOST } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "0290209d-7cbb-4ff0-ad48-29333b994d05",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        896,
+        0
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

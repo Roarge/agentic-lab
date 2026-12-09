@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 3920 1168" font-family="Helvetica, Arial, sans-serif">
+<title>Report found work: the canvas, drawn from the export</title>
+<rect x="-40" y="-40" width="3920" height="1168" fill="#ffffff"/>
+<rect x="0" y="0" width="2048" height="416" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="52" font-size="30" font-weight="bold" fill="#222222">Which notes</text>
+<text x="28" y="92" font-size="19" fill="#333333">Every five minutes, unless the loop is stopped. Reads the loop&#x27;s rows of the last seven days and takes the notes of each row that opened a pull request in the configured repository. A note the scan once found</text>
+<text x="28" y="118" font-size="19" fill="#333333">something in is never taken again.</text>
+<rect x="0" y="480" width="3840" height="608" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="532" font-size="30" font-weight="bold" fill="#222222">Filed in Linear</text>
+<text x="28" y="572" font-size="19" fill="#333333">Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it. Linear refusing a query, a create or a</text>
+<text x="28" y="598" font-size="19" fill="#333333">link, a missing label and an unread Run log fail the execution, so that When the loop fails says so. A new issue whose marker line did not come back gets a notice and is not filed again.</text>
+<path d="M3088,940.8 C3152.0,940.8 3152.0,960.0 3216,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M3088,979.2 C3376.0,979.2 3376.0,960.0 3664,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1968,288.0 C2058,288.0 2058,864.0 1968,864.0 L80,864.0 C-10,864.0 -10,768.0 80,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M1744,940.8 C1808.0,940.8 1808.0,960.0 1872,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1744,979.2 C1920.0,979.2 1920.0,960.0 2096,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M2416,940.8 C2480.0,940.8 2480.0,960.0 2544,960.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M2416,979.2 C2592.0,979.2 2592.0,960.0 2768,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,748.8 C1360.0,748.8 1360.0,768.0 1424,768.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,787.2 C1360.0,787.2 1360.0,960.0 1424,960.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,768.0 C688.0,768.0 688.0,768.0 752,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2864,960.0 C2928.0,960.0 2928.0,960.0 2992,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1968,960.0 C2032.0,960.0 2032.0,960.0 2096,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,288.0 C240.0,288.0 240.0,288.0 304,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M176,768.0 C240.0,768.0 240.0,768.0 304,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,960.0 C1584.0,960.0 1584.0,960.0 1648,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2640,960.0 C2704.0,960.0 2704.0,960.0 2768,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,307.2 C1136.0,307.2 1136.0,288.0 1200,288.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
+<path d="M3312,960.0 C3376.0,960.0 3376.0,960.0 3440,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,768.0 C1584.0,768.0 1584.0,768.0 1648,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M624,288.0 C688.0,288.0 688.0,288.0 752,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1744,288.0 C1808.0,288.0 1808.0,288.0 1872,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,768.0 C464.0,768.0 464.0,768.0 528,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M2192,960.0 C2256.0,960.0 2256.0,960.0 2320,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M400,288.0 C464.0,288.0 464.0,288.0 528,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1296,288.0 C1360.0,288.0 1360.0,288.0 1424,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,288.0 C912.0,288.0 912.0,288.0 976,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1520,288.0 C1584.0,288.0 1584.0,288.0 1648,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M848,768.0 C912.0,768.0 912.0,768.0 976,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1072,768.0 C1136.0,768.0 1136.0,768.0 1200,768.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M3536,960.0 C3600.0,960.0 3600.0,960.0 3664,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M1744,768.0 C1834,768.0 1834,1056.0 1744,1056.0 L1424,1056.0 C1334,1056.0 1334,960.0 1424,960.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<rect x="2992" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="3040.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="3040.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Any lost?</text>
+<rect x="1872" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1920.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1920.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Any notes?</text>
+<rect x="1648" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1696.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Any to create?</text>
+<rect x="2320" y="912" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="2368.0" y="967.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="2368.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Any to link?</text>
+<rect x="1200" y="720" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="775.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1248.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Any withheld?</text>
+<rect x="528" y="720" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="775.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="576.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Anything to file?</text>
+<rect x="2768" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2816.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2816.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Check the links</text>
+<rect x="1872" y="912" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="1920.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="1920.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Create the issues</text>
+<rect x="3664" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3712.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3712.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">End the look</text>
+<rect x="80" y="240" width="96" height="96" rx="48" fill="#dff0e3" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">start</text>
+<text x="128.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Every five minutes</text>
+<rect x="80" y="720" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="128.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="128.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Find the found issues</text>
+<rect x="1424" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1472.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Go on with the filing</text>
+<rect x="2544" y="912" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="2592.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="2592.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Link the issues</text>
+<rect x="976" y="240" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="295.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="1024.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Loop stopped?</text>
+<rect x="3216" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="3264.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="3264.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Note the lost</text>
+<rect x="1424" y="720" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1472.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Note the withheld</text>
+<rect x="528" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="576.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="576.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Parse configuration</text>
+<rect x="1648" y="240" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1696.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Pick the notes</text>
+<rect x="304" y="720" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="352.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Plan the filing</text>
+<rect x="2096" y="912" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="2144.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="2144.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Plan the links</text>
+<rect x="304" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="352.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="352.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read configuration</text>
+<rect x="1200" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1248.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1248.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the recent rows</text>
+<rect x="752" y="240" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="800.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the stop switch</text>
+<rect x="1424" y="240" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1472.0" y="295.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1472.0" y="358" font-size="16" text-anchor="middle" fill="#111111">Read the withheld</text>
+<text x="1472.0" y="377" font-size="16" text-anchor="middle" fill="#111111">notices</text>
+<rect x="752" y="720" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="800.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="800.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Scan the notes</text>
+<rect x="976" y="720" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="1024.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="1024.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Weigh the scan</text>
+<rect x="3440" y="912" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="3488.0" y="967.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="3488.0" y="1030" font-size="16" text-anchor="middle" fill="#111111">Write the lost notice</text>
+<rect x="1648" y="720" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="1696.0" y="775.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="1696.0" y="838" font-size="16" text-anchor="middle" fill="#111111">Write the withheld</text>
+<text x="1696.0" y="857" font-size="16" text-anchor="middle" fill="#111111">notice</text>
+</svg>
