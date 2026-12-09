@@ -191,7 +191,8 @@ export const unanswered = (usage, result) => {
   const last = u.log.filter((e) => e && typeof e === 'object' && Number.isFinite(Number(e.id))).reduce((a, e) => (a === null || Number(e.id) > Number(a.id) ? e : a), null);
   if (last === null) return false;
   const s = last.status;
-  return s === null || s === undefined || s === 408 || s === 429 || (typeof s === 'number' && s >= 500 && s <= 599)
+  // A request with no response has the status null. An entry without the key says nothing either way.
+  return s === null || s === 408 || s === 429 || (typeof s === 'number' && s >= 500 && s <= 599)
     || (Array.isArray(last.flags) && last.flags.includes('upstream_timeout'));
 };
 

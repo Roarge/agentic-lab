@@ -123,6 +123,8 @@ ok('unanswered: not for a refused key or a request refused for what it held', [4
 ok('unanswered: not without a usage or a log', unanswered(null, failedRun) === false && unanswered({}, failedRun) === false && unanswered({ requests: { forwarded: 2 }, log: 'x' }, failedRun) === false);
 ok('unanswered: a log whose oldest entries were dropped still gives its last', unanswered(usageOf([entry(10001, 200), entry(10002, 529)], { log_entries_dropped: 3 }), failedRun) === true
   && unanswered(usageOf([entry(10001, 529), entry(10002, 200)], { log_entries_dropped: 3 }), failedRun) === false);
+ok('unanswered: an entry without a status says nothing either way, and only null is no response', unanswered(usageOf([{ id: 1, outcome: 'completed', flags: [] }]), failedRun) === false
+  && unanswered(usageOf([{ id: 1, status: undefined, flags: [] }]), failedRun) === false && unanswered(usageOf([{ id: 1, flags: ['upstream_timeout'] }]), failedRun) === true);
 ok('unanswered: an entry that is not an object is passed over', unanswered(usageOf([entry(1, 529), null, 'x']), failedRun) === true);
 
 // ---------------------------------------------------------------- every node holds the module's text, and only that copy
@@ -160,7 +162,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the eight sources name the helpers 103 times between them: cut 44, ran 37, handed 5, the words for a weakened check 3, inert, plainInert, shown, clean, diffFiles and unanswered 2 each, plainName and keysInert once', named === 103, String(named));
+ok('the eight sources name the helpers 104 times between them: cut 45, ran 37, handed 5, the words for a weakened check 3, inert, plainInert, shown, clean, diffFiles and unanswered 2 each, plainName and keysInert once', named === 104, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));

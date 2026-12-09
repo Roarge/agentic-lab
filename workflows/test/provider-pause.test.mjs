@@ -76,27 +76,51 @@ ok('two executions in a row without an answer do not pause', w.paused === false 
 w = weigh(away3);
 ok('three pause, until 30 minutes after the last of them', w.paused === true && w.provider === 'anthropic' && Math.abs(Date.parse(w.until) - (Date.parse(away3[2].finished_at) + 30 * MIN)) < 1000, shown(w));
 ok('and write one notice for the run of tries, named by the provider and the first row of the run', w.notices.length === 1 && w.notices[0].event === 'provider_paused'
-  && w.notices[0].text.includes('anthropic since row 101.') && w.notices[0].workflow === 'Issue to pull request' && w.notices[0].execution_id === '4200'
+  && w.notices[0].text.includes('the provider anthropic, from row 101 to row 103,') && w.notices[0].workflow === 'Issue to pull request' && w.notices[0].execution_id === '4200'
   && w.notices[0].sent === false && w.notices[0].seen === false && same(Object.keys(w.notices[0]).sort(), ['at', 'event', 'execution_id', 'seen', 'sent', 'text', 'workflow']), shown(w.notices));
 ok('the notice says what to do, in plain words', plain(w.notices[0].text) && w.notices[0].text.includes('provider_pause.minutes') && w.notices[0].text.includes('3 executions in a row'), w.notices[0].text);
+ok('and gives the date with the time', new RegExp('the last at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC').test(w.notices[0].text)
+  && new RegExp('until [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} UTC').test(w.notices[0].text), w.notices[0].text);
 ok('the rows are taken by their ids, newest first, whatever order the table gives', weigh(away3.slice().reverse()).paused === true);
 w = weigh([rowOf(101, 'anthropic', '', 20), rowOf(102, 'fireworks', '', 15), rowOf(103, 'anthropic', '', 10)]);
 ok('a row without an answer from another provider does not count', w.paused === false && w.notices.length === 0, shown(w));
 w = weigh([rowOf(101, 'anthropic', '', 25), rowOf(102, '', '', 20), rowOf(103, 'anthropic', '', 15), rowOf(104, '', 'fireworks', 12), rowOf(105, 'anthropic', '', 10)]);
-ok('a row that names neither, such as a refused budget, or names only another provider\'s answer, is passed over', w.paused === true && w.notices[0].text.includes('since row 101.'), shown(w));
+ok('a row that names neither, such as a refused budget, or names only another provider\'s answer, is passed over', w.paused === true && w.notices[0].text.includes('from row 101 to row 105,'), shown(w));
 w = weigh([rowOf(101, 'anthropic', '', 25), rowOf(102, 'anthropic', '', 20), rowOf(103, '', 'anthropic', 15), rowOf(104, 'anthropic', '', 10)]);
 ok('a row in which the provider answered ends the run of tries', w.paused === false, shown(w));
 w = weigh([rowOf(101, 'anthropic', '', 25), rowOf(102, 'anthropic', 'anthropic', 20), rowOf(103, 'anthropic', '', 10)]);
 ok('a row that ended without an answer counts as one, even when the provider answered earlier in it', w.paused === true, shown(w));
 ok('the pause lapses once its minutes have passed since the last try', weigh([rowOf(101, 'anthropic', '', 50), rowOf(102, 'anthropic', '', 40), rowOf(103, 'anthropic', '', 31)]).paused === false
   && weigh([rowOf(101, 'anthropic', '', 50), rowOf(102, 'anthropic', '', 40), rowOf(103, 'anthropic', '', 29)]).paused === true);
-const toldOf = (event, text) => [{ id: 9, event, text }];
+const toldOf = (event, text, minutes = 30) => [{ id: 9, event, text, at: ago(minutes) }];
 const firstNotice = weigh(away3).notices[0];
 w = weigh([rowOf(101, 'anthropic', '', 80), rowOf(102, 'anthropic', '', 70), rowOf(103, 'anthropic', '', 60), rowOf(104, 'anthropic', '', 1)], { told: toldOf('provider_paused', firstNotice.text) });
 ok('a try after the pause lapsed that gets no answer pauses again, with no second notice for the same run of tries', w.paused === true && w.notices.length === 0, shown(w));
 ok('a run of tries already told of writes nothing while it lasts', weigh(away3, { told: toldOf('provider_paused', firstNotice.text) }).notices.length === 0);
-ok('a notice of another run of tries, or of the provider coming back, does not count as told', weigh(away3, { told: toldOf('provider_paused', firstNotice.text.replace('since row 101.', 'since row 10.')) }).notices.length === 1
-  && weigh(away3, { told: toldOf('provider_back', firstNotice.text) }).notices.length === 1);
+const fireNotice = firstNotice.text.split('provider anthropic').join('provider fireworks');
+ok('a notice of a pause of another provider does not count as told', weigh(away3, { told: toldOf('provider_paused', fireNotice) }).notices.length === 1);
+ok('nor does a pause that a later notice says is over', weigh(away3, { told: [...toldOf('provider_paused', firstNotice.text, 300), { id: 10, event: 'provider_back', text: 'The provider anthropic answers again.', at: ago(200) }] }).notices.length === 1);
+ok('while a notice that it is back that came before the pause leaves the pause open', weigh(away3, { told: [{ id: 8, event: 'provider_back', text: 'The provider anthropic answers again.', at: ago(400) }, ...toldOf('provider_paused', firstNotice.text, 300)] }).notices.length === 0);
+// An outage of 30 hours: every 31 minutes the pause has lapsed and one more try gets no answer. The rows of the run of tries
+// change as the day moves on, and still one notice is written for the whole of it.
+{
+  const tries = [-20, -15, -10];
+  const written = [];
+  let pausedSteps = 0;
+  for (let t = 0; t <= 30 * 60; t += 31) {
+    const rows = tries.map((vt, i) => rowOf(100 + i, 'anthropic', '', t - vt));
+    const told = written.map((n, i) => ({ id: i + 1, event: n.event, text: n.text, at: ago(t - n.at) }));
+    const step = weigh(rows, { told: told.length > 0 ? told : [{}] });
+    step.notices.forEach((n) => written.push({ event: n.event, text: n.text, at: t }));
+    if (step.paused) pausedSteps += 1;
+    else tries.push(t);
+  }
+  ok('an outage of 30 hours gives exactly one notice of a pause', written.length === 1 && written[0].event === 'provider_paused' && tries.length > 50, shown([written.length, tries.length, pausedSteps]));
+}
+// A row whose time is after now counts as now, so the pause ends its minutes after this execution at the latest.
+const future = [101, 102, 103].map((id) => rowOf(id, 'anthropic', '', 5, { started_at: '2099-01-01T00:00:00.000Z', finished_at: '2099-01-01T00:05:00.000Z' }));
+w = weigh(future);
+ok('a row dated in 2099 pauses for no more than the minutes from now', w.paused === true && Date.parse(w.until) <= Date.now() + 30 * MIN + 1000, shown(w));
 ok('a table of notices that could not be read counts as nothing told', weigh(away3, { told: [{ error: 'the table could not be read' }] }).notices.length === 1);
 
 // Which providers the execution would ask: the gate's classifier when the gate is asked, the provider of the run, and
@@ -108,6 +132,11 @@ const fireWrite = { ...live, model_id: 'hy4-flash', provider: 'fireworks' };
 ok('and the same rows pause a writer on that provider', weigh(fire3, { pick: fireWrite }).paused === true && weigh(fire3, { pick: fireWrite }).provider === 'fireworks');
 ok('a takeover is paused by its reviewer\'s provider', weigh(away3, { pick: { ...live, ask_gate: false, takeover: { row_id: 7 } } }).paused === true
   && weigh(fire3, { pick: { ...fireWrite, ask_gate: false, takeover: { row_id: 7 } } }).paused === false);
+// With the gate on another provider, a write is paused by the reviewer's provider alone, and a planning, which has no
+// review in its execution, is not.
+const fireGate = { ...config, gate: { ...config.gate, classifier: { ...config.gate.classifier, model: 'hy4-flash' } } };
+ok('a write is paused by its reviewer\'s provider', weigh(away3, { pick: fireWrite, cfg: fireGate }).paused === true && weigh(away3, { pick: fireWrite, cfg: fireGate }).provider === 'anthropic'
+  && weigh(away3, { pick: { ...fireWrite, stage: 'plan' }, cfg: fireGate }).paused === false && weigh(away3, { pick: { ...fireWrite, stage: 'update' }, cfg: fireGate }).paused === false);
 ok('an update is paused by its gate and its run', weigh(fire3, { pick: { ...fireWrite, stage: 'update' } }).paused === true && weigh(away3, { pick: { ...fireWrite, stage: 'update' } }).paused === true);
 ok('an issue that ends before anything is asked is not paused', weigh(away3, { pick: { ...live, attempts_used: true } }).paused === false && weigh(away3, { pick: { ...live, tests_not_agreed: true } }).paused === false);
 const replayPick = { ...live, replay: true, ask_gate: false };
@@ -123,13 +152,15 @@ ok('rows older than a day are not counted, whatever the read gave', weigh([rowOf
 
 // The provider is back: once, after a run of tries long enough to pause, when its newest row answered.
 const back = [...away3, rowOf(104, '', 'anthropic', 5)];
-w = weigh(back);
-ok('a provider that answers after a run of tries that paused it gets one notice that it is back', w.paused === false && w.notices.length === 1 && w.notices[0].event === 'provider_back'
-  && w.notices[0].text.includes('anthropic since row 101.') && plain(w.notices[0].text), shown(w.notices));
-ok('and only once', weigh(back, { told: toldOf('provider_back', w.notices[0].text) }).notices.length === 0);
-ok('a later answered row does not lose the notice that is due', weigh([...back, rowOf(105, '', 'anthropic', 2)]).notices.length === 1);
-ok('a run of tries too short to pause gives none', weigh([rowOf(102, 'anthropic', '', 15), rowOf(103, 'anthropic', '', 10), rowOf(104, '', 'anthropic', 5)]).notices.length === 0);
-ok('a replay writes none', weigh(back, { pick: replayPick }).notices.length === 0);
+const pausedTold = toldOf('provider_paused', firstNotice.text);
+w = weigh(back, { told: pausedTold });
+ok('a provider that answers after a pause told of gets one notice that it is back', w.paused === false && w.notices.length === 1 && w.notices[0].event === 'provider_back'
+  && w.notices[0].text.includes('The provider anthropic answers again, in row 104,') && plain(w.notices[0].text), shown(w.notices));
+ok('and only once', weigh(back, { told: [...pausedTold, { id: 11, event: 'provider_back', text: w.notices[0].text, at: ago(1) }] }).notices.length === 0);
+ok('a later answered row does not lose the notice that is due', weigh([...back, rowOf(105, '', 'anthropic', 2)], { told: pausedTold }).notices.length === 1);
+ok('with no pause told of, an answer gives none', weigh(back).notices.length === 0
+  && weigh([rowOf(102, 'anthropic', '', 15), rowOf(103, 'anthropic', '', 10), rowOf(104, '', 'anthropic', 5)]).notices.length === 0);
+ok('a replay writes none', weigh(back, { pick: replayPick, told: pausedTold }).notices.length === 0);
 
 // ---------------------------------------------------------------- what reaches the takeover
 
@@ -150,7 +181,20 @@ const assessRun = (body, pick = live) => run(code('Assess run'), { 'Note the run
 let a = assessRun(runBody({}));
 ok('a run whose last request got no answer ends as run_no_answer, before its change is checked', a.ok === false && a.cause === 'run_no_answer' && a.no_answer === true && a.answered === true, shown([a.cause, a.detail, a.no_answer, a.answered]));
 ok('and so does one that made no change', assessRun(runBody({ applied: false, head_sha: '', no_change: true })).cause === 'run_no_answer');
-ok('and one the runner ended as failed', assessRun(runBody({ status: 'failed', cause: 'wall_clock', error: 'x' })).cause === 'run_no_answer');
+// A run that names a fault of its own is judged by that fault, whatever its last request got.
+ok('a run the runner ended as failed is run_failed, whatever its last request got', assessRun(runBody({ status: 'failed', cause: 'wall_clock', error: 'x' })).cause === 'run_failed'
+  && assessRun(runBody({ status: 'failed', error: 'x' })).cause === 'run_failed');
+for (const [label, extra] of [['ran out of its own time', { exit: { code: 137, timed_out: true, oom_killed: false, stopped: true } }],
+  ['ran out of memory', { exit: { code: 137, timed_out: false, oom_killed: true, stopped: false } }],
+  ['reached its disk limit', { exit: { code: 1, timed_out: false, oom_killed: false, stopped: true, cause: 'disk_limit' } }],
+  ['was stopped', { exit: { code: 1, timed_out: false, oom_killed: false, stopped: true } }],
+  ['reached its cost cap', { usage: { ...usageOf([200, 529]), cap: { cost_cap_reached: true, request_cap_reached: false } } }],
+  ['reached its cap on requests', { usage: { ...usageOf([200, 529]), cap: { cost_cap_reached: false, request_cap_reached: true } } }],
+  ['names a cause of its own', { cause: 'disk_limit' }]]) {
+  a = assessRun(runBody(extra));
+  ok('a run that ' + label + ' is not one without an answer', a.cause !== 'run_no_answer' && a.no_answer === false, shown([a.cause, a.detail]));
+}
+ok('a run that exited cleanly is one without an answer', assessRun(runBody({ exit: { code: 1, timed_out: false, oom_killed: false, stopped: false } })).cause === 'run_no_answer');
 ok('a run with no answer at all says that none of its requests was answered', assessRun(runBody({ usage: usageOf([null]) })).answered === false);
 a = assessRun(runBody({ usage: usageOf([529, 200]) }));
 ok('a run whose last request was answered is judged as before', a.cause === '' && a.no_answer === false && a.answered === true, shown([a.cause, a.no_answer]));
@@ -173,6 +217,12 @@ ok('a review whose last request got no answer ends as review_no_answer, and goes
 ok('its note says what happened, in plain words, and names no provider', plain(rv.note) && /no answer/.test(rv.note) && !/anthropic|fireworks/i.test(rv.note), rv.note);
 rv = reviewed(runBody({ status: 'failed', cause: 'review_head_moved', error: 'x' }));
 ok('a refusal of the runner before the reviewer starts keeps its cause', rv.cause === 'review_error' && rv.review.no_answer === false, shown([rv.cause]));
+for (const [label, extra] of [['failed in the runner', { status: 'failed', error: 'x' }], ['ran out of its own time', { exit: { code: 137, timed_out: true, oom_killed: false, stopped: true } }],
+  ['ran out of memory', { exit: { code: 137, timed_out: false, oom_killed: true, stopped: false } }], ['reached its disk limit', { exit: { code: 1, timed_out: false, oom_killed: false, stopped: true, cause: 'disk_limit' } }],
+  ['reached its cap', { usage: { ...usageOf([200, 529]), cap: { cost_cap_reached: true, request_cap_reached: false } } }]]) {
+  rv = reviewed(runBody(extra));
+  ok('a review run that ' + label + ' is not one without an answer', rv.cause !== 'review_no_answer' && rv.review.no_answer === false, shown([rv.cause]));
+}
 rv = reviewed(runBody({ usage: usageOf([200]), result: { outcome: 'error' } }));
 ok('a review that ended in an error with its last request answered is review_error as before', rv.cause === 'review_error' && rv.review.no_answer === false);
 
@@ -180,7 +230,7 @@ ok('a review that ended in an error with its last request answered is review_err
 
 const TAG = 'tests/ROA-11/v1';
 const writePick = { ...live, issue: { id: 'uuid-ROA-11', key: 'ROA-11', title: 'Read the forecast', url: 'u', updated_at: '' }, attempt: 1, attempts_max: 5, attempt_counted: 1, attempts_not_counted: 0,
-  attempts_no_answer: 0, may_return: true, tests_tag: TAG, tests_sha: commitOf(TAG), branch: 'issue/ROA-11-read-the-forecast', pseudonym: 'A Name', effort: 'medium', left_branches: [] };
+  attempts_no_answer: 0, no_answer_back: true, may_return: true, tests_tag: TAG, tests_sha: commitOf(TAG), branch: 'issue/ROA-11-read-the-forecast', pseudonym: 'A Name', effort: 'medium', left_branches: [] };
 const gateOf = (status, extra = {}) => ({ ok: status === 200, retry: status !== 200, cause: status === 200 ? '' : 'gate_unavailable', detail: '', note: '',
   gate: { outcome: status === 200 ? 'allow' : '', cause: status === 200 ? '' : 'unavailable', model: config.gate.classifier.model, asked: true, asked_status: status }, ...extra });
 const record = (steps, pick = writePick) => run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': pick, 'Assess the budget': { ok: true, held: [] }, ...steps }, {}, { executionId: 4300 })[0].json;
@@ -193,6 +243,8 @@ ok('and so does one that gave no response', r.row.provider_away === 'anthropic')
 r = record({ 'Assess the gate': gateOf(200, { ok: false, retry: true, cause: 'gate_unavailable' }) });
 ok('a control service that did not answer while the classifier did leaves nobody away and the classifier\'s provider answering', r.row.provider_away === '' && r.row.providers_answered === 'anthropic',
   shown([r.row.provider_away, r.row.providers_answered]));
+r = record({ 'Assess the gate': gateOf(529, { ok: false, retry: false, cause: 'gate_refuse' }) });
+ok('a classifier without an answer whose issue the rules stopped all the same is not away, since the gate is not tried again', r.row.provider_away === '', shown([r.row.provider_away]));
 r = record({ 'Assess the gate': gateOf(401) });
 ok('a classifier that refused the key is not away', r.row.provider_away === '');
 r = record(ranWriter({}));
@@ -223,6 +275,22 @@ ok('run_no_answer sends the issue back to Todo with its label, and says nothing'
   && !/commentCreate|issueRemoveLabel|issueAddLabel/.test(r.report.query) && r.returned === false, shown(r.report));
 ok('a replay of it says nothing at all', record(ranWriter({}), { ...writePick, replay: true, ask_gate: false }).report === null);
 ok('a planning that got no answer goes back the same way', record(ranWriter({}), { ...writePick, stage: 'plan', tests_tag: '' }).report.query.startsWith('mutation Back('));
+// After two such ends of the stage, the next ends as a failure of the stage did before, so that a request that can never
+// be answered cannot bring the issue back for ever.
+const third = record(ranWriter({}), { ...writePick, stage: 'plan', tests_tag: '', no_answer_back: false });
+ok('a third planning that got no answer goes to the backlog without its label, with a comment, as a failed planning does', third.report.query.includes('commentCreate')
+  && third.report.query.includes('issueRemoveLabel') && third.report.variables.state === states['Backlog'] && /gave no answer/.test(third.report.variables.body) && plain(third.report.variables.body),
+  shown(third.report));
+const thirdWrite = record(ranWriter({}), { ...writePick, no_answer_back: false });
+ok('and so does a third write, which also counts against the cap', thirdWrite.report.variables.state === states['Backlog'] && thirdWrite.report.query.includes('issueRemoveLabel') && thirdWrite.returned === false,
+  shown(thirdWrite.report));
+const pull = { number: 7, url: 'https://github.com/x/pull/7', head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), draft: false };
+const updatePick = { ...writePick, stage: 'update', pull_request: pull };
+const updateBack = record(ranWriter({}), updatePick);
+ok('an update that got no answer goes back to Todo with its label', updateBack.report.query.startsWith('mutation Back(') && updateBack.report.variables.state === states['Todo'], shown(updateBack.report));
+const updateThird = record(ranWriter({}), { ...updatePick, no_answer_back: false });
+ok('a third update that got no answer fails as an update fails, with a comment on its pull request', updateThird.report.query.includes('commentCreate') && updateThird.report.query.includes('issueRemoveLabel')
+  && /could not be brought up to date/.test(updateThird.report.variables.body) && /gave no answer/.test(updateThird.report.variables.body), shown(updateThird.report));
 const evaluate = (text, ranNodes) => {
   const $ = (name) => {
     if (!(name in ranNodes)) return { isExecuted: false, first: () => { throw new Error('Referenced node is unexecuted: ' + name); } };
