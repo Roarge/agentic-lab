@@ -77,7 +77,7 @@ without_router:
 # to shadow or off needs only a configuration push. In quotes, since YAML 1.1
 # reads a bare off as false.
 router:
-  mode: "off"
+  mode: "shadow"
 
 # A writer's attempt whose check fails on a clean copy, or whose change a
 # review fails, leaves the issue ready in Todo, and a later execution makes
