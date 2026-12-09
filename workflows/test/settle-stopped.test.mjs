@@ -184,9 +184,9 @@ ok('the nodes are wired in order, and every way ends at the notice', missingEdge
   ['Read its rows', 0, 'Run log row'],
   ['Run log row', 0, 'Write the row?'],
   ['Write the row?', 0, 'Shape the row'],
-  ['Write the row?', 1, 'Compose the notice'],
+  ['Write the row?', 1, 'Ask about the issue'],
   ['Shape the row', 0, 'Write the row'],
-  ['Write the row', 0, 'Compose the notice'],
+  ['Write the row', 0, 'Ask about the issue'],
   ['Compose the notice', 0, 'Write the notice'],
 ]) === '');
 ok('the IF nodes test what their names say', conditionOf(FILE, 'Look in the ledger?') === '$json.look === true' && conditionOf(FILE, 'Anything held?') === '$json.none !== true'
