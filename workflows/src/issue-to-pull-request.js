@@ -5716,10 +5716,12 @@ const notCounted = Number.isInteger(pick.attempts_not_counted) && pick.attempts_
 const notCountedSaid = notCounted === 0 ? ''
   : ' ' + (notCounted === 1 ? 'An earlier attempt, which' : notCounted + ' earlier attempts, which') + ' a fault in the repository' + String.fromCharCode(39) + 's test set-up stopped, '
     + (notCounted === 1 ? 'does' : 'do') + ' not count.';
-// What the comment says when two failed checks in a row ended the attempts (D-138).
+// What the comment says when two failed checks in a row ended the attempts (D-138). Under the cap the ready label alone gives
+// another attempt. At the cap an issue that is ready again ends as attempts_used, so the cap is raised or new tests agreed first.
 const alikeSaid = !alike ? '' : ' It failed the same tests in the same way as the attempt before it, so the loop makes no further attempt at this issue against'
-  + ' these tests on its own. The agreed tests may be at fault, and a person can see whether they or the change are. For another attempt, a person puts the'
-  + ' ready label back or has new tests agreed.';
+  + ' these tests on its own. The agreed tests may be at fault, and a person can see whether they or the change are.'
+  + (pick.may_return === true ? ' For another attempt, a person puts the ready label back or has new tests agreed.'
+    : ' For another attempt, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.');
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' + notCountedSaid : '';
 // The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's

@@ -12,7 +12,6 @@ const config = JSON.parse(readFileSync(new URL('../../config/generated/loop-conf
 const RUNBOOK = readFileSync(new URL('../../docs/runbook.md', import.meta.url), 'utf8');
 const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-09T10:00:00.000Z', replay: null };
 const sha = (c) => c.repeat(40);
-const tick = String.fromCharCode(96);
 const states = config.linear.states;
 const MAX = config.attempts.max;
 
@@ -93,6 +92,39 @@ const b = cutAt(long(200, 12345));
 ok('two outputs cut at the bound that start a few lines apart are alike', a.split('\n').length !== b.split('\n').length && alike(a, b) && alike(b, a), a.split('\n').length + ' and ' + b.split('\n').length);
 ok('but a short output is not alike to the end of a long one', !alike(long(3, 5), a.split('\n').slice(-5).join('\n')) && !alike(a.split('\n').slice(-3).join('\n'), a));
 ok('a replay is never ended this way', rec({ ...second, replay: true, may_return: false }, failedWith(SAME)).row.detail === 'exit 1');
+
+// A row of an execution that the gate held, with no run started, is not an attempt, so it does not stand between two.
+const beforeHold = attemptRow();
+const hold = attemptRow({ outcome: 'gate_person', cause: 'gate_person', detail: '', run_id: '', head_sha: '', verify_output: '' });
+const afterHold = pickWith([beforeHold, hold]);
+ok('a gate hold between two attempts does not break the row: the attempt before it is still the one just before', afterHold.earlier_failure === OUTPUT
+  && afterHold.earlier_failure_row === beforeHold.id && afterHold.attempt === 2, JSON.stringify([afterHold.earlier_failure_row, afterHold.attempt]));
+r = rec(afterHold, failedWith(SAME));
+ok('and a failure the same way after it ends the attempts', goesBack(r) && r.row.detail === 'exit 1, the same failure as row ' + beforeHold.id + ', so the attempts at these tests end', r.row.detail);
+
+// At the cap the attempts end whatever the check printed, and a ready label put back alone ends as attempts_used, so the comment
+// does not say that it gives another attempt.
+const atCap = pickWith(Array.from({ length: MAX - 1 }, () => attemptRow()));
+ok('the last attempt under the cap gets the output of the attempt before it and may not go round', atCap.attempt === MAX && atCap.may_return === false && atCap.earlier_failure === OUTPUT);
+r = rec(atCap, failedWith(SAME));
+const capBody = r.report.variables.body;
+ok('a failure the same way at the cap ends the attempts and names the row', goesBack(r) && r.row.detail === 'exit 1, the same failure as row ' + atCap.earlier_failure_row + ', so the attempts at these tests end', r.row.detail);
+ok('its comment says that the cap has to be raised or new tests agreed before the label is put back',
+  capBody.includes('It failed the same tests in the same way as the attempt before it')
+  && capBody.includes('For another attempt, a person raises `attempts.max` in the configuration of the loop, or has new tests agreed, and then puts the ready label back.')
+  && !capBody.includes('a person puts the ready label back or has new tests agreed') && capBody.includes(MAX + ' attempts have been made at this issue against these tests, and the loop makes at most ' + MAX + '.'), capBody);
+ok('a different failure at the cap says nothing of a failure alike', goesBack(rec(atCap, failedWith(OTHER))) && !rec(atCap, failedWith(OTHER)).report.variables.body.includes('the same way'));
+
+// A person puts the label back after a stop under the cap. The next attempt is told what the stopped one printed, and a third
+// failure the same way ends the attempts again, naming the row of the stop.
+const firstFail = attemptRow();
+const stopRow = attemptRow({ verify_output: SAME, detail: 'exit 1, the same failure as row ' + firstFail.id + ', so the attempts at these tests end' });
+const third = pickWith([firstFail, stopRow]);
+ok('after a stop and the label put back, the next attempt gets the output of the stopped one', third.attempt === 3 && third.may_return === true && third.earlier_failure === SAME && third.earlier_failure_row === stopRow.id);
+r = rec(third, failedWith(failing([1, 2, 3], '6.02', '11:45:12')));
+ok('a third failure the same way ends the attempts again and names the row of the stop', goesBack(r) && r.row.cause === 'check_failed'
+  && r.row.detail === 'exit 1, the same failure as row ' + stopRow.id + ', so the attempts at these tests end'
+  && r.report.variables.body.includes('For another attempt, a person puts the ready label back or has new tests agreed.'), r.row.detail);
 
 // ---------------------------------------------------------------- the handover and the runbook
 
