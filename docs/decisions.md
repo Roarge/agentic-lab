@@ -2715,6 +2715,22 @@ The chart is SVG written by the script with no library. Mermaid was set aside, a
 
 **Applied.** `scripts/test_results.py` checks that each bar is its issue's own cost split by stage with replays left out, the order of the bars, the note on parts too thin to draw, both sets of colours, the chart and the page with no live spend, the steps of the axis, and that the chart for the records on disk is the one on disk.
 
+## D-136 Two cases that timed their work on the clock measure it in a way load does not break
+
+*2026-12-09. Issue 52.*
+
+**What happened.** On 4 December the test stages of the control image and of the runner image each failed once while other builds ran on the same machine. In the control service the case `stays linear on long runs that a backtracking pattern would choke on` held its work to 3 seconds and took 4,968 ms. In the runner the case `keeps a run of 20,000 files within its cap beside a run of 36,000 empty directories` gave each walk 30 seconds. On 9 December, at a load average of about 10 on an 8-core machine, the control case took 2.1 seconds and the runner case failed again, with the large run's walk ending at its 30 seconds, after 135 seconds in all.
+
+**Decision.** The control case times `tokenise`, `containsPhrase` and `nearMatch` each on its own, on a text and on one four times as long, keeping the fastest of three rounds for each length. It fails when any of them costs eight times as much or more on the longer text. Linear work grows about four times and quadratic work sixteen times, and a loaded machine slows both lengths alike. `tokenise` is quick, so it runs eight times a round. `urlHosts` caps what it reads, so its cost is flat at both lengths, and it is held to a limit of 30 seconds instead of a ratio.
+
+A first version compared the total of all four with a bound of nine times. The review of pull request 151 found that this let a quadratic fault in one function hide behind the others. A slice of the words at every fourth position in `containsPhrase` made that function 11.6 times slower, and the total still passed 2 of 3 runs, since `urlHosts` costs the same at both lengths. Timed on its own on 9 December 2026, at a load average of about 4, that fault made `containsPhrase` 16 to 18 times slower on the longer text, and the case failed 5 of 5 runs. The code as it is passed 5 of 5, and its ratios in scratch runs were 3.3 to 5.1. The glob case beside it, which takes a few milliseconds, has 30 seconds in place of 1, since a matcher that backtracks on its inputs does not end.
+
+The runner case gives each walk 10 minutes in place of 30 seconds and still checks that two watches walking 56,000 entries at once stay within their caps and call nothing back. It no longer tells a queue from two walks at once. The case `starts a walk's clock when the walk starts` does that with a walk of 101 entries beside one of 10,000 directories, and was left as it is since it did not fail. A count of work was weighed for the runner and left: the walk reads the clock itself, and a clock that counts readings counts both walks together.
+
+A third case of the same kind failed in a run of the suite on 9 December at a load average of about 10: `holds memory for the depth of the tree, not for the number of sibling directories` walks 30,000 directories under the default limit of 60 seconds, and the walk ended as `time`. It measures memory, so its walk gets 10 minutes too.
+
+**Applied.** In `services/control/test/text.test.ts` and `services/runner/test/runner.test.ts`, each change with a comment that says why. The runner case passed at a load average of about 8 in 100 seconds.
+
 ## D-139 The policy's comment on never-touch says what holds, and a simple change leaves credential code and feature files out
 
 *2026-12-09. Points 1 and 2 of issue 58. The policy changes by hand in a pull request merged by a person, as `policy/` always does. Its SHA-256 goes from `de220d8ab8dcc26d8ae82d492e3042ab9ee11ecab1e653afa0db157d46477b1b` to `f07ed7f0c66d80f2a129300ed9af1779cffae695860a6a6df20ed95f799b6d99`. The running control service reports the old hash until its image is built again from a tree that holds the new policy.*

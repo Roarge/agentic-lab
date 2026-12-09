@@ -15,6 +15,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 - `scripts/check-identity.sh` accepts a commit made in GitHub's web editor by the repository's own account: the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer, as for the merges of D-088. Commit `27d4e50` no longer fails main (D-134).
 - `policy/policy.yaml`, changed by hand (issue 58, D-139). The comment above `never-touch` says that nothing in the loop calls `POST /diff/check`, that the runner checks `forbidden_paths` in `config/loop.yaml` instead, and where the two lists differ. A simple change no longer covers `credentials/**` and `features/**`. SHA-256 `f07ed7f0c66d80f2a129300ed9af1779cffae695860a6a6df20ed95f799b6d99`, in place of `de220d8ab8dcc26d8ae82d492e3042ab9ee11ecab1e653afa0db157d46477b1b`. Point 3 of the issue waits for the repository's own policy file (issue 46).
 
+### Fixed
+
+- Two test cases no longer fail on a loaded machine (issue 52, D-136). The control service's case on linear cost times each function on its own on a text and on one four times as long, in place of a limit of 3 seconds on all of them together, its glob case has 30 seconds in place of 1, the runner's case of two watches beside each other gives each walk 10 minutes in place of 30 seconds, and its case on memory for the depth of a tree gives its walk 10 minutes in place of 60 seconds.
+
 ## 2026-12-08
 
 ### Added
