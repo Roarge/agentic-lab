@@ -1,15 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 7888 5392" font-family="Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -40 8048 5392" font-family="Helvetica, Arial, sans-serif">
 <title>Issue to pull request: the canvas, drawn from the export</title>
-<rect x="-40" y="-40" width="7888" height="5392" fill="#ffffff"/>
+<rect x="-40" y="-40" width="8048" height="5392" fill="#ffffff"/>
 <rect x="0" y="0" width="4288" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="28" y="52" font-size="30" font-weight="bold" fill="#222222">Intake and the stop control</text>
-<text x="28" y="92" font-size="19" fill="#333333">Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. A live execution reads the run slots first, passes over an issue that another live execution claims, and takes nothing while every slot is taken or the slots cannot be read. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made</text>
-<text x="28" y="118" font-size="19" fill="#333333">it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.</text>
-<rect x="4352" y="0" width="3392" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
+<text x="28" y="92" font-size="19" fill="#333333">Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. A live execution reads the run slots first, passes over an issue that another live execution claims, and takes nothing while every slot is taken or the slots cannot be read. A live execution that holds a slot to write, or to review a write, for an issue with no open pull request counts towards the limit on open</text>
+<text x="28" y="118" font-size="19" fill="#333333">pull requests with those already open. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.</text>
+<rect x="4352" y="0" width="3616" height="1184" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="4380" y="52" font-size="30" font-weight="bold" fill="#222222">Open pull requests</text>
-<text x="4380" y="92" font-size="19" fill="#333333">Before an issue is taken, asks GitHub which of the loop&#x27;s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop&#x27;s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One</text>
-<text x="4380" y="118" font-size="19" fill="#333333">GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only</text>
-<text x="4380" y="144" font-size="19" fill="#333333">once Linear has confirmed both. A hand-back that stops after three tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.</text>
+<text x="4380" y="92" font-size="19" fill="#333333">Before an issue is taken, asks GitHub which of the loop&#x27;s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop&#x27;s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is</text>
+<text x="4380" y="118" font-size="19" fill="#333333">looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. Before anything of a hand-back is written, the look claims its issue in the control service with a claim that holds no run slot, reads the issue&#x27;s rows again and goes on only when none was written since it read them, so that two executions cannot</text>
+<text x="4380" y="144" font-size="19" fill="#333333">both hand one pull request back. Without the claim it writes nothing. The claim is given back before an issue is chosen. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only once Linear has confirmed both. A hand-back that stops after three</text>
+<text x="4380" y="170" font-size="19" fill="#333333">tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.</text>
 <rect x="0" y="1248" width="1376" height="992" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="28" y="1300" font-size="30" font-weight="bold" fill="#222222">Provider pause</text>
 <text x="28" y="1340" font-size="19" fill="#333333">Before a takeover marks its row and before anything is held, reads the Run log of the last day. After a configured number of executions in a</text>
@@ -115,6 +116,7 @@
 <path d="M1744,4492.8 C1834,4492.8 1834,5088.0 1744,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
 <path d="M1744,4531.2 C1856.0,4531.2 1856.0,4320.0 1968,4320.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M400,4512.0 C464.0,4512.0 464.0,4512.0 528,4512.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M7440,480.0 C7504.0,480.0 7504.0,480.0 7568,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4208,1056.0 C4298,1056.0 4298,1824.0 4208,1824.0 L2640,1824.0 C2550,1824.0 2550,1728.0 2640,1728.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M5616,1920.0 C5680.0,1920.0 5680.0,1920.0 5744,1920.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M7440,672.0 C7530,672.0 7530,960.0 7440,960.0 L6448,960.0 C6358,960.0 6358,864.0 6448,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
@@ -131,11 +133,16 @@
 <path d="M3312,864.0 C3376.0,864.0 3376.0,864.0 3440,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3632,2784.0 C3696.0,2784.0 3696.0,2784.0 3760,2784.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M2640,3456.0 C2704.0,3456.0 2704.0,3456.0 2768,3456.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
-<path d="M7664,1056.0 C7754,1056.0 7754,1152.0 7664,1152.0 L1424,1152.0 C1334,1152.0 1334,672.0 1424,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M7664,1056.0 C7728.0,1056.0 7728.0,1056.0 7792,1056.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,4300.8 C1136.0,4300.8 1136.0,4320.0 1200,4320.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,4339.2 C1162,4339.2 1162,5088.0 1072,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
-<path d="M6544,672.0 C6608.0,672.0 6608.0,672.0 6672,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M6544,672.0 C6634,672.0 6634,768.0 6544,768.0 L6448,768.0 C6358,768.0 6358,480.0 6448,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M1744,672.0 C1808.0,672.0 1808.0,672.0 1872,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M6544,460.8 C6608.0,460.8 6608.0,480.0 6672,480.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
+<path d="M6544,499.2 C6634,499.2 6634,768.0 6544,768.0 L1424,768.0 C1334,768.0 1334,672.0 1424,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M6768,480.0 C6832.0,480.0 6832.0,480.0 6896,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M7664,460.8 C7754,460.8 7754,768.0 7664,768.0 L6672,768.0 C6582,768.0 6582,672.0 6672,672.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.4"/>
+<path d="M7664,499.2 C7728.0,499.2 7728.0,480.0 7792,480.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M1296,480.0 C1360.0,480.0 1360.0,288.0 1424,288.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M400,4992.0 C464.0,4992.0 464.0,4992.0 528,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M6864,4320.0 C6954,4320.0 6954,5088.0 6864,5088.0 L80,5088.0 C-10,5088.0 -10,4992.0 80,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
@@ -170,6 +177,8 @@
 <path d="M5872,672.0 C5936.0,672.0 5936.0,672.0 6000,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3856,4512.0 C3920.0,4512.0 3920.0,4512.0 3984,4512.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3632,2592.0 C3696.0,2592.0 3696.0,2592.0 3760,2592.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M7888,1056.0 C7978,1056.0 7978,1152.0 7888,1152.0 L1424,1152.0 C1334,1152.0 1334,672.0 1424,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
+<path d="M7888,480.0 C7978,480.0 7978,768.0 7888,768.0 L1424,768.0 C1334,768.0 1334,672.0 1424,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M3088,5184.0 C3152.0,5184.0 3152.0,4992.0 3216,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4944,1920.0 C5008.0,1920.0 5008.0,1920.0 5072,1920.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1296,1728.0 C1808.0,1728.0 1808.0,864.0 2320,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -242,6 +251,7 @@
 <path d="M6320,672.0 C6410,672.0 6410,960.0 6320,960.0 L6224,960.0 C6134,960.0 6134,864.0 6224,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.4"/>
 <path d="M400,4320.0 C464.0,4320.0 464.0,4320.0 528,4320.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3984,1056.0 C4048.0,1056.0 4048.0,1056.0 4112,1056.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M6992,480.0 C7056.0,480.0 7056.0,480.0 7120,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M4272,1728.0 C4336.0,1728.0 4336.0,1728.0 4400,1728.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M6992,864.0 C7056.0,864.0 7056.0,864.0 7120,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M5200,672.0 C5264.0,672.0 5264.0,672.0 5328,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
@@ -256,6 +266,7 @@
 <path d="M400,3840.0 C464.0,3840.0 464.0,3840.0 528,3840.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,4992.0 C1136.0,4992.0 1136.0,4992.0 1200,4992.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M6320,864.0 C6384.0,864.0 6384.0,672.0 6448,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
+<path d="M7216,480.0 C7280.0,480.0 7280.0,480.0 7344,480.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1072,672.0 C1136.0,672.0 1136.0,672.0 1200,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3088,864.0 C3152.0,864.0 3152.0,864.0 3216,864.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M3408,2764.8 C3472.0,2764.8 3472.0,2784.0 3536,2784.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
@@ -327,7 +338,7 @@
 <path d="M1072,307.2 C1136.0,307.2 1136.0,480.0 1200,480.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M176,288.0 C240.0,288.0 240.0,672.0 304,672.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M6320,1036.8 C6496.0,1036.8 6496.0,1056.0 6672,1056.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
-<path d="M6320,1075.2 C6410,1075.2 6410,1171.2 6320,1171.2 L1424,1171.2 C1334,1171.2 1334,672.0 1424,672.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.4"/>
+<path d="M6320,1075.2 C7056.0,1075.2 7056.0,1056.0 7792,1056.0" fill="none" stroke="#b3662d" stroke-width="2.5" opacity="0.8"/>
 <path d="M4304,2592.0 C4368.0,2592.0 4368.0,2592.0 4432,2592.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M2064,1536.0 C2128.0,1536.0 2128.0,1536.0 2192,1536.0" fill="none" stroke="#8a8a8a" stroke-width="2.5" opacity="0.8"/>
 <path d="M1840,1516.8 C1904.0,1516.8 1904.0,1536.0 1968,1536.0" fill="none" stroke="#3d8b55" stroke-width="2.5" opacity="0.8"/>
@@ -457,6 +468,9 @@
 <rect x="304" y="4464" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="352.0" y="4519.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="352.0" y="4582" font-size="16" text-anchor="middle" fill="#111111">Check push</text>
+<rect x="7344" y="432" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
+<text x="7392.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
+<text x="7392.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Check the claim</text>
 <rect x="4112" y="1008" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="4160.0" y="1063.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="4160.0" y="1126" font-size="16" text-anchor="middle" fill="#111111">Check the ended handover</text>
@@ -518,6 +532,15 @@
 <rect x="1648" y="624" width="96" height="96" rx="14" fill="#efe9f7" stroke="#555555" stroke-width="2"/>
 <text x="1696.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">code</text>
 <text x="1696.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Choose the issue</text>
+<rect x="6448" y="432" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="6496.0" y="487.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="6496.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Claim a hand-back?</text>
+<rect x="6672" y="432" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="6720.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="6720.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Claim the hand-back</text>
+<rect x="7568" y="432" width="96" height="96" rx="14" fill="#fdf3d7" stroke="#555555" stroke-width="2"/>
+<text x="7616.0" y="487.0" font-size="34" text-anchor="middle" fill="#555555">?</text>
+<text x="7616.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Claimed?</text>
 <rect x="1200" y="432" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="1248.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="1248.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Clear the stop switch</text>
@@ -610,6 +633,13 @@
 <rect x="3536" y="2544" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="3584.0" y="2599.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="3584.0" y="2662" font-size="16" text-anchor="middle" fill="#111111">Get the tests</text>
+<rect x="7792" y="1008" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="7840.0" y="1063.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="7840.0" y="1126" font-size="16" text-anchor="middle" fill="#111111">Give back the claim</text>
+<rect x="7792" y="432" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
+<text x="7840.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
+<text x="7840.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Give back the claim</text>
+<text x="7840.0" y="569" font-size="16" text-anchor="middle" fill="#111111">quietly</text>
 <rect x="2992" y="5136" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="3040.0" y="5191.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="3040.0" y="5254" font-size="16" text-anchor="middle" fill="#111111">Give back the slot</text>
@@ -778,6 +808,9 @@
 <rect x="3888" y="1008" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="3936.0" y="1063.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="3936.0" y="1126" font-size="16" text-anchor="middle" fill="#111111">Read the ended handover</text>
+<rect x="6896" y="432" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="6944.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="6944.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Read the hand-back rows</text>
 <rect x="4176" y="1680" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="4224.0" y="1735.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="4224.0" y="1798" font-size="16" text-anchor="middle" fill="#111111">Read the month notices</text>
@@ -824,6 +857,10 @@
 <rect x="6224" y="816" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
 <text x="6272.0" y="871.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
 <text x="6272.0" y="934" font-size="16" text-anchor="middle" fill="#111111">Read the stop notices</text>
+<rect x="7120" y="432" width="96" height="96" rx="14" fill="#f7e6e1" stroke="#555555" stroke-width="2"/>
+<text x="7168.0" y="487.0" font-size="19" text-anchor="middle" fill="#555555">table</text>
+<text x="7168.0" y="550" font-size="16" text-anchor="middle" fill="#111111">Read the stop notices</text>
+<text x="7168.0" y="569" font-size="16" text-anchor="middle" fill="#111111">again</text>
 <rect x="976" y="624" width="96" height="96" rx="14" fill="#e1ebf7" stroke="#555555" stroke-width="2"/>
 <text x="1024.0" y="679.0" font-size="19" text-anchor="middle" fill="#555555">HTTP</text>
 <text x="1024.0" y="742" font-size="16" text-anchor="middle" fill="#111111">Read the stop switch</text>
