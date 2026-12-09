@@ -21,6 +21,9 @@
 // evaluation, with the workflow's own settings, and starts the error
 // workflow for every mode but manual. A replay that fails is settled and
 // recorded here too, under the source its holds were made with.
+//
+// Last, it gives back the run slots of a failed execution of the loop, by
+// the execution's number, whether or not it held anything (D-152).
 import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 
 const anExecutionFailed = trigger({
@@ -644,16 +647,55 @@ return [{ json: { at: failure.at, event: failure.event, text: failure.text + sai
   }
 });
 
+// A notice the table does not take must not keep the run slots from being given back after it.
 const writeTheNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
     name: 'Write the notice',
+    onError: 'continueRegularOutput',
     parameters: {
       resource: 'row',
       operation: 'insert',
       dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
       columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// The run slots the failed execution of the loop took, given back once its holds are settled and its notice written, even
+// when it held nothing (D-152). A probe takes no slot, and without the configuration the control service is not known.
+const giveBackTheSlot = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Give back the slot?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Plan the look").first().json.look === true && $("Plan the look").first().json.execution.startsWith("e") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// Every slot whose holder is this execution, by its number. A release of nothing answers released false, and one that fails
+// leaves the lease, which frees itself 70 minutes after it was taken.
+const giveBackTheRunSlot = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Give back the run slot',
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Plan the look").first().json.control }}/slots/release'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ execution: $("Plan the look").first().json.execution }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
     }
   }
 });
@@ -683,4 +725,5 @@ export default workflow('when-the-loop-fails', 'When the loop fails', { executio
     .onTrue(readTheIssue.to(planTheMark).to(markIt.onTrue(markTheIssue.to(composeTheNotice)).onFalse(composeTheNotice)))
     .onFalse(composeTheNotice))
   .add(composeTheNotice)
-  .to(writeTheNotice);
+  .to(writeTheNotice)
+  .to(giveBackTheSlot.onTrue(giveBackTheRunSlot));

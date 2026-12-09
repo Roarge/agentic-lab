@@ -684,6 +684,36 @@ class Attempts(unittest.TestCase):
         self.assertEqual(results.attempt_numbers(log), {1: 1, 2: 1})
 
 
+class RunSlots(unittest.TestCase):
+    """A replay that found no run slot holds nothing and runs nothing (D-152), so it is no attempt and no failed run."""
+
+    def refused(self, id, cause="no_run_slot"):
+        return row(id=id, source="replay", stage="write", issue_key="ROA-11", model="hy4-flash", outcome="failed", cause=cause, run_slot="refused 1/1")
+
+    def test_a_replay_with_no_run_slot_is_never_an_attempt(self):
+        for cause in ("no_run_slot", "slot_unavailable"):
+            with self.subTest(cause=cause):
+                # Even with a run recorded, as a row written by mistake might have, the cause alone keeps it out.
+                self.assertFalse(results.ran({**self.refused(9, cause), "run_id": "r9", "cost_usd": 0.0}))
+        out = []
+        results.attempts(out, [self.refused(9), row(id=10, source="replay", stage="write", issue_key="ROA-11", model="hy4-flash", cost_usd=0.1, run_id="r10", verify_exit=0)])
+        self.assertIn("| Replay | 1 | 1 | 1 of 1 |", "\n".join(out))
+
+    def test_a_replay_with_no_run_slot_is_not_among_the_failed_runs_and_is_named_apart(self):
+        out = []
+        results.failures(out, LOG + [self.refused(9), self.refused(10, "slot_unavailable")])
+        text = "\n".join(out)
+        self.assertNotIn("`no_run_slot` |", text)
+        self.assertNotIn("`slot_unavailable` |", text)
+        self.assertIn("No planner's or writer's run, and no update of a pull request, has ended as failed.", out)
+        self.assertIn("Replays that found no run slot, which held nothing and ran nothing, and are not runs: Run log rows 9, 10.", out)
+
+    def test_nothing_is_said_of_run_slots_while_every_replay_found_one(self):
+        out = []
+        results.failures(out, LOG)
+        self.assertFalse(any("no run slot" in line for line in out))
+
+
 class FailedAndProviders(unittest.TestCase):
     def test_a_refused_plan_is_among_what_failed_with_what_it_cost(self):
         out = []

@@ -136,7 +136,7 @@ const graph = buildSource(read('../src/issue-to-pull-request.js'), 'issue-to-pul
 const against = (e) => compare('issue-to-pull-request.js', graph, 'issue-to-pull-request.json', e);
 ok('the loop\'s export is its built graph', against(loop).length === 0);
 ok('an export whose nodes are not a list is compared without a crash, and fails', says(against({ ...clone(loop), nodes: {} }), 'is not in the export'));
-ok('the source draws one sticky note for each lane', graph.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote').length === 13
+ok('the source draws one sticky note for each lane', graph.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote').length === 14
   && graph.nodes.filter((n) => n.type === 'n8n-nodes-base.stickyNote').every((n) => n.name.startsWith('Note: ')));
 x = clone(loop); x.nodes = x.nodes.filter((n) => n.name !== 'Note: Budget');
 ok('an export without the sticky note of a lane fails', says(against(x), "node 'Note: Budget' is not in the export"));

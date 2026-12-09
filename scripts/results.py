@@ -420,8 +420,10 @@ def cost_per_merged(out, everything, log):
 
 
 # Causes whose rows are never an attempt, whatever else they record. A writer whose agreed tests the default branch broke
-# since planning ends before any model is started, and counts against neither the writer nor the planner (D-099).
-NEVER_COUNTED = frozenset({"tests_broken_by_default"})
+# since planning ends before any model is started, and counts against neither the writer nor the planner (D-099). A
+# replay that found no run slot, or no answer about one, holds nothing and starts nothing (D-152).
+NO_RUN_SLOT = frozenset({"no_run_slot", "slot_unavailable"})
+NEVER_COUNTED = frozenset({"tests_broken_by_default"}) | NO_RUN_SLOT
 
 
 def ran(r):
@@ -1259,9 +1261,10 @@ def failures(out, log):
     out += ["## What failed", ""]
     rows = []
     kinds = defaultdict(list)
-    # A hand-back asks no model and runs nothing, so it is never a run, failed or not.
+    # A hand-back asks no model and runs nothing, so it is never a run, failed or not, and nor is a replay that found no
+    # run slot.
     for r in log:
-        if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed" and not is_hand_back(r):
+        if r["stage"] in ("write", "plan", "update") and r["outcome"] == "failed" and not is_hand_back(r) and r.get("cause") not in NO_RUN_SLOT:
             kinds[(r["stage"], r["cause"] or "no cause recorded")].append(r)
     for (stage, cause), mine in sorted(kinds.items()):
         rows.append([stage, f"`{cause}`", len(mine), usd(sum(num(r["cost_usd"]) for r in mine)),
@@ -1280,6 +1283,10 @@ def failures(out, log):
     if untaken:
         out += ["Hand-backs that Linear did not take in full, which are not runs: Run log row"
                 + ("s " if len(untaken) > 1 else " ") + ", ".join(str(r["id"]) for r in untaken) + ".", ""]
+    no_slot = [r for r in log if r.get("cause") in NO_RUN_SLOT]
+    if no_slot:
+        out += ["Replays that found no run slot, which held nothing and ran nothing, and are not runs: Run log row"
+                + ("s " if len(no_slot) > 1 else " ") + ", ".join(str(r["id"]) for r in no_slot) + ".", ""]
     if unusable:
         out += ["Gate requests that came back with no answer the control service could use, each of which sends the issue to a person: "
                 + ", ".join(f"{n} of {asked[m]} on `{m}`" for m, n in sorted(unusable.items())) + ".", ""]

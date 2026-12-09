@@ -38,8 +38,9 @@ ok('the rows, then the notices, then the weighing', same(targets(F, 'Read the re
   && same(targets(F, 'Read the provider notices', 0), ['Weigh the providers']) && same(targets(F, 'Weigh the providers', 0), ['Provider notice?']));
 ok('a notice is noted and written, and either way the pause is decided', same(targets(F, 'Provider notice?', 0), ['Note the provider notices']) && same(targets(F, 'Provider notice?', 1), ['Provider paused?'])
   && same(targets(F, 'Note the provider notices', 0), ['Write the provider notice']) && same(targets(F, 'Write the provider notice', 0), ['Provider paused?']));
-ok('a paused execution ends there, and one that is not goes on with the issue to the takeover', same(targets(F, 'Provider paused?', 0), []) && same(targets(F, 'Provider paused?', 1), ['Go on with the issue'])
-  && same(targets(F, 'Go on with the issue', 0), ['Take over a review?']), shown([targets(F, 'Provider paused?', 0), targets(F, 'Provider paused?', 1)]));
+// One that is not asks for a run slot first, and goes on with the issue once it holds one (D-152).
+ok('a paused execution ends there, and one that is not goes on with the issue to the takeover', same(targets(F, 'Provider paused?', 0), []) && same(targets(F, 'Provider paused?', 1), ['Ask for a slot'])
+  && same(targets(F, 'Slot held?', 0), ['Go on with the issue']) && same(targets(F, 'Go on with the issue', 0), ['Take over a review?']), shown([targets(F, 'Provider paused?', 0), targets(F, 'Provider paused?', 1)]));
 ok('the takeover is reached from the end of the pause alone', same(sources(F, 'Take over a review?'), [['Go on with the issue', 0]]), shown(sources(F, 'Take over a review?')));
 ok('the pause is decided on the weighing', conditionOf(F, 'Provider paused?') === '$("Weigh the providers").first().json.paused === true' && conditionOf(F, 'Provider notice?') === '$json.notices.length > 0');
 for (const name of ['Mark the review taken', 'Plan the spend', 'Build the record', 'Ask the router?', 'Agreed and under the cap?']) {

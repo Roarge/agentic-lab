@@ -162,7 +162,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the ten sources name the helpers 110 times between them: cut 47, ran 39, handed 5, inert, clean and the words for a weakened check 3 each, plainInert, shown, diffFiles and unanswered 2 each, plainName and keysInert once', named === 110, String(named));
+ok('the ten sources name the helpers 111 times between them: cut 47, ran 40, handed 5, inert, clean and the words for a weakened check 3 each, plainInert, shown, diffFiles and unanswered 2 each, plainName and keysInert once', named === 111, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));

@@ -13,12 +13,12 @@ const BANDS = [
   [
     {
       title: 'Intake and the stop control',
-      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.',
+      text: 'Reads the configuration, asks whether the loop is stopped and takes one ready issue, or the issue a replay names. A stopped loop takes nothing. A live execution reads the run slots first, passes over an issue that another live execution claims, and takes nothing while every slot is taken or the slots cannot be read. The form sets or clears the stop and never starts work. A tag of acceptance tests counts as agreed only with the row of the planning that made it, and an attempt from any other tag ends before anything is held. An issue already In Progress goes on only when its row hands the review of its change over, and the row is marked as taken up first.',
       rows: [
         ['Stop or start the loop', null, null, null, 'Stop asked?', 'Set the stop switch', 'Note the switch', 'Write the notice'],
-        ['Every five minutes', null, null, null, null, 'Clear the stop switch'],
+        ['Every five minutes', null, null, null, null, 'Clear the stop switch', 'Read the run slots'],
         ['Run now', 'Read configuration', 'Parse configuration', 'From the stop form?', 'Read the stop switch', 'Loop stopped?', 'Find ready issues', 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue', 'Agreed and under the cap?'],
-        ['Replay request', null, null, null, null, null, null, null, null, null, 'Take over a review?', 'Takeover refused?', 'Mark the review taken', 'Read the taken row', 'Check the takeover'],
+        ['Replay request', null, null, null, null, null, null, null, null, null, 'Take over a review?', 'Takeover refused?', 'Mark the review taken', 'Read the taken row', 'Check the takeover', 'Review taken up?'],
         ['Replay set', null, null, null, null, null, null, null, null, null, null, 'Read the refused issue', 'Plan the send-back', 'Anything to send back?', 'Send the changed issue back', 'Check the send-back', 'End the handover', 'Read the ended handover', 'Check the ended handover']
       ]
     },
@@ -44,17 +44,25 @@ const BANDS = [
       ]
     },
     {
+      title: 'Run slot',
+      text: 'Takes a run slot in the control service before anything is held, for a live plan, write or update, for the takeover of a handed-over review and for a replay of a write. A live execution claims its issue with the slot in the same step, so that two executions that start together cannot take one issue, and a replay claims nothing. A replay of the gate takes none. A live execution that finds no slot holds nothing and ends without a row, and the next one asks again. A replay that finds none writes its row with the cause no_run_slot, or slot_unavailable when the control service does not answer, holds nothing and leaves its row of a replay set without an outcome. The slot is given back at the end of the record, after the workspace is removed, and on each end without a row after a take.',
+      rows: [
+        ['Ask for a slot', 'Take a slot?', 'Take a run slot', 'Assess the slot', 'Slot held?'],
+        [null, null, null, null, 'Replay without a slot?', 'Give back the slot quietly']
+      ]
+    },
+    {
       title: 'Route',
       text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the branch and what Linear is told stay as they are with the router off, and so do the prompts, except that a planner is told it may add a hold to its plan (D-151). No route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and a live plan, write or update under it stops here.',
       rows: [['Ask the router?', 'Compose the route ask', 'Ask the router', 'Weigh the route']]
     },
     {
       title: 'Budget',
-      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once, whichever hold its line refused. Once told, a live plan or write that the line refuses here closes what it held at nothing and ends without a row.',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once, whichever hold its line refused. Once told, a live plan or write that the line refuses here gives back its run slot, closes what it held at nothing and ends without a row.',
       rows: [
         ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
         ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?', 'Told already?'],
-        [null, null, null, 'Write the month notice', 'Free the holds', 'Settle the freed holds', 'Check the freed holds', 'Write the freed holds notice']
+        [null, null, null, 'Write the month notice', 'Give back the slot of the freed holds', 'Free the holds', 'Settle the freed holds', 'Check the freed holds', 'Write the freed holds notice']
       ]
     },
     {
@@ -124,10 +132,10 @@ const BANDS = [
   [
     {
       title: 'Log and the way back',
-      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue. A row whose cause is a fault of the loop itself, that left a reservation open or that ended two failed checks alike writes a notice once it is in the Run log, for a person to file. A failed check, a review, the gate and the budget are no fault of the loop. The points a writer found outside its issue stay in the row, and nothing here reads them again.',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log, the workspace is removed and the run slot is given back. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue. A row whose cause is a fault of the loop itself, that left a reservation open or that ended two failed checks alike writes a notice once it is in the Run log, for a person to file. A failed check, a review, the gate and the budget are no fault of the loop. The points a writer found outside its issue stay in the row, and nothing here reads them again.',
       rows: [
         ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report after the row?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
-        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row', null, 'Fault in the loop?', 'Note the fault', 'Write the fault notice']
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row', 'Give back the slot', 'Fault in the loop?', 'Note the fault', 'Write the fault notice']
       ]
     }
   ]
@@ -291,10 +299,12 @@ const one = 'query One($id: String!) { issue(id: $id) { id identifier number tit
 // The labels that say what became of an issue the loop took (D-142). They are found by name, and one that does not exist in
 // Linear is simply not put on. The gate and a takeover never see them.
 const outcome_labels = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };
+// The issues In Progress are read more than there can be run slots, 16 at most, so that one that no slot claims is always
+// among them (D-152).
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!, $outcomeNames: [String!]) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
   + ' nodes { id identifier number title description url updatedAt labels { nodes { id name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
-  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
+  + ' busy: issues(first: 20, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
   + ' outcome: issueLabels(first: 50, filter: { name: { in: $outcomeNames } }) { nodes { id name team { id } } } }';
 return [{ json: {
   config,
@@ -1290,6 +1300,23 @@ const findReadyIssues = node({
   }
 });
 
+// The run slots, read once before an issue is chosen (D-152). The route answers while the loop is stopped as well. An
+// answer that cannot be read takes nothing in a live run.
+const readTheRunSlots = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the run slots', position: at('Read the run slots'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/slots'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
 const chooseTheIssue = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -1302,22 +1329,33 @@ const chooseTheIssue = node({
 // text.js: ran
 const base = $('Parse configuration').first().json;
 const config = base.config;
-const res = $input.first().json;
+const res = $('Find ready issues').first().json;
 if (res.errors || !res.data) {
   throw new Error('Linear refused the query: ' + cut(JSON.stringify(res.errors || Object.keys(res)), 400));
 }
 const replay = base.replay;
+// The run slots (D-152). A live execution takes nothing while every slot is taken or the slots cannot be read, and passes
+// over an issue another live execution claims, so that a tick does not pick an issue that is claimed and not yet In
+// Progress. The claim in Take a run slot is what holds, and this read only saves a turn. A replay claims nothing, and its
+// take decides whether it runs.
+const slotsAnswer = $input.first().json || {};
+const slots = slotsAnswer.statusCode === 200 && slotsAnswer.body && typeof slotsAnswer.body === 'object' ? slotsAnswer.body : null;
+const leases = slots && slots.state === 'ok' && Number.isInteger(slots.limit) && slots.limit >= 1 && Array.isArray(slots.held)
+  && slots.held.every((l) => l && typeof l === 'object' && typeof l.issue_key === 'string') ? slots.held : null;
+const claimed = new Set((leases || []).filter((l) => l.claimed === true).map((l) => l.issue_key));
 let issue;
 let pull = null;
 let resume = false;
+if (!replay && (leases === null || leases.length >= slots.limit)) return [];
 if (replay) {
   issue = res.data.issue;
   // A replay takes an issue of the loop's own team and no other.
   if (!issue || issue.identifier !== replay.issue_key || !issue.team || issue.team.id !== config.linear.team_id) throw new Error('no such issue: ' + replay.issue_key);
-} else if (res.data.busy.nodes.length > 0) {
-  // One attempt at a time. An issue In Progress may wait for the review of its change, which runs in an execution of its own
-  // after CI (D-092), and Pick one issue takes it up only when the Run log says so. Any other stops the execution there.
-  issue = res.data.busy.nodes[0];
+} else if (res.data.busy.nodes.some((i) => !claimed.has(i.identifier))) {
+  // An issue In Progress that no slot claims may wait for the review of its change, which runs in an execution of its own
+  // after CI (D-092), and Pick one issue takes it up only when the Run log says so. Any other was left by an execution
+  // that stopped, and stops the execution there, so that a person looks first (D-152). One that a slot claims is at work.
+  issue = res.data.busy.nodes.find((i) => !claimed.has(i.identifier));
   resume = true;
 } else {
   // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
@@ -1325,7 +1363,7 @@ if (replay) {
   if (!look || look.known !== true) return [];
   const open = new Map(look.pull_requests.map((p) => [p.key, p]));
   const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-  let ready = res.data.ready.nodes.filter((i) => !blocked(i));
+  let ready = res.data.ready.nodes.filter((i) => !blocked(i) && !claimed.has(i.identifier));
   // At the limit on open pull requests no new issue is taken, and those that have one are still brought up to date.
   if (look.at_limit) ready = ready.filter((i) => open.has(i.identifier));
   // An issue whose pull request waits to be brought up to date goes first.
@@ -2051,6 +2089,159 @@ const goOnWithTheIssue = node({
   }
 });
 
+// The run slot (D-152). An execution takes a slot in the control service after the pause of a provider and before the
+// takeover marks its row or anything is held, and a live execution claims its issue with it in the same step. The holder
+// is the execution and the time it started, as the refs it holds in the ledger begin, so that When the loop fails gives
+// back its slot by the execution's number.
+const askForASlot = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Ask for a slot', position: at('Ask for a slot'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const base = $('Parse configuration').first().json;
+const pick = $('Pick one issue').first().json;
+const stamp = String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15);
+const holder = 'e' + $execution.id + '-' + stamp;
+const replay = pick.replay === true;
+// A live plan, write or update takes a slot, and so does the takeover of a review, for the review. A replay of a write runs
+// a writer and a reviewer one after the other under one slot. A replay of the gate holds little and starts no run, and a pass
+// of the weekly checks starved by live work would end incomplete, so it takes none.
+const need = !replay || pick.stage === 'write';
+const take = need ? { holder, issue_key: pick.issue.key, stage: pick.takeover ? 'review' : pick.stage, source: replay ? 'replay' : 'loop' } : null;
+return [{ json: { need, holder, take } }];`
+    }
+  }
+});
+
+const takeASlot = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Take a slot?', position: at('Take a slot?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.need === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The take checks and claims in one step in the control service. A second live take of a claimed issue is refused with
+// issue_claimed and a take past the limit with no_slot.
+const takeARunSlot = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Take a run slot', position: at('Take a run slot'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/slots/take'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.take) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+const assessTheSlot = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Assess the slot', position: at('Assess the slot'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// A slot counts as taken only when the control service says so for this holder, issue, stage and source. Every slot taken,
+// or the issue claimed by another live execution, is no_run_slot. Any other answer, none included, is slot_unavailable.
+// run_slot says how many slots were held with the limit, as taken 1/2, refused 2/2, or none for an execution that takes none.
+const ask = $('Ask for a slot').first().json;
+if (ask.need !== true) return [{ json: { ok: true, taken: false, cause: '', detail: '', run_slot: 'none' } }];
+const a = ran('Take a run slot') ? ($('Take a run slot').first().json || {}) : {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const t = ask.take;
+const whole = (v) => Number.isInteger(v) && v >= 0;
+const count = whole(b.held) && whole(b.limit) && b.limit >= 1 ? ' ' + b.held + '/' + b.limit : '';
+if (a.statusCode === 200 && b.taken === true && b.holder === t.holder && b.issue_key === t.issue_key && b.stage === t.stage && b.source === t.source) {
+  return [{ json: { ok: true, taken: true, cause: '', detail: '', run_slot: 'taken' + count } }];
+}
+if (a.statusCode === 409 && b.taken === false && (b.code === 'no_slot' || b.code === 'issue_claimed')) {
+  const said = b.code === 'no_slot' ? 'every run slot was taken' : 'another live execution holds the issue';
+  return [{ json: { ok: false, taken: false, cause: 'no_run_slot', detail: b.code + ': ' + said + (count ? ' (' + count.trim() + ')' : ''), run_slot: 'refused' + count } }];
+}
+const code = typeof b.code === 'string' && new RegExp('^[a-z_]{1,40}$').test(b.code) ? ' ' + b.code : '';
+return [{ json: { ok: false, taken: false, cause: 'slot_unavailable', detail: typeof a.statusCode === 'number' ? 'status ' + a.statusCode + code : 'no answer', run_slot: 'refused' } }];`
+    }
+  }
+});
+
+const slotHeld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Slot held?', position: at('Slot held?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ok === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// A live execution with no slot ends without a row, as a stopped loop and a paused provider do, and the next tick asks
+// again. A replay is answered when it is received, so it writes the row that says why it did not run (D-152, point 3).
+const replayWithoutASlot = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Replay without a slot?', position: at('Replay without a slot?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.replay === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The slot is given back by its holder. A release of a slot that is not held answers released false and changes nothing,
+// so an end that may not have taken one, after a take that got no answer, gives it back as well. A release that fails
+// leaves the lease, which frees itself 70 minutes after the take (D-152, point 7).
+const releaseOf = (name) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name, position: at(name),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/slots/release'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ holder: $("Ask for a slot").first().json.holder }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+// On each end without a row after a take: a live execution with no slot, a takeover whose mark of its row did not stand,
+// and the end of a send-back.
+const giveBackTheSlotQuietly = releaseOf('Give back the slot quietly');
+// At the end after freed holds, before they are freed, since an execution whose every hold was refused frees none.
+const giveBackTheSlotOfTheFreedHolds = releaseOf('Give back the slot of the freed holds');
+// At the end of the record, after the workspace is removed, so that the claim lasts until Linear has been told.
+const giveBackTheSlot = releaseOf('Give back the slot');
+
 const mayStart = ifElse({
   version: 2.2,
   config: {
@@ -2593,7 +2784,8 @@ const checkTheFreedHolds = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 const freed = $('Free the holds').all().map((i) => i.json);
-const answers = $input.all().map((i) => i.json);
+// What the ledger answered, read by name.
+const answers = $('Settle the freed holds').all().map((i) => i.json);
 const open = [];
 freed.forEach((h, i) => {
   const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
@@ -4956,13 +5148,12 @@ const checkTheTakeover = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// The row that handed the review over, and no other, now says it is taken up. Otherwise nothing is held or done, and the
-// issue stays In Progress for a person, as after an execution that stopped.
+      jsCode: `// The row that handed the review over, and no other, now says it is taken up. Otherwise nothing is held or done, the run
+// slot is given back, and the issue stays In Progress for a person, as after an execution that stopped.
 const pick = $('Pick one issue').first().json;
 // The row names the execution that took it, so that of two executions that overlap only the one whose mark stood goes on.
 const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === 'reviewing' && String(r.taken_by) === String($execution.id));
-if (rows.length !== 1) return [];
-return [{ json: pick }];`
+return [{ json: { ...pick, taken_up: rows.length === 1 } }];`
     }
   }
 });
@@ -4971,6 +5162,21 @@ return [{ json: pick }];`
 // only what is still needed is asked for, so that a try may be repeated. The comment is posted once, and the row records
 // that it was. After three tries that did not finish, the row ends as review_refused_stuck for a person, and no execution
 // tries again.
+// A takeover goes on only when its mark of the row stood. Otherwise it gives its run slot back and ends without a row.
+const reviewTakenUp = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Review taken up?', position: at('Review taken up?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.taken_up === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
 const takeoverRefused = ifElse({
   version: 2.2,
   config: {
@@ -5154,14 +5360,15 @@ const checkTheEndedHandover = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// A try that did not finish ends quietly, and the next execution tries again. A row that did not take what this try
+      jsCode: `// A try that did not finish ends quietly, and the next execution tries again. Either way the run slot is given back. A row that did not take what this try
 // wrote, or a row that ends as stuck, stops the execution once, for a person.
 const pick = $('Pick one issue').first().json;
 const result = $('Check the send-back').first().json;
 const rows = $input.all().map((i) => i.json || {}).filter((r) => Number(r.id) === pick.takeover.row_id && r.outcome === result.outcome && r.send_back === result.send_back);
 if (rows.length !== 1) throw new Error('the Run log did not take the try ' + result.tries + ' of the send-back of the handover row ' + pick.takeover.row_id + ' of ' + pick.issue.key + ': set its outcome to ' + result.outcome + ' and its send_back to ' + result.send_back + ' by hand.');
 if (result.outcome === 'review_refused_stuck') throw new Error('the send-back of ' + pick.issue.key + ', whose review was handed over and refused (' + pick.takeover.refused + '), did not finish in ' + result.tries + ' tries. The handover row ' + pick.takeover.row_id + ' ends as review_refused_stuck, and a person moves the issue.');
-return [];`
+// One item goes on, so that the run slot is given back.
+return [{ json: { ended: true, outcome: result.outcome } }];`
     }
   }
 });
@@ -6137,6 +6344,8 @@ const last = handed;
 const base = $('Parse configuration').first().json;
 const config = base.config;
 const pick = $('Pick one issue').first().json;
+// The run slot of this execution (D-152). A takeover takes its own, so it is never read from the handover.
+const slot = ran('Assess the slot') ? $('Assess the slot').last().json : null;
 const budget = first('Assess the budget');
 const gated = first('Assess the gate');
 const marking = first('Check the mark');
@@ -6186,7 +6395,7 @@ const route = Object.fromEntries(ROUTE_COLUMNS.map((k) => [k, k === 'route_cost_
 
 let cause = '';
 let detail = '';
-for (const step of [budget, gated, marking, prep, testsCheck, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
+for (const step of [slot, budget, gated, marking, prep, testsCheck, settleBudget, assess, settling, planCheck, tagCheck, checks, updateChecks, push, reviewed, updatePush]) {
   if (step && !step.ok && !cause) { cause = step.cause; detail = step.detail || ''; }
 }
 // Tests tagged without the row of the planning that agreed them were not used, and nothing was held or asked.
@@ -6843,6 +7052,8 @@ const row = {
   // The planner's hold on a planned row in shadow mode, its kind and reason, or none and no reason, and otherwise empty (D-151).
   route_hold: hold ? hold.kind : '',
   route_hold_reason: hold ? hold.reason : '',
+  // The run slot this execution held, with how many were held and the limit, as taken 1/2, or refused 2/2, or none (D-152).
+  run_slot: slot && typeof slot.run_slot === 'string' ? slot.run_slot : '',
   config_sha: base.config_sha,
   workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),
@@ -7237,7 +7448,7 @@ const fromAReplaySet = ifElse({
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true && !String($("Build the record").first().json.cause).startsWith("budget_") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        conditions: [{ leftValue: expr('{{ $("Parse configuration").first().json.replay !== null && $("Parse configuration").first().json.replay.set === true && !String($("Build the record").first().json.cause).startsWith("budget_") && !["no_run_slot", "slot_unavailable"].includes($("Build the record").first().json.cause) }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
     }
@@ -7371,7 +7582,8 @@ const writeTheFaultNotice = node({
 });
 
 const toTheSet = fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult));
-const afterRecord = removeWorkspace.to(checkTheReport).to(faultInTheLoop.onTrue(noteTheFault.to(writeTheFaultNotice).to(toTheSet)).onFalse(toTheSet));
+// The run slot is given back after the workspace is removed, whichever way the record went (D-152).
+const afterRecord = removeWorkspace.to(giveBackTheSlot).to(checkTheReport).to(faultInTheLoop.onTrue(noteTheFault.to(writeTheFaultNotice).to(toTheSet)).onFalse(toTheSet));
 
 // The budget is closed before anything is said in Linear, so that a report that fails cannot leave a reservation held.
 const record = buildTheRecord.to(closeTheBudget);
@@ -7399,12 +7611,16 @@ const followTheReview = waitForTheReviewer.to(getTheReviewRun).to(
 );
 // Where a review is handed over to an execution of its own (D-092), and where such an execution takes it up.
 const handOver = reviewElsewhere.onTrue(handOverTheReview.to(buildTheRecord)).onFalse(reviewLane);
-const endTheRefusal = checkTheSendBack.to(endTheHandover).to(readTheEndedHandover).to(checkTheEndedHandover);
+const endTheRefusal = checkTheSendBack.to(endTheHandover).to(readTheEndedHandover).to(checkTheEndedHandover).to(giveBackTheSlotQuietly);
 const takeOver = takeOverAReview
   .onTrue(takeoverRefused
     .onTrue(readTheRefusedIssue.to(planTheSendBack).to(anythingToSendBack.onTrue(sendTheChangedIssueBack.to(checkTheSendBack)).onFalse(checkTheSendBack)))
-    .onFalse(markTheReviewTaken.to(readTheTakenRow).to(checkTheTakeover).to(mayStart)))
+    .onFalse(markTheReviewTaken.to(readTheTakenRow).to(checkTheTakeover).to(reviewTakenUp.onTrue(mayStart).onFalse(giveBackTheSlotQuietly))))
   .onFalse(mayStart);
+// The run slot, taken after the pause of a provider and before the takeover or anything held (D-152). A live execution with
+// no slot gives back what a take that got no answer may have taken, and ends without a row. A replay writes its row.
+const slotLane = askForASlot.to(takeASlot.onTrue(takeARunSlot.to(assessTheSlot)).onFalse(assessTheSlot));
+const afterSlot = assessTheSlot.to(slotHeld.onTrue(goOnWithTheIssue).onFalse(replayWithoutASlot.onTrue(buildTheRecord).onFalse(giveBackTheSlotQuietly)));
 // An update that settled a conflict is pushed after its review, and only on a pass. Nothing of it opens a pull request.
 const afterReview = assessTheReview.to(
   anUpdate
@@ -7520,6 +7736,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(afterHandBack)
   .add(afterSecondRow)
   .add(findReadyIssues)
+  .to(readTheRunSlots)
   .to(chooseTheIssue)
   .to(readThePlannedTests)
   .to(findTheTestsTag)
@@ -7528,7 +7745,9 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(readTheProviderNotices)
   .to(weighTheProviders)
   .to(providerNotice.onTrue(noteTheProviderNotices.to(writeTheProviderNotice).to(providerPaused)).onFalse(providerPaused))
-  .add(providerPaused.onFalse(goOnWithTheIssue))
+  .add(providerPaused.onFalse(askForASlot))
+  .add(slotLane)
+  .add(afterSlot)
   .add(goOnWithTheIssue)
   .to(takeOver)
   .add(mayStart.onTrue(askTheRouterQ).onFalse(buildTheRecord))
@@ -7538,7 +7757,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord))
-      .onFalse(toldAlready.onTrue(freeTheHolds.to(settleTheFreedHolds).to(checkTheFreedHolds).to(writeTheFreedHoldsNotice)).onFalse(buildTheRecord))))
+      .onFalse(toldAlready.onTrue(giveBackTheSlotOfTheFreedHolds.to(freeTheHolds).to(settleTheFreedHolds).to(checkTheFreedHolds).to(writeTheFreedHoldsNotice)).onFalse(buildTheRecord))))
     .onFalse(buildTheRecord)))
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)

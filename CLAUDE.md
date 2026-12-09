@@ -106,7 +106,7 @@ The code inside the Code nodes has tests under `workflows/test/`, run with `node
 
 `scripts/build-images.sh` builds the harness, egress, runner and verify images, and `docker compose up -d socket-proxy runner` starts the runner. The runner's image holds `config/generated/loop-config.json` as its table of models, prices and providers, so build it again after `scripts/build-loop-config.py` has changed that file. A run on a model the table lacks is refused. n8n reaches it as `http://runner-api:8090` and the control service as `http://control-api:8091`. The control image bakes in `policy/policy.yaml`, so it builds only from a tree that holds the policy.
 
-Runs go one at a time, which is the default in `compose.yaml` (`RUNNER_MAX_CONCURRENT_RUNS`), until several at once have been tried on purpose. `scripts/stop-all.sh` stops every run.
+Runs go one at a time, which is the default in `compose.yaml` (`CONTROL_RUNS_AT_ONCE`, the most executions of the loop that hold a run slot at once, D-152), until several at once have been tried on purpose. The runner's `RUNNER_MAX_CONCURRENT_RUNS` is one above it, and that place is for a probe or a recording. `scripts/stop-all.sh` stops every run.
 
 A writer's prompt has to say what stops a change from being published. When the runner gains or loses such a rule, change `prompts/writer.system.md` with it.
 
