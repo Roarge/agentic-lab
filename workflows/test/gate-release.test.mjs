@@ -217,15 +217,25 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
     && w.release_query.variables.id === 'uuid-ROA-14', JSON.stringify(w.release_query));
   ok('R3: nothing is asked of Linear when no release is possible', weigh(c, { statusCode: 200, body: { ...rulesAllow.body, outcome: 'person' } }).release_query === null);
 }
-// No workflow ever puts a label on an issue but the ready label, so the release label is a person's act, and file-issues.py
-// gives an issue only its kind and its requester.
+// No workflow ever puts a label on an issue but the ready label and the three labels that say what became of an issue (D-142),
+// so the release label is a person's act, and file-issues.py gives an issue only its kind and its requester.
 {
   const files = readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js'));
   const exports = readdirSync(new URL('../', import.meta.url)).filter((f) => f.endsWith('.json'));
   const adds = [];
   for (const f of files) for (const m of read('../src/' + f).matchAll(/issueAddLabel|labelIds|addedLabelIds|issueLabelCreate|issueCreate|issueUpdate\([^)]*labelIds/g)) adds.push(f + ':' + m[0]);
-  ok('R3: the only label any workflow puts on an issue is through issueAddLabel in the hand-back, and addedLabelIds is only read',
-    adds.filter((x) => x.endsWith(':issueAddLabel')).length === 3 && adds.every((x) => x.startsWith('issue-to-pull-request.js:') && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1])), adds.join(' '));
+  const addsIn = (f) => adds.filter((x) => x === f + ':issueAddLabel').length;
+  ok('R3: a workflow puts a label on an issue only through issueAddLabel, in the hand-back and for the outcome labels, and addedLabelIds is only read',
+    addsIn('issue-to-pull-request.js') === 4 && addsIn('report-closed-pull-requests.js') === 1 && addsIn('when-the-loop-fails.js') === 1
+    && adds.every((x) => ['issue-to-pull-request.js', 'report-closed-pull-requests.js', 'when-the-loop-fails.js'].includes(x.split(':')[0]) && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1]))
+    && adds.filter((x) => x.endsWith(':addedLabelIds')).every((x) => x.startsWith('issue-to-pull-request.js:')), adds.join(' '));
+  // An outcome label is found in Linear by one of three fixed names, none of them the release label or the ready label.
+  const OUTCOMES = "['Held for a person', 'Closed unmerged', 'Failed']";
+  const outcomeCode = [...codeNodeMap('report-closed-pull-requests.js').values(), ...codeNodeMap('when-the-loop-fails.js').values()].join('\n');
+  ok('R3: the outcome labels are put on only by their fixed names, and never the release label', ['Held for a person', 'Closed unmerged', 'Failed'].every((n) => n !== RELEASE && n.toLowerCase() !== 'ready')
+    && code('Parse configuration').includes("const outcome_labels = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };")
+    && ([...codeNodeMap(F).values()].join("\n").match(/outcomeOn: issueAddLabel\(id: \$id, labelId: \$outcomeOn\)/g) || []).length === 1 && code('Build the record').includes("const want = outcomeLabel !== '' && o.ids && typeof o.ids[outcomeLabel] === 'string' ? o.ids[outcomeLabel] : '';")
+    && outcomeCode.includes("names: " + OUTCOMES) && outcomeCode.includes("const failed = labelOf('Failed');") && outcomeCode.includes('add = ids.closed;'));
   const allCode = [...codeNodeMap(F).values()].join('\n');
   ok('R3: and the label it puts on is the ready label', code('Choose a hand-back').includes("const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };")
     && (allCode.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1 && (code('Choose a hand-back').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);

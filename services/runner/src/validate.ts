@@ -602,5 +602,20 @@ export function parseStreamRecordingRequest(input: unknown, allowedHosts: Readon
   return { reservation_ref: reservationRef, upstream: up.url, upstream_host: up.host, auth_header: auth, model, prompt, max_tokens: maxTokens };
 }
 
+/** The providers whose list of models the proxy can read, each in its own format (D-144). */
+export const LIST_PROVIDERS = ['anthropic', 'fireworks'] as const;
+export type ListProvider = (typeof LIST_PROVIDERS)[number];
+
+export interface ModelListRequest {
+  provider: ListProvider;
+}
+
+export function parseModelListRequest(input: unknown): ModelListRequest {
+  const obj = fields(input, 'body', ['provider']);
+  const provider = obj['provider'];
+  if (provider !== 'anthropic' && provider !== 'fireworks') throw new ValidationError('body.provider must be "anthropic" or "fireworks"');
+  return { provider };
+}
+
 export const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
 export const RUN_ID = /^r[0-9a-f]{16}$/;

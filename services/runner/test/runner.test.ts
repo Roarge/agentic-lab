@@ -280,7 +280,9 @@ describe('disk watch', () => {
     let peak = base;
     const sample = setInterval(() => (peak = Math.max(peak, process.memoryUsage().heapUsed)), 2);
     try {
-      const size = await measureTrees([d], limits());
+      // The case measures memory, and the walk's time is not what it is about. The default of 60 seconds ended this walk
+      // as 'time' on 9 December at a load average of about 10, so the walk gets 10 minutes, a time a loaded machine keeps.
+      const size = await measureTrees([d], limits({ deadline: Date.now() + 600_000 }));
       assert.equal(size.over, null);
       assert.ok(size.entries > 30_000, String(size.entries));
     } finally {
@@ -324,11 +326,19 @@ describe('disk watch', () => {
     const b = tempDir();
     make(a, 'dir', 36_000);
     make(b, 'file', 20_000);
-    // The reviewer's limits: 30 seconds a walk. With a queue, the small run waited for the large one and ran out.
+    // The reviewer's limits were 30 seconds a walk, and with a queue the small
+    // run waited for the large one and ran out. That limit failed this case
+    // under load: on 4 December with another process running the same suite,
+    // and on 9 December at a load average of about 10, when the large run's
+    // own walk passed its 30 seconds. The walk is given 10 minutes
+    // here, a time a loaded machine keeps, so the case checks that two watches
+    // walking at once stay within their byte and entry caps. That each walk's
+    // clock starts when the walk starts, which a queue broke, is the case
+    // above, with a small walk beside a large one.
     const t0 = Date.now();
     await measureTrees([a], limits());
     const alone = Date.now() - t0;
-    const lim = { capBytes: 2048 * 1024 * 1024, maxEntries: 200_000, walkMs: 30_000 };
+    const lim = { capBytes: 2048 * 1024 * 1024, maxEntries: 200_000, walkMs: 600_000 };
     let calls = 0;
     const wa = watchDisk([a], lim, () => (calls += 1), 1);
     const wb = watchDisk([b], lim, () => (calls += 1), 1);

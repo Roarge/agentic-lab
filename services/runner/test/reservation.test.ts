@@ -740,6 +740,67 @@ describe('POST /workspaces/{id}/agent-runs', () => {
   });
 });
 
+// ------------------------------------------------------------ the run under a ref
+
+describe('the run under a ledger ref', () => {
+  it('says that no run was started under a ref it never took, and gives a run with what was metered', async () => {
+    const s = await setup({ e1: HELD });
+    assert.deepEqual(s.runner.reservationRun('e1'), { ref: 'e1', starting: false, run: null });
+    const id = await s.runner.startRun(W1, request(s.config, 'e1'), key());
+    await ended(s, id);
+    // A run that ended before its proxy was read has no usage, so what it may not have metered is not known.
+    assert.deepEqual(s.runner.reservationRun('e1'), {
+      ref: 'e1',
+      starting: false,
+      run: { id, status: 'failed', finished: true, cost_usd: null, requests_forwarded: null, requests_unmetered: null },
+    });
+    const run = s.store.runs.get(id);
+    assert.ok(run !== undefined);
+    run.cost_usd = '0.123456';
+    run.usage = { requests: { forwarded: 7, in_flight: 0, upstream_failures: 1, unmetered_success_responses: 0, incomplete_streams: 2 } };
+    assert.deepEqual(s.runner.reservationRun('e1').run, { id, status: 'failed', finished: true, cost_usd: '0.123456', requests_forwarded: 7, requests_unmetered: 3 });
+    run.usage = { requests: { forwarded: 7, in_flight: 0, upstream_failures: 0, unmetered_success_responses: 0 } };
+    assert.equal(s.runner.reservationRun('e1').run?.requests_unmetered, null);
+    run.usage = { requests: { forwarded: 7, in_flight: -1, upstream_failures: 0, unmetered_success_responses: 0, incomplete_streams: 0 } };
+    assert.equal(s.runner.reservationRun('e1').run?.requests_unmetered, null);
+    run.status = 'running';
+    assert.equal(s.runner.reservationRun('e1').run?.finished, false);
+  });
+
+  it('says a start is under way while the ledger is still being asked', async () => {
+    const s = await setup({ e1: HELD }, tempDir(), 200);
+    const start = s.runner.startRun(W1, request(s.config, 'e1'), key());
+    await new Promise((r) => setTimeout(r, 50));
+    assert.deepEqual(s.runner.reservationRun('e1'), { ref: 'e1', starting: true, run: null });
+    await ended(s, await start);
+    assert.equal(s.runner.reservationRun('e1').starting, false);
+  });
+
+  it('answers GET /reservations/{ref}, and a ref out of form as no reservation without repeating it', async () => {
+    const s = await setup({ e1: HELD });
+    const server = createServer(s.runner, s.config.allowedUpstreamHosts, () => undefined);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    assert.ok(address !== null && typeof address === 'object');
+    try {
+      const get = async (ref: string): Promise<{ status: number; text: string }> => {
+        const res = await fetch(`http://127.0.0.1:${String(address.port)}/reservations/${ref}`);
+        return { status: res.status, text: await res.text() };
+      };
+      const none = await get('e7-20261209T100000-run');
+      assert.deepEqual([none.status, JSON.parse(none.text)], [200, { ref: 'e7-20261209T100000-run', starting: false, run: null }]);
+      for (const bad of ['-zq7marker', 'zq7marker%41', `zq7marker${'x'.repeat(60)}`]) {
+        const r = await get(bad);
+        assert.equal(r.status, 404, bad);
+        assert.doesNotMatch(r.text, /zq7marker/, bad);
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
 // ------------------------------------------------------------ configuration
 
 describe('the configuration of the reservation check', () => {

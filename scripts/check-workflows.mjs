@@ -3,8 +3,8 @@
 //
 //   node scripts/check-workflows.mjs
 //
-// For every file in workflows/src/ there has to be an export of the same name in workflows/. The source is built
-// into its graph by workflows/build/graph.mjs, and the export has to be that graph: the same workflow name, the same
+// For every file in workflows/src/ there has to be an export of the same name in workflows/, the sources on
+// MADE_ONLY_TO_RECORD below excepted until their first export. The source is built into its graph by workflows/build/graph.mjs, and the export has to be that graph: the same workflow name, the same
 // nodes by name, each with the same type, typeVersion, parameters, credentials, settings and position, the same
 // settings of the workflow, and the same connections
 // from each output of each node, in the same order. Only the fields in IGNORED below may differ, each for the reason
@@ -57,6 +57,12 @@ export const IGNORED = {
   // of workflow().
   top: ['description', 'nodeGroups'],
 };
+
+// The sources whose workflow is created in n8n only when a person makes a recording, and unpublished again once it is
+// made, so that none is deployed before the first recording (D-140). Such a source may be without an export. It is
+// built and its code checked like any other, and once its export is there it is compared in full like any other. The
+// change that commits the first export takes the source off this list. Every other source needs its export.
+export const MADE_ONLY_TO_RECORD = ['record-a-stream.js'];
 
 // A run of backslashes before u and four hex digits. An odd run is an escape, an even one a backslash and then text.
 const SHORT_ESCAPE = /(\\+)u([0-9A-Fa-f]{4})/g;
@@ -202,6 +208,7 @@ export function check(root = ROOT) {
   const exports = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
   for (const file of exports) problems.push(...exportProblems(file, readFileSync(path.join(dir, file), 'utf8')));
   let compared = 0;
+  const unexported = [];
   for (const source of readdirSync(path.join(dir, 'src')).filter((f) => f.endsWith('.js')).sort()) {
     const exportName = source.replace(/\.js$/, '.json');
     let graph;
@@ -213,18 +220,20 @@ export function check(root = ROOT) {
     }
     problems.push(...codeProblems(source, graph));
     if (!existsSync(path.join(dir, exportName))) {
-      problems.push(`${source}: no export named ${exportName}`);
+      if (MADE_ONLY_TO_RECORD.includes(source)) unexported.push(source);
+      else problems.push(`${source}: no export named ${exportName}`);
       continue;
     }
     problems.push(...compare(source, graph, exportName, JSON.parse(readFileSync(path.join(dir, exportName), 'utf8'))));
     compared += 1;
   }
-  return { problems, exports: exports.length, compared };
+  return { problems, exports: exports.length, compared, unexported };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { problems, exports, compared } = check();
+  const { problems, exports, compared, unexported } = check();
   for (const line of problems) console.log(line);
+  for (const source of unexported) console.log(`${source}: no export yet, which a source made only to record may be without`);
   console.log(`${exports} exports, ${compared} compared in full with their sources, ${problems.length} problems`);
   process.exit(problems.length ? 1 : 0);
 }

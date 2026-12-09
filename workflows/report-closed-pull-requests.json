@@ -1,0 +1,620 @@
+{
+  "connections": {
+    "Any closed?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Find their issues",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Any to comment?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Comment on the issues",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Anything to report?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Move the issues",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Every five minutes": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Find their issues": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan the reports",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "List closed pull requests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the opened pull requests",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Loop stopped?": {
+      "main": [
+        [],
+        [
+          {
+            "index": 0,
+            "node": "List closed pull requests",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Move the issues": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan the comments",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Parse configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the stop switch",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Pick the closed pull requests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Any closed?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan the comments": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Any to comment?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan the reports": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Anything to report?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Parse configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the opened pull requests": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Pick the closed pull requests",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the stop switch": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Loop stopped?",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Every five minutes while the loop is not stopped, tells Linear what became of each issue whose pull request of the loop was merged or closed without a merge in the last seven days (D-142).",
+  "name": "Report closed pull requests",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "add72d7c-5277-4fe3-abb3-bd8ecc86ad13",
+      "name": "Every five minutes",
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        0
+      ],
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3
+    },
+    {
+      "id": "b9116bb1-45ed-4757-ad7f-79a03269dfc5",
+      "name": "Read configuration",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Loop configuration",
+          "mode": "id",
+          "value": "KdqeuJdfTzCn26uy"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "name",
+              "keyValue": "loop"
+            }
+          ]
+        },
+        "limit": 1,
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "position": [
+        224,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "e16a9ede-d1bf-483a-9e68-7a8574444dec",
+      "name": "Parse configuration",
+      "parameters": {
+        "jsCode": "// A stored configuration without what this workflow reads stops it here, before anything is asked.\nconst config = JSON.parse($input.first().json.value);\nconst t = config.target || {};\nconst l = config.linear || {};\nconst states = l.states || {};\nif (typeof t.repository !== 'string' || typeof t.default_branch !== 'string' || typeof t.branch_prefix !== 'string' || typeof t.app_login !== 'string' || t.app_login === '') throw new Error('the configuration has no target');\nif (typeof l.team_id !== 'string' || typeof l.team_key !== 'string' || typeof l.label_ready !== 'string' || !['Backlog', 'In Progress', 'Done'].every((s) => typeof states[s] === 'string')) throw new Error('the configuration has no linear section');\nif (!config.control || typeof config.control.url !== 'string') throw new Error('the configuration has no control.url');\nreturn [{ json: { config } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        448,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "f4195b44-f677-4798-b6a4-b8abe29734eb",
+      "name": "Read the stop switch",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $(\"Parse configuration\").first().json.config.control.url }}/stop"
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "02348973-2c7a-44c2-92ef-7807141dd7d4",
+      "name": "Loop stopped?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        896,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "githubAppApi": {
+          "name": "GitHub App account"
+        }
+      },
+      "id": "eaff4cf9-1ada-420c-9bab-0627b65c440f",
+      "name": "List closed pull requests",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            },
+            {
+              "name": "X-GitHub-Api-Version",
+              "value": "2022-11-28"
+            }
+          ]
+        },
+        "method": "GET",
+        "nodeCredentialType": "githubAppApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "url": "=https://api.github.com/repos/{{ $(\"Parse configuration\").first().json.config.target.repository }}/pulls?state=closed&base={{ encodeURIComponent($(\"Parse configuration\").first().json.config.target.default_branch) }}&sort=updated&direction=desc&per_page=100"
+      },
+      "position": [
+        1120,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "fac97825-c950-46d1-ae50-c9cfecd25fd5",
+      "name": "Read the opened pull requests",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "source",
+              "keyValue": "loop"
+            },
+            {
+              "condition": "eq",
+              "keyName": "stage",
+              "keyValue": "write"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "position": [
+        1344,
+        0
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "a4541690-6e05-4c5d-90cb-d20ac9ef427d",
+      "name": "Pick the closed pull requests",
+      "parameters": {
+        "jsCode": "// The loop's pull requests that were merged or closed in the last seven days, at most one for each issue: the latest the\n// loop opened for it. Nothing of a pull request's own text is kept, since anyone who may write to the repository can change it.\nconst DAYS = 7;\nconst config = $('Parse configuration').first().json.config;\nconst res = $('List closed pull requests').first().json;\nconst nothing = (why) => [{ json: { none: true, why, closed: [] } }];\nif (res.statusCode !== 200 || !Array.isArray(res.body)) return nothing('GitHub did not list the closed pull requests: status ' + res.statusCode);\nconst rows = $input.all().map((i) => i.json || {});\nif (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');\nconst opened = rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);\n// The latest pull request the loop opened for each issue.\nconst latest = new Map();\nfor (const r of opened) if (!latest.has(r.issue_key) || Number(r.pr_number) > latest.get(r.issue_key)) latest.set(r.issue_key, Number(r.pr_number));\nconst esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');\nconst pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');\nconst repo = String(config.target.repository).toLowerCase();\nconst app = config.target.app_login.toLowerCase();\nconst since = Date.now() - DAYS * 24 * 3600 * 1000;\nconst closed = [];\nfor (const p of res.body) {\n  if (!p || typeof p !== 'object' || p.state !== 'closed' || !p.head || !p.base || !p.user) continue;\n  if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;\n  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || !Number.isSafeInteger(p.number) || p.number < 1) continue;\n  const at = Date.parse(p.closed_at);\n  if (!Number.isFinite(at) || at < since) continue;\n  const hit = pattern.exec(p.head.ref);\n  if (!hit) continue;\n  const key = config.linear.team_key + '-' + Number(hit[1]);\n  if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;\n  // A pull request that a later one of the loop replaced says nothing more about its issue.\n  if (latest.get(key) !== p.number) continue;\n  const merged = typeof p.merged_at === 'string' && p.merged_at !== '';\n  const sha = typeof p.merge_commit_sha === 'string' && new RegExp('^[0-9a-f]{40}$').test(p.merge_commit_sha) ? p.merge_commit_sha : '';\n  closed.push({\n    key,\n    number: p.number,\n    // Built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.\n    url: 'https://github.com/' + config.target.repository + '/pull/' + p.number,\n    merged,\n    merge_url: merged && sha !== '' ? 'https://github.com/' + config.target.repository + '/commit/' + sha : '',\n  });\n}\nif (closed.length === 0) return nothing('');\n// At most 25 in one look, the latest first, so that the query stays well inside what Linear allows. The rest wait for the next.\nclosed.splice(25);\nconst numbers = [...new Set(closed.map((p) => Number(p.key.split('-')[1])))];\nconst query = {\n  query: 'query Closed($team: ID!, $numbers: [Float!], $names: [String!]) {'\n    + ' issues(first: 25, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } labels(first: 50) { nodes { id name } } comments(first: 50) { nodes { body } } } }'\n    + ' outcome: issueLabels(first: 50, filter: { name: { in: $names } }) { nodes { id name team { id } } } }',\n  variables: { team: config.linear.team_id, numbers, names: ['Held for a person', 'Closed unmerged', 'Failed'] },\n};\nreturn [{ json: { none: false, why: '', closed, query } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1568,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "32a942c6-e9bc-4f31-90ba-5c0665692242",
+      "name": "Any closed?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.none !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1792,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "f398b4b4-b305-42bd-b1d7-25116a413e61",
+      "name": "Find their issues",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.query) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        2016,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "fa3c39ae-3183-43b2-aeec-b1ba726f90d5",
+      "name": "Plan the reports",
+      "parameters": {
+        "jsCode": "// What each issue is told, and the move that comes first. The comment is said only once the move is confirmed, and an\n// issue that has its comment already is not told again. The outcome labels are found by name, and one that does not exist\n// in Linear is simply not put on.\nconst config = $('Parse configuration').first().json.config;\nconst states = config.linear.states;\nconst closed = $('Pick the closed pull requests').first().json.closed;\nconst res = $input.first().json || {};\nconst data = !res.errors && res.data && typeof res.data === 'object' ? res.data : null;\nif (data === null || !data.issues || !Array.isArray(data.issues.nodes)) return [{ json: { none: true, why: 'Linear did not answer the query' } }];\nconst NAMES = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };\nconst found = data.outcome && Array.isArray(data.outcome.nodes) ? data.outcome.nodes.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string') : [];\n// A label of the team comes before a label of the whole workspace with the same name.\nconst labelOf = (name) => {\n  const own = found.find((l) => l.name === name && l.team && l.team.id === config.linear.team_id);\n  const any = found.find((l) => l.name === name && !l.team);\n  return own ? own.id : (any ? any.id : '');\n};\nconst ids = Object.fromEntries(Object.entries(NAMES).map(([k, n]) => [k, labelOf(n)]));\nconst outcomeIds = Object.values(ids).filter((id) => id !== '');\nconst tick = String.fromCharCode(96);\nconst out = [];\nfor (const p of closed) {\n  const issue = data.issues.nodes.find((i) => i && i.identifier === p.key);\n  if (!issue || !issue.state || typeof issue.id !== 'string') continue;\n  const merged = 'The pull request ' + p.url + ' was merged';\n  const unmerged = 'The pull request ' + p.url + ' was closed without a merge';\n  const said = (issue.comments && Array.isArray(issue.comments.nodes) ? issue.comments.nodes : []).some((c) => c && typeof c.body === 'string' && (c.body.startsWith(merged) || c.body.startsWith(unmerged)));\n  if (said) continue;\n  // An issue the loop is at work on is left for a later look, and so is one a person has cancelled.\n  if (issue.state.id === states['In Progress'] || issue.state.type === 'canceled') continue;\n  const on = (issue.labels && Array.isArray(issue.labels.nodes) ? issue.labels.nodes : []).map((l) => l && l.id).filter((id) => typeof id === 'string');\n  const ready = on.includes(config.linear.label_ready);\n  let state;\n  let add = '';\n  let body;\n  if (p.merged) {\n    state = states['Done'];\n    body = merged + (p.merge_url !== '' ? ' as ' + p.merge_url : '') + '. The issue is done.';\n  } else {\n    // A person who put the ready label back wants another attempt, and an issue that is done stays done.\n    if (ready || issue.state.type === 'completed') continue;\n    state = states['Backlog'];\n    add = ids.closed;\n    body = unmerged + '. The issue is back in the backlog and is no longer marked as ready. A person decides whether the work is still wanted, and puts the ready label back for another attempt.'\n      + (add === '' ? '' : ' The label ' + tick + NAMES.closed + tick + ' says what became of it.');\n  }\n  const off = on.filter((id) => (outcomeIds.includes(id) && id !== add) || (p.merged && id === config.linear.label_ready));\n  const decl = ['$id: String!', '$state: String!'];\n  const fields = ['issueUpdate(id: $id, input: { stateId: $state }) { success }'];\n  const variables = { id: issue.id, state };\n  off.forEach((id, i) => { decl.push('$off' + i + ': String!'); fields.push('off' + i + ': issueRemoveLabel(id: $id, labelId: $off' + i + ') { success }'); variables['off' + i] = id; });\n  if (add !== '' && !on.includes(add)) { decl.push('$on: String!'); fields.push('on: issueAddLabel(id: $id, labelId: $on) { success }'); variables.on = add; }\n  out.push({ none: false, key: p.key, number: p.number, merged: p.merged, move: { query: 'mutation Move(' + decl.join(', ') + ') { ' + fields.join(' ') + ' }', variables }, comment: { query: 'mutation Say($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }', variables: { id: issue.id, body } } });\n}\nif (out.length === 0) return [{ json: { none: true, why: '' } }];\nreturn out.map((o) => ({ json: o }));",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2240,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "d4584746-adca-4a69-ae0c-09e92666bc88",
+      "name": "Anything to report?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.none !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2464,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "1ab48fa9-cb67-4e9c-bb09-f9b9209e9b47",
+      "name": "Move the issues",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.move) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        2688,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "474166f0-381a-4cf0-8b8e-c75b48cfa8d8",
+      "name": "Plan the comments",
+      "parameters": {
+        "jsCode": "// A comment goes only where Linear confirmed every part of the move. The next look tries the others again.\nconst planned = $('Plan the reports').all().map((i) => i.json);\nconst answers = $input.all().map((i) => i.json || {});\nconst out = [];\nplanned.forEach((p, i) => {\n  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};\n  const data = !a.errors && a.data && typeof a.data === 'object' ? a.data : null;\n  if (data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true)) out.push({ none: false, key: p.key, comment: p.comment });\n});\nif (out.length === 0) return [{ json: { none: true } }];\nreturn out.map((o) => ({ json: o }));",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2912,
+        0
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "3e38ea5d-9aa6-4262-890f-31d994653879",
+      "name": "Any to comment?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.none !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        3136,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "c73d7868-9cef-4cc1-81f1-ef1068532466",
+      "name": "Comment on the issues",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.comment) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        3360,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

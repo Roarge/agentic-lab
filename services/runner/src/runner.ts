@@ -57,12 +57,12 @@ import {
   type Volume,
 } from './sandbox.js';
 import type { Secret } from './secret.js';
-import { isActive, move, type RunStatus, Slots } from './state.js';
+import { isActive, isFinal, move, type RunStatus, Slots } from './state.js';
 import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import { REVIEWER_ROLE, type MergeRequest, type StreamRecordingRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { MODEL_ID, REVIEWER_ROLE, type MergeRequest, type ModelListRequest, type StreamRecordingRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
 import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, withTypeErrors, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 import { readTypecheck, TYPECHECK_IN_RUN_S, TYPECHECK_SCRIPT_FILE, TYPECHECK_STDOUT_MAX_BYTES, TYPECHECK_TIMEOUT_S, typecheckScript, type TypecheckOutcome } from './typecheck.js';
 
@@ -131,6 +131,23 @@ export const RESERVATION_REFUSALS = {
   ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
 } as const;
 export type ReservationRefusal = keyof typeof RESERVATION_REFUSALS;
+
+/** The answer of GET /reservations/{ref}: the run started under a ledger ref, with what its proxy metered, or none. */
+export interface ReservationRun {
+  ref: string;
+  /** True while a start under the ref is being checked, before its run is recorded. */
+  starting: boolean;
+  run: {
+    id: string;
+    status: RunStatus;
+    /** done or failed, after which nothing moves the run again and its usage is read. */
+    finished: boolean;
+    cost_usd: string | null;
+    requests_forwarded: number | null;
+    /** The sum of the proxy's four counts of requests it may not have metered, or null when any is missing. */
+    requests_unmetered: number | null;
+  } | null;
+}
 
 /** A run request whose model the runner's table of models does not have at the request's upstream host. The model is not repeated. */
 export const MODEL_NOT_IN_TABLE = 'the model is not in the runner\'s table of models at the run\'s upstream host';
@@ -204,7 +221,7 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function newId(prefix: 'w' | 'r' | 'v' | 's'): string {
+function newId(prefix: 'w' | 'r' | 'v' | 's' | 'm'): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
 
@@ -1400,6 +1417,41 @@ export class Runner {
   }
 
   /**
+   * What the runner knows of the run started under a ledger ref, for the
+   * workflow that settles what a failed execution left held (D-143). Run
+   * records outlive their workspace and a restart, so `run` null with
+   * `starting` false means that no run was started under the ref. A run is
+   * given with what its proxy metered: the cost and the forwarded requests,
+   * and the sum of the four counts of requests whose cost the proxy may not
+   * hold, or null when any of them is missing. Nothing else of the run.
+   */
+  reservationRun(ref: string): ReservationRun {
+    let found: RunRecord | undefined;
+    for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) found = run;
+    if (found === undefined) return { ref, starting: this.#startingRefs.has(ref), run: null };
+    const usage = found.usage !== null && typeof found.usage === 'object' ? (found.usage as { requests?: unknown }) : {};
+    const requests = usage.requests !== null && typeof usage.requests === 'object' ? (usage.requests as Record<string, unknown>) : undefined;
+    const count = (k: string): number | null => {
+      const v = requests?.[k];
+      return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+    };
+    const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map(count);
+    const unmetered = counts.some((c) => c === null) ? null : counts.reduce<number>((a, c) => a + (c ?? 0), 0);
+    return {
+      ref,
+      starting: false,
+      run: {
+        id: found.id,
+        status: found.status,
+        finished: isFinal(found.status),
+        cost_usd: found.cost_usd,
+        requests_forwarded: count('forwarded'),
+        requests_unmetered: unmetered,
+      },
+    };
+  }
+
+  /**
    * Whether a run was started under the ref, or a stream recorded under it. Run records outlive their workspace and a
    * restart, and the refs of recordings are kept in memory since the runner started (D-140).
    */
@@ -2226,6 +2278,90 @@ export class Runner {
   }
 
   // ------------------------------------------------------------ stop-all
+
+  // ------------------------------------------------------------ lists of models
+
+  /**
+   * Reads one provider's list of models through a proxy of its own (D-144).
+   * The proxy is started as for a run, on a run network that nothing else
+   * joins, and is never armed. The runner asks it on the admin listener for
+   * the list, with the key n8n sent, and the proxy puts the key on the
+   * requests to the provider. What comes back is the ids alone. No reservation
+   * is asked for, since a list is not billed.
+   */
+  async listModels(req: ModelListRequest, key: Secret): Promise<{ provider: string; ids: string[]; pages: number; dropped: number }> {
+    const host = this.#models.hostOfProvider(req.provider);
+    if (host === undefined || !this.#config.allowedUpstreamHosts.has(host)) {
+      key.forget();
+      throw new RunnerError(400, 'the runner serves no models of this provider from an allowed host', 'provider_not_served');
+    }
+    const id = newId('m');
+    const prefix = `${this.#config.namePrefix}-${id}`;
+    const labels = { 'agentic-lab.runner': this.#config.instance, 'agentic-lab.run': id, 'agentic-lab.kind': 'run-network' };
+    const adminToken = randomBytes(32).toString('hex');
+    let networkId: string | null = null;
+    let proxyId: string | null = null;
+    let address: string | null = null;
+    let answer: { status: number; json: unknown };
+    try {
+      networkId = await createNetwork(this.#docker, `${prefix}-net`, labels);
+      if (!runNetworkIsolated(await inspectNetwork(this.#docker, networkId))) {
+        throw new Error('the run network has a host address on its bridge');
+      }
+      address = await this.#allocateProxyAddress();
+      proxyId = await createContainer(
+        this.#docker,
+        `${prefix}-proxy`,
+        proxySpec({
+          image: this.#config.egressImage,
+          instance: this.#config.instance,
+          run: id,
+          runNetwork: `${prefix}-net`,
+          outNetwork: this.#config.outNetwork,
+          outAddress: address,
+          adminToken,
+          upstreamHost: host,
+        }),
+      );
+      await startContainer(this.#docker, proxyId);
+      let healthy = false;
+      for (let i = 0; i < 100 && !healthy; i++) {
+        try {
+          healthy = (await this.#admin(address, adminToken, 'GET', '/healthz', undefined, 2000)).status === 200;
+        } catch {
+          // not listening yet
+        }
+        if (!healthy) await sleep(200);
+      }
+      if (!healthy) throw new Error('the egress proxy did not become ready');
+      const revealed = key.reveal();
+      if (revealed === undefined) throw new Error('the key was forgotten');
+      // The proxy reads up to twenty pages of twenty seconds each.
+      answer = await this.#admin(address, adminToken, 'POST', '/models', { format: req.provider, upstream: `https://${host}`, key: revealed }, 450_000);
+    } catch (err) {
+      this.#log('models_not_listed', { provider: req.provider, reason: 'proxy', message: err instanceof Error ? err.message.slice(0, 200) : 'unknown' });
+      throw new RunnerError(503, 'the proxy for the list could not be started or did not answer', 'list_proxy_failed');
+    } finally {
+      key.forget();
+      if (address !== null) await this.#admin(address, adminToken, 'POST', '/disarm', undefined, 10_000).catch(() => undefined);
+      if (proxyId !== null) await removeContainer(this.#docker, proxyId).catch(() => undefined);
+      if (address !== null) this.#reservedAddresses.delete(address);
+      if (networkId !== null) await removeNetwork(this.#docker, networkId).catch(() => undefined);
+    }
+    const body = isRecord(answer.json) ? answer.json : {};
+    const ids = body['ids'];
+    if (answer.status === 200 && Array.isArray(ids) && ids.every((m) => typeof m === 'string' && MODEL_ID.test(m))) {
+      const pages = typeof body['pages'] === 'number' ? body['pages'] : 0;
+      const dropped = typeof body['dropped'] === 'number' ? body['dropped'] : 0;
+      this.#log('models_listed', { provider: req.provider, models: ids.length, pages, dropped });
+      return { provider: req.provider, ids: ids as string[], pages, dropped };
+    }
+    // The proxy's reasons are its own words, never the provider's.
+    const reason = typeof body['error'] === 'string' && /^[a-z_]{1,40}$/.test(body['error']) ? body['error'] : `answer_${String(answer.status)}`;
+    const status = typeof body['status'] === 'number' && Number.isInteger(body['status']) ? body['status'] : undefined;
+    this.#log('models_not_listed', { provider: req.provider, reason, status: status ?? null });
+    throw new RunnerError(502, `the list of models could not be read: ${reason}${status === undefined ? '' : ` (the provider answered ${String(status)})`}`, 'list_not_read');
+  }
 
   async stopAll(): Promise<{ runs: number; containers: number; networks: number }> {
     const runs = [...this.#active.entries()];

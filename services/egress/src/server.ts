@@ -1,8 +1,9 @@
 // The egress proxy: a writer-facing listener that forwards a fixed set of
 // model API calls to one upstream, and an admin listener through which the
-// runner arms it, reads usage and disarms it. When the runner asks, the
-// proxy also keeps the bytes of the next few responses for the runner to read
-// once (D-140).
+// runner arms it, reads usage and disarms it, or reads the provider's list of
+// models with it in place of arming it. When the runner asks, the proxy also
+// keeps the bytes of the next few responses for the runner to read once
+// (D-140).
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -11,6 +12,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { performance } from 'node:perf_hooks';
 
 import { parseArm, type ArmConfig } from './arm.js';
+import { listModels, parseListRequest } from './list.js';
 import { createLogger, stdoutSink, type LogSink, type Logger } from './log.js';
 import { Meter, RefusalCounter, type Outcome, type RefusalReason } from './meter.js';
 import { formatPicoUsd } from './money.js';
@@ -331,6 +333,9 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     if (recordLeft > 0 && Date.now() >= recordUntil) recordLeft = 0;
     return recordLeft;
   };
+  // Listing and arming exclude each other: a proxy does one or the other, once.
+  let listUsed = false;
+  const listStop = new AbortController();
 
   function refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: RefusalReason, name?: string): void {
     refusals.add(reason, name);
@@ -844,8 +849,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       case 'GET /recording':
         readRecording(res);
         return;
+      case 'POST /models':
+        await list(req, res);
+        return;
       default:
-        if (['/healthz', '/usage', '/disarm', '/arm', '/recording'].includes(req.url ?? '')) {
+        if (['/healthz', '/usage', '/disarm', '/arm', '/recording', '/models'].includes(req.url ?? '')) {
           sendJson(res, 405, { error: 'method not allowed' });
         } else {
           sendJson(res, 404, { error: 'not found' });
@@ -854,6 +862,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
   }
 
   async function arm(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (listUsed) {
+      log('arm_refused', { reason: 'listed' });
+      sendJson(res, 409, { error: 'this proxy has read a list of models and cannot be armed' }, { connection: 'close' });
+      return;
+    }
     if (state !== 'unarmed') {
       log('arm_refused', { reason: 'already_used', state });
       sendJson(res, 409, { error: 'arming is one shot and has already been used' }, { connection: 'close' });
@@ -882,7 +895,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     }
     // A second request may have armed the proxy while this body was read.
     // The cast stops the compiler narrowing on the check made before the await.
-    if ((state as State) !== 'unarmed') {
+    if ((state as State) !== 'unarmed' || listUsed) {
       sendJson(res, 409, { error: 'arming is one shot and has already been used' });
       return;
     }
@@ -984,10 +997,71 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     sendJson(res, 200, { responses: out, left });
   }
 
+  /**
+   * POST /models: one list of models from the provider, in place of arming.
+   * Only the ids come back. The provider's own words never do, so a failure is
+   * a reason and, for an answer that is not 200, its status.
+   */
+  async function list(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (state !== 'unarmed' || listUsed) {
+      log('list_refused', { reason: 'already_used', state });
+      sendJson(res, 409, { error: 'a list is read only by a proxy that was never armed, and once' }, { connection: 'close' });
+      return;
+    }
+    if (!contentTypeIsJson(req.headers['content-type'])) {
+      sendJson(res, 400, { errors: ['content-type must be application/json'] });
+      return;
+    }
+    const body = await readBody(req, MAX_ADMIN_BODY);
+    if (body === 'too_large' || body === 'error') {
+      sendJson(res, body === 'too_large' ? 413 : 400, { errors: ['body could not be read within the size limit'] }, { connection: 'close' });
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+    } catch {
+      sendJson(res, 400, { errors: ['body is not valid JSON'] });
+      return;
+    } finally {
+      // The raw bytes hold the key.
+      body.fill(0);
+    }
+    if ((state as State) !== 'unarmed' || listUsed) {
+      sendJson(res, 409, { error: 'a list is read only by a proxy that was never armed, and once' });
+      return;
+    }
+    const checked = parseListRequest(parsed, {
+      allowedUpstreamHosts: options.allowedUpstreamHosts,
+      allowInsecureUpstream: options.allowInsecureUpstream === true,
+    });
+    if (!checked.ok) {
+      log('list_refused', { reason: 'invalid', errors: checked.errors });
+      sendJson(res, 400, { errors: checked.errors });
+      return;
+    }
+    listUsed = true;
+    const request = checked.request;
+    let result;
+    try {
+      result = await listModels(request, listStop.signal);
+    } finally {
+      request.key.forget();
+    }
+    if (result.ok) {
+      log('models_listed', { format: request.format, upstream_host: request.upstream.host, models: result.ids.length, pages: result.pages, dropped: result.dropped });
+      sendJson(res, 200, { format: request.format, ids: result.ids, pages: result.pages, dropped: result.dropped });
+    } else {
+      log('models_not_listed', { format: request.format, upstream_host: request.upstream.host, reason: result.reason, status: result.status ?? null });
+      sendJson(res, 502, { format: request.format, error: result.reason, ...(result.status === undefined ? {} : { status: result.status }) });
+    }
+  }
+
   function disarm(): void {
     recordLeft = 0;
     recorded.length = 0;
     recordedBytes = 0;
+    listStop.abort();
     if (state === 'disarmed') return;
     state = 'disarmed';
     config?.key.forget();

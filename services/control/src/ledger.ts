@@ -660,9 +660,10 @@ function isTornLine(tail: Buffer, providers: readonly string[]): boolean {
 
 // ------------------------------------------------------------------ ledger
 
-// `run` says whether the ref was reserved with the kind run. It stays with the ref once it is settled or released.
+// `run` says whether the ref was reserved with the kind run. It stays with the ref once it is settled or released, and so
+// do the notes it was reserved with, or for a ref settled without a reservation the notes of its settle.
 type RefState =
-  | { state: 'reserved'; provider: string; nano: bigint; since: string; run: boolean }
+  | { state: 'reserved'; provider: string; nano: bigint; since: string; run: boolean; notes: LedgerNotes }
   | {
       state: 'settled';
       provider: string;
@@ -674,8 +675,11 @@ type RefState =
       /** The amounts this ref held before its corrections, oldest first: the settle, then each correction but the latest. */
       earlier: bigint[] | undefined;
       run: boolean;
+      notes: LedgerNotes;
+      /** The amount the reservation held before this ref was settled, or undefined for a ref settled without one. */
+      heldNano: bigint | undefined;
     }
-  | { state: 'released'; provider: string; nano: bigint; run: boolean };
+  | { state: 'released'; provider: string; nano: bigint; run: boolean; notes: LedgerNotes };
 
 interface Totals {
   spent: bigint;
@@ -1027,7 +1031,7 @@ export class Ledger {
       if (t === undefined) return { problem: 'a provider that is not configured' };
       if (existing !== undefined) return { problem: 'a ref reserved twice' };
       if (this.open >= this.maxOpen) return { problem: 'more reservations open at once than the ledger allows' };
-      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at, run: entry.kind === 'run' });
+      this.refs.set(entry.ref, { state: 'reserved', provider: entry.provider, nano: entry.nano, since: entry.at, run: entry.kind === 'run', notes: Ledger.notes(entry) });
       t.reserved += entry.nano;
       t.open += 1;
       this.open += 1;
@@ -1041,7 +1045,7 @@ export class Ledger {
       t.reserved -= existing.nano;
       t.open -= 1;
       this.open -= 1;
-      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano, run: existing.run });
+      this.refs.set(entry.ref, { state: 'released', provider: existing.provider, nano: existing.nano, run: existing.run, notes: existing.notes });
       return { releasedNano: existing.nano };
     }
     const t = this.totals.get(entry.provider);
@@ -1085,7 +1089,18 @@ export class Ledger {
     t.spent += entry.nano;
     addToMonth(t, month, entry.nano);
     const crossedNow = cross();
-    this.refs.set(entry.ref, { state: 'settled', provider: entry.provider, nano: entry.nano, releasedNano, crossed: crossedNow, afterRelease, earlier: undefined, run: existing?.run ?? false });
+    this.refs.set(entry.ref, {
+      state: 'settled',
+      provider: entry.provider,
+      nano: entry.nano,
+      releasedNano,
+      crossed: crossedNow,
+      afterRelease,
+      earlier: undefined,
+      run: existing?.run ?? false,
+      notes: existing === undefined ? Ledger.notes(entry) : existing.notes,
+      heldNano: existing === undefined ? undefined : existing.nano,
+    });
     return { releasedNano, crossedNow, afterRelease };
   }
 
@@ -1427,6 +1442,40 @@ export class Ledger {
     if (s.state === 'reserved') return { status: 200, body: { ref, provider: s.provider, state: 'reserved', kind, reserved_usd: nanoToUsd(s.nano), reserved_nano: s.nano.toString(), since: s.since } };
     if (s.state === 'released') return { status: 200, body: { ref, provider: s.provider, state: 'released', kind, released_usd: nanoToUsd(s.nano) } };
     return { status: 200, body: { ref, provider: s.provider, state: 'settled', kind, spent_usd: nanoToUsd(s.nano) } };
+  }
+
+  /**
+   * Every ref one execution of a workflow held or settled, GET
+   * /ledger/executions/<execution>. A ref names its execution first, as
+   * `e645-20261204T074610-anthropic` for execution 645 of the loop or
+   * `p12-...` for a probe, so the refs of `e645` are those that start with
+   * `e645-`. The workflow that n8n starts when an execution fails reads this
+   * to settle what the execution left held (D-143). n8n counts executions
+   * from 1 again if its database is replaced, so refs of two executions with
+   * the same number may be listed, and each ref keeps the time in it for the
+   * caller to tell them apart. At most MAX_LISTED refs are listed, in the
+   * order they were first written, and `more` says whether others were left
+   * out. It reads only.
+   */
+  execution(execution: string): LedgerAnswer {
+    const refused = this.check();
+    if (refused !== undefined) return refused;
+    const prefix = `${execution}-`;
+    const refs: Record<string, unknown>[] = [];
+    let more = false;
+    for (const [ref, s] of this.refs) {
+      if (!ref.startsWith(prefix)) continue;
+      if (refs.length >= MAX_LISTED) {
+        more = true;
+        break;
+      }
+      const kind = s.run ? 'run' : null;
+      const notes = { model: s.notes.model ?? null, issue_key: s.notes.issue_key ?? null, source: s.notes.source ?? null };
+      if (s.state === 'reserved') refs.push({ ref, provider: s.provider, state: 'reserved', kind, reserved_usd: nanoToUsd(s.nano), since: s.since, ...notes });
+      else if (s.state === 'released') refs.push({ ref, provider: s.provider, state: 'released', kind, released_usd: nanoToUsd(s.nano), ...notes });
+      else refs.push({ ref, provider: s.provider, state: 'settled', kind, reserved_usd: s.heldNano === undefined ? null : nanoToUsd(s.heldNano), spent_usd: nanoToUsd(s.nano), ...notes });
+    }
+    return { status: 200, body: { execution, refs, more } };
   }
 
   /**

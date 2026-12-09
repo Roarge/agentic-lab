@@ -274,20 +274,25 @@ if (from) {
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
   if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';
-const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }';
+// The labels that say what became of an issue the loop took (D-142). They are found by name, and one that does not exist in
+// Linear is simply not put on. The gate and a takeover never see them.
+const outcome_labels = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };
+const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!, $outcomeNames: [String!]) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
-  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { name } } } } }';
+  + ' nodes { id identifier number title description url updatedAt labels { nodes { id name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
+  + ' outcome: issueLabels(first: 50, filter: { name: { in: $outcomeNames } }) { nodes { id name team { id } } } }';
 return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
   stop_form,
   replay,
+  outcome_labels,
   find_ready: replay
     ? { query: one, variables: { id: replay.issue_key } }
-    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
+    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'], outcomeNames: Object.values(outcome_labels) } },
 } }];`
     }
   }
@@ -1316,8 +1321,26 @@ if (replay) {
   issue = ready[0];
   pull = open.get(issue.identifier) || null;
 }
+// The labels that say what became of the issue (D-142) are left out of its labels, so that the gate, the reuse of its answer
+// and a takeover read the issue as they did before one was put on. Their ids are kept apart, the ids of those on the issue
+// and of each in Linear, a label of the team before one of the whole workspace. A replay finds none, and says nothing in Linear.
+const names = base.outcome_labels || {};
+const outcomeNames = Object.values(names);
+const issueLabels = (issue.labels && issue.labels.nodes) || [];
+const found = !replay && res.data.outcome && Array.isArray(res.data.outcome.nodes) ? res.data.outcome.nodes.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string') : [];
+const labelOf = (name) => {
+  const own = found.find((l) => l.name === name && l.team && l.team.id === config.linear.team_id);
+  const any = found.find((l) => l.name === name && !l.team);
+  return own ? own.id : (any ? any.id : '');
+};
+const outcomeIds = Object.fromEntries(Object.entries(names).map(([k, n]) => [k, labelOf(n)]));
+const outcome = {
+  ids: outcomeIds,
+  on: issueLabels.filter((l) => l && typeof l.id === 'string' && Object.values(outcomeIds).includes(l.id)).map((l) => l.id),
+};
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: issueLabels.map((l) => String(l.name)).filter((n) => !outcomeNames.includes(n)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  outcome,
   // The open pull request of the loop for this issue, if there is one. The issue is then brought up to date and not written again.
   pull_request: pull,
   // An issue already In Progress, which goes on only as the review of a change handed over by an earlier execution.
@@ -1531,6 +1554,10 @@ const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.ca
 const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
 const lastRow = latestOf(earlier);
+// The output of the attempt just before this one, when its check failed, it counts against the cap and its output was kept.
+// Build the record ends the attempts at these tests when this attempt's check fails the same way (D-138).
+const lastFailed = lastRow !== null && lastRow.cause === 'check_failed' && !listed.includes(Number(lastRow.id))
+  && typeof lastRow.verify_output === 'string' && lastRow.verify_output.trim() !== '' ? lastRow : null;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1710,6 +1737,9 @@ return [{ json: {
   // counted attempt is the one that goes to the reference (D-082, D-085).
   attempt_counted: counted,
   may_return: mayReturn,
+  // What the check of the attempt just before printed, and its row, when that check failed (D-138).
+  earlier_failure: lastFailed ? lastFailed.verify_output : '',
+  earlier_failure_row: lastFailed ? Number(lastFailed.id) : null,
   // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
   left_branches: left,
   branch,
@@ -3230,6 +3260,7 @@ const checkThePlan = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: cut
+// text.js: diffFiles
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
@@ -3243,14 +3274,11 @@ else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = cut(JSON.strin
 else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
 else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
 else {
-  // Every test the plan names has to be in the files that were committed.
-  const added = {};
-  let current = '';
-  for (const line of d.diff.split('\\n')) {
-    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
-    if (m) { current = m[2]; added[current] = []; continue; }
-    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));
-  }
+  // Every test the plan names has to be in the files that were committed. A file whose path git quoted is read back, and the
+  // lines of a file are never counted for the file before it (D-137).
+  const added = Object.create(null);
+  const listed = Array.isArray(d.files) ? d.files.map((f) => f && f.path) : null;
+  for (const f of diffFiles(d.diff, listed)) if (f.path !== null) added[f.path] = (added[f.path] || []).concat(f.added);
   const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;
   const missing = [];
   for (const c of b.value.criteria) {
@@ -4205,7 +4233,7 @@ const handOverTheReview = node({
       language: 'javaScript',
       jsCode: `// text.js: ran
 const pick = { ...$('Pick one issue').first().json };
-for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress']) delete pick[k];
+for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress', 'earlier_failure']) delete pick[k];
 pick.run_body = { ...pick.run_body };
 for (const k of ['system_prompt', 'prompt', 'identity_terms', 'policy']) delete pick.run_body[k];
 const handover = { 'Pick one issue': pick };
@@ -5107,6 +5135,7 @@ const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).spl
 // the team, keeps the sketch out.
 // text.js: clean
 // text.js: keysInert
+// text.js: diffFiles
 const authorLines = (assess.summary || '').split(/\\r\\n|[\\r\\n\\v\\f]/);
 const heading = (l) => /^#{1,6}(?:\\s|$)/.test(l.trim());
 const partAt = (title) => {
@@ -5172,21 +5201,12 @@ const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocki
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
-// What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
+// What the change touches, counted from the diff the review was given. Each file starts at its header, a path git quoted is
+// read back to the text the runner lists it under, and a file whose path cannot be read is counted for no file (D-137).
 const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
 const diff = got && got.statusCode === 200 && got.body && typeof got.body.diff === 'string' ? got.body.diff : '';
-const touched = [];
-let file = null;
-let inHunk = false;
-for (const line of diff.split('\\n')) {
-  const head = new RegExp('^diff --git a/(.+) b/(.+)$').exec(line);
-  if (head) { file = { path: head[2], added: 0, deleted: 0 }; touched.push(file); inHunk = false; continue; }
-  if (!file) continue;
-  if (line.startsWith('@@')) { inHunk = true; continue; }
-  if (!inHunk) continue;
-  if (line.startsWith('+')) file.added += 1;
-  else if (line.startsWith('-')) file.deleted += 1;
-}
+const listed = got && got.body && Array.isArray(got.body.files) ? got.body.files.map((f) => f && f.path) : null;
+const touched = diffFiles(diff, listed).filter((f) => f.path !== null).map((f) => ({ path: f.path, added: f.added.length, deleted: f.deleted }));
 const isTest = (p) => p.startsWith('test/');
 // Where a file sits, by its first folder.
 const folders = {};
@@ -5578,7 +5598,28 @@ if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePu
 // its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any
 // other. Nothing else that ends an attempt is something a further attempt could mend.
 const returning = ['check_failed', 'check_timed_out', 'review_blocking'];
-const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;
+// Two attempts in a row whose checks fail the same agreed tests the same way end the attempts at those tests, whatever the
+// cap leaves, since a third would most likely fail the same way and the agreed tests may be at fault (D-138). The outputs are
+// compared without the times of day and the durations a run prints, white space at the ends of lines and blank lines. A row
+// keeps the last 4,000 characters from the start of a line, so two outputs cut at that bound may start some lines apart: the
+// shorter, of at least 10 lines, is then the end of the longer. The row keeps its cause, which the router and the records
+// read as the writer's, and its detail names the row that failed the same way.
+const failureLines = (t) => String(t).split('\\n').map((l) => l.replace(/\\b\\d{1,2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\b/g, '#')
+  .replace(/\\b\\d+(?:\\.\\d+)?\\s?(?:ms|s)\\b/g, '#').replace(/\\s+/g, ' ').trim()).filter((l) => l !== '');
+const failedAlike = (before, now) => {
+  const a = failureLines(before);
+  const b = failureLines(now);
+  if (a.length === 0 || b.length === 0) return false;
+  if (a.join('\\n') === b.join('\\n')) return true;
+  const cutBoth = String(before).length >= 3500 && String(now).length >= 3500;
+  const [short, longer] = a.length <= b.length ? [a, b] : [b, a];
+  return cutBoth && short.length >= 10 && longer.slice(longer.length - short.length).join('\\n') === short.join('\\n');
+};
+const earlierFailure = typeof pick.earlier_failure === 'string' ? pick.earlier_failure : '';
+const alike = !replay && pick.stage === 'write' && cause === 'check_failed' && earlierFailure !== '' && checks !== null
+  && typeof checks.verify_output === 'string' && failedAlike(earlierFailure, checks.verify_output);
+if (alike) detail = (detail ? detail + ', ' : '') + 'the same failure as row ' + pick.earlier_failure_row + ', so the attempts at these tests end';
+const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes && !alike;
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
   : (cause ? 'failed' : handing ? 'review_due' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
@@ -5688,6 +5729,12 @@ const notCounted = Number.isInteger(pick.attempts_not_counted) && pick.attempts_
 const notCountedSaid = notCounted === 0 ? ''
   : ' ' + (notCounted === 1 ? 'An earlier attempt, which' : notCounted + ' earlier attempts, which') + ' a fault in the repository' + String.fromCharCode(39) + 's test set-up stopped, '
     + (notCounted === 1 ? 'does' : 'do') + ' not count.';
+// What the comment says when two failed checks in a row ended the attempts (D-138). Under the cap the ready label alone gives
+// another attempt. At the cap an issue that is ready again ends as attempts_used, so the cap is raised or new tests agreed first.
+const alikeSaid = !alike ? '' : ' It failed the same tests in the same way as the attempt before it, so the loop makes no further attempt at this issue against'
+  + ' these tests on its own. The agreed tests may be at fault, and a person can see whether they or the change are.'
+  + (pick.may_return === true ? ' For another attempt, a person puts the ready label back or has new tests agreed.'
+    : ' For another attempt, a person raises ' + tick + 'attempts.max' + tick + ' in the configuration of the loop, or has new tests agreed, and then puts the ready label back.');
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' + notCountedSaid : '';
 // The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
@@ -5701,11 +5748,15 @@ const heldSaid = cause !== 'review_weakened_check' ? ''
   : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
     + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');
 let report = null;
+// The label that says what became of the issue (D-142): held for a person, failed, or none for an issue that is in the loop's
+// hands or waits for review. Undefined leaves the labels as they are.
+let outcomeLabel;
 // A review handed over says nothing yet. The issue stays In Progress with its label until the execution that takes it up ends.
 if (handing) {
   report = null;
 } else if (returned) {
   // The label stays, so the next execution finds the issue again.
+  outcomeLabel = '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5718,6 +5769,7 @@ if (handing) {
     },
   };
 } else if (outcome === 'pull_request') {
+  outcomeLabel = '';
   const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
@@ -5726,11 +5778,13 @@ if (handing) {
   };
 } else if (outcome === 'planned') {
   // The label stays, so the next execution finds the issue again and starts a writer from the tag.
+  outcomeLabel = '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
 } else if (gateGaveUp) {
+  outcomeLabel = 'failed';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5765,6 +5819,7 @@ if (handing) {
   // Every hold of the classifier gets the same words, whatever its concerns, so that the comment says nothing the
   // classifier answered (D-041). Which of them a release applies to is for Compose the gate to decide.
   const classifierHold = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person';
+  outcomeLabel = 'held';
   const named = tick + releaseName + tick;
   const releaseSaid = releaseName === '' ? ''
     : (classifierHold
@@ -5802,12 +5857,15 @@ if (handing) {
     + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')
       : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))
     + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
+  // A pull request that goes to the backlog waits for a person.
+  outcomeLabel = pull.draft || (outcome === 'updated' && !ciPassed) ? 'held' : '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
   };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
+  outcomeLabel = 'held';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5822,6 +5880,8 @@ if (handing) {
     },
   };
 } else if (!replay) {
+  // Attempts that are used up and tests the loop did not agree wait for a person. Every other end without a pull request failed.
+  outcomeLabel = cause === 'attempts_used' || cause === 'tests_not_agreed' ? 'held' : 'failed';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5839,7 +5899,7 @@ if (handing) {
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
           : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'
         + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
-        + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+        + countSaid + alikeSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
   // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
@@ -5849,6 +5909,24 @@ if (handing) {
       query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
       variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
     };
+  }
+}
+// The outcome label goes with the report, in the same request: the one that applies is put on when it is not on already, and
+// every other outcome label on the issue is taken off. Each has a field of its own, so Linear confirms each, and a report
+// is confirmed only when all of them are. A label that does not exist in Linear is neither put on nor named.
+if (report !== null && outcomeLabel !== undefined && !replay) {
+  const o = (ran('Choose the issue') ? $('Choose the issue').first().json.outcome : null) || { ids: {}, on: [] };
+  const want = outcomeLabel !== '' && o.ids && typeof o.ids[outcomeLabel] === 'string' ? o.ids[outcomeLabel] : '';
+  const off = (Array.isArray(o.on) ? o.on : []).filter((id) => typeof id === 'string' && id !== '' && id !== want);
+  const add = want !== '' && !(Array.isArray(o.on) && o.on.includes(want)) ? want : '';
+  const head = new RegExp('^mutation ([A-Za-z]+)[(]([^)]*)[)] [{] ([^]*) [}]$').exec(report.query);
+  if (head && (off.length > 0 || add !== '')) {
+    const decl = [head[2]];
+    const fields = [head[3]];
+    const variables = { ...report.variables };
+    off.forEach((id, i) => { decl.push('$outcomeOff' + i + ': String!'); fields.push('outcomeOff' + i + ': issueRemoveLabel(id: $id, labelId: $outcomeOff' + i + ') { success }'); variables['outcomeOff' + i] = id; });
+    if (add !== '') { decl.push('$outcomeOn: String!'); fields.push('outcomeOn: issueAddLabel(id: $id, labelId: $outcomeOn) { success }'); variables.outcomeOn = add; }
+    report = { query: 'mutation ' + head[1] + '(' + decl.join(', ') + ') { ' + fields.join(' ') + ' }', variables };
   }
 }
 const m = (assess && assess.metrics) || {};
@@ -6122,7 +6200,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
   const query = report && typeof report.query === 'string' ? report.query : '';
   const would = report === null ? ' There was no report to send, so the issue stays as it is.'
-    : ' The report would have moved it to ' + stateName + (query.includes('issueRemoveLabel') ? ' without the ready label' : ' with the ready label')
+    : ' The report would have moved it to ' + stateName + (query.includes('labelId: $label)') ? ' without the ready label' : ' with the ready label')
       + (query.includes('commentCreate') ? ', with a comment' : '') + ', so put it there by hand.';
   const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
       + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would
