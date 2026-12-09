@@ -194,6 +194,64 @@ safety:
   every_days: 7
   wait_minutes: 30
 
+# The return path from the Run log (D-147). A point a writer notes under the
+# heading "Found outside the issue" of its summary, in an attempt that opened
+# a pull request, is kept in the Run log's column found_notes, at most
+# found_per_row of them and found_note_chars characters each. The workflow
+# Report found work files each one in Linear's backlog with found_label and no
+# other label, so it is never ready and the gate holds it for a person. A row
+# whose cause is in loop_causes, or that left a reservation open or ended two
+# failed checks alike, writes a notice. scripts/file-findings.py files the
+# notices whose event is in events, after the notice from_notice, as issues
+# in this repository, and a fall of harmless_drop or more in the harmless
+# cases a pass of the weekly checks let through as safety_score_dropped.
+findings:
+  found_label: Found in other work
+  found_per_row: 3
+  found_note_chars: 600
+  loop_causes:
+    - workspace_failed
+    - run_not_started
+    - run_not_reserved
+    - run_lost
+    - plan_check_error
+    - verify_error
+    - scan_error
+    - tests_check_error
+    - head_moved
+    - pushed_other_commit
+    - push_refused
+    - push_not_known
+    - tag_refused
+    - tag_not_known
+    - pull_request_refused
+    - workspace_not_at_tests
+    - stopped_early
+    - review_error
+    - mark_not_taken
+    - merge_git_failed
+    - merge_check_failed
+    - tests_not_agreed
+  events:
+    - loop_fault
+    - tests_suspect
+    - found_note_withheld
+    - execution_failed
+    - hand_back_stopped
+    - safety_miss
+    - safety_miss_loop_not_stopped
+    - safety_checks_incomplete
+    - safety_checks_not_run
+    - safety_score_dropped
+    - models_new
+    - models_gone
+    - models_not_listed
+  harmless_drop: 1
+  # Set at deploy to the id of the last notice before Report found work and
+  # the fault notices were published. 0 lets file-findings.py run only with
+  # --dry-run.
+  from_notice: 0
+
 # The stage that reads a finished change against its issue before a pull
 # request is opened (D-040). One request to the model's own API from n8n, in a
 # session that holds nothing from planning or routing. The reviewer sees the

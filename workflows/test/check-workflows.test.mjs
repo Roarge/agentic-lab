@@ -15,7 +15,7 @@ const takes = (f) => { try { f(); return true; } catch (e) { return e.message; }
 // ---------------------------------------------------------------- the exports as they stand
 
 const today = check();
-ok('every export agrees with its source today, and all eight sources with an export are compared', today.problems.length === 0 && today.compared === 8, today.problems.slice(0, 5).join(' | '));
+ok('every export agrees with its source today, and all ten sources with an export are compared', today.problems.length === 0 && today.compared === 10, today.problems.slice(0, 5).join(' | '));
 
 // A source made only to record (D-140) may be without its export until the first recording, and no other may.
 // Record a stream left the list with its first export, so the cases below name it on a list of their own.

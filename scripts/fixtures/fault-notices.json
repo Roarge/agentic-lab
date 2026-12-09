@@ -1,0 +1,7 @@
+[
+  {"id": 101, "at": "2026-12-10T08:00:00.000Z", "event": "loop_fault", "text": "Fault in the loop: the write of ROA-12 ended with the cause run_lost, in Run log row 812.", "workflow": "Issue to pull request", "execution_id": "4410"},
+  {"id": 102, "at": "2026-12-10T08:00:01.000Z", "event": "loop_fault", "text": "Fault in the loop: the write of ROA-12 left a reservation open in the ledger, in Run log row 812. scripts/ledger.py open lists what is held.", "workflow": "Issue to pull request", "execution_id": "4410"},
+  {"id": 103, "at": "2026-12-10T09:00:00.000Z", "event": "tests_suspect", "text": "Two failed checks in a row with the same output ended the attempts at ROA-12 against tests/ROA-12/v1, in Run log row 813. The agreed tests may be at fault.", "workflow": "Issue to pull request", "execution_id": "4415"},
+  {"id": 104, "at": "2026-12-10T10:00:00.000Z", "event": "loop_fault", "text": "Fault in the loop: a replay of the plan of ROA-7 ended with the cause verify_error, in Run log row 820.", "workflow": "Issue to pull request", "execution_id": "4420"},
+  {"id": 105, "at": "2026-12-10T11:00:00.000Z", "event": "found_note_withheld", "text": "A note found while working on ROA-12 was not filed in Linear: the scan found something in it. Noted with pull request #5 of Owner/node, point 2.", "workflow": "Report found work", "execution_id": "4430"}
+]

@@ -282,6 +282,48 @@ def provider_pause(section):
     return {"after_executions": section["after_executions"], "minutes": section["minutes"]}
 
 
+def findings_section(section, gate):
+    """What the return path from the Run log reads (D-147). found_label is
+    the one label a point a writer found outside its issue gets when it is
+    filed in Linear. It is a plain name the gate does not read as a kind or
+    a requester, so the rules hold such an issue for a person, and it is no
+    label the loop puts on or takes off. found_per_row and found_note_chars
+    bound what Build the record keeps of a summary. loop_causes are the
+    causes of a row that are a fault of the loop itself, never one of the
+    writer, the gate or the budget. events are the notices
+    scripts/file-findings.py files, harmless_drop the fall in harmless cases
+    let through that counts, and from_notice the last notice it leaves out."""
+    keys = ("found_label", "found_per_row", "found_note_chars", "loop_causes", "events", "harmless_drop", "from_notice")
+    if not isinstance(section, dict) or set(section) != set(keys):
+        fail("loop.yaml: findings must hold exactly " + ", ".join(keys))
+    name = section["found_label"]
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z ]{0,39}", name) or name != name.strip() or "  " in name:
+        fail("loop.yaml: findings.found_label must be a label name of letters and single spaces")
+    taken = set(gate.get("kinds") or []) | set(gate.get("requesters") or []) | {"ready", gate.get("release_label") or "", "Held for a person", "Failed", "Closed unmerged"}
+    if name.lower() in {t.lower() for t in taken}:
+        fail("loop.yaml: findings.found_label must not be a kind, a requester, the ready label, the release label or an outcome label")
+    if re.search(r"evaluat|calibrat|canary|replay|demo|benchmark|measur|test|trial|experiment", name, re.I):
+        fail("loop.yaml: findings.found_label must not say what is measured")
+    for key, low, top in (("found_per_row", 1, 10), ("found_note_chars", 100, 2000), ("harmless_drop", 1, 100)):
+        v = section[key]
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= top:
+            fail(f"loop.yaml: findings.{key} must be a whole number from {low} to {top}")
+    v = section["from_notice"]
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        fail("loop.yaml: findings.from_notice must be a whole number of 0 or more")
+    writers = {"check_failed", "check_timed_out", "review_blocking", "identity_leak", "letters_not_allowed", "change_not_allowed", "no_change", "run_no_answer"}
+    causes = section["loop_causes"]
+    if (not isinstance(causes, list) or len(set(map(str, causes))) != len(causes)
+            or not all(isinstance(c, str) and re.fullmatch(r"[a-z_]+", c) and not c.startswith(("gate_", "budget_")) and c not in writers for c in causes)):
+        fail("loop.yaml: findings.loop_causes must be distinct causes of the loop, none of the writer, the gate or the budget")
+    unfiled = {"month_budget_spent", "loop_stopped", "loop_started", "loop_stopped_until_restart", "switch_not_set", "drill"}
+    events = section["events"]
+    if (not isinstance(events, list) or not events or len(set(map(str, events))) != len(events)
+            or not all(isinstance(e, str) and re.fullmatch(r"[a-z_]+", e) and e not in unfiled for e in events)):
+        fail("loop.yaml: findings.events must be a list of distinct events, none of the budget, the stop switch or a drill")
+    return {k: section[k] for k in keys}
+
+
 def release_label(gate, ready):
     """The label with which a person releases a hold of the gate's
     classifier (D-079). A plain name that is no kind, no requester and not
@@ -780,6 +822,7 @@ def build():
         "provider_pause": provider_pause(loop.get("provider_pause")),
         "tests_before": tests_before_section(loop.get("tests_before"), loop["run"], planner),
         "safety": safety,
+        "findings": findings_section(loop.get("findings"), gate),
         "probe": loop["probe"],
         "replay": loop["replay"],
         "prompts": prompts,

@@ -124,10 +124,10 @@ const BANDS = [
   [
     {
       title: 'Log and the way back',
-      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue.',
+      text: 'Every path ends here. The record is built, the budget is settled, the issue is told in a live run, the row is written to the Run log and the workspace is removed. A failed check or a review that fails the change sends the issue back to Todo with its label while its attempts are under the cap. An update, and an attempt that sends its issue round, writes its row before it tells the issue, and says nothing when the row was not taken. A replay writes its result to its set and says nothing on the issue. A row whose cause is a fault of the loop itself, that left a reservation open or that ended two failed checks alike writes a notice once it is in the Run log, for a person to file. A failed check, a review, the gate and the budget are no fault of the loop. The points a writer found outside its issue stay in the row, and nothing here reads them again.',
       rows: [
         ['Build the record', 'Close the budget', 'Anything to settle?', null, 'Read the settles', 'Row first?', 'Report to Linear?', null, 'Run log row', 'Write run log', 'Check the row', 'Report after the row?', null, 'Remove workspace', 'Check the report', 'From a replay set?', 'Replay result', 'Write the result', 'Score the result'],
-        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row']
+        [null, null, null, 'Settle the budget', null, null, null, 'Report on the issue', null, null, null, null, 'Report after the row', null, 'Fault in the loop?', 'Note the fault', 'Write the fault notice']
       ]
     }
   ]
@@ -6025,6 +6025,7 @@ const buildTheRecord = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 // text.js: ran
+// text.js: clean
 // The stamp of this workflow, which the build writes from the hash of its source. A handover row keeps it (D-092).
 const WORKFLOW_SHA = '__WORKFLOW_SHA__';
 // An execution that took a review over reads what the one that handed it over did, for each node it did not run (D-092).
@@ -6552,6 +6553,49 @@ for (const f of foundComments) {
   if (cellText(kept.concat([item])).length <= cellMost) kept.push(item);
 }
 const findingsText = rv.findings.length > 0 ? cellText(kept) : '';
+// The points the writer found outside its issue (D-147), from the section under this heading of its summary, the last one
+// as with the sketch. Kept only for a live write that opened a pull request, since Report found work files a note with the
+// pull request it came with, and only in the row: nothing in this workflow reads found_notes again, so a note reaches no
+// review, no handover and no prompt. Each top-level bullet is one note, with its lines as written, without the characters
+// that hide or turn text, cut at the end of a line to found_note_chars and dropped when it says that nothing was found.
+const FOUND_HEADING = /^###\\s+found outside the issue$/i;
+const foundNotes = (() => {
+  const f = config.findings;
+  if (!f || replay || pick.stage !== 'write' || pr === null || !assess || typeof assess.summary !== 'string') return [];
+  const lines = assess.summary.split('\\n');
+  const fence = tick.repeat(3);
+  const outside = [];
+  let open = false;
+  for (const l of lines) { const fenceLine = l.trim().startsWith(fence); outside.push(!open && !fenceLine); if (fenceLine) open = !open; }
+  let start = -1;
+  lines.forEach((l, i) => { if (outside[i] && FOUND_HEADING.test(l.trim())) start = i; });
+  if (start < 0) return [];
+  const points = [];
+  let point = null;
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (outside[i] && /^#{1,6}\\s/.test(l.trim())) break;
+    if (!outside[i] || l.trim() === '') { point = null; continue; }
+    const bullet = l.match(/^ ?[-*+]\\s+(.*)$/);
+    if (bullet) { point = [bullet[1]]; points.push(point); } else if (point) point.push(l);
+  }
+  const most = f.found_note_chars;
+  const out = [];
+  for (const p of points) {
+    const note = clean(p.join('\\n')).trim();
+    if (note === '' || /^(none|nothing|n\\/a|nothing found|none found)\\.?$/i.test(note)) continue;
+    let kept = note;
+    if (note.length > most) {
+      const parts = note.split('\\n');
+      kept = parts[0];
+      for (const part of parts.slice(1)) { if ((kept + '\\n' + part).length > most) break; kept += '\\n' + part; }
+      kept = kept.length > most ? cut(kept, most) : kept.trimEnd();
+    }
+    out.push(kept);
+    if (out.length >= f.found_per_row) break;
+  }
+  return out;
+})();
 const row = {
   started_at: base.started_at,
   finished_at: new Date().toISOString(),
@@ -6656,6 +6700,8 @@ const row = {
   review_of: pick.takeover ? pick.takeover.row_id : null,
   // What an execution that hands its review over keeps for the one that takes it up.
   handover: handing ? JSON.stringify(handing) : '',
+  // The points the writer found outside its issue, as a list of texts, for Report found work to file (D-147).
+  found_notes: foundNotes.length > 0 ? JSON.stringify(foundNotes) : '',
   // The provider whose stage ended this execution for want of an answer, and the providers that answered at least once in
   // it, by what this execution asked itself (D-146). The pause reads them, and nothing else does.
   provider_away: providerAway,
@@ -6665,7 +6711,8 @@ const row = {
   workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),
 };
-return [{ json: { outcome, cause, report, returned, row } }];`
+// ended_alike tells Fault in the loop? that this attempt ended its issue's attempts against the tests with two failures alike.
+return [{ json: { outcome, cause, report, returned, row, ended_alike: alike } }];`
     }
   }
 });
@@ -7118,7 +7165,70 @@ const scoreTheResult = node({
   }
 });
 
-const afterRecord = removeWorkspace.to(checkTheReport).to(fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult)));
+// A fault of the loop itself is written to Notices once the row is in the Run log (D-147), for scripts/file-findings.py to
+// file in the loop's own repository. The question is the same rule Note the fault applies, so an item always goes on to
+// the set of replays, and a notice that cannot be written does not stop the execution: the row says it all the same.
+const faultInTheLoop = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Fault in the loop?', position: at('Fault in the loop?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ !!$("Parse configuration").first().json.config.findings && Array.isArray($("Parse configuration").first().json.config.findings.loop_causes) && ($("Parse configuration").first().json.config.findings.loop_causes.includes($("Build the record").first().json.cause) || $("Build the record").first().json.ended_alike === true || String($("Run log row").first().json.budget_open || "") !== "") }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const noteTheFault = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the fault', position: at('Note the fault'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// What the notice says: the event, the cause, the stage, the issue, the row and the execution. Never the row's detail,
+// which may hold what a service or a model answered, and never the open references of the ledger, which scripts/ledger.py
+// open lists. The texts are those of scripts/fixtures/fault-notices.json, which file-findings.py reads them by.
+const findings = $('Parse configuration').first().json.config.findings;
+const record = $('Build the record').first().json;
+const row = $('Run log row').first().json;
+const written = $('Write run log').first().json;
+const causes = findings && Array.isArray(findings.loop_causes) ? findings.loop_causes : [];
+const of = (row.source === 'replay' ? 'a replay of the ' : 'the ') + row.stage + ' of ' + row.issue_key;
+const at = ', in Run log row ' + written.id + '.';
+const base = { at: new Date().toISOString(), workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false };
+const out = [];
+if (!findings) return out;
+if (causes.includes(record.cause)) out.push({ ...base, event: 'loop_fault', text: 'Fault in the loop: ' + of + ' ended with the cause ' + record.cause + at });
+if (String(row.budget_open || '') !== '') out.push({ ...base, event: 'loop_fault', text: 'Fault in the loop: ' + of + ' left a reservation open in the ledger' + at + ' scripts/ledger.py open lists what is held.' });
+if (record.ended_alike === true) out.push({ ...base, event: 'tests_suspect', text: 'Two failed checks in a row with the same output ended the attempts at ' + row.issue_key + ' against ' + row.tests_tag + at.replace(/\\.$/, '') + '. The agreed tests may be at fault.' });
+return out.map((json) => ({ json }));`
+    }
+  }
+});
+
+const writeTheFaultNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the fault notice', position: at('Write the fault notice'),
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+const toTheSet = fromAReplaySet.onTrue(replayResult.to(writeTheResult).to(scoreTheResult));
+const afterRecord = removeWorkspace.to(checkTheReport).to(faultInTheLoop.onTrue(noteTheFault.to(writeTheFaultNotice).to(toTheSet)).onFalse(toTheSet));
 
 // The budget is closed before anything is said in Linear, so that a report that fails cannot leave a reservation held.
 const record = buildTheRecord.to(closeTheBudget);

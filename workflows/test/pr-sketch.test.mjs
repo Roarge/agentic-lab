@@ -42,6 +42,17 @@ const notes = sectionOf(body, 'Notes from the author');
 ok('the notes quote the rest of the summary and not the two parts again', notes.includes('> Adds a store of the last response.') && notes.includes('> \\### Verification') && !notes.includes('Sketch') && !notes.includes('Door') && !notes.includes('readStore'), notes);
 ok('the review and its findings sit under Evidence', sectionOf(body, 'Evidence').includes('### Review\n\nA review of the change against the issue passed'));
 
+// The writer puts the points it found outside the issue under a heading of their own before the sketch (D-147). The sketch and
+// the merge danger are still found, and the points stay in the author's notes, quoted and made inert.
+const found = ['Adds a store of the last response.', '', '### Found outside the issue', '', '- `README.md`: the port is wrong, see https://example.com', '- ROA-99 names a field the API dropped.', '',
+  '### Sketch', '', fence + 'diff', ...SKETCH, fence, '', '### Merge danger', '', 'Door: two-way', 'Blast radius: caching', ''].join('\n');
+body = compose(found).body;
+ok('with the found section before them, the sketch and the merge danger are still found', sectionOf(body, 'Summary').includes(fence + 'diff\n' + SKETCH.join('\n') + '\n' + fence)
+  && sectionOf(body, 'Merge Danger').includes('**Door:** two-way') && sectionOf(body, 'Merge Danger').includes('**Blast Radius:** caching'), body);
+const foundNotes = sectionOf(body, 'Notes from the author');
+ok('and the found section stays in the author\'s notes, quoted and made inert', foundNotes.includes('> \\### Found outside the issue') && foundNotes.includes('> - ' + tick + 'README.md' + tick + ': the port is wrong, see https: //example.com')
+  && foundNotes.includes('ROA- 99') && !foundNotes.includes('readStore'), foundNotes);
+
 // Evidence comes from what was run.
 ok('the agreed tests are shown with their tag, as passing within the check when the check passed', sectionOf(body, 'Evidence').includes('| Acceptance tests agreed before the change was written, at tag ' + tick + 'tests/ROA-11/v1' + tick + ', which the author could not change | passed, as part of ' + tick + 'npm run check' + tick + ' |'));
 ok('and as not all passing when it did not', compose(handOver(), { verify: 1 }).body.includes('| not all passed, see ' + tick + 'npm run check' + tick + ' |'));

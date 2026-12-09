@@ -1,0 +1,285 @@
+// Work a writer found outside its issue becomes an issue of its own in Linear (GitHub issue 26, D-147). The writer puts each
+// point under a fixed heading of its summary. Build the record keeps at most a few cleaned notes in the Run log's column
+// found_notes, for a live write that opened a pull request and for nothing else, and nothing in the loop reads them again.
+// The workflow "Report found work" files each note once, in the backlog with the found label alone, after a second scan.
+import { readFileSync } from 'node:fs';
+import { cases as counter, codeNodes, codeNodeMap, conditionOf, graphOf, missingEdges, paramsOf, run, targets } from './lib.mjs';
+
+const F = 'issue-to-pull-request.js';
+const W = 'report-found-work.js';
+const code = codeNodes(F);
+const { ok, end } = counter();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const shown = (v) => JSON.stringify(v);
+const takes = (f) => { try { f(); return ''; } catch (e) { return e.message; } };
+
+const generated = JSON.parse(readFileSync(new URL('../../config/generated/loop-config.json', import.meta.url), 'utf8'));
+const FINDINGS = generated.findings || { found_label: 'Found in other work', found_per_row: 3, found_note_chars: 600, loop_causes: ['run_lost'], events: ['loop_fault'], harmless_drop: 1, from_notice: 0 };
+const config = { ...generated, findings: FINDINGS };
+const base = { config, config_sha: 'c'.repeat(64), started_at: '2026-12-10T08:00:00.000Z', replay: null };
+const sha = (c) => c.repeat(40);
+const tick = String.fromCharCode(96);
+const fence = tick.repeat(3);
+const WORDS = /evaluation|calibration|canary|replay|demo|agentic|github\.com\/Roarge\/agentic-lab/i;
+
+ok('the found label is Found in other work, and three notes of at most 600 characters are kept', FINDINGS.found_label === 'Found in other work' && FINDINGS.found_per_row === 3 && FINDINGS.found_note_chars === 600, shown(generated.findings));
+
+// ---------------------------------------------------------------- the writer is asked for the section
+
+const PROMPT = generated.prompts.writer_system;
+ok('the writer is given the fixed heading, before the sketch', PROMPT.includes('`### Found outside the issue`') && PROMPT.indexOf('### Found outside the issue') < PROMPT.indexOf('### Sketch'));
+ok('and told what may become of each point, in words that hold in every run', PROMPT.includes('Each point under this heading may become an issue of its own in the tracker, for a person to look at.')
+  && !/will become|is filed|are filed/i.test(PROMPT.slice(PROMPT.indexOf('Found outside the issue') - 400, PROMPT.indexOf('Found outside the issue') + 600)));
+ok('the writer prompt names nothing of what is measured', !WORDS.test(PROMPT));
+
+// ---------------------------------------------------------------- Build the record keeps the notes
+
+const SECTION = [
+  'The change adds the sunrise operation.',
+  '',
+  '### Found outside the issue',
+  '',
+  '- `nodes/MetNo/Alerts.ts`: the County description has a typo.',
+  '- `README.md`: the port in the example is 5679, which the',
+  '  container does not listen on.',
+  '* `test/support/clock.ts`: a timer is left running after the suite.',
+  '- `docs/specification.md`: section 4 names a field the API dropped.',
+  '',
+  '### Sketch',
+  '',
+  fence + 'text',
+  'add sunrise()',
+  fence,
+  '',
+  '### Merge danger',
+  '',
+  'Door: two-way',
+  'Blast radius: forecast',
+].join('\n');
+const writePick = { issue: { id: 'uuid-ROA-11', key: 'ROA-11', title: 'Read the forecast', url: 'u', updated_at: '' }, stage: 'write', branch: 'issue/ROA-11-read-the-forecast',
+  tests_tag: 'tests/ROA-11/v1', tests_sha: sha('e'), replay: false, model_id: config.without_router.writer_model, provider: 'anthropic', pseudonym: 'A Name', effort: 'medium',
+  criteria: ['1'], attempt: 1, attempts_max: 5, may_return: true, left_branches: [], run_body: { caps: config.run.caps } };
+const assessRun = (summary) => ({ ok: true, cause: '', detail: '', head_sha: sha('b'), metrics: {}, findings: '{}', harness: '{}', summary, no_answer: false, answered: true });
+const review = { ok: true, cause: '', detail: '', note: 'The review passed.', returned: false,
+  review: { made: true, kind: 'agent', run_id: 'rv1', outcome: 'pass', model: config.reviewer.model, effort: 'high', findings: [], next_attempt: '', blocking: 0, comments: 0, no_answer: false, answered: true } };
+const opened = (summary, ci = 'success') => ({
+  'Assess the gate': { ok: true, gate: { outcome: 'allow', asked: true, asked_status: 200, model: config.gate.classifier.model } },
+  'Note the run': { started: true, run_id: 'r1' }, 'Prepare run': { ok: true, workspace_id: 'w1', base_sha: sha('e'), merge: null },
+  'Assess run': assessRun(summary), 'Assess checks': { ok: true, cause: '', verify_output: '', verify_exit: 0, verify_ms: 1 }, 'Check push': { ok: true },
+  'Read CI': { conclusion: ci }, 'Assess the review': review, 'Open pull request': { statusCode: 201, body: { number: 57 } },
+});
+const record = (steps, pick = writePick, b = base) => run(code('Build the record'), { 'Parse configuration': b, 'Pick one issue': pick, 'Assess the budget': { ok: true, held: [] }, ...steps }, {}, { executionId: 4400 })[0].json;
+const without = (o, ...keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+const notesOf = (r) => (r.row.found_notes === '' ? [] : JSON.parse(r.row.found_notes));
+
+let r = record(opened(SECTION));
+let notes = notesOf(r);
+ok('a live write that opened a pull request keeps the notes', r.outcome === 'pull_request' && Array.isArray(notes) && notes.length === 3, shown([r.outcome, r.cause, r.row.found_notes]));
+ok('each note is one point, without its bullet, its lines joined as written', notes[0] === '`nodes/MetNo/Alerts.ts`: the County description has a typo.'
+  && notes[1] === '`README.md`: the port in the example is 5679, which the\n  container does not listen on.' && notes[2] === '`test/support/clock.ts`: a timer is left running after the suite.', shown(notes));
+ok('at most found_per_row notes are kept, the first ones', !notes.some((n) => n.includes('specification')));
+ok('a draft keeps them too', notesOf(record(opened(SECTION, 'failure'))).length === 3);
+
+// A takeover reads the summary the execution that handed the review over kept.
+const takeover = { ...writePick, ask_gate: false, takeover: { row_id: 7, workspace_id: 'w1', handover: { 'Assess run': assessRun(SECTION), 'Note the run': { started: true, run_id: 'r1' },
+  'Prepare run': { ok: true, workspace_id: 'w1', base_sha: sha('e'), merge: null }, 'Assess checks': { ok: true, cause: '', verify_output: '' }, 'Check push': { ok: true }, 'Read CI': { conclusion: 'success' } } } };
+r = record({ 'Assess the review': review, 'Open pull request': { statusCode: 201, body: { number: 58 } } }, takeover);
+ok('a takeover that opened the pull request keeps the notes of the summary handed over', r.outcome === 'pull_request' && notesOf(r).length === 3, shown([r.outcome, r.cause, r.row.found_notes]));
+
+// Nothing else keeps them.
+const none = (label, rec) => ok(label, rec.row.found_notes === '', shown(rec.row.found_notes));
+none('a replay keeps none', record(without(opened(SECTION), 'Open pull request'), { ...writePick, replay: true }));
+none('a replay keeps none, whatever it ran', record(opened(SECTION), { ...writePick, replay: true }));
+none('a failed check keeps none', record({ ...without(opened(SECTION), 'Open pull request', 'Check push', 'Read CI', 'Assess the review'), 'Assess checks': { ok: false, cause: 'check_failed', detail: 'exit 1', verify_output: 'FAIL', verify_exit: 1, verify_ms: 1 } }));
+none('an update keeps none', record(without(opened(SECTION), 'Open pull request'), { ...writePick, stage: 'update', pull_request: { number: 9, url: 'https://github.com/x/y/pull/9', draft: false, head_sha: sha('a') } }));
+none('a planning keeps none', record({ 'Note the run': { started: true, run_id: 'r1' }, 'Assess run': assessRun(SECTION) }, { ...writePick, stage: 'plan', tests_tag: '' }));
+const handing = { ...without(opened(SECTION), 'Open pull request', 'Assess the review'), 'Hand over the review': { handover: { 'Assess run': assessRun(SECTION) } } };
+r = record(handing);
+none('the row that hands a review over keeps none', r);
+ok('and it is that row', r.outcome === 'review_due', r.outcome);
+none('a summary without the section keeps none', record(opened('The change adds the sunrise operation.\n\n### Sketch\n\n' + fence + 'text\nx\n' + fence)));
+none('a section with only a word for nothing keeps none', record(opened('### Found outside the issue\n\n- None.\n\n### Sketch\n')));
+none('a configuration without the findings section keeps none', record(opened(SECTION), writePick, { ...base, config: { ...config, findings: undefined } }));
+ok('the probe of a writer has no such column', !/found_notes/.test([...codeNodeMap('probe-a-writer.js').values()].join('\n')));
+
+// Cut at a line, and cleaned.
+const long = ['### Found outside the issue', '', '- ' + 'a'.repeat(300), '  ' + 'b'.repeat(250), '  ' + 'c'.repeat(200), '- short'].join('\n');
+notes = notesOf(record(opened(long)));
+ok('a note longer than found_note_chars is cut at the end of a line', notes[0] === 'a'.repeat(300) + '\n  ' + 'b'.repeat(250) && notes[1] === 'short', shown(notes.map((n) => n.length)));
+notes = notesOf(record(opened('### Found outside the issue\n\n- ' + 'x'.repeat(900))));
+ok('a single line longer than that is cut at the bound', notes.length === 1 && notes[0].length === 600, shown(notes.map((n) => n.length)));
+const hidden = String.fromCharCode(0x202e) + 'evil' + String.fromCharCode(0x200b) + 'word' + String.fromCharCode(0x2066) + String.fromCharCode(0x7);
+notes = notesOf(record(opened('### Found outside the issue\n\n- a ' + hidden + ' b')));
+ok('characters that hide or turn text are taken out, and so are control characters', notes[0] === 'a evilword b', shown(notes));
+notes = notesOf(record(opened('### Found outside the issue\n\n' + fence + 'text\n- not a point\n' + fence + '\n- a point\n### Sketch\n- not found')));
+ok('a bullet inside a fenced block is not a point, and the section ends at the next heading', same(notes, ['a point']), shown(notes));
+notes = notesOf(record(opened('### FOUND OUTSIDE THE ISSUE\n- one\n\n### Found outside the issue\n- two')));
+ok('the heading is read in any case, and the last one counts as the sketch does', same(notes, ['two']), shown(notes));
+
+// ---------------------------------------------------------------- nothing in the loop reads them again
+
+const readers = [...codeNodeMap(F)].filter(([, c]) => /found_notes|Found outside the issue|FOUND_HEADING/i.test(c)).map(([n]) => n).sort();
+ok('only Build the record names the notes in the loop', same(readers, ['Build the record']), shown(readers));
+ok('Compose the review reads no summary of the writer and no found note', !/summary|found_notes|Found outside/i.test(code('Compose the review')));
+const handover = run(code('Hand over the review'), {
+  'Pick one issue': { ...writePick, run_body: { caps: {} }, prompts: {}, earlier_notes: [], notes_scan: {}, mark_in_progress: {}, earlier_failure: '' },
+  'Choose the issue': { issue: { key: 'ROA-11', title: 't', text: 'x', labels: [] } }, 'Build the record': { row: { found_notes: '["secret note"]' } },
+  'Assess run': assessRun('x'),
+}, {})[0].json.handover;
+ok('the handover holds no found_notes', !/found_notes|secret note/.test(JSON.stringify(handover)), Object.keys(handover).join());
+const pickCode = code('Pick one issue');
+ok('the next writer\'s task is built from no found note', !/found_notes|Found outside/i.test(pickCode) && !/found_notes|Found outside/i.test(code('Prepare run')));
+
+// ---------------------------------------------------------------- Report found work
+
+const fw = codeNodes(W);
+const fwConfig = { ...config, target: { ...config.target, repository: 'Owner/node' }, linear: { ...config.linear, team_id: 'team-1', team_key: 'ROA' } };
+const parsed = run(fw('Parse configuration'), {}, [{ value: JSON.stringify(fwConfig) }])[0].json;
+ok('the configuration is taken whole', parsed.config.findings.found_label === 'Found in other work');
+ok('a configuration without the findings section stops the workflow', takes(() => run(fw('Parse configuration'), {}, [{ value: JSON.stringify({ ...fwConfig, findings: undefined }) }])) !== '');
+ok('a found label that is the ready label or the release label stops it', takes(() => run(fw('Parse configuration'), {}, [{ value: JSON.stringify({ ...fwConfig, findings: { ...FINDINGS, found_label: fwConfig.gate.release_label } }) }])) !== '');
+
+// Where it runs.
+ok('the stop switch is read first, and a stopped loop files nothing', same(targets(W, 'Loop stopped?', 0), []) && same(targets(W, 'Loop stopped?', 1), ['Read the recent rows']), shown([targets(W, 'Loop stopped?', 0), targets(W, 'Loop stopped?', 1)]));
+ok('the path from the rows to the links is wired', missingEdges(W, [
+  ['Every five minutes', 0, 'Read configuration'], ['Read configuration', 0, 'Parse configuration'], ['Parse configuration', 0, 'Read the stop switch'], ['Read the stop switch', 0, 'Loop stopped?'],
+  ['Read the recent rows', 0, 'Read the withheld notices'], ['Read the withheld notices', 0, 'Pick the notes'], ['Pick the notes', 0, 'Any notes?'], ['Any notes?', 0, 'Find the found issues'],
+  ['Find the found issues', 0, 'Plan the filing'], ['Plan the filing', 0, 'Anything to file?'], ['Anything to file?', 0, 'Scan the notes'], ['Scan the notes', 0, 'Weigh the scan'],
+  ['Weigh the scan', 0, 'Any withheld?'], ['Any withheld?', 0, 'Note the withheld'], ['Note the withheld', 0, 'Write the withheld notice'], ['Write the withheld notice', 0, 'Go on with the filing'],
+  ['Any withheld?', 1, 'Go on with the filing'], ['Go on with the filing', 0, 'Any to create?'], ['Any to create?', 0, 'Create the issues'], ['Create the issues', 0, 'Plan the links'],
+  ['Any to create?', 1, 'Plan the links'], ['Plan the links', 0, 'Any to link?'], ['Any to link?', 0, 'Link the issues'],
+]) === '', missingEdges(W, []));
+const rowsRead = graphOf(W).node('Read the recent rows');
+ok('the rows are read once from the Run log, the loop\'s only, from the last seven days', rowsRead.executeOnce === true && rowsRead.alwaysOutputData === true && rowsRead.onError === 'continueRegularOutput'
+  && rowsRead.parameters.dataTableId.cachedResultName === 'Run log' && same(rowsRead.parameters.filters.conditions.map((c) => [c.keyName, c.condition]), [['source', 'eq'], ['started_at', 'gte']])
+  && rowsRead.parameters.filters.conditions[0].keyValue === 'loop' && /7 \* 24 \* 3600 \* 1000/.test(rowsRead.parameters.filters.conditions[1].keyValue), shown(rowsRead.parameters));
+const scanNode = graphOf(W).node('Scan the notes');
+ok('the notes are scanned by the runner\'s identity scan, executed once', scanNode.executeOnce === true && /\/identity-scan$/.test(scanNode.parameters.url) && scanNode.parameters.method === 'POST' && scanNode.onError === 'continueRegularOutput');
+for (const name of ['Find the found issues', 'Create the issues', 'Link the issues']) {
+  const n = graphOf(W).node(name);
+  ok(name + ' asks Linear with the stored credential', n.parameters.url === 'https://api.linear.app/graphql' && n.credentials && n.credentials.linearApi && n.credentials.linearApi.name === 'Linear account');
+}
+const noticeWrite = graphOf(W).node('Write the withheld notice');
+ok('a withheld note is written to Notices, and a write that fails does not stop the filing', noticeWrite.parameters.dataTableId.cachedResultName === 'Notices' && noticeWrite.parameters.operation === 'insert'
+  && noticeWrite.onError === 'continueRegularOutput' && noticeWrite.alwaysOutputData === true);
+ok('Report found work names When the loop fails as its failure workflow, by its settings', graphOf(W).settings && graphOf(W).settings.executionOrder === 'v1');
+
+// Which notes.
+const PR = 'https://github.com/Owner/node/pull/';
+const loopRow = (id, key, number, found, extra = {}) => ({ id, source: 'loop', stage: 'write', issue_key: key, pr_number: number, pr_url: PR + number, head_sha: sha('d'), found_notes: JSON.stringify(found), started_at: new Date().toISOString(), ...extra });
+const pickNotes = (rows, withheld = []) => run(fw('Pick the notes'), { 'Parse configuration': parsed, 'Read the recent rows': rows }, withheld)[0].json;
+let p = pickNotes([loopRow(10, 'ROA-11', 5, ['one', 'two']), loopRow(11, 'ROA-12', 6, [])]);
+ok('each note of a row is one, numbered k of n', p.none === false && same(p.notes.map((n) => [n.key, n.number, n.k, n.n, n.text]), [['ROA-11', 5, 1, 2, 'one'], ['ROA-11', 5, 2, 2, 'two']]), shown(p.notes));
+ok('each note carries its marker line', p.notes[0].marker === 'Noted with pull request #5 of Owner/node, point 1.' && p.notes[0].url === PR + '5' && p.notes[0].head === sha('d'));
+ok('the query asks for the found issues by the marker, the found label by name and the source issues by number', p.query.variables.mark === 'Noted with pull request #'
+  && p.query.variables.label === 'Found in other work' && same(p.query.variables.numbers, [11]) && p.query.variables.team === 'team-1'
+  && p.query.query.includes('description: { contains: $mark }') && p.query.query.includes('issueLabels(first: 50, filter: { name: { eq: $label } })'), p.query.query);
+ok('a row of a replay is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { source: 'replay' })]).none === true);
+ok('a row whose pull request is in another repository is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { pr_url: 'https://github.com/Other/node/pull/5' })]).none === true);
+ok('a row whose address does not match its number is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { pr_url: PR + '6' })]).none === true);
+ok('a row with notes that are not a list of texts is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { found_notes: '{"a":1}' })]).none === true && pickNotes([loopRow(10, 'ROA-11', 5, [], { found_notes: 'not json' })]).none === true);
+ok('a Run log that could not be read files nothing', pickNotes([{ error: 'no table' }]).none === true);
+const flaggedNotice = { id: 3, event: 'found_note_withheld', text: 'A note found while working on ROA-11 was not filed in Linear: the scan found something in it. Noted with pull request #5 of Owner/node, point 1.' };
+p = pickNotes([loopRow(10, 'ROA-11', 5, ['one', 'two'])], [flaggedNotice]);
+ok('a note the scan found something in is never tried again', same(p.notes.map((n) => n.k), [2]), shown(p.notes));
+const unscannedNotice = { ...flaggedNotice, text: flaggedNotice.text.replace('the scan found something in it', 'the scan gave no answer, so it is tried again at the next look') };
+p = pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], [unscannedNotice]);
+ok('a note the scan gave no answer on is tried again, and known as told', p.notes.length === 1 && p.notes[0].told === true, shown(p.notes));
+
+// What is filed.
+const label = (id, team) => ({ id, name: 'Found in other work', team: team ? { id: team } : null });
+const linear = (found = [], labels = [label('lb-ws', null), label('lb-found', 'team-1')], source = [{ id: 'uuid-ROA-11', identifier: 'ROA-11' }]) => ({ data: { found: { nodes: found }, label: { nodes: labels }, source: { nodes: source } } });
+const picked = pickNotes([loopRow(10, 'ROA-11', 5, ['`README.md`: see https://example.com and @someone, and ROA-99.\n### not a heading', 'two'])]);
+const planFiling = (answer, notesIn = picked) => run(fw('Plan the filing'), { 'Parse configuration': parsed, 'Pick the notes': notesIn }, answer)[0].json;
+let pl = planFiling(linear());
+ok('a note without its issue is filed', pl.none === false && pl.create.length === 2 && pl.repair.length === 0, shown(pl));
+const create = pl.create[0];
+ok('in the team, in the backlog, with exactly the found label, a label of the team before one of the workspace', create.query.variables.team === 'team-1' && create.query.variables.state === config.linear.states['Backlog']
+  && create.query.variables.label === 'lb-found' && create.query.query.includes('labelIds: [$label]') && (create.query.query.match(/labelIds/g) || []).length === 1, shown(create.query));
+ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier \} \} \}$/.test(create.query.query), create.query.query);
+ok('its title names the issue it was found in and which point it is', create.query.variables.title === 'Found while working on ROA-11 (1 of 2)', create.query.variables.title);
+const desc = create.query.variables.description;
+ok('its description says what it is, quotes the note made inert and ends with the marker', desc.startsWith('While working on ROA-11, the author of a change for it noted the point below')
+  && desc.includes('\n> ') && desc.endsWith('\n\nNoted with pull request #5 of Owner/node, point 1.') && !desc.includes('https://example.com') && !desc.includes('@someone') && !/\bROA-99\b/.test(desc)
+  && desc.includes('> \\### not a heading'), desc);
+ok('the template names nothing of what is measured and tells nothing false', !WORDS.test(desc) && !WORDS.test(create.query.variables.title) && !/[;—]/.test(desc.replace(/\n> [^\n]*/g, '')), desc);
+ok('the note is scanned as it is filed', pl.scan.texts.n0 === create.query.variables.title + '\n' + desc && same(pl.scan.terms, config.identity_terms) && create.scan_name === 'n0');
+const existing = (marker, attachments = [PR + '5'], relations = [{ type: 'related', relatedIssue: { id: 'uuid-ROA-11' } }]) => ({ id: 'found-1', identifier: 'ROA-80', description: 'x\n\n' + marker,
+  attachments: { nodes: attachments.map((url) => ({ url })) }, relations: { nodes: relations } });
+pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.'), existing('Noted with pull request #5 of Owner/node, point 2.')]));
+ok('a note whose issue is there and linked is left alone', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
+pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.', []), existing('Noted with pull request #5 of Owner/node, point 2.', [PR + '5'], [])]));
+ok('a found issue without its attachment gets it again, and one without its relation gets that', pl.create.length === 0 && pl.repair.length === 2
+  && pl.repair[0].query.query.includes('attachmentCreate') && !pl.repair[0].query.query.includes('issueRelationCreate')
+  && pl.repair[1].query.query.includes('issueRelationCreate') && !pl.repair[1].query.query.includes('attachmentCreate'), shown(pl.repair));
+ok('the relation is related, never blocks', pl.repair[1].query.query.includes('type: related') && !/blocks|duplicate/.test(pl.repair[1].query.query) && pl.repair[1].query.variables.related === 'uuid-ROA-11');
+pl = planFiling(linear([], []));
+ok('without the found label in Linear nothing is filed', pl.none === true && /label/.test(pl.why), shown(pl));
+pl = planFiling(linear([], [label('lb-other', 'team-2')]));
+ok('nor with the label of another team alone', pl.none === true);
+pl = planFiling(linear([], undefined, []));
+ok('a note whose source issue Linear does not give is not filed', pl.none === true || pl.create.length === 0);
+ok('a Linear that does not answer files nothing', planFiling({ errors: [{ message: 'x' }] }).none === true);
+const many = pickNotes(Array.from({ length: 6 }, (_, i) => loopRow(20 + i, 'ROA-11', 30 + i, ['a', 'b', 'c'])));
+pl = planFiling(linear(), many);
+ok('at most ten notes are dealt with in one look', pl.create.length === 10, String(pl.create.length));
+
+// The second scan.
+const toFile = planFiling(linear());
+const weigh = (res) => run(fw('Weigh the scan'), { 'Plan the filing': toFile, 'Parse configuration': parsed }, res)[0].json;
+let w = weigh({ statusCode: 200, body: { findings: [], mixed_script: [] } });
+ok('notes the scan found clean are filed', w.create.length === 2 && w.notices.length === 0);
+w = weigh({ statusCode: 200, body: { findings: [{ name: 'n0', line: 1, term_index: 2 }], mixed_script: [] } });
+ok('a note the scan flags is withheld and written as a notice', w.create.length === 1 && w.create[0].k === 2 && w.notices.length === 1 && w.notices[0].event === 'found_note_withheld', shown(w.notices));
+ok('the notice says which note, and nothing of what was found', w.notices[0].text === 'A note found while working on ROA-11 was not filed in Linear: the scan found something in it. Noted with pull request #5 of Owner/node, point 1.'
+  && w.notices[0].workflow === 'Report found work' && w.notices[0].sent === false && w.notices[0].seen === false, shown(w.notices[0]));
+const FIXTURE = JSON.parse(readFileSync(new URL('../../scripts/fixtures/fault-notices.json', import.meta.url), 'utf8'));
+const asFixture = (n) => FIXTURE.find((f) => f.event === n.event && f.text === n.text.replace('ROA-11', 'ROA-12').replace('point 1.', 'point 2.'));
+ok('the notice has the form the filing script reads', asFixture(w.notices[0]) !== undefined);
+w = weigh({ statusCode: 200, body: { findings: [], mixed_script: [{ name: 'n1', line: 1 }] } });
+ok('so does a note with a letter from outside the allowed alphabets', w.create.length === 1 && w.create[0].k === 1 && w.notices.length === 1);
+w = weigh({ statusCode: 500, body: {} });
+ok('a scan that gives no answer files nothing, and says so once', w.create.length === 0 && w.notices.length === 2 && w.notices.every((n) => n.text.includes('the scan gave no answer, so it is tried again at the next look')));
+w = run(fw('Weigh the scan'), { 'Plan the filing': { ...toFile, create: toFile.create.map((c) => ({ ...c, told: true })) }, 'Parse configuration': parsed }, { statusCode: 500 })[0].json;
+ok('and not again for a note already told of', w.create.length === 0 && w.notices.length === 0);
+w = weigh({ statusCode: 200, body: { findings: [{ name: 'nx' }], mixed_script: [] } });
+ok('a finding that names no note withholds every note', w.create.length === 0 && w.notices.length === 2);
+
+// The links of a new issue.
+const goOn = run(fw('Go on with the filing'), { 'Weigh the scan': weigh({ statusCode: 200, body: { findings: [], mixed_script: [] } }) }, {}).map((i) => i.json);
+ok('the filing goes on with one item for each issue to create', goOn.length === 2 && goOn[0].query.variables.title.endsWith('(1 of 2)'));
+const links = (answers) => run(fw('Plan the links'), { 'Go on with the filing': goOn, 'Create the issues': answers, 'Weigh the scan': { create: [], repair: [], notices: [] } }, answers).map((i) => i.json);
+let l = links([{ data: { issueCreate: { success: true, issue: { id: 'found-9', identifier: 'ROA-90' } } } }, { errors: [{ message: 'no' }] }]);
+ok('a created issue gets the pull request attached with its head, and a related link to the issue it was found in', l.length === 1 && l[0].query.variables.id === 'found-9'
+  && l[0].query.variables.url === PR + '5' && l[0].query.variables.subtitle.includes(sha('d').slice(0, 12)) && l[0].query.variables.related === 'uuid-ROA-11'
+  && l[0].query.query.includes('attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle })')
+  && l[0].query.query.includes('issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related })'), shown(l));
+l = links([{ errors: [{ message: 'no' }] }, { data: {} }]);
+ok('an issue that was not created is linked to nothing', l.length === 1 && l[0].none === true, shown(l));
+
+// The guard on labels.
+ok('the conditions of the filing read the items they are given', conditionOf(W, 'Any notes?') === '$json.none !== true' && conditionOf(W, 'Anything to file?') === '$json.none !== true'
+  && conditionOf(W, 'Any withheld?') === '$json.notices.length > 0' && conditionOf(W, 'Any to create?') === '$json.none !== true' && conditionOf(W, 'Any to link?') === '$json.none !== true');
+ok('no node of Report found work puts on a label but at the create, or changes an existing issue', ![...codeNodeMap(W).values()].join('\n').match(/issueAddLabel|issueUpdate|issueRemoveLabel|commentCreate|issueLabelCreate/));
+
+// ---------------------------------------------------------------- Read the notices
+
+const R = 'read-the-notices.js';
+const rn = codeNodes(R);
+ok('Read the notices answers a local request through its own node, and holds no credential', missingEdges(R, [['Receive request', 0, 'Check the request'], ['Check the request', 0, 'Read the notices'],
+  ['Read the notices', 0, 'Gather the notices'], ['Gather the notices', 0, 'Answer']]) === '' && graphOf(R).node('Receive request').parameters.options.ipWhitelist === '127.0.0.1,::1,172.16.0.0/12'
+  && graphOf(R).node('Receive request').parameters.responseMode === 'responseNode' && !JSON.stringify(graphOf(R)).includes('credentials'));
+ok('it reads Notices and writes nothing', graphOf(R).node('Read the notices').parameters.operation === 'get' && graphOf(R).node('Read the notices').parameters.dataTableId.cachedResultName === 'Notices'
+  && !/insert|update|delete|upsert/.test(JSON.stringify(graphOf(R).node('Read the notices').parameters)));
+for (const bad of [undefined, -1, 1.5, '3', null, true]) ok('a request with after ' + String(bad) + ' is refused', takes(() => run(rn('Check the request'), {}, [{ body: { after: bad } }])) !== '');
+ok('a request with after 0 is taken', run(rn('Check the request'), {}, [{ body: { after: 0 } }])[0].json.after === 0);
+const table = Array.from({ length: 503 }, (_, i) => ({ id: 600 - i, at: 'a', event: 'loop_fault', text: 't' + (600 - i), workflow: 'w', execution_id: '9', sent: false, seen: true, createdAt: 'x' }));
+let g = run(rn('Gather the notices'), { 'Check the request': { after: 97 } }, table)[0].json;
+ok('the notices after the id are given oldest first, at most 500, and it says there are more', g.notices.length === 500 && g.notices[0].id === 98 && g.notices[499].id === 597 && g.more === true, shown([g.notices.length, g.notices[0], g.more]));
+ok('with only the columns the script reads', same(Object.keys(g.notices[0]), ['id', 'at', 'event', 'text', 'workflow', 'execution_id']));
+g = run(rn('Gather the notices'), { 'Check the request': { after: 598 } }, table)[0].json;
+ok('and no more when all are given', same(g.notices.map((n) => n.id), [599, 600]) && g.more === false);
+g = run(rn('Gather the notices'), { 'Check the request': { after: 0 } }, [{}])[0].json;
+ok('an empty table gives no notices', g.notices.length === 0 && g.more === false);
+
+end();

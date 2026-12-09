@@ -1,0 +1,545 @@
+// Source of the n8n workflow "Report found work" (D-147). Every five minutes it
+// reads the loop's rows of the last seven days in the Run log, and files each
+// point a writer noted outside its issue, in found_notes, as an issue of its
+// own in Linear: in the backlog, with the one label findings.found_label and
+// no other, a link to the pull request it came with and a related link to the
+// issue it was found in. Such an issue has no kind and no requester, so the
+// gate's rules hold it for a person, and it is never ready until a person
+// makes it so.
+//
+// Each note is filed once. The marker line at the end of a found issue says
+// which pull request and which point it is, and a note whose issue is there
+// is only given a link it lacks. A note is scanned by the runner's identity
+// scan as it would be filed, and one the scan flags is withheld for good,
+// with the notice found_note_withheld. A scan that gives no answer files
+// nothing, says so once, and the note is tried at the next look. Nothing is
+// done while the loop is stopped.
+//
+// Nothing in the loop reads found_notes. This workflow is the only reader.
+import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+
+const everyFiveMinutes = trigger({
+  type: 'n8n-nodes-base.scheduleTrigger',
+  version: 1.3,
+  config: { name: 'Every five minutes', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
+});
+
+const readConfiguration = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read configuration',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'KdqeuJdfTzCn26uy', cachedResultName: 'Loop configuration' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'name', condition: 'eq', keyValue: 'loop' }] },
+      returnAll: false,
+      limit: 1
+    }
+  }
+});
+
+const parseConfiguration = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Parse configuration',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A stored configuration without what this workflow reads stops it here, before anything is asked. The found label is
+// checked again here: one the gate reads, or that the loop or a person uses to release or say an outcome, files nothing.
+const config = JSON.parse($input.first().json.value);
+const t = config.target || {};
+const l = config.linear || {};
+const f = config.findings;
+const g = config.gate || {};
+if (typeof t.repository !== 'string' || t.repository === '') throw new Error('the configuration has no target');
+if (typeof l.team_id !== 'string' || typeof l.team_key !== 'string' || !l.states || typeof l.states['Backlog'] !== 'string') throw new Error('the configuration has no linear section');
+if (!config.runner || typeof config.runner.url !== 'string') throw new Error('the configuration has no runner.url');
+if (!config.control || typeof config.control.url !== 'string') throw new Error('the configuration has no control.url');
+if (!Array.isArray(config.identity_terms)) throw new Error('the configuration has no identity_terms');
+if (!f || typeof f !== 'object' || typeof f.found_label !== 'string' || f.found_label === '' || !Number.isInteger(f.found_per_row) || !Number.isInteger(f.found_note_chars)) throw new Error('the configuration has no findings section');
+const taken = [...(g.kinds || []), ...(g.requesters || []), g.release_label || '', 'ready', 'Held for a person', 'Failed', 'Closed unmerged'].map((x) => String(x).toLowerCase());
+if (taken.includes(f.found_label.toLowerCase())) throw new Error('findings.found_label is a label the gate reads or the loop uses');
+return [{ json: { config } }];`
+    }
+  }
+});
+
+// The stop switch of the control service. A loop that is stopped files nothing either. A switch that does not answer
+// stops nothing here, since nothing is spent.
+const readTheStopSwitch = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the stop switch',
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'GET',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/stop'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+const loopStopped = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Loop stopped?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === "object" && $json.body.stopped === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The loop's rows of the last seven days. A note is filed with the pull request it came with, so only a row that opened
+// one is read, and the code below checks that.
+const readTheRecentRows = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the recent rows',
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'source', condition: 'eq', keyValue: 'loop' },
+        { keyName: 'started_at', condition: 'gte', keyValue: expr('{{ new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString() }}') }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
+// The notes withheld before. One the scan found something in is never tried again, and one it gave no answer on is not
+// told of twice.
+const readTheWithheldNotices = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the withheld notices',
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'event', condition: 'eq', keyValue: 'found_note_withheld' }] },
+      returnAll: true
+    }
+  }
+});
+
+const pickTheNotes = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Pick the notes',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// Each note of a row that opened a pull request in the configured repository, with the marker line that names it, and
+// the query that finds what was filed before: the issues of the team with a marker created since the oldest row could
+// have been, the found label by its name, and the issues the notes were found in.
+const config = $('Parse configuration').first().json.config;
+const team = config.linear.team_key;
+const repo = config.target.repository;
+const rows = $('Read the recent rows').all().map((i) => i.json || {});
+const nothing = (why) => [{ json: { none: true, why, notes: [] } }];
+if (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');
+const MARK = 'Noted with pull request #';
+const markerOf = (number, k) => MARK + number + ' of ' + repo + ', point ' + k + '.';
+const withheld = $input.all().map((i) => i.json || {}).filter((n) => n.event === 'found_note_withheld' && typeof n.text === 'string');
+const flagged = new Set(withheld.filter((n) => n.text.includes('the scan found something in it')).map((n) => n.text.slice(n.text.indexOf(MARK))));
+const told = new Set(withheld.filter((n) => n.text.includes('the scan gave no answer')).map((n) => n.text.slice(n.text.indexOf(MARK))));
+const keyPattern = new RegExp('^' + team + '-([0-9]{1,6})$');
+const notes = [];
+for (const r of rows) {
+  if (r.source !== 'loop' || r.stage !== 'write' || typeof r.found_notes !== 'string' || r.found_notes === '') continue;
+  const number = Number(r.pr_number);
+  if (!Number.isSafeInteger(number) || number < 1 || r.pr_url !== 'https://github.com/' + repo + '/pull/' + number) continue;
+  const hit = keyPattern.exec(String(r.issue_key || ''));
+  if (!hit) continue;
+  let found;
+  try { found = JSON.parse(r.found_notes); } catch (e) { continue; }
+  if (!Array.isArray(found) || !found.every((t) => typeof t === 'string')) continue;
+  const head = typeof r.head_sha === 'string' && /^[0-9a-f]{40}$/.test(r.head_sha) ? r.head_sha : '';
+  found.forEach((text, i) => {
+    const marker = markerOf(number, i + 1);
+    if (text.trim() === '' || flagged.has(marker)) return;
+    notes.push({ key: r.issue_key, issue_number: Number(hit[1]), number, k: i + 1, n: found.length, text, marker, url: r.pr_url, head, row_id: r.id, told: told.has(marker) });
+  });
+}
+if (notes.length === 0) return nothing('');
+const since = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
+const numbers = [...new Set(notes.map((n) => n.issue_number))];
+const query = 'query Found($team: ID!, $mark: String!, $label: String!, $numbers: [Float!])'
+  + ' { found: issues(first: 250, filter: { team: { id: { eq: $team } }, createdAt: { gte: "' + since + '" }, description: { contains: $mark } })'
+  + ' { nodes { id identifier description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
+  + ' label: issueLabels(first: 50, filter: { name: { eq: $label } }) { nodes { id name team { id } } }'
+  + ' source: issues(first: 50, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier } } }';
+return [{ json: { none: false, why: '', notes, query: { query, variables: { team: config.linear.team_id, mark: MARK, label: config.findings.found_label, numbers } } } }];`
+    }
+  }
+});
+
+const anyNotes = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any notes?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const findTheFoundIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Find the found issues',
+    credentials: { linearApi: newCredential('Linear account') },
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const planTheFiling = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the filing',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: inert
+// What is filed: an issue for each note that has none, and the link a found issue lacks, at most ten notes in a look.
+// The found label is found by its configured name, a label of the team before one of the workspace, and without it
+// nothing is filed. A new issue gets that label and no other, in the backlog. Its text says where the note came from,
+// quotes the note made inert, and ends with the marker line, which is how a later look knows it was filed.
+const config = $('Parse configuration').first().json.config;
+const team = config.linear.team_key;
+let pick = { issue: { key: '' } };
+const picked = $('Pick the notes').first().json;
+const res = $input.first().json || {};
+const data = !res.errors && res.data && typeof res.data === 'object' ? res.data : null;
+const nothing = (why) => [{ json: { none: true, why, create: [], repair: [], scan: null } }];
+if (data === null || !data.found || !Array.isArray(data.found.nodes) || !data.label || !Array.isArray(data.label.nodes) || !data.source || !Array.isArray(data.source.nodes)) return nothing('Linear did not answer the query');
+const name = config.findings.found_label;
+const labels = data.label.nodes.filter((l) => l && typeof l.id === 'string' && l.name === name);
+const own = labels.find((l) => l.team && l.team.id === config.linear.team_id);
+const any = labels.find((l) => !l.team);
+const labelId = own ? own.id : (any ? any.id : '');
+if (labelId === '') return nothing('the label ' + name + ' is not in Linear');
+const MOST = 10;
+const subtitleOf = (n) => (n.head !== '' ? 'At commit ' + n.head.slice(0, 12) : '');
+const linkQuery = (parts) => 'mutation Link($id: String!' + (parts.attach ? ', $url: String!, $title: String!, $subtitle: String' : '') + (parts.relate ? ', $related: String!' : '') + ') {'
+  + (parts.attach ? ' attach: attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle }) { success }' : '')
+  + (parts.relate ? ' relate: issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related }) { success }' : '') + ' }';
+const create = [];
+const repair = [];
+for (const n of picked.notes) {
+  if (create.length + repair.length >= MOST) break;
+  const source = data.source.nodes.find((i) => i && i.identifier === n.key && typeof i.id === 'string');
+  if (!source) continue;
+  const filed = data.found.nodes.find((i) => i && typeof i.description === 'string' && i.description.includes(n.marker));
+  if (filed) {
+    const attached = (filed.attachments && Array.isArray(filed.attachments.nodes) ? filed.attachments.nodes : []).some((a) => a && a.url === n.url);
+    const related = (filed.relations && Array.isArray(filed.relations.nodes) ? filed.relations.nodes : []).some((r) => r && r.relatedIssue && r.relatedIssue.id === source.id);
+    if (attached && related) continue;
+    const variables = { id: filed.id };
+    if (!attached) Object.assign(variables, { url: n.url, title: 'Pull request #' + n.number, subtitle: subtitleOf(n) });
+    if (!related) variables.related = source.id;
+    repair.push({ key: n.key, k: n.k, marker: n.marker, query: { query: linkQuery({ attach: !attached, relate: !related }), variables } });
+    continue;
+  }
+  pick = { issue: { key: n.key } };
+  const quoted = inert(n.text).split('\\n').map((l) => '> ' + l.replace(/^(\\s*)#/, '$1\\\\#')).join('\\n');
+  const title = 'Found while working on ' + n.key + ' (' + n.k + ' of ' + n.n + ')';
+  const description = 'While working on ' + n.key + ', the author of a change for it noted the point below, outside what that issue asks.'
+    + ' The note is quoted as it was written, with links, mentions and the keys of other issues broken so that they do not link.'
+    + '\\n\\n' + quoted + '\\n\\n' + n.marker;
+  create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, url: n.url, head: n.head, source_id: source.id, told: n.told === true, scan_name: 'n' + create.length,
+    query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier } } }',
+      variables: { team: config.linear.team_id, state: config.linear.states['Backlog'], label: labelId, title, description } } });
+}
+if (create.length === 0 && repair.length === 0) return nothing('');
+const texts = Object.fromEntries(create.map((c) => [c.scan_name, c.query.variables.title + '\\n' + c.query.variables.description]));
+return [{ json: { none: false, why: '', create, repair, scan: { terms: config.identity_terms, texts } } }];`
+    }
+  }
+});
+
+const anythingToFile = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Anything to file?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The second scan, of each new issue's text as it would be filed, by the runner's identity scan. A link to a pull request
+// and a related link carry no text of a model, and are not scanned.
+const scanTheNotes = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the notes',
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.runner.url }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.scan || { terms: [], texts: {} }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const weighTheScan = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the scan',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// A note the scan flagged, by a name or by a letter from outside the allowed alphabets, is withheld for good, and a
+// notice says which. A scan that gave no answer that can be read files nothing new, and says so once for each note. A
+// finding that names no note withholds every note. The notice never says what was found.
+const plan = $('Plan the filing').first().json;
+const res = $input.first().json || {};
+const body = res.body && typeof res.body === 'object' ? res.body : null;
+const answered = res.statusCode === 200 && body !== null && Array.isArray(body.findings) && Array.isArray(body.mixed_script);
+const names = new Set(plan.create.map((c) => c.scan_name));
+const hits = answered ? [...body.findings, ...body.mixed_script].map((h) => (h && typeof h.name === 'string' ? h.name : '')) : [];
+const all = hits.some((h) => !names.has(h));
+const base = { at: new Date().toISOString(), event: 'found_note_withheld', workflow: 'Report found work', execution_id: String($execution.id), sent: false, seen: false };
+const said = (c, why) => ({ ...base, text: 'A note found while working on ' + c.key + ' was not filed in Linear: ' + why + '. ' + c.marker });
+const create = [];
+const notices = [];
+for (const c of plan.create) {
+  if (!answered) { if (!c.told) notices.push(said(c, 'the scan gave no answer, so it is tried again at the next look')); continue; }
+  if (all || hits.includes(c.scan_name)) { notices.push(said(c, 'the scan found something in it')); continue; }
+  create.push(c);
+}
+return [{ json: { create, repair: plan.repair, notices } }];`
+    }
+  }
+});
+
+const anyWithheld = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any withheld?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.notices.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const noteTheWithheld = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the withheld',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `return $('Weigh the scan').first().json.notices.map((json) => ({ json }));`
+    }
+  }
+});
+
+// A notice that cannot be written does not stop the filing.
+const writeTheWithheldNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the withheld notice',
+    alwaysOutputData: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+const goOnWithTheFiling = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Go on with the filing',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// One item for each new issue, since the request below runs once for each.
+const create = $('Weigh the scan').first().json.create;
+if (create.length === 0) return [{ json: { none: true } }];
+return create.map((c) => ({ json: { none: false, ...c } }));`
+    }
+  }
+});
+
+const anyToCreate = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any to create?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const createTheIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Create the issues',
+    credentials: { linearApi: newCredential('Linear account') },
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const planTheLinks = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the links',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// A new issue that Linear confirmed gets the pull request attached, with the commit the note was made at, and a related
+// link to the issue it was found in. One that was not confirmed gets nothing, and the next look finds no issue with its
+// marker and files it again. The links a found issue lacked come after.
+const out = [];
+if (ran('Create the issues')) {
+  const planned = $('Go on with the filing').all().map((i) => i.json);
+  const answers = $('Create the issues').all().map((i) => i.json || {});
+  planned.forEach((p, i) => {
+    const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+    const made = !a.errors && a.data && a.data.issueCreate && a.data.issueCreate.success === true && a.data.issueCreate.issue && typeof a.data.issueCreate.issue.id === 'string' ? a.data.issueCreate.issue : null;
+    if (p.none === true || made === null) return;
+    out.push({ none: false, key: p.key, k: p.k, query: {
+      query: 'mutation Link($id: String!, $url: String!, $title: String!, $subtitle: String, $related: String!) { attach: attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle }) { success } relate: issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related }) { success } }',
+      variables: { id: made.id, url: p.url, title: 'Pull request #' + p.number, subtitle: p.head !== '' ? 'At commit ' + p.head.slice(0, 12) : '', related: p.source_id } } });
+  });
+}
+for (const r of $('Weigh the scan').first().json.repair) out.push({ none: false, key: r.key, k: r.k, query: r.query });
+if (out.length === 0) return [{ json: { none: true } }];
+return out.map((json) => ({ json }));`
+    }
+  }
+});
+
+const anyToLink = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any to link?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.none !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const linkTheIssues = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Link the issues',
+    credentials: { linearApi: newCredential('Linear account') },
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues));
+const filing = goOnWithTheFiling.to(anyToCreate.onTrue(createTheIssues.to(links)).onFalse(links));
+
+export default workflow('report-found-work', 'Report found work', { executionOrder: 'v1' })
+  .add(everyFiveMinutes)
+  .to(readConfiguration)
+  .to(parseConfiguration)
+  .to(readTheStopSwitch)
+  .to(loopStopped.onFalse(readTheRecentRows
+    .to(readTheWithheldNotices)
+    .to(pickTheNotes)
+    .to(anyNotes.onTrue(findTheFoundIssues
+      .to(planTheFiling)
+      .to(anythingToFile.onTrue(scanTheNotes
+        .to(weighTheScan)
+        .to(anyWithheld.onTrue(noteTheWithheld.to(writeTheWithheldNotice).to(filing)).onFalse(filing))))))));

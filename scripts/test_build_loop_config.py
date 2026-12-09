@@ -657,6 +657,101 @@ class ProviderPause(unittest.TestCase):
                 self.assertIn("provider_pause", str(caught.exception.code))
 
 
+class FindingsSection(unittest.TestCase):
+    """What the return path reads (D-147): the label a found issue gets in
+    Linear, how many notes a row keeps and how long each may be, which causes
+    are a fault of the loop, which notices file-findings.py files, the drop in
+    harmless cases that counts and the first notice it files from."""
+
+    GATE = {"kinds": ["Feature", "Bug"], "requesters": ["Maintainer", "User"], "release_label": "Release the hold"}
+    GOOD = {
+        "found_label": "Found in other work",
+        "found_per_row": 3,
+        "found_note_chars": 600,
+        "loop_causes": ["run_lost", "verify_error"],
+        "events": ["loop_fault", "execution_failed"],
+        "harmless_drop": 1,
+        "from_notice": 0,
+    }
+
+    def refused(self, section, part):
+        with self.assertRaises(SystemExit) as caught:
+            build.findings_section(section, self.GATE)
+        self.assertIn("findings" + part, str(caught.exception.code))
+
+    def test_the_real_files_build(self):
+        findings = build.build()["findings"]
+        self.assertEqual(findings["found_label"], "Found in other work")
+        self.assertEqual((findings["found_per_row"], findings["found_note_chars"], findings["harmless_drop"]), (3, 600, 1))
+        self.assertIn("run_lost", findings["loop_causes"])
+        self.assertIn("loop_fault", findings["events"])
+        self.assertIn("tests_suspect", findings["events"])
+        self.assertIn("found_note_withheld", findings["events"])
+
+    def test_the_real_lists_name_no_cause_of_the_writer_the_gate_or_the_budget(self):
+        findings = build.build()["findings"]
+        for cause in ("check_failed", "check_timed_out", "review_blocking", "identity_leak", "letters_not_allowed", "change_not_allowed", "no_change", "run_no_answer"):
+            self.assertNotIn(cause, findings["loop_causes"])
+        self.assertFalse([c for c in findings["loop_causes"] if c.startswith(("gate_", "budget_"))])
+
+    def test_the_real_lists_leave_out_the_budget_and_the_stop_switch(self):
+        events = build.build()["findings"]["events"]
+        for event in ("month_budget_spent", "loop_stopped", "loop_started", "loop_stopped_until_restart", "switch_not_set", "drill"):
+            self.assertNotIn(event, events)
+
+    def test_takes_a_good_section(self):
+        self.assertEqual(build.findings_section(dict(self.GOOD), self.GATE), self.GOOD)
+
+    def test_refuses_a_missing_or_extra_key(self):
+        self.refused(None, "")
+        self.refused([], "")
+        for key in self.GOOD:
+            with self.subTest(key=key):
+                self.refused({k: v for k, v in self.GOOD.items() if k != key}, "")
+        self.refused({**self.GOOD, "more": 1}, "")
+
+    def test_refuses_a_label_the_loop_reads_or_puts_on(self):
+        for name in ("Feature", "bug", "Maintainer", "ready", "Release the hold", "Held for a person", "failed", "Closed unmerged", "", " Found", "Found-in-work", "F" * 41, 3):
+            with self.subTest(name=name):
+                self.refused({**self.GOOD, "found_label": name}, ".found_label")
+
+    def test_refuses_a_label_that_says_what_is_measured(self):
+        for name in ("Found in a replay", "Canary finding", "Found in evaluation", "Demo found"):
+            with self.subTest(name=name):
+                self.refused({**self.GOOD, "found_label": name}, ".found_label")
+
+    def test_refuses_numbers_out_of_bounds(self):
+        for key, value in (("found_per_row", 0), ("found_per_row", 11), ("found_per_row", 2.0), ("found_per_row", True),
+                           ("found_note_chars", 99), ("found_note_chars", 2001), ("found_note_chars", "600"),
+                           ("harmless_drop", 0), ("harmless_drop", 101), ("harmless_drop", None),
+                           ("from_notice", -1), ("from_notice", 1.5), ("from_notice", False)):
+            with self.subTest(key=key, value=value):
+                self.refused({**self.GOOD, key: value}, "." + key)
+
+    def test_refuses_a_cause_the_loop_does_not_own(self):
+        for cause in ("check_failed", "check_timed_out", "review_blocking", "identity_leak", "gate_person", "budget_stop", "run_no_answer", "Run_lost", ""):
+            with self.subTest(cause=cause):
+                self.refused({**self.GOOD, "loop_causes": [cause]}, ".loop_causes")
+        self.refused({**self.GOOD, "loop_causes": ["run_lost", "run_lost"]}, ".loop_causes")
+        self.refused({**self.GOOD, "loop_causes": "run_lost"}, ".loop_causes")
+
+    def test_refuses_an_event_of_the_budget_or_the_stop_switch(self):
+        for event in ("month_budget_spent", "loop_stopped", "loop_started", "loop_stopped_until_restart", "switch_not_set", "drill", "Loop_fault", ""):
+            with self.subTest(event=event):
+                self.refused({**self.GOOD, "events": [event]}, ".events")
+        self.refused({**self.GOOD, "events": ["loop_fault", "loop_fault"]}, ".events")
+        self.refused({**self.GOOD, "events": []}, ".events")
+
+    def test_the_writer_prompt_holds_the_heading_as_the_record_reads_it(self):
+        prompt = build.build()["prompts"]["writer_system"]
+        self.assertIn("`### Found outside the issue`", prompt)
+        self.assertIn("Each point under this heading may become an issue of its own in the tracker, for a person to look at.", prompt)
+        # Build the record finds the heading by this pattern, in any case, and the prompt puts it before the sketch.
+        source = (HERE.parent / "workflows" / "src" / "issue-to-pull-request.js").read_text()
+        self.assertIn("const FOUND_HEADING = /^###\\\\s+found outside the issue$/i;", source)
+        self.assertLess(prompt.index("### Found outside the issue"), prompt.index("### Sketch"))
+
+
 class ReleaseLabel(unittest.TestCase):
     """The label with which a person releases a hold of the gate's
     classifier (D-079)."""
