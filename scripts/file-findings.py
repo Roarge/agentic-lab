@@ -14,8 +14,8 @@ kind by a fingerprint: the event and what the notice is about, never its
 time or its row. A fingerprint with an open issue labelled `finding` gets a
 comment with the notices that are new to it. One without gets a new issue,
 which names the closed issue of the same fingerprint when there is one. The
-ids already filed are read from the issues and their comments, so a second
-run files nothing twice. A fall in the harmless cases a pass of the weekly
+ids already filed are read from the issues and every one of their comments,
+so a second run files nothing twice. A fall in the harmless cases a pass of the weekly
 safety checks let through, of `findings.harmless_drop` or more from the pass
 before, is filed as `safety_score_dropped`.
 
@@ -297,12 +297,49 @@ def gh(args, body=None):
     return done.stdout
 
 
+def json_pages(text):
+    """The items of every page `gh api --paginate` printed. gh prints the
+    pages of a list as one array, and older or newer versions may print one
+    array after another, so both are read. Anything else stops the run."""
+    decoder, at, items, pages = json.JSONDecoder(), 0, [], 0
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text):
+            break
+        try:
+            page, at = decoder.raw_decode(text, at)
+        except json.JSONDecodeError:
+            sys.exit("gh api gave an answer that is not JSON")
+        if not isinstance(page, list):
+            sys.exit("gh api gave an answer that is not a list")
+        items += page
+        pages += 1
+    if pages == 0:
+        sys.exit("gh api gave no answer")
+    return items
+
+
+def gh_comments(number):
+    """Every comment of an issue. `gh issue list --json comments` gives only
+    the first 100, so ids in later comments would be filed again (GitHub
+    issue 168). The REST list is read page by page to its end instead."""
+    out = subprocess.run(["gh", "api", "--paginate", f"repos/{REPO}/issues/{int(number)}/comments?per_page=100"],
+                         text=True, capture_output=True, check=False)
+    if out.returncode != 0:
+        sys.exit(f"gh api failed to read the comments of #{int(number)}")
+    return [{"body": (c or {}).get("body") or ""} for c in json_pages(out.stdout)]
+
+
 def gh_issues():
-    out = subprocess.run(["gh", "issue", "list", "--repo", REPO, "--label", LABEL, "--state", "all", "--limit", "1000", "--json", "number,state,body,comments"],
+    out = subprocess.run(["gh", "issue", "list", "--repo", REPO, "--label", LABEL, "--state", "all", "--limit", "1000", "--json", "number,state,body"],
                          text=True, capture_output=True, check=False)
     if out.returncode != 0:
         sys.exit("gh issue list failed")
-    return json.loads(out.stdout)
+    issues = json.loads(out.stdout)
+    for i in issues:
+        i["comments"] = gh_comments(i["number"])
+    return issues
 
 
 def generated():
