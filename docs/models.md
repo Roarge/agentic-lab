@@ -10,7 +10,7 @@ This file is the state on 5 December 2026, to Run log row 566, and it changes wh
 |---|---|---|---|
 | Gate | `claude-haiku-5-5` | none set | Chosen on 4 December 2026 from three classifiers put to all 58 issue texts (`records/gate/2026-12-04-classifiers.md`). It was first set without a comparison (D-041) |
 | Plan | `claude-opus-5-5` | high | Set as the strongest model configured (D-039). Compared with no other |
-| Route | none | | No router yet. Every issue goes to the writer named under `without_router` |
+| Route | none | | The router is built and switched off (D-082). Every issue goes to the writer named under `without_router` |
 | Write | `claude-haiku-5-5` | medium | Set before any run as the cheapest Anthropic model on the price list (D-029). The router that may choose among the others under `config/routing.yaml`, `qwen4-max` apart, is designed and not built (D-030, D-078) |
 | Settle a merge | `claude-haiku-5-5` | medium | The writer's model and effort, set with the update of a pull request (D-068). Compared with no other, and not yet run live |
 | Review | `claude-opus-5-5` | high | Set with the review stage (D-040), as one request and since D-092 as an agent run with tools that read. Compared with no other |
