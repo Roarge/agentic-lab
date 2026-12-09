@@ -284,6 +284,83 @@ class SafetyDrop(unittest.TestCase):
         self.assertEqual(plan([notice(90, "safety_checks_passed", PASSED), notice(150, "safety_checks_passed", lower)], conf={**CONF, "events": ["loop_fault"]}), [])
 
 
+class FakeGitHub:
+    """Answers the gh commands file-findings.py runs, as GitHub does: `gh
+    issue list --json comments` gives at most the first 100 comments of an
+    issue, the REST list of an issue's comments gives a page of per_page (30
+    unless asked, at most 100), and `gh api --paginate` follows every page and
+    prints them as one array, as gh 2.45 does. Writes are kept, not sent."""
+
+    def __init__(self, issues):
+        self.issues = issues
+        self.writes = []
+
+    def __call__(self, cmd, input=None, text=None, capture_output=None, check=None):
+        assert cmd[0] == "gh", cmd
+        args = cmd[1:]
+        if args[:2] == ["issue", "list"]:
+            fields = args[args.index("--json") + 1].split(",")
+            out = []
+            for i in self.issues:
+                row = {k: i[k] for k in fields if k != "comments"}
+                if "comments" in fields:
+                    row["comments"] = i["comments"][:100]
+                out.append(row)
+            return mock.Mock(returncode=0, stdout=json.dumps(out), stderr="")
+        if args[0] == "api":
+            path = [a for a in args[1:] if not a.startswith("-")][0]
+            m = re.fullmatch(r"repos/Roarge/agentic-lab/issues/([0-9]+)/comments(?:\?per_page=([0-9]+))?", path)
+            assert m, path
+            comments = next(i for i in self.issues if i["number"] == int(m.group(1)))["comments"]
+            size = min(int(m.group(2) or 30), 100)
+            pages = [comments[k:k + size] for k in range(0, len(comments), size)] or [[]]
+            shown = [c for page in pages for c in page] if "--paginate" in args else pages[0]
+            return mock.Mock(returncode=0, stdout=json.dumps(shown), stderr="")
+        if args[:2] in (["issue", "comment"], ["issue", "create"]):
+            self.writes.append((args, input))
+            return mock.Mock(returncode=0, stdout="https://github.com/Roarge/agentic-lab/issues/999\n" if args[1] == "create" else "", stderr="")
+        raise AssertionError("unexpected gh command: " + " ".join(args))
+
+
+class ManyComments(unittest.TestCase):
+    """Every comment of a finding is read, not the first 100 (GitHub issue 168)."""
+
+    def finding(self):
+        comments = [{"body": f"Comment {k}."} for k in range(1, 151)]
+        comments[119] = {"body": "The finding was noted again.\n\nNotices: 106\n"}
+        return issue(40, "OPEN", "loop_fault/run_lost/write", [101], comments=[c["body"] for c in comments])
+
+    def run_main(self, fake, notices):
+        with mock.patch.object(ff, "read_notices", return_value=notices), mock.patch.object(ff, "findings_config", return_value=CONF), \
+                mock.patch.object(ff.subprocess, "run", side_effect=fake), mock.patch("builtins.print"):
+            ff.main(["file-findings.py"])
+
+    def test_an_id_recorded_only_in_comment_120_of_150_is_not_filed_again(self):
+        found = self.finding()
+        self.assertEqual(len(found["comments"]), 150)
+        self.assertEqual([k for k, c in enumerate(found["comments"], 1) if "Notices: 106" in c["body"]], [120])
+        fake = FakeGitHub([found])
+        self.run_main(fake, [FAULTS[0], notice(106, "loop_fault", FAULTS[0]["text"])])
+        self.assertEqual(fake.writes, [])
+
+    def test_a_new_id_on_that_finding_is_still_filed_once(self):
+        fake = FakeGitHub([self.finding()])
+        self.run_main(fake, [FAULTS[0], notice(106, "loop_fault", FAULTS[0]["text"]), notice(107, "loop_fault", FAULTS[0]["text"])])
+        self.assertEqual(len(fake.writes), 1)
+        args, body = fake.writes[0]
+        self.assertEqual(args[:3], ["issue", "comment", "40"])
+        self.assertIn("Notices: 107\n", body)
+        self.assertNotIn("106", body.split("Notices:")[1])
+
+    def test_pages_printed_one_after_another_are_read_as_one_list(self):
+        self.assertEqual(ff.json_pages('[{"body": "a"}][{"body": "b"}]\n[]\n'), [{"body": "a"}, {"body": "b"}])
+        self.assertEqual(ff.json_pages('[{"body": "a"}, {"body": "b"}]'), [{"body": "a"}, {"body": "b"}])
+        for bad in ('{"body": "a"}', '[1]x', '', '\n'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit):
+                    ff.json_pages(bad)
+
+
 class Running(unittest.TestCase):
 
     def test_the_hook_must_be_on_the_local_address(self):
