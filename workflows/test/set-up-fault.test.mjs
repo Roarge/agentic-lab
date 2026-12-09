@@ -124,8 +124,10 @@ ok('without a row left out, the comment and the row read as before', plainRec.ca
 // ---------------------------------------------------------------- the budget is not touched
 
 const readers = [...codeNodeMap('issue-to-pull-request.js')].filter(([, js]) => /not_counted/.test(js)).map(([name]) => name).sort();
-ok('the attempt that does not count is held, capped and settled as every other: only Pick one issue reads the list, and only the record uses the count',
-  JSON.stringify(readers) === JSON.stringify(['Build the record', 'Pick one issue']) && (SOURCE.match(/config\.attempts\.not_counted/g) || []).length === 1, JSON.stringify(readers));
+// The router's ask reads the list as well, to name the attempt before as the latest that counts (D-145). It holds nothing.
+ok('the attempt that does not count is held, capped and settled as every other: only Pick one issue and the router\'s ask read the list, and only the record uses the count',
+  JSON.stringify(readers) === JSON.stringify(['Build the record', 'Compose the route ask', 'Pick one issue']) && (SOURCE.match(/config\.attempts\.not_counted/g) || []).length === 2
+  && !['Plan the spend', 'Assess the budget', 'Close the budget'].some((name) => /not_counted/.test(code(name))), JSON.stringify(readers));
 
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A pull request no longer merges'));
 ok('the runbook says which attempts do not count, where the rows come from and the bound', section.includes('`set_up_fault`') && section.includes('`attempts.not_counted`')

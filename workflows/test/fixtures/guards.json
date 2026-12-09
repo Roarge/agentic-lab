@@ -18,7 +18,7 @@
   "guards": {
    "Agreed and under the cap?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Plan the spend", 0]], [["Build the record", 0]]]
+    "outputs": [[["Ask the router?", 0]], [["Build the record", 0]]]
    },
    "An update?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "update"}], "combinator": "and"},
@@ -47,6 +47,10 @@
    "Ask the gate?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.ask_gate }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Compose the gate", 0]], [["Live run?", 0]]]
+   },
+   "Ask the router?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ [\"shadow\", \"on\"].includes((($(\"Parse configuration\").first().json.config || {}).router || {}).mode) && $(\"Pick one issue\").first().json.replay === false && !$(\"Pick one issue\").first().json.takeover && [\"plan\", \"write\", \"update\"].includes($(\"Pick one issue\").first().json.stage) }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Compose the route ask", 0]], [["Plan the spend", 0]]]
    },
    "Bring up to date?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "update"}], "combinator": "and"},
@@ -325,6 +329,7 @@
    "Ask the classifier with the Anthropic key": [["Anthropic classifier?", 0]],
    "Ask the classifier with the Fireworks key": [["Anthropic classifier?", 1]],
    "Ask the gate?": [["Budget held?", 0]],
+   "Ask the router?": [["Agreed and under the cap?", 0]],
    "Assess run": [["Run finished?", 0]],
    "Assess the gate": [["Combine the gate", 0], ["Reuse the answer?", 0], ["Take the release?", 0]],
    "Assess the review": [["Review started?", 1], ["Scan the verdict", 0], ["Start the review?", 1]],
@@ -339,6 +344,7 @@
    "Comment on the hand-back": [["Comment now?", 0]],
    "Compose pull request": [["Open a pull request?", 0]],
    "Compose the gate": [["Ask the gate?", 0]],
+   "Compose the route ask": [["Ask the router?", 0]],
    "Find ready issues": [["Check what was written", 0], ["Look at open pull requests?", 1], ["Stopped unnoticed?", 1]],
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
@@ -359,7 +365,7 @@
    "Note what Linear did": [["Comment now?", 1], ["Comment on the hand-back", 0]],
    "Open a pull request?": [["An update?", 1]],
    "Plan the settling spend": [["In conflict?", 0]],
-   "Plan the spend": [["Agreed and under the cap?", 0]],
+   "Plan the spend": [["Ask the router?", 1], ["Weigh the route", 0]],
    "Planning?": [["Run usable?", 0]],
    "Publish the change?": [["Checks passed?", 0]],
    "Push branch": [["Publish the change?", 0]],
