@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-09
+
+### Changed
+
+- `scripts/check-identity.sh` accepts a commit made in GitHub's web editor by the repository's own account: the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer, as for the merges of D-088. Commit `27d4e50` no longer fails main (D-134).
+
 ## 2026-12-08
 
 ### Added

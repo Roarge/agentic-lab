@@ -67,9 +67,20 @@ class CheckIdentity(unittest.TestCase):
         result = r.check()
         self.assertEqual(result.returncode, 0, result.stdout)
 
-    def test_a_commit_that_github_made_and_that_is_not_a_merge_fails(self):
+    def test_a_commit_made_in_githubs_web_editor_by_the_same_account_passes(self):
         r = self.repo()
         r.commit("edited on GitHub", ("A Display Name", MAIL), GITHUB)
+        result = r.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_commit_made_in_githubs_web_editor_by_another_address_fails(self):
+        r = self.repo()
+        r.commit("edited on GitHub", ("A Display Name", "someone.else@example.invalid"), GITHUB)
+        self.assertEqual(r.check().returncode, 1)
+
+    def test_a_commit_made_in_githubs_web_editor_still_may_not_carry_a_co_author(self):
+        r = self.repo()
+        r.commit("edited on GitHub\n\nCo-authored-by: x <x@example.invalid>", ("A Display Name", MAIL), GITHUB)
         self.assertEqual(r.check().returncode, 1)
 
     def test_a_merge_on_github_by_another_address_fails(self):

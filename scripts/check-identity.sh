@@ -5,12 +5,12 @@
 # The expected name is fixed here. The expected address is taken from the root
 # commit, so that no address has to be written into this file.
 #
-# One exception: a merge commit made with GitHub's merge button by the same
-# account. GitHub writes the account's display name and the root commit's
-# address as its author and its own web-flow identity as its committer. Such a
-# commit passes when it has two or more parents, its author address is the root
-# commit's, and its committer is GitHub with GitHub's noreply address, whatever
-# the author's display name. No other commit may have GitHub as committer.
+# One exception: a commit made on GitHub by the same account, with the merge
+# button or the web editor. GitHub writes the account's display name and the
+# root commit's address as its author and its own web-flow identity as its
+# committer. Such a commit passes when its author address is the root commit's
+# and its committer is GitHub with GitHub's noreply address, whatever the
+# author's display name. No other commit may have GitHub as committer.
 set -euo pipefail
 
 expected_name="Roarge"
@@ -35,7 +35,7 @@ while IFS= read -r line; do
     continue
   fi
   sha="${f[0]}" parents="${f[1]}" an="${f[2]}" ae="${f[3]}" cn="${f[4]}" ce="${f[5]:-}"
-  if [ "$(wc -w <<<"$parents")" -ge 2 ] && [ "$ae" = "$expected_mail" ] && [ "$cn" = "$github_name" ] && [ "$ce" = "$github_mail" ]; then
+  if [ "$ae" = "$expected_mail" ] && [ "$cn" = "$github_name" ] && [ "$ce" = "$github_mail" ]; then
     continue
   fi
   if [ "$an" != "$expected_name" ] || [ "$cn" != "$expected_name" ]; then
