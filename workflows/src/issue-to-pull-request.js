@@ -6915,16 +6915,20 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const vars = report && report.variables && typeof report.variables === 'object' ? report.variables : {};
   const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
   const query = report && typeof report.query === 'string' ? report.query : '';
+  const where = stateName + (query.includes('labelId: $label)') ? ' without the ready label' : ' with the ready label')
+    + (query.includes('commentCreate') ? ', with a comment' : '');
   const would = report === null ? ' There was no report to send, so the issue stays as it is.'
-    : ' The report would have moved it to ' + stateName + (query.includes('labelId: $label)') ? ' without the ready label' : ' with the ready label')
-      + (query.includes('commentCreate') ? ', with a comment' : '') + ', so put it there by hand.';
+    : ' The report would have moved it to ' + where + ', so put it there by hand.';
   const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
       + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would
       + ' Enter the row below with its review_of, and remove the workspace.'
     // An execution whose model gave no answer was marked In Progress, and its report went after the row, so nothing was sent.
-    : record.cause === 'run_no_answer' && pick.replay !== true ? ' Nothing was said in Linear about this ' + (pick.stage === 'update' ? 'update' : 'attempt')
+    // What a person is to do comes first, so that it is within the 300 characters the notice of a failed execution keeps.
+    : record.cause === 'run_no_answer' && pick.replay !== true ? (pick.no_answer_back === true ? ' Move the issue back to Todo by hand.'
+        : report === null ? ' There was no report to send, so leave the issue as it is.'
+        : (pick.stage === 'update' ? ' Fail the update by hand and move the issue to ' : ' Move the issue by hand to ') + where + ', as the report would have.')
+      + ' Nothing was said in Linear about this ' + (pick.stage === 'update' ? 'update' : 'attempt')
       + ', whose model gave no answer, and the issue is still In Progress with the ready label.'
-      + (pick.no_answer_back === true ? ' Move it back to Todo by hand.' : (pick.stage === 'update' ? ' The report would have failed the update.' : '') + would)
     : pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
