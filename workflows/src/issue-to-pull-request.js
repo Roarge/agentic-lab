@@ -3689,10 +3689,16 @@ let detail = '';
 const log = Array.isArray(usage.log) ? usage.log.filter((e) => e && typeof e === 'object') : [];
 // Only a run that ended for want of an answer counts. A run the runner failed, one that ran out of its own time, memory or
 // disk, and one that reached its cap all name a fault of their own, whatever their last request got.
-const ownStop = run === null || run.status !== 'done' || (typeof run.cause === 'string' && run.cause !== '')
-  || !!(usage.cap && (usage.cap.cost_cap_reached === true || usage.cap.request_cap_reached === true))
+const capped = !!(usage.cap && (usage.cap.cost_cap_reached === true || usage.cap.request_cap_reached === true));
+const ownStop = run === null || run.status !== 'done' || (typeof run.cause === 'string' && run.cause !== '') || capped
   || !!(run.exit && (run.exit.timed_out === true || run.exit.oom_killed === true || run.exit.stopped === true || !!run.exit.cause));
-const noAnswer = note.started === true && !ownStop && unanswered(usage, result);
+// A provider that hangs is cut off by the run's wall clock before the proxy's timeouts and the harness's retries run out
+// (D-150). A run that the clock alone stopped, that made no commit and whose last request got no answer counts as one
+// without an answer as well. One that committed is judged on its work, and the clock with any other stop of its own is not.
+const wallClock = run !== null && run.status === 'done' && !(typeof run.cause === 'string' && run.cause !== '') && !capped
+  && !!run.exit && run.exit.timed_out === true && run.exit.oom_killed !== true && !run.exit.cause;
+const nothingMade = run !== null && (!!run.no_change || !run.applied || !run.head_sha);
+const noAnswer = note.started === true && (!ownStop || (wallClock && nothingMade)) && unanswered(usage, result);
 const answered = log.some((e) => e.status === 200);
 if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + (note.start_code ? note.start_code + ' ' : '') + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
@@ -3705,7 +3711,9 @@ else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_all
 else if (noAnswer) {
   cause = 'run_no_answer';
   const last = log.reduce((a, e) => (a === null || Number(e.id) > Number(a.id) ? e : a), null);
-  detail = 'the last of ' + (usage.requests && usage.requests.forwarded) + ' requests got ' + (last && typeof last.status === 'number' ? 'status ' + last.status : 'no response');
+  detail = (wallClock ? 'the run reached its time limit, and ' : '') + 'the last logged of ' + (usage.requests && usage.requests.forwarded) + ' requests got '
+    + (last && typeof last.status === 'number' ? 'status ' + last.status : 'no response')
+    + (last && typeof last.status === 'number' && Array.isArray(last.flags) && last.flags.includes('upstream_timeout') ? ' and then ran out of time at the proxy' : '');
 }
 else if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }
 const rules = {};
