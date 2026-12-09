@@ -76,6 +76,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.comment_now === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Comment on the hand-back", 0]], [["Note what Linear did", 0]]]
    },
+   "Fault in the loop?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!$(\"Parse configuration\").first().json.config.findings && Array.isArray($(\"Parse configuration\").first().json.config.findings.loop_causes) && ($(\"Parse configuration\").first().json.config.findings.loop_causes.includes($(\"Build the record\").first().json.cause) || $(\"Build the record\").first().json.ended_alike === true || String($(\"Run log row\").first().json.budget_open || \"\") !== \"\") }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Note the fault", 0]], [["From a replay set?", 0]]]
+   },
    "From a replay set?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Parse configuration\").first().json.replay !== null && $(\"Parse configuration\").first().json.replay.set === true && !String($(\"Build the record\").first().json.cause).startsWith(\"budget_\") }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Replay result", 0]]]
@@ -307,7 +311,7 @@
    "Check the mark": [[["Marked?", 0]]],
    "Check the plan": [[["Plan valid?", 0]]],
    "Check the pull request head": [[["Head moved?", 0]]],
-   "Check the report": [[["From a replay set?", 0]]],
+   "Check the report": [[["Fault in the loop?", 0]]],
    "Check the row": [[["Report after the row?", 0]]],
    "Check the settling": [[["Settled?", 0]]],
    "Check the takeover": [[["Agreed and under the cap?", 0]]],
@@ -334,6 +338,7 @@
    "Weigh the earlier answer": [[["Reuse the answer?", 0]]],
    "Weigh the providers": [[["Provider notice?", 0]]],
    "Weigh the release": [[["Take the release?", 0]]],
+   "Write the fault notice": [[["From a replay set?", 0]]],
    "Write the provider notice": [[["Provider paused?", 0]]]
   },
   "after": {
@@ -361,6 +366,7 @@
    "Compose the route ask": [["Ask the router?", 0]],
    "Find ready issues": [["Check what was written", 0], ["Look at open pull requests?", 1], ["Stopped unnoticed?", 1]],
    "Free the holds": [["Told already?", 0]],
+   "From a replay set?": [["Fault in the loop?", 1], ["Write the fault notice", 0]],
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
    "Go on with the issue": [["Provider paused?", 1]],
@@ -376,6 +382,7 @@
    "Mark the review taken": [["Takeover refused?", 1]],
    "Merged?": [["Bring up to date?", 0]],
    "Month spent?": [["Budget held?", 1], ["Settling budget held?", 1]],
+   "Note the fault": [["Fault in the loop?", 0]],
    "Note the hand-back": [["Hand back?", 0]],
    "Note the provider notices": [["Provider notice?", 0]],
    "Note the stopped hand-back": [["Hand-back stopped?", 0], ["Stopped unnoticed?", 0]],
@@ -481,6 +488,11 @@
    "Wait for the writer": [["Note the run", 0], ["Run finished?", 1]]
   }
  },
+ "read-the-notices.js": {
+  "guards": {},
+  "before": {},
+  "after": {}
+ },
  "record-a-stream.js": {
   "guards": {
    "Anthropic model?": {
@@ -538,6 +550,60 @@
    "Find their issues": [["Any closed?", 0]],
    "List closed pull requests": [["Loop stopped?", 1]],
    "Move the issues": [["Anything to report?", 0]]
+  }
+ },
+ "report-found-work.js": {
+  "guards": {
+   "Any lost?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.lost.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Note the lost", 0]], [["End the look", 0]]]
+   },
+   "Any notes?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Find the found issues", 0]]]
+   },
+   "Any to create?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Create the issues", 0]], [["Plan the links", 0]]]
+   },
+   "Any to link?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Link the issues", 0]], [["Check the links", 0]]]
+   },
+   "Any withheld?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.notices.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Note the withheld", 0]], [["Go on with the filing", 0]]]
+   },
+   "Anything to file?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Scan the notes", 0]]]
+   },
+   "Loop stopped?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.statusCode === 200 && $json.body !== null && typeof $json.body === \"object\" && $json.body.stopped === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[], [["Read the recent rows", 0]]]
+   }
+  },
+  "before": {
+   "Check the links": [[["Any lost?", 0]]],
+   "Go on with the filing": [[["Any to create?", 0]]],
+   "Pick the notes": [[["Any notes?", 0]]],
+   "Plan the filing": [[["Anything to file?", 0]]],
+   "Plan the links": [[["Any to link?", 0]]],
+   "Read the stop switch": [[["Loop stopped?", 0]]],
+   "Weigh the scan": [[["Any withheld?", 0]]]
+  },
+  "after": {
+   "Check the links": [["Any to link?", 1], ["Link the issues", 0]],
+   "Create the issues": [["Any to create?", 0]],
+   "End the look": [["Any lost?", 1], ["Write the lost notice", 0]],
+   "Find the found issues": [["Any notes?", 0]],
+   "Go on with the filing": [["Any withheld?", 1], ["Write the withheld notice", 0]],
+   "Link the issues": [["Any to link?", 0]],
+   "Note the lost": [["Any lost?", 0]],
+   "Note the withheld": [["Any withheld?", 0]],
+   "Plan the links": [["Any to create?", 1], ["Create the issues", 0]],
+   "Read the recent rows": [["Loop stopped?", 1]],
+   "Scan the notes": [["Anything to file?", 0]]
   }
  },
  "run-a-replay-set.js": {

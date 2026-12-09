@@ -32,7 +32,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 - **The task set on Hugging Face** after release, with the frozen tests and the recorded responses.
 - **Variance bands on the chart.** Repeats give a spread per cell. Show it.
 - **Replays under a changed instruction file.** Use the evaluation to test whether a line in the node's `AGENTS.md` earns its place.
-- **Tasks from real defects.** A defect found after a merge becomes a task with the failing behaviour as its acceptance criterion.
+- **Tasks from real defects.** A defect found after a merge becomes a task with the failing behaviour as its acceptance criterion. The way in exists for defects a writer finds outside its issue, which `Report found work` files in Linear for a person to adopt ([GitHub issue 26](https://github.com/Roarge/agentic-lab/issues/26), D-147).
 - **Canaries that arrive through the raw-request path**, to test the drafting agent as well as the gate.
 - **A cost-per-merged-change figure** that includes failed attempts, planning, review and the calibration runs amortised over the tasks they informed.
 

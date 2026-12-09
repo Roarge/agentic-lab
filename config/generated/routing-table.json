@@ -1,7 +1,7 @@
 {
   "generated_by": "scripts/routing-table.py",
-  "version": "808-59b28c66c31c",
-  "inputs_sha256": "59b28c66c31cb102653da296d8c5e7a455ec8674184de030b50aeb4884800f24",
+  "version": "808-9632d4f9d3d2",
+  "inputs_sha256": "9632d4f9d3d2695eab864b83d7f944fb4ff619cd3309afd3b7f9ee1848401d05",
   "last_row": 808,
   "reference": {
     "model": "claude-opus-5-5",
@@ -510,7 +510,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -534,7 +534,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -558,7 +558,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -582,7 +582,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -611,7 +611,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -640,7 +640,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -669,7 +669,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -698,7 +698,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 2.5,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -727,7 +727,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 2.5,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -756,7 +756,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 2.5,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -785,7 +785,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -814,7 +814,7 @@
           "provider": null,
           "cost_cap_usd": null,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -843,7 +843,7 @@
           "provider": null,
           "cost_cap_usd": null,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -872,7 +872,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 2.5,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -901,7 +901,7 @@
           "provider": null,
           "cost_cap_usd": null,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -928,7 +928,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 1.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -961,7 +961,7 @@
               "why": "held_out"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -996,7 +996,7 @@
               "why": "held_out"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1029,7 +1029,7 @@
               "why": "not_configured"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1064,7 +1064,7 @@
               "why": "not_configured"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1093,7 +1093,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 2.5,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1128,7 +1128,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1152,7 +1152,7 @@
           "provider": "anthropic",
           "cost_cap_usd": 3.0,
           "passed_over": [],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1182,7 +1182,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1217,7 +1217,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1252,7 +1252,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1287,7 +1287,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       },
       {
@@ -1321,7 +1321,7 @@
               "why": "budget"
             }
           ],
-          "table": "808-59b28c66c31c"
+          "table": "808-9632d4f9d3d2"
         }
       }
     ],

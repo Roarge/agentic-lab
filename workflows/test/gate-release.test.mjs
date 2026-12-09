@@ -227,8 +227,21 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
   const addsIn = (f) => adds.filter((x) => x === f + ':issueAddLabel').length;
   ok('R3: a workflow puts a label on an issue only through issueAddLabel, in the hand-back and for the outcome labels, and addedLabelIds is only read',
     addsIn('issue-to-pull-request.js') === 4 && addsIn('report-closed-pull-requests.js') === 1 && addsIn('when-the-loop-fails.js') === 1
-    && adds.every((x) => ['issue-to-pull-request.js', 'report-closed-pull-requests.js', 'when-the-loop-fails.js'].includes(x.split(':')[0]) && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1]))
+    && adds.filter((x) => !x.startsWith('report-found-work.js:')).every((x) => ['issue-to-pull-request.js', 'report-closed-pull-requests.js', 'when-the-loop-fails.js'].includes(x.split(':')[0]) && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1]))
     && adds.filter((x) => x.endsWith(':addedLabelIds')).every((x) => x.startsWith('issue-to-pull-request.js:')), adds.join(' '));
+  // A found issue is created by Report found work alone, with the found label and no other (D-147). The label is found by
+  // the configured name, which the build refuses when it is a kind, a requester, the ready label, the release label or an
+  // outcome label, so a found issue is never ready and never released.
+  ok('R3: an issue is created only by Report found work, once, with labelIds holding the found label alone',
+    JSON.stringify(adds.filter((x) => x.startsWith('report-found-work.js:')).sort()) === JSON.stringify(['report-found-work.js:issueCreate', 'report-found-work.js:labelIds']), adds.join(' '));
+  const finder = codeNodeMap('report-found-work.js').get('Plan the filing') || '';
+  ok('R3: and its form is pinned: the label is the one of the configured name, a label of the team before one of the workspace',
+    finder.includes("issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description })")
+    && finder.includes('const labelId = own ? own.id : (any ? any.id : \'\');') && finder.includes("const name = config.findings.found_label;")
+    && finder.includes('label: labelId,') && !/issueAddLabel|issueUpdate|issueRemoveLabel/.test(finder), finder.slice(0, 200));
+  const found = config.findings ? config.findings.found_label : '';
+  ok('R3: the found label is no kind, no requester, not the ready label and not the release label', found !== '' && !config.gate.kinds.includes(found) && !config.gate.requesters.includes(found)
+    && found !== RELEASE && found.toLowerCase() !== 'ready', found);
   // An outcome label is found in Linear by one of three fixed names, none of them the release label or the ready label.
   const OUTCOMES = "['Held for a person', 'Closed unmerged', 'Failed']";
   const outcomeCode = [...codeNodeMap('report-closed-pull-requests.js').values(), ...codeNodeMap('when-the-loop-fails.js').values()].join('\n');
@@ -239,7 +252,9 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
   const allCode = [...codeNodeMap(F).values()].join('\n');
   ok('R3: and the label it puts on is the ready label', code('Choose a hand-back').includes("const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };")
     && (allCode.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1 && (code('Choose a hand-back').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);
-  ok('R3: no other export creates an issue or a label, or sets labels', exports.filter((f) => f !== 'file-backlog-issues-in-linear.json').every((f) => !/issueLabelCreate|labelIds|issueCreate/.test(read('../' + f))), exports.join(' '));
+  ok('R3: no other export creates an issue or a label, or sets labels, and that of Report found work only by the pinned form', exports.filter((f) => f !== 'file-backlog-issues-in-linear.json' && f !== 'report-found-work.json').every((f) => !/issueLabelCreate|labelIds|issueCreate/.test(read('../' + f)))
+    && (!exports.includes('report-found-work.json') || ((read('../report-found-work.json').match(/labelIds/g) || []).length === 1 && (read('../report-found-work.json').match(/issueCreate/g) || []).length === 1
+      && read('../report-found-work.json').includes('labelIds: [$label]') && !/issueLabelCreate/.test(read('../report-found-work.json')))), exports.join(' '));
   // The filing workflow creates a new issue with labels, which has no hold to release, and changes nothing of an issue but
   // its description afterwards.
   const filer = JSON.parse(read('../file-backlog-issues-in-linear.json')).nodes.find((n) => n.type === 'n8n-nodes-base.code').parameters.jsCode;

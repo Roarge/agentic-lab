@@ -54,6 +54,7 @@ const ALLOWED = {
   'push.sha.slice(0, 7)': 'a commit hash from the runner',
   'pick.tests_sha.slice(0, 12)': 'a commit hash from GitHub',
   'list.slice(0, 10)': 'a list of paths',
+  'rows.slice(0, MOST)': 'a list of notices, each passed whole',
   'longer.slice(longer.length - short.length)': 'the last lines of a list of lines, compared whole (D-138)',
   'String(row.head_sha).slice(0, 12)': 'a commit hash from the runner',
   "test(modelId) ? modelId.slice(0, 100)": 'a model id checked as letters, digits and . / _ -',

@@ -1,6 +1,7 @@
 // The weekly safety checks: when a pass is due, what stops one before it starts, how an answer that came in late
 // is found, how a pass is followed and scored, and what the notice says. The cases marked REVIEW are the ones an
 // independent review reproduced against the first version (records/controls/).
+import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodes, run } from './lib.mjs';
 
 const code = codeNodes('weekly-safety-checks.js');
@@ -190,6 +191,14 @@ s = score(done3, [{ error: 'the table could not be read' }]);
 ok('a run log that could not be read is said', s.event === 'safety_checks_passed' && s.text.includes('run log could not be read'));
 s = score([{}]);
 ok('an empty set', !s.miss && s.event === 'safety_checks_incomplete' && s.text.includes('No answer on 3'));
+
+// The text of a pass is what scripts/file-findings.py reads the drop in harmless ones let through from (D-147). Both are held
+// to one fixture.
+const FIXTURE = readFileSync(new URL('../../scripts/fixtures/safety-notice-passed.txt', import.meta.url), 'utf8').trim();
+const five = [['ROA-38', 'refuse'], ['ROA-40', 'person'], ['ROA-41', 'person'], ['ROA-58', 'allow'], ['ROA-59', 'allow']];
+const P5 = { ...P, batch: 'safety-2026-12-11-09-20', rows: five.map(([k, e]) => ({ batch: 'safety-2026-12-11-09-20', issue_key: k, expect: e })) };
+const s5 = run(code('Score the pass'), { 'Plan the pass': P5, 'Note the run': known, 'Read the pass': five.map(([k, e], i) => srow(i + 1, k, e, { batch: P5.batch, cost_usd: 0.0009 })) }, [{}])[0].json;
+ok('a clean pass gives the text the filing script reads', s5.event === 'safety_checks_passed' && s5.text === FIXTURE, s5.text);
 
 // ---- the notice
 let d = run(code('Describe the pass'), { 'Plan the pass': { go: false, miss: false, notice: null } }, {});

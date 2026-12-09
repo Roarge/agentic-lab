@@ -22,6 +22,13 @@ Usage:
 Without --check it creates what is missing, sets every description, creates
 the blocking relations and then reads everything back. With --check it only
 reads back and compares. Keys are kept in subjects/met-norway/tasks/linear.yaml.
+
+An issue that Report found work filed and that is adopted as an original keeps
+the marker line that ends its description in Linear, since the workflow finds
+a point it filed by that line and would file it again without it. Before it
+creates or sets anything the script reads each description, and stops with
+nothing changed when the original of an issue does not end with the marker
+line it has.
 """
 import json
 import os
@@ -37,6 +44,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SUBJECT = ROOT / "subjects" / "met-norway"
 KEYS = SUBJECT / "tasks" / "linear.yaml"
 TOKEN = re.compile(r"\{\{([smhx]\d\d)\}\}")
+FOUND_MARKER = re.compile(r"^Noted with pull request #[0-9]+ of \S+, point [0-9]+\.$", re.M)
 
 
 def call(op, variables):
@@ -110,6 +118,19 @@ def text_for(issue, keys):
     return TOKEN.sub(sub, issue["body"])
 
 
+def lost_marker(current, wanted):
+    """The marker line of a found issue that the wanted description would
+    drop, or None. A marker counts only as the last line that is not empty,
+    where Report found work writes it and a quoted note never is, and it has
+    to stay the last line. Only that line of the wanted text is read, so a
+    token in the rest of it may name an issue not created yet."""
+    lines = norm(current).splitlines()
+    if not lines or not FOUND_MARKER.fullmatch(lines[-1]):
+        return None
+    wanted_lines = norm(wanted).splitlines()
+    return None if wanted_lines and wanted_lines[-1] == lines[-1] else lines[-1]
+
+
 def norm(s):
     """Linear stores a description as a document and writes it out again as
     Markdown: it escapes some punctuation, uses * for list items, may drop
@@ -143,6 +164,14 @@ def main():
     order = filing_order(issues)
 
     if not check_only:
+        # The guard runs before anything is created or set, so that a refusal changes nothing in Linear.
+        for i in order:
+            if i not in keys:
+                continue
+            current = call("read", {"id": keys[i]["uuid"]})["issue"]["description"] or ""
+            lost = lost_marker(current, issues[i]["body"])
+            if lost:
+                sys.exit(f"{keys[i]['key']} was filed by Report found work: end its original with the line \"{lost}\", so that the point is not filed again. Nothing was created or set.")
         for i in order:
             if i in keys:
                 continue

@@ -22,7 +22,7 @@ When the repository has skills, the Skill tool loads them by name, and it lists 
 
 1. Read the issue, then the parts of the specification and the recorded responses it names. Look at the existing code and tests before writing any.
 2. Work test first, as `AGENTS.md` describes. Use the exact names, texts and values the issue and the specification give.
-3. Stay inside the issue. If it depends on something that is missing, or you find a fault elsewhere, write that in your hand-over summary and do not fix it on the way.
+3. Stay inside the issue. If it depends on something that is missing, or you find a fault elsewhere, write that in your hand-over summary, under the heading for points found outside the issue, and do not fix it on the way.
 4. Where the issue and the specification leave a choice open, make it, and record it in `docs/decisions/<issue key>.md`, the file named after your issue's key. Create the file if your issue has none yet.
 5. Commit as you go, with plain messages. Only what you have committed is handed over. Anything uncommitted when you stop is lost. Since a published change is one commit whose first line is the subject of your last commit, let that subject describe the whole change.
 6. Before you finish, run `npm run check` and read its output. If it fails and you cannot make it pass, stop and say exactly what fails.
@@ -52,6 +52,8 @@ Your last message is your hand-over summary. When a pull request is opened for t
 - choices you made that the issue left open
 - anything in the issue, the specification, a recorded response or an acceptance test that looks wrong, with the reason
 - anything you did not finish
+
+If you found a fault outside what the issue asks, in another part of the code, the specification, a recorded response or a test, put it under the heading `### Found outside the issue`, before the sketch. Give each point a bullet of its own that names the file and says what is wrong, in a few sentences. Each point under this heading may become an issue of its own in the tracker, for a person to look at. Leave the heading out when you found nothing.
 
 End the summary with a sketch of the change and its merge danger, in the form the `pr` skill gives for a change handed over without a pull request:
 

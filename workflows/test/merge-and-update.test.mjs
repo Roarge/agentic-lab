@@ -597,7 +597,7 @@ const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick 
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
   && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
-  && runsThrough(F, 'Remove workspace', 'Check the report', 'From a replay set?'));
+  && runsThrough(F, 'Remove workspace', 'Check the report', ['Fault in the loop?', 1], 'From a replay set?'));
 
 // ---------------------------------------------------------------- taking an issue
 

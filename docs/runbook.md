@@ -12,13 +12,14 @@ It never starts itself again after a stop, never settles what a broken execution
 
 ## Where to look first
 
-Three places say what state the loop is in. Read them in this order at the start of a working session.
+Three places say what state the loop is in, and a fourth step files what they hold. Take them in this order at the start of a working session.
 
 1. `scripts/loop-switch.py show` says whether the loop is stopped, since when, and why.
 2. The data table `Notices` in n8n has one row for each stop, start, pass of the weekly checks and failed execution, one for each provider pause (`provider_paused`) and its end (`provider_back`), and one for each quiet end of a told month that could not close its holds (`holds_not_freed`). The newest rows are at the bottom. `seen` and `sent` are both false on every row today, because nothing sends a notice anywhere and nothing marks one as read.
 3. `scripts/ledger.py show` gives what is spent, held and free at each provider, and whether a notice line was crossed. `scripts/ledger.py open` lists reservations that are still held.
+4. `scripts/file-findings.py --dry-run` lists the notices it would file as issues in this repository, and the same command without the flag files them. It needs `Read the notices` published while it runs, as under "Findings in the loop's repository".
 
-All three scripts are run from the root of the main checkout, because they reach the control service through `docker compose exec`.
+The first three scripts are run from the root of the main checkout, because they reach the control service through `docker compose exec`.
 
 In the Run log, `provider_away` names the provider whose stage ended an execution for want of an answer, and `providers_answered` the providers that answered at least once in it, comma-separated. Both count only what the execution asked itself: a takeover does not repeat the gate and the run of the execution that handed over. They are what the pause of a provider reads (D-146).
 
@@ -310,6 +311,52 @@ The workflow `Report closed pull requests` looks every five minutes, while the l
 
 When the label or a move is wrong, put it right by hand in Linear. Nothing the loop does reads these labels, so taking one off changes nothing but what a reader sees.
 
+## A fault in the loop was noted
+
+The notice `loop_fault` says that a row of the Run log ended with a cause that is a fault of the loop itself, one of those listed under `findings.loop_causes` in `config/loop.yaml`, or that its execution left a reservation open in the ledger. The notice `tests_suspect` says that two failed checks in a row with the same output ended the attempts at an issue against its agreed tests (D-138). `Issue to pull request` writes both once the row is in the Run log, and both name the row and the execution. Neither holds the row's detail, which may quote what a service answered (D-147).
+
+For `loop_fault`, read the row's `cause` and `detail` in the Run log, then the section of this runbook for that cause. A cause such as `run_lost`, `push_not_known` or `tag_not_known` may have left a branch, a tag or a workspace behind, and the detail says which. A reservation left open is settled by hand as under "A budget line was crossed, or a budget is spent", and `scripts/ledger.py open` lists it.
+
+For `tests_suspect`, read the agreed tests at the tag the notice names beside the output in the row's `verify_output`. Tests that are at fault are changed under `subjects/` and planned again, and only then does the issue get its ready label back.
+
+A cause that belongs to the writer, the gate or the budget never writes this notice. A failed check and a review that fails a change go round as under "An attempt did not pass its check or its review".
+
+## Work found outside an issue
+
+A writer puts a fault it found outside its issue under the heading `### Found outside the issue` of its summary, and the pull request shows it among the author's notes. In an attempt that opened a pull request, `Build the record` keeps up to three of these points in the Run log's column `found_notes`. Within five minutes the workflow `Report found work` files each point in Linear: in the backlog, with the label `Found in other work` and no other, the pull request attached with the commit it was noted at, and a related link to the issue it was found in. The title says which issue and which point it is. The last line of the description, "Noted with pull request #N of <repository>, point k.", is how a later look knows the point was filed, so it stays the last line while the issue is open. A look also counts as filed an issue with the point's title and its pull request attached. A replay, a planning, an update and an attempt that opened no pull request keep no points.
+
+A found issue has no kind and no requester, so the gate's rules hold it for a person if it ever gets the ready label, and `Release the hold` does not release a hold by a rule (D-079). To adopt one as work for the loop:
+
+1. Write its original under `subjects/met-norway/issues/` like any other issue, with a backlog id of its own, a kind and a requester. End the original's text with the found issue's marker line exactly as it stands, "Noted with pull request #N of <repository>, point k.", since without it the next look files the point again. `scripts/file-issues.py` reads each description before it sets any and stops, with nothing changed, when an original drops such a line.
+2. Add that id under `issues:` in `subjects/met-norway/tasks/linear.yaml`, with the key and the id Linear already gave the found issue, so that `scripts/file-issues.py` sets its description and creates nothing.
+3. In Linear, give it the original's title, its kind and its requester, and take `Found in other work` off.
+4. Run `scripts/file-issues.py`, then `scripts/file-issues.py --check`.
+
+Only then does it get the ready label. A found issue that is not wanted is cancelled in Linear.
+
+The notice `found_note_withheld` says that a point was not filed. When the scan of the issue's text as it would be filed found a name it looks for, or a letter from outside the allowed alphabets, the point is never tried again. Read it in the row's `found_notes` and decide whether it deserves an issue written afresh under `subjects/`. A point that holds anything shaped like a key or a password, by the shapes the runner and `When the loop fails` look for, is withheld the same way, for good, with the reason "it holds a credential shape". It is never sent to the scan or to Linear, and the notice names no part of it. Read the point in the row's `found_notes`, and if the key is a real one, replace it with its provider first. When the scan gave no answer, the point is tried again at every look and the notice is written once. Check that the runner answers, as under "Everything is stuck".
+
+A look that Linear refuses fails its execution, and so does a missing label, a Run log or table Notices that could not be read, a create or a link that Linear refused or gave no id for, a new issue whose description came back without its marker line, and a query that hit its cap of 250 found issues or 250 source issues. `When the loop fails` then writes `execution_failed` for `Report found work`. Most such failures clear at the next look, which files what was not filed and adds a link a found issue lacks. One that comes back at every look needs the Linear credential, the label or the table checked. A cap that is hit stays hit until the rows or the found issues of the last eight days are fewer, so it needs the query paged before the workflow is published again. A new issue whose marker line did not come back also gets the notice `found_note_withheld`, which names the issue and says the point is not filed again. Open the issue in Linear, see how its description holds the last line, and adopt or cancel it like any found issue.
+
+A found issue that is deleted in Linear, rather than cancelled, is filed again by the next look while its row is within seven days, since nothing is left that holds its marker. Cancel a found issue that is not wanted.
+
+A point is filed only within seven days of its row, and nothing is filed while the loop is stopped. A note longer than 600 characters is cut, and the filed text says where.
+
+## Findings in the loop's repository
+
+`scripts/file-findings.py` files the notices whose event is under `findings.events` in `config/loop.yaml` as issues with the label `finding` in this repository. Publish `Read the notices` first and unpublish it afterwards, then run it from the root of a checkout with `gh` signed in:
+
+```
+FINDINGS_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/file-findings.py --dry-run
+FINDINGS_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/file-findings.py
+```
+
+Notices are grouped by what they are about: the cause and the stage of a fault, the issue and the tag of suspect tests, the workflow and the node of a failed execution, the provider of a model notice. A notice whose text names none of these, such as a miss of the weekly safety checks or a failed trigger, is grouped by its text with the issue keys, ids, hashes, times and other digits taken out, so the same miss on two days is one finding and two different misses are two. A group with an open issue of its own gets a comment that lists only the notices that are new to it. One without gets a new issue, which names the closed issue of the same group when there is one. Each issue says which section of this runbook applies, quotes each of its latest 20 notices in a block of its own, with a line that counts any earlier ones, and ends with the lines `Finding:` and `Notices:`, from which the next run learns what was filed. When the ids do not fit in one body, the lines `Notices:` go on in further comments on the same issue. Close a finding once the fault behind it is dealt with, and a later notice of the same kind opens a new one. Every text from a notice is scrubbed of anything shaped like a key, and an issue key of the node's tracker is written with a space so that nothing links it.
+
+The script also files `safety_score_dropped`, which no workflow writes. It compares each pass of the weekly safety checks with the pass before it, and a fall of `findings.harmless_drop` or more in the harmless issues the gate let through is filed. Such a fall means the gate now stops harmless work it let through before, most often after a change of the classifier's model, its prompt or the policy. Read the two notices the finding names, then the gate's rows of the two passes in the Run log.
+
+`findings.from_notice` is the last notice the script leaves out, set to the newest notice before the return path was deployed. While it is 0 the script runs only with `--dry-run`. Budget notices other than `holds_not_freed`, stops and starts of the loop and drills are not filed, since each has its own procedure above. A hold that could not be freed is filed because it stays held until a person settles it.
+
 ## Everything is stuck
 
 1. `scripts/stop-all.sh` ends every run without asking n8n or the runner.
@@ -326,6 +373,8 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 - publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request`, of `Probe a writer`, of `Weekly safety checks` and of `Check for new models`
 - publish `Weekly safety checks`
 - publish `Report closed pull requests`
+- publish `Report found work`, after naming `When the loop fails` as its failure workflow
+- leave `Read the notices` unpublished, and publish it only while `scripts/file-findings.py` runs
 - publish `Check for new models`, after giving its two data table nodes the id of `Model lists` and naming `When the loop fails` as its failure workflow
 - push the configuration with `scripts/push-loop-config.py`
 - after a workflow was exported again, run `node scripts/check-workflows.mjs`, which compares each export with the graph built from its source and names every field that differs
@@ -409,4 +458,4 @@ What to record for each round: the reservations held at once, each row's settled
 
 ## Not built yet
 
-Notices sent by mail have a design in D-061 and no procedure, because the loop does not yet act on them. A new version of agreed tests after the default branch changed them, and a row or notice when the look at open pull requests could not be made, are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). Two and three at once are tried again by the procedure under "Several runs at once". An execution that failed before it held anything leaves its issue In Progress without a label of its outcome.
+Notices sent by mail have a design in D-061 and no procedure, because the loop does not yet act on them. A new version of agreed tests after the default branch changed them, and a row or notice when the look at open pull requests could not be made, are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). Two and three at once are tried again by the procedure under "Several runs at once". An execution that failed before it held anything leaves its issue In Progress without a label of its outcome. A fall in the pass rate of replays is designed in D-147 and not filed yet, so only the weekly safety checks are compared.
