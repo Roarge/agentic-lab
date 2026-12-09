@@ -3463,8 +3463,10 @@ if (m && !otherBranch && ['up_to_date', 'merged', 'conflict'].includes(m.outcome
 const refusedCode = !made && res.statusCode === 409 && typeof body.code === 'string' && new RegExp('^merge_[a-z0-9_]{1,60}$').test(body.code) ? body.code : '';
 const refusedPaths = refusedCode ? (paths(body.paths) || []) : [];
 // The body that starts the run names the reservation made for it. The runner takes the run's cost cap from what the ledger
-// holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all.
-const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run');
+// holds under that ref, so no cap for the cost is sent, and a run without a reservation is not asked for at all. A replay of a
+// write also holds its review under a hold of the kind run, so the writer's hold is the one that holds the run's part, and
+// never the first of its kind (D-149).
+const hold = $('Plan the spend').all().map((i) => i.json).find((h) => h.kind === 'run' && Array.isArray(h.parts) && h.parts.some((p) => p.what === 'run'));
 // A note of an earlier attempt is quoted to the writer only when the runner's scan read it word for word as it is quoted, in
 // Scan the earlier notes, and found nothing in it. A scan that gave no answer that can be read, or a finding that names no
 // note, leaves every note out, and the writer is told that what was found is not available.

@@ -438,7 +438,7 @@ The workflow `Check for new models` reads the list of models of each provider on
 
 Live work stays at one run at a time. This trial repeats the one of 4 December (`records/trials/2026-12-04-two-runs-at-once.md`) now that the review is a run of its own (D-092), and adds three at once. It is a trial with replays only, and its record goes to `records/trials/<date>-three-runs-at-once.md` in the format of the earlier one. Nothing in it changes the sentences on one run at a time in `CLAUDE.md` or D-061 until it has been read.
 
-The rounds, all replays of ROA-5 on `hy4-flash` at medium effort with the review on its usual model:
+The rounds, all replays of ROA-17 on `hy4-flash` at medium effort with the review on its usual model. ROA-17 has agreed tests in `tests/ROA-17/v1`. ROA-5, named here before, has no agreed tests tag, and its two replays of 9 December were refused before any run with `workspace_not_at_tests` (Run log rows 811 and 812). A replay of a write before D-149 started its writer under the review's hold, so the trial waits for that fix to be deployed.
 
 | Round | `RUNNER_MAX_CONCURRENT_RUNS` | Replays started together |
 |---|---|---|
