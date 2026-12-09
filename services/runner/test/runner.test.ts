@@ -280,7 +280,9 @@ describe('disk watch', () => {
     let peak = base;
     const sample = setInterval(() => (peak = Math.max(peak, process.memoryUsage().heapUsed)), 2);
     try {
-      const size = await measureTrees([d], limits());
+      // The case measures memory, and the walk's time is not what it is about. The default of 60 seconds ended this walk
+      // as 'time' on 9 December at a load average of about 10, so the walk gets 10 minutes, a time a loaded machine keeps.
+      const size = await measureTrees([d], limits({ deadline: Date.now() + 600_000 }));
       assert.equal(size.over, null);
       assert.ok(size.entries > 30_000, String(size.entries));
     } finally {

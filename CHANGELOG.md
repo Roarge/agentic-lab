@@ -16,7 +16,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Fixed
 
-- Two test cases no longer fail on a loaded machine (issue 52, D-136). The control service's case on linear cost compares a text with one four times as long in place of a limit of 3 seconds, its glob case has 30 seconds in place of 1, and the runner's case of two watches beside each other gives each walk 10 minutes in place of 30 seconds.
+- Two test cases no longer fail on a loaded machine (issue 52, D-136). The control service's case on linear cost compares a text with one four times as long in place of a limit of 3 seconds, its glob case has 30 seconds in place of 1, the runner's case of two watches beside each other gives each walk 10 minutes in place of 30 seconds, and its case on memory for the depth of a tree gives its walk 10 minutes in place of 60 seconds.
 
 ## 2026-12-08
 

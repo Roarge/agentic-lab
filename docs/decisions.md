@@ -2725,4 +2725,6 @@ The chart is SVG written by the script with no library. Mermaid was set aside, a
 
 The runner case gives each walk 10 minutes in place of 30 seconds and still checks that two watches walking 56,000 entries at once stay within their caps and call nothing back. It no longer tells a queue from two walks at once. The case `starts a walk's clock when the walk starts` does that with a walk of 101 entries beside one of 10,000 directories, and was left as it is since it did not fail. A count of work was weighed for the runner and left: the walk reads the clock itself, and a clock that counts readings counts both walks together.
 
+A third case of the same kind failed in a run of the suite on 9 December at a load average of about 10: `holds memory for the depth of the tree, not for the number of sibling directories` walks 30,000 directories under the default limit of 60 seconds, and the walk ended as `time`. It measures memory, so its walk gets 10 minutes too.
+
 **Applied.** In `services/control/test/text.test.ts` and `services/runner/test/runner.test.ts`, each change with a comment that says why. The runner case passed at a load average of about 8 in 100 seconds.
