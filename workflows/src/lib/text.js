@@ -72,6 +72,113 @@ export const weakenedWays = {
   loosens_existing_test: 'removes or loosens a test that was there before the change',
 };
 
+// The files of a diff git wrote, in order, each with its path, the lines its hunks add and the number of lines they delete.
+// A file starts at every line that begins with "diff --git", so a header that cannot be read still ends the file before it.
+// git quotes a path that holds a byte outside ASCII, a double quote, a backslash or a control character, with C-style
+// escapes and octal bytes. Such a path is read back to its bytes and written as the runner writes the paths it lists: as
+// UTF-8, with \xNN for a byte that is not part of a character, for each byte of U+FFFD and for a backslash (D-137). Given
+// the list of paths the runner sent with the diff, a path that is not on it counts as not read. A file whose path was not
+// read has the path null, and its lines are counted for no other file.
+export const diffFiles = (diff, listed) => {
+  const known = Array.isArray(listed) ? new Set(listed) : null;
+  const hex = (b) => '\\x' + (b < 16 ? '0' : '') + b.toString(16);
+  const width = (b) => (b < 128 ? 1 : b >= 194 && b <= 223 ? 2 : b >= 224 && b <= 239 ? 3 : b >= 240 && b <= 244 ? 4 : 0);
+  const asText = (bytes) => {
+    let out = '';
+    let i = 0;
+    while (i < bytes.length) {
+      const n = width(bytes[i]);
+      if (n === 1) { out += bytes[i] === 92 ? hex(92) : String.fromCharCode(bytes[i]); i += 1; continue; }
+      let ch = null;
+      if (n > 1 && i + n <= bytes.length) {
+        try { ch = decodeURIComponent(bytes.slice(i, i + n).map((b) => '%' + b.toString(16)).join('')); } catch (e) { ch = null; }
+      }
+      if (ch === null || ch.charCodeAt(0) === 65533) {
+        const w = ch === null ? 1 : n;
+        for (let k = 0; k < w; k++) out += hex(bytes[i + k]);
+        i += w;
+        continue;
+      }
+      out += ch;
+      i += n;
+    }
+    return out;
+  };
+  // The bytes of a text, or null when it holds half a pair of code units.
+  const bytesOf = (t) => {
+    let e = '';
+    try { e = encodeURIComponent(t); } catch (x) { return null; }
+    const out = [];
+    for (let i = 0; i < e.length; i++) {
+      if (e[i] === '%') { out.push(parseInt(e.slice(i + 1, i + 3), 16)); i += 2; } else out.push(e.charCodeAt(i));
+    }
+    return out;
+  };
+  const ESC = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+  // A quoted path from its opening quote at start: its bytes and where it ends, or null.
+  const unquote = (s, start) => {
+    const bytes = [];
+    let i = start + 1;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === '"') return { bytes, end: i + 1 };
+      if (c === '\\') {
+        const o = /^[0-3][0-7]{2}/.exec(s.slice(i + 1, i + 4));
+        if (o) { bytes.push(parseInt(o[0], 8)); i += 4; continue; }
+        if (!Object.prototype.hasOwnProperty.call(ESC, s[i + 1])) return null;
+        bytes.push(ESC[s[i + 1]]);
+        i += 2;
+        continue;
+      }
+      const b = bytesOf(c.charCodeAt(0) >= 55296 && c.charCodeAt(0) <= 56319 ? s.slice(i, i + 2) : c);
+      if (b === null) return null;
+      bytes.push(...b);
+      i += c.charCodeAt(0) >= 55296 && c.charCodeAt(0) <= 56319 ? 2 : 1;
+    }
+    return null;
+  };
+  // The path after the change, from what follows "diff --git ".
+  const pathOf = (rest) => {
+    let b = null;
+    if (rest.startsWith('"')) {
+      const a = unquote(rest, 0);
+      if (!a || rest[a.end] !== ' ') return null;
+      const tail = rest.slice(a.end + 1);
+      if (tail.startsWith('"')) { const q = unquote(tail, 0); b = q && q.end === tail.length ? q.bytes : null; } else b = bytesOf(tail);
+    } else if (rest.includes('"')) {
+      const at = rest.indexOf(' "');
+      const q = at < 0 ? null : unquote(rest, at + 1);
+      b = q && q.end === rest.length && rest.startsWith('a/') ? q.bytes : null;
+    } else {
+      // Both sides the same path, as without renames, even when the path holds " b/". Otherwise the last " b/" splits them.
+      const half = (rest.length - 5) / 2;
+      const same = Number.isInteger(half) && half > 0 && rest.startsWith('a/') && rest.slice(2 + half) === ' b/' + rest.slice(2, 2 + half);
+      const m = same ? null : /^a\/.+ b\/(.+)$/.exec(rest);
+      b = bytesOf(same ? 'b/' + rest.slice(2, 2 + half) : (m ? 'b/' + m[1] : ''));
+    }
+    if (!b || b.length < 3 || b[0] !== 98 || b[1] !== 47) return null;
+    const path = asText(b.slice(2));
+    return known && !known.has(path) ? null : path;
+  };
+  const files = [];
+  let file = null;
+  let inHunk = false;
+  for (const line of String(diff).split('\n')) {
+    if (line.startsWith('diff --git')) {
+      file = { path: line.startsWith('diff --git ') ? pathOf(line.slice(11)) : null, added: [], deleted: 0 };
+      files.push(file);
+      inHunk = false;
+      continue;
+    }
+    if (!file) continue;
+    if (line.startsWith('@@')) { inHunk = true; continue; }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) file.added.push(line.slice(1));
+    else if (line.startsWith('-')) file.deleted += 1;
+  }
+  return files;
+};
+
 // What each helper needs from the node that names it. Not a helper, and the build reads it as a plain object. team is
 // the team key of the issue's tracker, pick the output of Pick one issue and tick a backtick.
 export const NEEDS = {
@@ -85,4 +192,5 @@ export const NEEDS = {
   keysInert: { node: ['team', 'pick'] },
   plainName: { helpers: { cut: 'cut' } },
   weakenedWays: {},
+  diffFiles: {},
 };
