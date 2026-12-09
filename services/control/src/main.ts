@@ -7,6 +7,7 @@
 //   CONTROL_ROUTING_PATH  the routing table scripts/routing-table.py writes, config/generated/routing-table.json in the image
 //   CONTROL_DATA_DIR      where the stop switch and the ledger journal are kept
 //   CONTROL_LEDGER_NEW    yes to let the ledger create a journal that is not there, no otherwise
+//   CONTROL_RUNS_AT_ONCE  how many executions may hold a run slot at once, 1 to 16, 1 when unset (D-152)
 //   CONTROL_BIND          an IP address, or a name only the loop network resolves
 //   CONTROL_PORT          default 8091
 
@@ -22,6 +23,7 @@ import { loadRoutingTable } from './route.js';
 import { loadSchemas } from './schemas.js';
 import { createControlServer } from './server.js';
 import { serviceShaFor } from './service-hash.js';
+import { parseRunsAtOnce, RunSlots } from './slots.js';
 import { StopSwitch } from './stop.js';
 
 const log = createLogger(stdoutSink);
@@ -52,6 +54,12 @@ const routingPath = required('CONTROL_ROUTING_PATH');
 const ledgerNew = process.env['CONTROL_LEDGER_NEW'] ?? '';
 if (ledgerNew !== '' && ledgerNew !== 'yes' && ledgerNew !== 'no') fail('CONTROL_LEDGER_NEW must be yes or no');
 const dataDir = required('CONTROL_DATA_DIR');
+let runsAtOnce: number;
+try {
+  runsAtOnce = parseRunsAtOnce(process.env['CONTROL_RUNS_AT_ONCE']);
+} catch (err) {
+  fail(err instanceof Error ? err.message : 'CONTROL_RUNS_AT_ONCE could not be read');
+}
 const bind = required('CONTROL_BIND');
 const listenPort = port('CONTROL_PORT', 8091);
 
@@ -116,6 +124,10 @@ else if (ledgerNew === 'yes' && ledger.problem === undefined) log('ledger_new_ig
 if (ledger.tornBytesDropped > 0) log('ledger_torn_line_dropped', { bytes: ledger.tornBytesDropped });
 if (ledger.lineBreakAdded) log('ledger_line_break_added', {});
 
+// A file of slots that cannot be read does not stop the start either: every take is refused until a person has looked.
+const slots = new RunSlots(dataDir, runsAtOnce);
+if (slots.problem !== undefined) log('slots_unusable', { problem: slots.problem });
+
 let address: string;
 try {
   address = await resolveBindAddress(bind);
@@ -123,12 +135,12 @@ try {
   fail(err instanceof Error ? err.message : 'CONTROL_BIND could not be used');
 }
 
-const server = createControlServer({ policy, schemas, serviceSha256, stop, ledger, routing, log });
+const server = createControlServer({ policy, schemas, serviceSha256, stop, ledger, slots, routing, log });
 server.on('error', (err: NodeJS.ErrnoException) => {
   fail(`could not listen: ${err.code ?? err.name}`);
 });
 server.listen(listenPort, address, () => {
-  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, service_sha256: serviceSha256, policy_version: policy.version, routing_table: routing.version, stopped: stop.stopped, ledger: ledger.health });
+  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, service_sha256: serviceSha256, policy_version: policy.version, routing_table: routing.version, stopped: stop.stopped, ledger: ledger.health, runs_at_once: slots.limit, slots: slots.state });
 });
 
 const shutdown = (signal: string): void => {

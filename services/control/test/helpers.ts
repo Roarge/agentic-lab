@@ -11,6 +11,7 @@ import { loadRoutingTable, type RoutingTable } from '../src/route.js';
 import { loadSchemas, type Schemas } from '../src/schemas.js';
 import { createControlServer, type ServerLimits } from '../src/server.js';
 import { serviceShaFor } from '../src/service-hash.js';
+import { RunSlots } from '../src/slots.js';
 import { StopSwitch } from '../src/stop.js';
 
 /** The repository root, found from this file upwards by its schemas directory. */
@@ -105,6 +106,7 @@ export interface Running {
   dataDir: string;
   stop: StopSwitch;
   ledger: Ledger;
+  slots: RunSlots;
   close(): Promise<void>;
 }
 
@@ -112,13 +114,14 @@ export async function startControl(
   dataDir = tempDir(),
   limits: ServerLimits = {},
   ledgerOptions: LedgerOptions & { budget?: Budget } = {},
-  extra: { log?: Logger; routing?: RoutingTable } = {},
+  extra: { log?: Logger; routing?: RoutingTable; runsAtOnce?: number; slotsNow?: () => Date } = {},
 ): Promise<Running> {
   const stop = new StopSwitch(dataDir);
   // A fresh test directory has no journal, so the test server may create one
   // unless the test says otherwise.
   const ledger = new Ledger(dataDir, ledgerOptions.budget ?? budget, { createIfMissing: true, ...ledgerOptions });
-  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, routing: extra.routing ?? routingTable(), log: extra.log ?? silentLogger, ...limits });
+  const slots = new RunSlots(dataDir, extra.runsAtOnce ?? 1, extra.slotsNow === undefined ? {} : { now: extra.slotsNow });
+  const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop, ledger, slots, routing: extra.routing ?? routingTable(), log: extra.log ?? silentLogger, ...limits });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return {
@@ -126,6 +129,7 @@ export async function startControl(
     dataDir,
     stop,
     ledger,
+    slots,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

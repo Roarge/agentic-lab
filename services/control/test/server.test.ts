@@ -23,7 +23,7 @@ describe('the API', () => {
   it('reports the policy hash, the hash of what decides and the schema versions', async () => {
     const r = await call(`${c.url}/healthz`, 'GET');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '2', route: '2', review_verdict: '1' }, ledger: 'ok', routing_table: routingTable().version });
+    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '2', route: '2', review_verdict: '1' }, ledger: 'ok', routing_table: routingTable().version, slots: 'ok', runs_at_once: 1 });
   });
 
   it('applies the rules and then combines them with the classifier', async () => {

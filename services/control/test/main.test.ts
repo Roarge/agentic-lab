@@ -91,6 +91,41 @@ describe('starting the service', () => {
     }
   });
 
+  it('refuses to start with a limit on runs at once that is not a whole number from 1 to 16', async () => {
+    const dir = tempDir();
+    try {
+      const base = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_ROUTING_PATH: ROUTING_TABLE_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      for (const bad of ['0', '17', 'two', '1.5']) {
+        const r = await runMain({ ...base, CONTROL_RUNS_AT_ONCE: bad });
+        assert.equal(r.code, 1, bad);
+        assert.match(r.output, /CONTROL_RUNS_AT_ONCE must be a whole number from 1 to 16/, bad);
+      }
+    } finally {
+      cleanup(dir);
+    }
+  });
+
+  it('takes 1 run at once when unset, names the limit in /healthz and its start log, and keeps the slots in the data directory', async () => {
+    for (const [value, expected] of [[undefined, 1], ['3', 3]] as const) {
+      const dir = tempDir();
+      const env: Record<string, string> = { CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_ROUTING_PATH: ROUTING_TABLE_PATH, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' };
+      if (value !== undefined) env['CONTROL_RUNS_AT_ONCE'] = value;
+      const started = await startMain(env);
+      try {
+        const health = (await (await fetch(`http://127.0.0.1:${String(started.port)}/healthz`)).json()) as Record<string, unknown>;
+        assert.equal(health['runs_at_once'], expected);
+        assert.equal(health['slots'], 'ok');
+        assert.match(started.out, new RegExp(`"runs_at_once":${String(expected)}`));
+        const take = await fetch(`http://127.0.0.1:${String(started.port)}/slots/take`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ holder: 'e5-20261209T100000', issue_key: 'ROA-1', stage: 'write', source: 'loop' }) });
+        assert.equal(take.status, 200);
+        assert.ok(existsSync(path.join(dir, 'slots.json')));
+      } finally {
+        started.child.kill('SIGTERM');
+        cleanup(dir);
+      }
+    }
+  });
+
   it('starts on a valid policy and answers with its hash', async () => {
     const dir = tempDir();
     const port = await freePort();

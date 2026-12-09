@@ -13,6 +13,7 @@ import { evaluateGate, PolicyError, UNREADABLE_TEXT_REASON } from '../src/policy
 import * as text from '../src/text.js';
 import { Ledger } from '../src/ledger.js';
 import { createControlServer } from '../src/server.js';
+import { RunSlots } from '../src/slots.js';
 import { StopSwitch } from '../src/stop.js';
 import { silentLogger } from '../src/log.js';
 import { budget, call, cleanup, FIXTURE_POLICY_PATH, issue, policy, policyFromText, routingTable, schemas, SERVICE_SHA, startControl, tempDir, type Running } from './helpers.js';
@@ -221,7 +222,7 @@ describe('N6 and N7: more readings', () => {
 describe('N8: shorter time for a request', () => {
   it('allows 10 seconds for headers and for the whole request', () => {
     const dir = tempDir();
-    const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop: new StopSwitch(dir), ledger: new Ledger(dir, budget, { createIfMissing: true }), routing: routingTable(), log: silentLogger });
+    const server = createControlServer({ policy, schemas, serviceSha256: SERVICE_SHA, stop: new StopSwitch(dir), ledger: new Ledger(dir, budget, { createIfMissing: true }), slots: new RunSlots(dir, 1), routing: routingTable(), log: silentLogger });
     assert.deepEqual([server.headersTimeout, server.requestTimeout], [10_000, 10_000]);
   });
 });

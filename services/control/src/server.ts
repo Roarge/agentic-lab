@@ -1,5 +1,5 @@
 // The HTTP API. JSON in and out, every route POST except the health check,
-// reading the ledger, one ref in it or the refs of one execution, and reading or clearing the stop.
+// reading the ledger, one ref in it or the refs of one execution, reading the run slots, and reading or clearing the stop.
 // Errors have fixed texts and never repeat a value from the request.
 
 import http from 'node:http';
@@ -11,6 +11,7 @@ import type { Logger } from './log.js';
 import { evaluateDiff, evaluateGate, type Policy } from './policy.js';
 import { parseAsk, route as routeAsk, type RoutingTable } from './route.js';
 import type { Schemas } from './schemas.js';
+import type { RunSlots, SlotAnswer } from './slots.js';
 import type { StopSwitch } from './stop.js';
 import {
   parseAckRequest,
@@ -23,7 +24,9 @@ import {
   parseReserveRequest,
   parseReviewRequest,
   parseSettleRequest,
+  parseSlotReleaseRequest,
   parseStopRequest,
+  parseTakeRequest,
   ValidationError,
 } from './validate.js';
 
@@ -155,6 +158,8 @@ export interface ControlDeps extends ServerLimits {
   schemas: Schemas;
   stop: StopSwitch;
   ledger: Ledger;
+  /** The run slots, taken before anything is held (D-152). */
+  slots: RunSlots;
   /** The routing table baked into the image, read and checked against its examples at start. */
   routing: RoutingTable;
   log: Logger;
@@ -192,6 +197,9 @@ const ROUTES: Record<string, readonly string[]> = {
   '/ledger/notice/ack': ['POST'],
   [RESERVATION_ROUTE]: ['GET'],
   [EXECUTION_ROUTE]: ['GET'],
+  '/slots': ['GET'],
+  '/slots/take': ['POST'],
+  '/slots/release': ['POST'],
   '/stop': ['GET', 'POST', 'DELETE'],
 };
 
@@ -202,7 +210,12 @@ const ROUTES: Record<string, readonly string[]> = {
 // then knows what a run spent. The refs of one execution are read while the
 // loop is stopped too, since the workflow that settles what a failed
 // execution left held reads them first (D-143).
-const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle', EXECUTION_ROUTE]);
+//
+// The run slots are read and given back while the loop is stopped as well. A
+// slot given back lets nothing start, since a take is refused while the loop
+// is stopped, and the workflow for a failed execution gives back the slot of
+// the execution it settles (D-152).
+const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle', EXECUTION_ROUTE, '/slots', '/slots/release']);
 
 interface Target {
   route: string;
@@ -233,7 +246,7 @@ function targetOf(raw: string): Target | undefined {
 }
 
 export function createControlServer(deps: ControlDeps): http.Server {
-  const { policy, schemas, stop, ledger, routing } = deps;
+  const { policy, schemas, stop, ledger, slots, routing } = deps;
   const service = { service_sha256: deps.serviceSha256 };
   const isProvider = (name: string): boolean => ledger.hasProvider(name);
 
@@ -275,6 +288,21 @@ export function createControlServer(deps: ControlDeps): http.Server {
         if (!cleared) throw new HttpError(500, 'the stop file could not be removed, so the stop stays set');
         send(res, 200, stop.get());
       }
+      return route;
+    }
+
+    if (route === '/slots' || route === '/slots/release') {
+      let answer: SlotAnswer;
+      if (route === '/slots') {
+        await drain(req, holding);
+        answer = slots.view();
+      } else {
+        // Parsing, the change and the answer happen in one synchronous step.
+        const release = parseSlotReleaseRequest(await readJson(req, holding));
+        answer = slots.release(release);
+      }
+      deps.log('slots', { op: route === '/slots' ? 'view' : 'release', status: answer.status });
+      send(res, answer.status, answer.body);
       return route;
     }
 
@@ -330,7 +358,7 @@ export function createControlServer(deps: ControlDeps): http.Server {
     switch (route) {
       case '/healthz':
         await drain(req, holding);
-        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health, routing_table: routing.version });
+        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health, routing_table: routing.version, slots: slots.state, runs_at_once: slots.limit });
       case '/gate/rules':
         return decide({ ...evaluateGate(policy, parseIssue(await body())), ...service });
       case '/gate/combine': {
@@ -362,6 +390,16 @@ export function createControlServer(deps: ControlDeps): http.Server {
         decide(answer);
         // The stage, the rule and the version of the table, and nothing else of the ask or the answer.
         deps.log('route', { stage: ask.stage, rule: answer.rule, table: answer.table });
+        return route;
+      }
+      case '/slots/take': {
+        const take = parseTakeRequest(await body());
+        // The stop is checked, and the slot taken and answered, in one synchronous step after the body was read, so
+        // that of two takes whose bodies finish in the same tick one is decided after the other has changed the slots.
+        if (stop.stopped) throw new HttpError(503, STOPPED_BODY.error);
+        const answer = slots.take(take);
+        deps.log('slots', { op: 'take', status: answer.status, code: typeof answer.body['code'] === 'string' ? answer.body['code'] : '' });
+        send(res, answer.status, answer.body);
         return route;
       }
       case '/ledger/reserve': {
