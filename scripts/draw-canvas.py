@@ -15,7 +15,7 @@ from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DRAWN = ["issue-to-pull-request", "weekly-safety-checks"]
+DRAWN = ["issue-to-pull-request", "weekly-safety-checks", "report-found-work"]
 STICKY = "n8n-nodes-base.stickyNote"
 SIZE = 96
 MARGIN = 40
