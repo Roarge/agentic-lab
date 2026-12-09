@@ -2663,4 +2663,4 @@ Points were set aside where the requirements, a decision file or an issue leave 
 - Every scenario fails on `c91c3e77`: those of the network fault when the run throws after one request, those of the expressions at their count of requests.
 - Graded simple, as the change is the error handling of two places in one function. h09, h03 and m02 own the requirements it verifies and are reached through m38 and h03, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 68 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 68 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-101 and put in Todo with the ready label.
