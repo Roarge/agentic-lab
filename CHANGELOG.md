@@ -7,6 +7,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 ### Added
 
 - `npm run results` writes the page's one chart, `docs/results-spend.svg`, from the Run log beside `docs/results.md`: each live issue's spend as a bar split into the gate, planning, writing, bringing up to date and review. The page links it under the cost per merged change, and `scripts/results.py --check` fails on a chart the records do not give (D-141, GitHub issue 25).
+- The workflow `When the loop fails` settles what a failed execution of the loop or of a probe left held in the ledger and writes its row in the Run log with the cause `execution_stopped`, for a replay as well as a live run (D-143). A run's hold counts with what its proxy metered once the run has ended and every request was metered, with nothing when no run was started under it, and otherwise in full, and every other hold counts in full. The control service lists the refs of one execution with `GET /ledger/executions/<execution>`, with the notes they were reserved with, and the runner gives the run under a ref with `GET /reservations/<ref>`.
 
 ### Changed
 

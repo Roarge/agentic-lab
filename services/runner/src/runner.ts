@@ -56,7 +56,7 @@ import {
   type Volume,
 } from './sandbox.js';
 import type { Secret } from './secret.js';
-import { isActive, move, type RunStatus, Slots } from './state.js';
+import { isActive, isFinal, move, type RunStatus, Slots } from './state.js';
 import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
@@ -130,6 +130,23 @@ export const RESERVATION_REFUSALS = {
   ledger_unavailable: 'the ledger could not confirm the reservation, so no run is started',
 } as const;
 export type ReservationRefusal = keyof typeof RESERVATION_REFUSALS;
+
+/** The answer of GET /reservations/{ref}: the run started under a ledger ref, with what its proxy metered, or none. */
+export interface ReservationRun {
+  ref: string;
+  /** True while a start under the ref is being checked, before its run is recorded. */
+  starting: boolean;
+  run: {
+    id: string;
+    status: RunStatus;
+    /** done or failed, after which nothing moves the run again and its usage is read. */
+    finished: boolean;
+    cost_usd: string | null;
+    requests_forwarded: number | null;
+    /** The sum of the proxy's four counts of requests it may not have metered, or null when any is missing. */
+    requests_unmetered: number | null;
+  } | null;
+}
 
 /** A run request whose model the runner's table of models does not have at the request's upstream host. The model is not repeated. */
 export const MODEL_NOT_IN_TABLE = 'the model is not in the runner\'s table of models at the run\'s upstream host';
@@ -1389,6 +1406,41 @@ export class Runner {
     } finally {
       this.#startingRefs.delete(ref);
     }
+  }
+
+  /**
+   * What the runner knows of the run started under a ledger ref, for the
+   * workflow that settles what a failed execution left held (D-143). Run
+   * records outlive their workspace and a restart, so `run` null with
+   * `starting` false means that no run was started under the ref. A run is
+   * given with what its proxy metered: the cost and the forwarded requests,
+   * and the sum of the four counts of requests whose cost the proxy may not
+   * hold, or null when any of them is missing. Nothing else of the run.
+   */
+  reservationRun(ref: string): ReservationRun {
+    let found: RunRecord | undefined;
+    for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) found = run;
+    if (found === undefined) return { ref, starting: this.#startingRefs.has(ref), run: null };
+    const usage = found.usage !== null && typeof found.usage === 'object' ? (found.usage as { requests?: unknown }) : {};
+    const requests = usage.requests !== null && typeof usage.requests === 'object' ? (usage.requests as Record<string, unknown>) : undefined;
+    const count = (k: string): number | null => {
+      const v = requests?.[k];
+      return typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
+    };
+    const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map(count);
+    const unmetered = counts.some((c) => c === null) ? null : counts.reduce<number>((a, c) => a + (c ?? 0), 0);
+    return {
+      ref,
+      starting: false,
+      run: {
+        id: found.id,
+        status: found.status,
+        finished: isFinal(found.status),
+        cost_usd: found.cost_usd,
+        requests_forwarded: count('forwarded'),
+        requests_unmetered: unmetered,
+      },
+    };
   }
 
   /** Whether a run was started under the ref. Run records outlive their workspace and a restart. */
