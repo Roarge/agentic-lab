@@ -21,11 +21,12 @@
 <text x="1468" y="1340" font-size="19" fill="#333333">In shadow mode a live plan, write or update asks the router in the control service, once and</text>
 <text x="1468" y="1366" font-size="19" fill="#333333">before anything is held, which variant the routing rules name for it. The answer is written to</text>
 <text x="1468" y="1392" font-size="19" fill="#333333">the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate,</text>
-<text x="1468" y="1418" font-size="19" fill="#333333">the prompts, the branch and what Linear is told stay as they are with the router off, and no</text>
-<text x="1468" y="1444" font-size="19" fill="#333333">route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an</text>
-<text x="1468" y="1470" font-size="19" fill="#333333">answer that is not a route, is recorded as an error and the attempt goes on. A replay and the</text>
-<text x="1468" y="1496" font-size="19" fill="#333333">execution that takes a review over do not ask. Mode on is not built, and a live plan, write or</text>
-<text x="1468" y="1522" font-size="19" fill="#333333">update under it stops here.</text>
+<text x="1468" y="1418" font-size="19" fill="#333333">the branch and what Linear is told stay as they are with the router off, and so do the</text>
+<text x="1468" y="1444" font-size="19" fill="#333333">prompts, except that a planner is told it may add a hold to its plan (D-151). No route reaches</text>
+<text x="1468" y="1470" font-size="19" fill="#333333">a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not</text>
+<text x="1468" y="1496" font-size="19" fill="#333333">a route, is recorded as an error and the attempt goes on. A replay and the execution that</text>
+<text x="1468" y="1522" font-size="19" fill="#333333">takes a review over do not ask. Mode on is not built, and a live plan, write or update under</text>
+<text x="1468" y="1548" font-size="19" fill="#333333">it stops here.</text>
 <rect x="2432" y="1248" width="1824" height="992" rx="12" fill="#f6f6f4" stroke="#c9c9c4" stroke-width="2"/>
 <text x="2460" y="1300" font-size="30" font-weight="bold" fill="#222222">Budget</text>
 <text x="2460" y="1340" font-size="19" fill="#333333">Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only</text>
