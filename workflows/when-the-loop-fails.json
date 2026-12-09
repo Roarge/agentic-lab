@@ -80,6 +80,17 @@
         ]
       ]
     },
+    "Give back the slot?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Give back the run slot",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Look in the ledger?": {
       "main": [
         [
@@ -288,6 +299,17 @@
         ]
       ]
     },
+    "Write the notice": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Give back the slot?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
     "Write the row": {
       "main": [
         [
@@ -351,6 +373,7 @@
     {
       "id": "57e2a663-aca4-480d-bf68-8ae4eaa306ce",
       "name": "Write the notice",
+      "onError": "continueRegularOutput",
       "parameters": {
         "columns": {
           "mappingMode": "autoMapInputData",
@@ -922,6 +945,65 @@
       "position": [
         2400,
         5600
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "5c39197e-60e3-4583-b0f2-c93ed9edc97e",
+      "name": "Give back the slot?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Plan the look\").first().json.look === true && $(\"Plan the look\").first().json.execution.startsWith(\"e\") }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        672,
+        0
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "executeOnce": true,
+      "id": "14f8c06e-8a4e-4f90-8e14-1eb3e6281a88",
+      "name": "Give back the run slot",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ execution: $(\"Plan the look\").first().json.execution }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Plan the look\").first().json.control }}/slots/release"
+      },
+      "position": [
+        896,
+        0
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
