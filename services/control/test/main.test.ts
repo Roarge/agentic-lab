@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 
 import { bindAddressProblem, chooseBindAddress } from '../src/bind.js';
 import { LEDGER_FILE } from '../src/ledger.js';
-import { cleanup, FIXTURE_BUDGET_PATH, FIXTURE_POLICY_PATH, ROUTING_TABLE_PATH, SCHEMA_DIR, tempDir } from './helpers.js';
+import { cleanup, FIXTURE_BUDGET_PATH, FIXTURE_POLICY_PATH, FIXTURE_ROUTING_TABLE_566_PATH, ROUTING_TABLE_PATH, SCHEMA_DIR, tempDir } from './helpers.js';
 
 const MAIN = path.resolve(import.meta.dirname, '../src/main.js');
 
@@ -123,6 +123,38 @@ describe('starting the service', () => {
       child.kill('SIGTERM');
       cleanup(dir);
     }
+  });
+
+  it('names the version of the routing table it loaded in /healthz and once in its start log', async () => {
+    // Two tables with different versions, so a version taken from anywhere
+    // but the file named by CONTROL_ROUTING_PATH fails one of the two.
+    for (const file of [ROUTING_TABLE_PATH, FIXTURE_ROUTING_TABLE_566_PATH]) {
+      const version = (JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>)['version'];
+      assert.match(String(version), /^[0-9]+-[0-9a-f]{12}$/, file);
+      const dir = tempDir();
+      const started = await startMain({ CONTROL_POLICY_PATH: FIXTURE_POLICY_PATH, CONTROL_SCHEMA_DIR: SCHEMA_DIR, CONTROL_BUDGET_PATH: FIXTURE_BUDGET_PATH, CONTROL_ROUTING_PATH: file, CONTROL_LEDGER_NEW: 'yes', CONTROL_DATA_DIR: dir, CONTROL_BIND: '127.0.0.1' });
+      try {
+        const health = await fetch(`http://127.0.0.1:${String(started.port)}/healthz`);
+        assert.equal(health.status, 200, file);
+        assert.equal(((await health.json()) as Record<string, unknown>)['routing_table'], version, file);
+        const listening = started.out.split('\n').filter((line) => line.includes('"event":"listening"'));
+        assert.equal(listening.length, 1, file);
+        assert.equal((JSON.parse(listening[0] ?? '') as Record<string, unknown>)['routing_table'], version, file);
+        assert.equal(started.out.split(String(version)).length - 1, 1, `${file}: the start log names the version once`);
+        // The router answers from the same table.
+        const ask = { source: 'loop', mode: 'shadow', stage: 'write', difficulty: 'simple', attempt: 1, earlier: null, pull_request_writer: null };
+        const routed = await fetch(`http://127.0.0.1:${String(started.port)}/route`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ask) });
+        assert.equal(routed.status, 200, file);
+        assert.equal(((await routed.json()) as Record<string, unknown>)['table'], version, file);
+      } finally {
+        started.child.kill('SIGTERM');
+        cleanup(dir);
+      }
+    }
+    assert.notEqual(
+      (JSON.parse(readFileSync(ROUTING_TABLE_PATH, 'utf8')) as Record<string, unknown>)['version'],
+      (JSON.parse(readFileSync(FIXTURE_ROUTING_TABLE_566_PATH, 'utf8')) as Record<string, unknown>)['version'],
+    );
   });
 
   it('refuses to start without a budget, or on a budget that is not a finite positive number with fractions in range', async () => {

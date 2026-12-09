@@ -330,7 +330,7 @@ export function createControlServer(deps: ControlDeps): http.Server {
     switch (route) {
       case '/healthz':
         await drain(req, holding);
-        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health });
+        return decide({ status: 'ok', policy_sha256: policy.sha256, ...service, policy_version: policy.version, schemas: schemas.versions, ledger: ledger.health, routing_table: routing.version });
       case '/gate/rules':
         return decide({ ...evaluateGate(policy, parseIssue(await body())), ...service });
       case '/gate/combine': {
