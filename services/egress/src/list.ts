@@ -10,7 +10,7 @@
 import http from 'node:http';
 import https from 'node:https';
 
-import { MODEL_ID, parseUpstream, VISIBLE_ASCII, type ArmOptions, type AuthForm, type Upstream } from './arm.js';
+import { parseUpstream, VISIBLE_ASCII, type ArmOptions, type AuthForm, type Upstream } from './arm.js';
 import { Secret } from './secret.js';
 
 export type ListFormat = 'anthropic' | 'fireworks';
@@ -45,6 +45,8 @@ interface Page {
 }
 
 interface Format {
+  /** The form of an id in the list, stricter than a model id in an arm body. */
+  id: RegExp;
   auth: AuthForm;
   path: string;
   /** The query of a page, with the cursor of the page before when there is one. */
@@ -65,6 +67,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const FORMATS: Readonly<Record<ListFormat, Format>> = {
   anthropic: {
     auth: 'x-api-key',
+    id: /^[a-z0-9][a-z0-9._-]{0,99}$/,
     path: '/v1/models',
     // Up to 1000 a page. Active and deprecated models, which is the default.
     query: (cursor) => (cursor === undefined ? 'limit=1000' : `limit=1000&after_id=${encodeURIComponent(cursor)}`),
@@ -78,6 +81,7 @@ const FORMATS: Readonly<Record<ListFormat, Format>> = {
   },
   fireworks: {
     auth: 'bearer',
+    id: /^accounts\/[a-z0-9][a-z0-9-]{0,62}\/models\/[a-z0-9][a-z0-9._-]{0,99}$/,
     // The models of the account fireworks that are served without a deployment of one's own, which is how the loop uses them.
     path: '/v1/accounts/fireworks/models',
     query: (cursor) => `pageSize=200&filter=supports_serverless%3Dtrue${cursor === undefined ? '' : `&pageToken=${encodeURIComponent(cursor)}`}`,
@@ -87,7 +91,10 @@ const FORMATS: Readonly<Record<ListFormat, Format>> = {
       // An empty list is left out of the JSON form of the provider's answer.
       const models = body['models'] ?? [];
       if (!Array.isArray(models)) return undefined;
-      const ids = models.map((m) => (isRecord(m) ? m['name'] : undefined));
+      // The query asks for serverless models only, with the spelling of Fireworks' serverless FAQ. The reference spells
+      // only the response field, supportsServerless, so a model is also read from that field, and one that does not say
+      // true is left out, whether the filter was ignored or not.
+      const ids = models.filter((m) => isRecord(m) && m['supportsServerless'] === true).map((m) => (m as Record<string, unknown>)['name']);
       const token = body['nextPageToken'];
       return { ids, next: typeof token === 'string' && token !== '' ? token : undefined };
     },
@@ -183,8 +190,8 @@ function getPage(upstream: Upstream, path: string, headers: http.OutgoingHttpHea
 
 /**
  * Reads every page of the list, at most MAX_LIST_PAGES of them, and gives the
- * ids sorted and without repeats. An id that is not in the form of a model id
- * is dropped and counted. The key is read once, at the start.
+ * ids sorted and without repeats. An id that is not in the strict form of
+ * the provider's ids, or that holds the key, is dropped and counted. The key is read once, at the start.
  */
 export async function listModels(request: ListRequest, signal: AbortSignal): Promise<ListResult> {
   const format = FORMATS[request.format];
@@ -216,7 +223,9 @@ export async function listModels(request: ListRequest, signal: AbortSignal): Pro
     const read = format.read(parsed);
     if (read === undefined) return { ok: false, reason: 'unreadable' };
     for (const id of read.ids) {
-      if (typeof id === 'string' && MODEL_ID.test(id)) ids.add(id);
+      // An id is dropped when it is not in the format's form, or when it holds the key, which a provider that echoed
+      // the request could put there.
+      if (typeof id === 'string' && format.id.test(id) && !id.includes(key)) ids.add(id);
       else dropped += 1;
     }
     if (ids.size > MAX_LIST_MODELS) return { ok: false, reason: 'too_many_models' };

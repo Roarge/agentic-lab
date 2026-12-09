@@ -293,9 +293,9 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 - set each credential by name on the nodes that use one
 - give each webhook a path of its own and keep it out of the repository
-- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request` and of `Weekly safety checks`
+- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request`, of `Weekly safety checks` and of `Check for new models`
 - publish `Weekly safety checks`
-- publish `Check for new models`, after giving its two data table nodes the id of `Model lists`
+- publish `Check for new models`, after giving its two data table nodes the id of `Model lists` and naming `When the loop fails` as its failure workflow
 - push the configuration with `scripts/push-loop-config.py`
 - after a workflow was exported again, run `node scripts/check-workflows.mjs`, which compares each export with the graph built from its source and names every field that differs
 

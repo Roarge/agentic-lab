@@ -76,7 +76,8 @@ return [{ json: { runner: config.runner.url } }];`
 });
 
 // Each list is one request to the runner, which answers with the ids alone. A request that fails goes on, and
-// Compare the lists reads the failure.
+// Compare the lists reads the failure. The wait of 900 seconds is longer than the runner can take: up to 220 seconds
+// for the proxy to be ready, 450 for the list and 10 for the disarm, besides the network and the containers.
 const listAnthropicModels = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -93,7 +94,7 @@ const listAnthropicModels = node({
       contentType: 'json',
       specifyBody: 'json',
       jsonBody: '{"provider":"anthropic"}',
-      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 480000 }
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
 });
@@ -114,7 +115,7 @@ const listFireworksModels = node({
       contentType: 'json',
       specifyBody: 'json',
       jsonBody: '{"provider":"fireworks"}',
-      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 480000 }
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 900000 }
     }
   }
 });

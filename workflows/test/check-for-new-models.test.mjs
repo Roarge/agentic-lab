@@ -101,4 +101,6 @@ ok('the two lists are read in turn, each with its own key', runsThrough(FILE, 'P
 ok('the lists go to the runner, never to a provider', ['List Anthropic models', 'List Fireworks models'].every((n) => paramsOf(FILE, n).url.endsWith('/model-lists') && paramsOf(FILE, n).url.includes('Plan the check')));
 ok('a list is kept under its provider', paramsOf(FILE, 'Keep the lists').operation === 'upsert' && paramsOf(FILE, 'Keep the lists').filters.conditions[0].keyName === 'provider');
 
+ok('n8n waits longer for a list than the runner can take, about 680 seconds at worst', ['List Anthropic models', 'List Fireworks models'].every((n) => paramsOf(FILE, n).options.timeout >= 900000));
+
 end();

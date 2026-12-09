@@ -83,7 +83,7 @@ describe('POST /models', () => {
       const token = new URL(req.url, 'http://upstream').searchParams.get('pageToken');
       if (token === null) json(res, 200, { models: [{ name: 'accounts/fireworks/models/hy4-flash', supportsServerless: true }], nextPageToken: 'p+2/=', totalSize: 2 });
       // The last page leaves the token out, and a repeated id counts once.
-      else json(res, 200, { models: [{ name: 'accounts/fireworks/models/kimi-k3' }, { name: 'accounts/fireworks/models/hy4-flash' }], totalSize: 2 });
+      else json(res, 200, { models: [{ name: 'accounts/fireworks/models/kimi-k3', supportsServerless: true }, { name: 'accounts/fireworks/models/hy4-flash', supportsServerless: true }], totalSize: 2 });
     });
     const reply = await admin(running, 'POST', '/models', body('fireworks'));
     assert.equal(reply.status, 200, reply.text);
@@ -94,6 +94,44 @@ describe('POST /models', () => {
     );
     assert.equal(upstream.requests[0]?.headers['authorization'], `Bearer ${REAL_KEY}`);
     assert.equal(upstream.requests[0]?.headers['x-api-key'], undefined);
+  });
+
+  it('leaves out a Fireworks model that does not say it is served without a deployment, whatever the filter did', async () => {
+    running = await startProxy([upstream.host]);
+    upstream.setHandler((_req, res) => {
+      json(res, 200, {
+        models: [
+          { name: 'accounts/fireworks/models/hy4-flash', supportsServerless: true },
+          { name: 'accounts/fireworks/models/dedicated-only', supportsServerless: false },
+          { name: 'accounts/fireworks/models/unsaid' },
+          { name: 'accounts/fireworks/models/a-string', supportsServerless: 'true' },
+        ],
+      });
+    });
+    const reply = await admin(running, 'POST', '/models', body('fireworks'));
+    assert.deepEqual(JSON.parse(reply.text), { format: 'fireworks', ids: ['accounts/fireworks/models/hy4-flash'], pages: 1, dropped: 0 });
+  });
+
+  it('drops an id that holds the key, or one not in the strict form of the provider\'s ids', async () => {
+    running = await startProxy([upstream.host]);
+    upstream.setHandler((_req, res) => {
+      json(res, 200, {
+        data: [{ id: 'claude-haiku-5-5' }, { id: REAL_KEY }, { id: `claude-${REAL_KEY}` }, { id: 'Claude-Upper' }, { id: 'a/b' }, { id: `c${'x'.repeat(100)}` }, { id: 'accounts/fireworks/models/hy4-flash' }],
+        has_more: false,
+      });
+    });
+    const reply = await admin(running, 'POST', '/models', body('anthropic'));
+    assert.deepEqual(JSON.parse(reply.text), { format: 'anthropic', ids: ['claude-haiku-5-5'], pages: 1, dropped: 6 });
+    assert.ok(!reply.text.includes(REAL_KEY));
+    await running.proxy.close();
+
+    running = await startProxy([upstream.host]);
+    upstream.setHandler((_req, res) => {
+      const m = (name: string): Record<string, unknown> => ({ name, supportsServerless: true });
+      json(res, 200, { models: [m('accounts/fireworks/models/hy4-flash'), m('hy4-flash'), m('accounts/other/deployments/x'), m(`accounts/fireworks/models/${REAL_KEY.toLowerCase()}`)] });
+    });
+    const fw = await admin(running, 'POST', '/models', body('fireworks'));
+    assert.deepEqual(answer(fw.text).ids, ['accounts/fireworks/models/hy4-flash']);
   });
 
   it('takes a Fireworks answer without models as an empty list', async () => {
@@ -154,7 +192,7 @@ describe('POST /models', () => {
     let n = 0;
     upstream.setHandler((_req, res) => {
       n += 1;
-      json(res, 200, { models: [{ name: `m${String(n)}` }], nextPageToken: `t${String(n)}` });
+      json(res, 200, { models: [{ name: `accounts/fireworks/models/m${String(n)}`, supportsServerless: true }], nextPageToken: `t${String(n)}` });
     });
     reply = await admin(running, 'POST', '/models', body('fireworks'));
     assert.equal(answer(reply.text).error, 'too_many_pages');
