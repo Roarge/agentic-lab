@@ -2989,7 +2989,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-149 A writer starts under the hold of the run's part, not the first hold of the kind run
 
-*2026-12-09. Found by a trial of replays on 9 December 2026. Corrects `Prepare run` from D-092 on. Built and tested with made-up inputs. Not deployed.*
+*2026-12-09. Found by a trial of replays on 9 December 2026. Corrects `Prepare run` from D-092 on. Built and tested with made-up inputs. Deployed on 9 December 2026 (export 9a6664a), and a replay of ROA-17 then ran its writer under its own reservation (Run log row 815).*
 
 **What happened.** Since D-092 a replay of a write reviews its change in the same execution, so `Plan the spend` makes two holds of the kind `run`: the writer's, under a ref ending `-run`, and the review's, under a ref ending `-review`. The groups are sorted by name, so the review's comes first. `Prepare run` took the first hold of the kind `run` for the writer's start body. On 9 December two replays on `hy4-flash`, of ROA-17 and ROA-9 (Run log rows 813 and 814), named the review's hold, at Anthropic, and the runner refused them with `reservation_other_provider`. Both ended as `run_not_started` with USD 2 held and nothing spent. A writer at Anthropic would have passed the provider check, run capped at the reviewer's USD 1 in place of its own cap, and left its own hold unused, and the reviewer would then have been refused with `reservation_used`, since the runner starts one run for each ref. A live write holds no review in its execution, and an update holds its settling run in `Plan the settling spend`, which plans the run alone, so neither met this.
 
