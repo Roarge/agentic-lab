@@ -6,7 +6,7 @@ import { after, before, describe, it } from 'node:test';
 import { STOPPED_BODY } from '../src/server.js';
 import { StopSwitch, STOP_FILE, UNREADABLE_REASON } from '../src/stop.js';
 import { VALID } from './valid.js';
-import { call, cleanup, issue, policy, rawCall, SERVICE_SHA, startControl, tempDir, type Running } from './helpers.js';
+import { call, cleanup, issue, policy, rawCall, routingTable, SERVICE_SHA, startControl, tempDir, type Running } from './helpers.js';
 
 const MARKER = 'zq7marker';
 
@@ -23,7 +23,7 @@ describe('the API', () => {
   it('reports the policy hash, the hash of what decides and the schema versions', async () => {
     const r = await call(`${c.url}/healthz`, 'GET');
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '1', route: '2', review_verdict: '1' }, ledger: 'ok' });
+    assert.deepEqual(r.body, { status: 'ok', policy_sha256: policy.sha256, service_sha256: SERVICE_SHA, policy_version: 7, schemas: { gate_verdict: '1', plan: '1', route: '2', review_verdict: '1' }, ledger: 'ok', routing_table: routingTable().version });
   });
 
   it('applies the rules and then combines them with the classifier', async () => {

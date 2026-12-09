@@ -128,7 +128,7 @@ server.on('error', (err: NodeJS.ErrnoException) => {
   fail(`could not listen: ${err.code ?? err.name}`);
 });
 server.listen(listenPort, address, () => {
-  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, service_sha256: serviceSha256, policy_version: policy.version, stopped: stop.stopped, ledger: ledger.health });
+  log('listening', { address, port: listenPort, policy_sha256: policy.sha256, service_sha256: serviceSha256, policy_version: policy.version, routing_table: routing.version, stopped: stop.stopped, ledger: ledger.health });
 });
 
 const shutdown = (signal: string): void => {
