@@ -102,7 +102,8 @@ ok('the look goes on to the claim, and a look with nothing to claim goes straigh
   && cond('Claim a hand-back?') === '$json.claim !== null' && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back']) && same(targets(F, 'Claim a hand-back?', 1), ['Find ready issues']),
   shown([targets(F, 'Choose a hand-back'), cond('Claim a hand-back?'), targets(F, 'Claim a hand-back?', 0), targets(F, 'Claim a hand-back?', 1)]));
 ok('the claim is taken, the issue\'s rows read again and the claim checked, before anything of the hand-back', same(targets(F, 'Claim the hand-back'), ['Read the hand-back rows'])
-  && same(targets(F, 'Read the hand-back rows'), ['Check the claim']) && same(targets(F, 'Check the claim'), ['Claimed?']) && cond('Claimed?') === '$json.claim_held === true'
+  && same(targets(F, 'Read the hand-back rows'), ['Read the stop notices again']) && same(targets(F, 'Read the stop notices again'), ['Check the claim'])
+  && same(targets(F, 'Check the claim'), ['Claimed?']) && cond('Claimed?') === '$json.claim_held === true'
   && same(targets(F, 'Claimed?', 0), ['Hand back?']) && same(sources(F, 'Hand back?'), [['Claimed?', 0]]),
   shown(['Claim the hand-back', 'Read the hand-back rows', 'Check the claim', 'Claimed?'].map((n) => [n, targets(F, n, 0), targets(F, n, 1)])));
 ok('one without the claim gives back what it may hold, writes nothing and goes on to choose an issue', same(targets(F, 'Claimed?', 1), ['Give back the claim quietly'])
@@ -133,12 +134,32 @@ ok('the rows read again are the Run log\'s rows of the stage update for the clai
 // ---------------------------------------------------------------- Check the claim
 
 const taken = (claim, extra = {}) => ({ statusCode: 200, body: { taken: true, duplicate: false, ...claim, claimed: true, slot: false, since: START, expires_at: '2026-12-09T12:02:43.597Z', held: 1, limit: 2, ...extra } });
-const check = (look, answer, rowsNow, rowsBefore = ROWS) => attempt(() => run(code('Check the claim'), { 'Choose a hand-back': look, 'Read earlier updates': rowsBefore,
-  'Read the hand-back rows': rowsNow, ...(answer === undefined ? {} : { 'Claim the hand-back': answer }) }, rowsNow)[0].json);
+const check = (look, answer, rowsNow, rowsBefore = ROWS, noticesNow = [{}], noticesBefore = [{}]) => attempt(() => run(code('Check the claim'), { 'Choose a hand-back': look,
+  'Read earlier updates': rowsBefore, 'Read the stop notices': noticesBefore, 'Read the hand-back rows': rowsNow, 'Read the stop notices again': noticesNow,
+  ...(answer === undefined ? {} : { 'Claim the hand-back': answer }) }, noticesNow)[0].json);
 const held = check(look1, taken(look1.claim), ROWS);
 ok('a claim the service took, with no row of the issue since the look, goes on with the hand-back the look chose', held.claim_held === true && same(held.hand_back, look1.hand_back)
   && held.stopped === null, shown(held));
 ok('and with the stop the look found', check(stoppedLook, taken(stoppedLook.claim), tries, tries).claim_held === true && same(check(stoppedLook, taken(stoppedLook.claim), tries, tries).stopped, stoppedLook.stopped));
+
+// A look that notices a stop writes the notice and then its row. When the Run log refuses the row, the notice is in the table
+// and the rows are as they were, so the notices are read again as well, and a new notice of the pull request stands it down.
+const stopNotice = (id, url = stoppedLook.stopped && stoppedLook.stopped.url) => ({ id, event: 'hand_back_stopped', text: 'The loop stopped handing back ROA-12 after 3 tries. Its pull request '
+  + url + ' no longer merges with the default branch ' + String.fromCharCode(96) + 'main' + String.fromCharCode(96) + ', with ' + HEAD.slice(0, 12) + ' at the head of the branch and ' + MAIN.slice(0, 12) + ' at the head of the default branch.' });
+const otherNotice = stopNotice(71, 'https://github.com/' + repo + '/pull/99');
+ok('a stop whose notice another execution wrote since the look, and whose row the Run log refused, stands down',
+  check(stoppedLook, taken(stoppedLook.claim), tries, tries, [otherNotice, stopNotice(72)], [otherNotice]).claim_held === false,
+  shown(check(stoppedLook, taken(stoppedLook.claim), tries, tries, [otherNotice, stopNotice(72)], [otherNotice])));
+ok('a new notice of another pull request does not stand a stop down', check(stoppedLook, taken(stoppedLook.claim), tries, tries, [{ ...otherNotice, id: 73 }], [{}]).claim_held === true);
+ok('nor does a notice the look had read already', check(stoppedLook, taken(stoppedLook.claim), tries, tries, [stopNotice(72)], [stopNotice(72)]).claim_held === true);
+ok('a stop whose notices cannot be read again stands down', check(stoppedLook, taken(stoppedLook.claim), tries, tries, [{ error: 'the table could not be read' }]).claim_held === false);
+ok('a hand-back is not stood down by a notice, since it writes its row before anything else', check(look1, taken(look1.claim), ROWS, ROWS, [stopNotice(72)], [{}]).claim_held === true);
+const rereadNotices = nodeOf('Read the stop notices again');
+const noticeFilters = ((rereadNotices.parameters || {}).filters?.conditions || []).map((c) => [c.keyName, c.condition, c.keyValue]);
+ok('the notices read again are the table Notices\' hand_back_stopped notices, once, and a table that cannot be read stops nothing',
+  rereadNotices.type === 'n8n-nodes-base.dataTable' && rereadNotices.parameters.operation === 'get' && rereadNotices.parameters.dataTableId.value === 'FtO2rbB6bUeqEulD'
+  && rereadNotices.parameters.returnAll === true && rereadNotices.executeOnce === true && rereadNotices.alwaysOutputData === true && rereadNotices.onError === 'continueRegularOutput'
+  && same(noticeFilters, [['event', 'eq', 'hand_back_stopped']]), shown(rereadNotices.parameters));
 ok('an empty read, which a table with no row of the issue gives as one empty item, is no new row', check(look1, taken(look1.claim), [{}], [{}]).claim_held === true);
 for (const [label, answer] of [
   ['the issue claimed by another execution', { statusCode: 409, body: { error: 'another live execution holds this issue', code: 'issue_claimed', taken: false, held: 1, limit: 1 } }],
@@ -181,6 +202,18 @@ try {
   ok('one that chose from the reading before the first wrote its row gets the claim, then finds the row and stands down',
     claim3.status === 200 && third.claim_held === false, shown([claim3.status, third.claim_held]));
   ok('and a claim holds no run slot, so the write that holds the one slot is not held up and nothing more is taken', slots.view().body.held.filter((l) => l.slot !== false).length === 1);
+  ok('the third gives back the claim it stood down with', attempt(() => slots.release({ holder: look3.claim.holder }).body.released) === true);
+  // Two looks noticed the same stop from one reading. The first writes the notice, the Run log refuses its row, the execution
+  // fails and When the loop fails gives its claim back by the execution's number. The second claims after it.
+  const stop1 = chooseHandBack(tries, 905);
+  const stop2 = chooseHandBack(tries, 906);
+  const firstStop = check(stop1, answer(takeOf(stop1.claim)), tries, tries);
+  ok('the first look at a stop claims it and goes on to write the notice', firstStop.claim_held === true, shown(firstStop));
+  ok('its failed execution gives the claim back by its number', attempt(() => slots.release({ execution: 'e905' }).body.released) === true);
+  const claimStop2 = takeOf(stop2.claim);
+  const secondStop = check(stop2, answer(claimStop2), tries, tries, [stopNotice(80)], [{}]);
+  ok('the second gets the claim, finds the notice the first wrote and stands down, so the notice is not written twice',
+    claimStop2.status === 200 && secondStop.claim_held === false, shown([claimStop2.status, secondStop.claim_held]));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
@@ -210,7 +243,7 @@ const unclaimed = reach(triggers, (n, output) => n === 'Claimed?' && output === 
 ok('no path from any trigger reaches a write of a hand-back, its row, its notice or a request to Linear, without the claim held', has('Claimed?')
   && HAND_BACK_WRITES.every((n) => !unclaimed.has(n)), shown(HAND_BACK_WRITES.filter((n) => unclaimed.has(n))));
 ok('and Claimed? is reached only from the check of the claim, which is reached only from the claim', same(sources(F, 'Claimed?'), [['Check the claim', 0]])
-  && same(sources(F, 'Check the claim'), [['Read the hand-back rows', 0]]) && same(sources(F, 'Read the hand-back rows'), [['Claim the hand-back', 0]])
+  && same(sources(F, 'Check the claim'), [['Read the stop notices again', 0]]) && same(sources(F, 'Read the stop notices again'), [['Read the hand-back rows', 0]]) && same(sources(F, 'Read the hand-back rows'), [['Claim the hand-back', 0]])
   && same(sources(F, 'Claim the hand-back'), [['Claim a hand-back?', 0]]));
 const CLAIM_RELEASES = ['Give back the claim', 'Give back the claim quietly'];
 const afterClaim = reach(['Claim the hand-back'], (n) => CLAIM_RELEASES.includes(n));

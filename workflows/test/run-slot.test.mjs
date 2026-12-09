@@ -86,7 +86,7 @@ for (const [label, answer] of [
   ok('slots that cannot be read take nothing: ' + label, same(choose(linearAnswer(ready3), answer), []), shown(choose(linearAnswer(ready3), answer)));
 }
 const parsed = attempt(() => run(code('Parse configuration'), {}, [{ value: JSON.stringify(config) }])[0].json);
-ok('the issues In Progress are read more than the 16 slots there can be, so that one no slot claims is among them', String(parsed.find_ready && parsed.find_ready.query).includes(' busy: issues(first: 20, '),
+ok('the issues In Progress are read more than the 16 slots and 16 claims of a hand-back there can be, so that one nothing claims is among them', String(parsed.find_ready && parsed.find_ready.query).includes(' busy: issues(first: 40, '),
   String(parsed.find_ready && parsed.find_ready.query).slice(0, 300));
 ok('a replay takes its named issue whatever the slots say, and the take decides', keyOf(choose({ data: { issue: issueNode('ROA-11', 11) } }, { statusCode: 503 }, replayOf('write'))) === 'ROA-11'
   && keyOf(choose({ data: { issue: issueNode('ROA-11', 11) } }, slotsAnswer([lease('ROA-11')], 1), replayOf('write'))) === 'ROA-11');

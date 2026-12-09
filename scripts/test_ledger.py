@@ -57,6 +57,25 @@ class Slots(unittest.TestCase):
         self.assertEqual(lines[2], "2026-12-09T10:05:00.000Z  until 2026-12-09T11:15:00.000Z  e102-20261209T100500  ROA-17  write replay")
         self.assertEqual(len(lines), 3)
 
+    def test_counts_only_the_leases_that_hold_a_slot_and_names_the_claims_of_a_hand_back(self):
+        # A hand-back claims its issue with a lease that holds no slot (D-154), so it is not one of the slots held.
+        view = {
+            "limit": 1,
+            "lease_minutes": 70,
+            "state": "ok",
+            "held": [
+                {"holder": HOLDER, "issue_key": "ROA-1", "claimed": True, "slot": True, "stage": "write", "source": "loop",
+                 "since": "2026-12-09T10:00:00.000Z", "expires_at": "2026-12-09T11:10:00.000Z"},
+                {"holder": "e103-20261209T100600", "issue_key": "ROA-12", "claimed": True, "slot": False, "stage": "hand_back",
+                 "source": "loop", "since": "2026-12-09T10:06:00.000Z", "expires_at": "2026-12-09T11:16:00.000Z"},
+            ],
+        }
+        _, out, _ = run(["slots"], [(200, view)])
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "1 of 1 run slots held, and 1 claim(s) of a hand-back without a slot, a lease lasts 70 minutes, file ok")
+        self.assertEqual(lines[1], f"2026-12-09T10:00:00.000Z  until 2026-12-09T11:10:00.000Z  {HOLDER}  ROA-1 claimed  write loop")
+        self.assertEqual(lines[2], "2026-12-09T10:06:00.000Z  until 2026-12-09T11:16:00.000Z  e103-20261209T100600  ROA-12 claimed no slot  hand_back loop")
+
     def test_says_when_the_file_could_not_be_read(self):
         _, out, _ = run(["slots"], [(200, {**VIEW, "state": "unreadable", "held": []})])
         self.assertIn("file unreadable", out)

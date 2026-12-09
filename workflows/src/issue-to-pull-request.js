@@ -27,7 +27,7 @@ const BANDS = [
       text: 'Before an issue is taken, asks GitHub which of the loop\'s pull requests no longer merge with the default branch, and hands one such issue back to the queue so that it is brought up to date. A pull request counts as the loop\'s only when its GitHub App opened it and the Run log holds the row of the attempt that did, for that issue and from that branch. One GitHub has not judged yet is looked at again next time, none is handed back twice for the same two heads, and none after a failed update until its head has changed. Before anything of a hand-back is written, the look claims its issue in the control service with a claim that holds no run slot, reads the issue\'s rows again and goes on only when none was written since it read them, so that two executions cannot both hand one pull request back. Without the claim it writes nothing. The claim is given back before an issue is chosen. The row of a hand-back is written before Linear is asked, and a Run log that does not take it stops the execution. The issue is moved back and marked first, and the comment that says so goes only once Linear has confirmed both. A hand-back that stops after three tries writes a notice, once, and if the third try ended before it, the next look writes it. Counts the open pull requests against the limit. It changes nothing on GitHub, and a replay skips it.',
       rows: [
         [],
-        [null, null, null, null, null, null, null, null, null, 'Claim a hand-back?', 'Claim the hand-back', 'Read the hand-back rows', 'Check the claim', 'Claimed?', 'Give back the claim quietly'],
+        [null, null, null, null, null, null, null, null, null, 'Claim a hand-back?', 'Claim the hand-back', 'Read the hand-back rows', 'Read the stop notices again', 'Check the claim', 'Claimed?', 'Give back the claim quietly'],
         ['Look at open pull requests?', 'List open pull requests', 'Read the opened pull requests', 'Read the open pull requests', 'Any to look at?', 'Get each pull request', 'Get the default branch head', 'Find their issues', 'Read earlier updates', 'Choose a hand-back', 'Hand back?', 'Note the hand-back', 'Write the hand-back', 'Check the hand-back row'],
         [null, null, null, null, null, null, null, null, 'Read the stop notices', 'Move asked?', 'Hand back the issue', 'Read the move', 'Comment now?', 'Comment on the hand-back', 'Note what Linear did'],
         [null, null, null, null, null, null, null, null, 'Stopped unnoticed?', 'Hand-back stopped?', 'Note the stopped hand-back', 'Write the hand-back notice', 'Check the notice', 'Write what Linear did', 'Check what was written', 'Give back the claim']
@@ -299,12 +299,12 @@ const one = 'query One($id: String!) { issue(id: $id) { id identifier number tit
 // The labels that say what became of an issue the loop took (D-142). They are found by name, and one that does not exist in
 // Linear is simply not put on. The gate and a takeover never see them.
 const outcome_labels = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };
-// The issues In Progress are read more than there can be run slots, 16 at most, so that one that no slot claims is always
-// among them (D-152).
+// The issues In Progress are read more than there can be leases that claim an issue, 16 run slots and 16 claims of a
+// hand-back at most, so that one that nothing claims is always among them (D-152, D-154).
 const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!, $outcomeNames: [String!]) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
   + ' nodes { id identifier number title description url updatedAt labels { nodes { id name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
-  + ' busy: issues(first: 20, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
+  + ' busy: issues(first: 40, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
   + ' outcome: issueLabels(first: 50, filter: { name: { in: $outcomeNames } }) { nodes { id name team { id } } } }';
 return [{ json: {
   config,
@@ -967,6 +967,27 @@ const readTheHandBackRows = node({
   }
 });
 
+// The notices of stopped hand-backs as they are once the claim is held. A look that notices a stop writes the notice and
+// then its row, so a notice whose row the Run log refused is in this table and not in the rows read above.
+const readTheStopNoticesAgain = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the stop notices again', position: at('Read the stop notices again'),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      matchType: 'allConditions',
+      filters: { conditions: [{ keyName: 'event', condition: 'eq', keyValue: 'hand_back_stopped' }] },
+      returnAll: true
+    }
+  }
+});
+
 const checkTheClaim = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -978,19 +999,31 @@ const checkTheClaim = node({
       jsCode: `// text.js: ran
 // The hand-back goes on only when the control service took this claim, for this holder and issue, and the issue has no row
 // of the stage update that the look did not read. Any other answer, none included, writes nothing of the hand-back: another
-// execution holds the issue, or handed it back since the look, and the next look decides again.
+// execution holds the issue, or handed it back since the look, and the next look decides again. A stop the look noticed
+// stands down as well on a notice of its pull request that the look did not read, written by a look whose row was refused.
 const look = $('Choose a hand-back').first().json;
 const c = look.claim;
 const a = ran('Claim the hand-back') ? ($('Claim the hand-back').first().json || {}) : {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const taken = a.statusCode === 200 && b.taken === true && b.holder === c.holder && b.issue_key === c.issue_key && b.stage === c.stage && b.source === c.source;
 const before = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
-const now = $input.all().map((i) => i.json || {});
+const now = ran('Read the hand-back rows') ? $('Read the hand-back rows').all().map((i) => i.json || {}) : [{ error: 'not read' }];
 const read = before !== null && !before.some((r) => r.error !== undefined) && !now.some((r) => r.error !== undefined);
 const seen = new Set((before || []).map((r) => String(r.id)));
 const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && !seen.has(String(r.id))) : [];
+let noticed = 0;
+let noticesRead = true;
+if (look.stopped) {
+  const earlier = ran('Read the stop notices') ? $('Read the stop notices').all().map((i) => i.json || {}) : null;
+  const again = $input.all().map((i) => i.json || {});
+  noticesRead = earlier !== null && !earlier.some((r) => r.error !== undefined) && !again.some((r) => r.error !== undefined);
+  const known = new Set((earlier || []).map((r) => String(r.id)));
+  const marker = 'Its pull request ' + look.stopped.url + ' no longer merges ';
+  noticed = noticesRead ? again.filter((r) => r.id !== undefined && r.id !== null && !known.has(String(r.id)) && typeof r.text === 'string' && r.text.includes(marker)).length : 0;
+}
 const detail = !taken ? 'not claimed: ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode + (typeof b.code === 'string' ? ' ' + b.code : '') : 'no answer')
-  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' row(s) of the issue written since the look' : ''));
+  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' row(s) of the issue written since the look'
+    : (!noticesRead ? 'the notices could not be read again' : (noticed > 0 ? 'a notice of the stop was written since the look' : ''))));
 return [{ json: { ...look, claim_held: detail === '', claim_detail: detail } }];`
     }
   }
@@ -1013,7 +1046,8 @@ const claimed = ifElse({
 // The claim is given back by its holder, before an issue is chosen, so that this execution may take a slot under the same
 // holder, for the issue it handed back among others. A release of a claim that is not held answers released false and
 // changes nothing, so a look that may not hold it gives it back as well. A release that fails leaves the claim to its lease,
-// and a take under the same holder is then refused, which ends this execution without a row.
+// and a take under the same holder is then refused, which ends this execution without a row. An execution that ends before
+// it asks for a slot leaves the claim to its lease, which frees it 70 minutes after it was taken.
 const claimReleaseOf = (name) => node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
@@ -7794,7 +7828,7 @@ const lookLane = lookAtOpenPullRequests
 // without the claim gives back what it may hold and goes on to choose an issue, and so does one with nothing to claim.
 const afterLook = chooseAHandBack.to(
   claimAHandBack
-    .onTrue(claimTheHandBack.to(readTheHandBackRows).to(checkTheClaim).to(claimed
+    .onTrue(claimTheHandBack.to(readTheHandBackRows).to(readTheStopNoticesAgain).to(checkTheClaim).to(claimed
       .onTrue(handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
         .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(giveBackTheClaim)))
       .onFalse(giveBackTheClaimQuietly.to(findReadyIssues))))
