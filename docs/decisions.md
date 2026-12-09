@@ -2687,4 +2687,4 @@ Points were set aside where the requirements or a decision file leave them open,
 - Every scenario fails on `d6a1977b`: those with Continue On Fail off when a request is sent, those with it on when two are.
 - Graded simple, as the change is three checks of one kind. m03, m06, m09 and h09 own the requirements it verifies and are among its dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 69 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 69 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-102 and put in Todo with the ready label.
