@@ -2,7 +2,7 @@
 
 Two sets of models appear in this project. One built the loop: a Claude Code session and the subagents it started. The other runs inside the loop, where each stage sends its work to a model named in `config/loop.yaml` or picked from `config/models.yaml`.
 
-This file is the state on 5 December 2026, to Run log row 566, and it changes whenever a stage's model is chosen or changed. Every figure names the record it comes from. The flow is not final. Where a model was set without being tested against another, the text says so.
+This file changes whenever a stage's model is chosen or changed, and each paragraph names the date and the Run log row it was written to. Every figure names the record it comes from. The flow is not final. Where a model was set without being tested against another, the text says so.
 
 ## The flow today
 
