@@ -2640,4 +2640,4 @@ No statement of the README was found that the requirements and `main` together m
 - Each scenario names a phrase the entry holds on `0f89f667`, "later of Expires" or "asked for again at its Expires", and phrases no sentence of it holds together, so each check fails there.
 - Graded simple, as the change is one entry of one file. h01, h04 and h03 own the requirements it verifies and are reached through m39, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 67 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 67 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-100 and put in Todo with the ready label.
