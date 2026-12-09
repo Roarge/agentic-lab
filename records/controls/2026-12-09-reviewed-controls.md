@@ -54,7 +54,7 @@ Verdict: merge. Its five smaller points were fixed at `4117d7f` before the merge
 | Guards | That a point a writer noted reaches Linear only scanned, made inert and free of anything shaped like a key, that `Report found work` fails where it cannot do its work rather than end quietly, that a point is filed once, and that `scripts/file-findings.py` prints and files no secret and groups the notices of one fault together (D-147) |
 | Code | `workflows/src/report-found-work.js`, the found notes in `Build the record` of `workflows/src/issue-to-pull-request.js`, `scripts/file-findings.py` and `scripts/file-issues.py`, with `workflows/test/found-work.test.mjs`, `scripts/test_file_findings.py` and `scripts/test_file_issues.py` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | After the fix: `found-work.test.mjs` 128 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 33 tests, `test_file_issues.py` 8, every workflow test file but `check-workflows.test.mjs`, whose four failures are the loop's export that is not yet made, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
+| Builder's tests at the end | After the fix of the second review: `found-work.test.mjs` 150 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 35 tests, `test_file_issues.py` 9, every workflow test file but `check-workflows.test.mjs`, whose failures are the exports of `Report found work` and `Read the notices`, which are made at deploy, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
 | Attacked by | Two independent reviews, each given the code and the properties to break and not the builder's account of it, the first by `claude-opus-5-5`, effort not recorded, the second with model and effort not recorded |
 | Passes | Two, at `ab7d7c8` and `29fe156`. The findings of the first were fixed at `802eb4a`, and those of the second in the commits after `29fe156` on the same pull request |
 
@@ -74,5 +74,22 @@ Verdict: not to be merged as it stood. Fixed at `802eb4a`.
 | A large group of notices could make an issue body over GitHub's 65,536 characters | Not blocking | At most the latest 20 notices are quoted, each cut at 2,000 characters, with a line that counts the rest. A test with 400 notices |
 | The fingerprint of a safety miss, a model notice without a provider, a failed trigger or an execution error with no node was the event alone, so different faults shared one issue | Not blocking | The fingerprint adds a hash of the normalised text. Tests that two different misses give two issues and the same miss on two days one |
 | A note cut at 600 characters gave no sign of the cut, though the description said it was quoted as written | Not blocking | The line "(cut at 600 characters)" follows a cut note, and the description says a long note is cut where marked |
+
+### The second review, at `29fe156`
+
+Verdict: merge. Both blocking points of the first review were found fixed. Its smaller points were fixed in the commits after `29fe156`.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A new issue whose description came back without its marker in a form the match undoes failed the look, and every later look created it again, up to ten issues every five minutes | Not blocking | `Write the lost notice` writes `found_note_withheld` for such a point before `End the look` fails the execution, and `Pick the notes` never takes the point again. The match also undoes HTML entities and links. A case runs three looks and gets one issue and one notice |
+| The line `Notices:` had no cap, so 3,000 notices made a body of 66,869 characters | Not blocking | At most 100 ids on a line and 60,000 characters in a body, with the rest in further comments on the same issue. A test with 8,000 notices, for a new issue and for a comment |
+| `issues(first: 50)` left out the notes of a source issue past the fiftieth, and `issues(first: 250)` filed again a found issue past the 250th | Not blocking | Both ask for 250 and for `hasNextPage`, and a full page, an answer that does not say, or notes in more than 250 issues fail the execution. A case for each |
+| An indented `### Found outside the issue` replaced the real section, since a heading was read after trimming the line | Not blocking | Headings as in CommonMark, at most three spaces and no tab. Cases for indented code, a tab, a closing sequence and a fence in a list item indented six spaces |
+| The departures in D-147 left out the runner's merge refusals, `budget_unavailable` and `hand_back_stopped` as a cause | Not blocking | `merge_time_limit` and `merge_no_default_branch` joined `loop_causes`. Every other cause is named with its reason |
+| D-147 did not say how the shapes are narrowed from `When the loop fails` | Not blocking | Said |
+| The description did not say that angle brackets become spaces and hidden characters are taken out | Not blocking | Said |
+| A comment said a notice that cannot be written does not stop the filing | Not blocking | Corrected |
+| `scripts/file-issues.py` created missing issues before its guard ran, though its docstring said nothing changes | Not blocking | The guard runs first. A test that a refusal comes before any create |
+| Taking out every digit merges fingerprints that differ only in a number | Not blocking | Accepted, since every notice is still quoted. Said in D-147 |
 
 Not deployed. `Report found work` and `Read the notices` have no export yet.

@@ -104,6 +104,11 @@ def scrub(text, team):
 # A group lists at most this many notices in full, the latest, so that a body stays well below GitHub's 65,536 characters.
 SHOWN = 20
 TEXT_MOST = 2000
+# What one body or comment may hold, below GitHub's 65,536 characters, and the ids on one line Notices. The ids that do
+# not fit go to further comments, which recorded() reads like the first.
+BODY_MOST = 60000
+IDS_PER_LINE = 100
+GO_ON = "The notices of this finding go on from above.\n\n"
 
 
 def normalised(text):
@@ -223,6 +228,18 @@ def shown_group(group, team):
     return head + "\n\n".join(shown(n, team) for n in group[-SHOWN:])
 
 
+def with_ids(head, ids):
+    """The body, head and as many lines Notices as fit under BODY_MOST, and
+    the further comments that hold the rest, each under it as well."""
+    lines = ["Notices: " + ", ".join(str(i) for i in ids[k:k + IDS_PER_LINE]) for k in range(0, len(ids), IDS_PER_LINE)]
+    bodies = [head]
+    for line in lines:
+        if len(bodies[-1]) + len(line) + 1 > BODY_MOST:
+            bodies.append(GO_ON)
+        bodies[-1] += line + "\n"
+    return bodies[0], bodies[1:]
+
+
 def plan(notices, issues, conf, team):
     """What to file: a comment or an issue for each fingerprint with notices
     that no issue of it names yet."""
@@ -244,14 +261,13 @@ def plan(notices, issues, conf, team):
     actions = []
     for fp, group in groups.items():
         ids = [n["id"] for n in group]
-        listed = "Notices: " + ", ".join(str(i) for i in ids)
         shown_all = shown_group(group, team)
         mine = [i for i in issues if recorded(i)[0] == fp]
         open_ = sorted((i for i in mine if str(i.get("state", "")).upper() == "OPEN"), key=lambda i: i["number"])
         event = group[0]["event"]
         if open_:
-            body = f"The finding was noted again.\n\n{shown_all}\n\n{listed}\n"
-            actions.append({"do": "comment", "number": open_[-1]["number"], "fingerprint": fp, "ids": ids, "body": body})
+            body, more = with_ids(f"The finding was noted again.\n\n{shown_all}\n\n", ids)
+            actions.append({"do": "comment", "number": open_[-1]["number"], "fingerprint": fp, "ids": ids, "body": body, "more": more})
             continue
         closed = sorted((i["number"] for i in mine), reverse=True)
         section = RUNBOOK_SECTIONS.get(event, "Where to look first")
@@ -260,14 +276,18 @@ def plan(notices, issues, conf, team):
         body = (f"The loop wrote the notice{'s' if len(ids) > 1 else ''} below to the table Notices, and scripts/file-findings.py filed {'them' if len(ids) > 1 else 'it'} here.\n\n"
                 f"What to do is in the runbook, under [{section}]({RUNBOOK}{anchor}).\n\n"
                 + (f"The same finding was filed before as #{closed[0]}, which is closed.\n\n" if closed else "")
-                + f"{shown_all}\n\nFinding: {fp}\n{listed}\n")
-        actions.append({"do": "create", "fingerprint": fp, "ids": ids, "title": title, "body": body})
+                + f"{shown_all}\n\nFinding: {fp}\n")
+        body, more = with_ids(body, ids)
+        actions.append({"do": "create", "fingerprint": fp, "ids": ids, "title": title, "body": body, "more": more})
     return actions
 
 
 def describe(action):
     where = f" on #{action['number']}" if action["do"] == "comment" else ""
-    return f"{action['do']}{where}: {action['fingerprint']}, notices {', '.join(str(i) for i in action['ids'])}"
+    ids = action["ids"]
+    named = ", ".join(str(i) for i in ids) if len(ids) <= 20 else f"{ids[0]} to {ids[-1]}, {len(ids)} in all"
+    more = f", in {1 + len(action.get('more') or [])} parts" if action.get("more") else ""
+    return f"{action['do']}{where}: {action['fingerprint']}, notices {named}{more}"
 
 
 def gh(args, body=None):
@@ -333,8 +353,17 @@ def main(argv):
             continue
         if a["do"] == "comment":
             gh(["issue", "comment", str(a["number"]), "--repo", REPO, "--body-file", "-"], a["body"])
+            number = a["number"]
         else:
-            gh(["issue", "create", "--repo", REPO, "--label", LABEL, "--title", a["title"], "--body-file", "-"], a["body"])
+            out = gh(["issue", "create", "--repo", REPO, "--label", LABEL, "--title", a["title"], "--body-file", "-"], a["body"])
+            number = None
+            if a.get("more"):
+                m = re.search(r"/issues/([0-9]+)\s*$", str(out))
+                if not m:
+                    sys.exit("gh issue create gave no issue number, so the rest of the notices were not filed. The next run comments with them")
+                number = int(m.group(1))
+        for body in a.get("more") or []:
+            gh(["issue", "comment", str(number), "--repo", REPO, "--body-file", "-"], body)
     print(f"{len(actions)} to file" if dry else f"{len(actions)} filed")
 
 

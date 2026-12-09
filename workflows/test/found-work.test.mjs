@@ -126,6 +126,18 @@ notes = notesOf(record(opened(['### Found outside the issue', '~~~', '- in tilde
 ok('a tilde fence is not closed by backticks', same(notes, ['after']), shown(notes));
 notes = notesOf(record(opened(['### Found outside the issue', tick.repeat(4), '- in', tick.repeat(5), '- after'].join('\n'))));
 ok('a longer fence of the same character closes it', same(notes, ['after']), shown(notes));
+// A heading is one as CommonMark reads it: at most three spaces before it and no tab (review of D-147).
+notes = notesOf(record(opened(['### Found outside the issue', '- real', '', '    ### Found outside the issue', '    - in indented code'].join('\n'))));
+ok('an indented heading, which is code, does not replace the real section', same(notes, ['real']), shown(notes));
+notes = notesOf(record(opened(['### Found outside the issue', '- real', '', '\t### Found outside the issue', '- after a tab'].join('\n'))));
+ok('nor does a heading after a tab', same(notes, ['real', 'after a tab']), shown(notes));
+notes = notesOf(record(opened(['   ### Found outside the issue ###', '- three spaces and a closing sequence'].join('\n'))));
+ok('a heading with three spaces before it and a closing sequence counts', same(notes, ['three spaces and a closing sequence']), shown(notes));
+notes = notesOf(record(opened(['### Found outside the issue', '- one', '    ## not a heading', '- two', '## Next', '- not found'].join('\n'))));
+ok('an indented line of hashes does not end the section, a heading does', same(notes, ['one\n    ## not a heading', 'two']), shown(notes));
+const inItem = ['### Found outside the issue', '- a point with code:', '      ' + fence + 'text', '      ### Found outside the issue', '      - not a point', '      ' + fence, '- second'].join('\n');
+notes = notesOf(record(opened(inItem)));
+ok('a fence inside a list item indented six spaces stays in its point, and nothing in it is a heading or a point', notes.length === 2 && notes[0].startsWith('a point with code:\n      ' + fence) && notes[0].includes('      - not a point') && notes[1] === 'second', shown(notes));
 
 // ---------------------------------------------------------------- nothing in the loop reads them again
 
@@ -159,7 +171,8 @@ ok('the path from the rows to the links is wired', missingEdges(W, [
   ['Weigh the scan', 0, 'Any withheld?'], ['Any withheld?', 0, 'Note the withheld'], ['Note the withheld', 0, 'Write the withheld notice'], ['Write the withheld notice', 0, 'Go on with the filing'],
   ['Any withheld?', 1, 'Go on with the filing'], ['Go on with the filing', 0, 'Any to create?'], ['Any to create?', 0, 'Create the issues'], ['Create the issues', 0, 'Plan the links'],
   ['Any to create?', 1, 'Plan the links'], ['Plan the links', 0, 'Any to link?'], ['Any to link?', 0, 'Link the issues'],
-  ['Link the issues', 0, 'Check the links'], ['Any to link?', 1, 'Check the links'],
+  ['Link the issues', 0, 'Check the links'], ['Any to link?', 1, 'Check the links'], ['Check the links', 0, 'Any lost?'], ['Any lost?', 0, 'Note the lost'],
+  ['Note the lost', 0, 'Write the lost notice'], ['Write the lost notice', 0, 'End the look'], ['Any lost?', 1, 'End the look'],
 ]) === '', missingEdges(W, []));
 // A failure fails the execution, so that When the loop fails says so (review of D-147). Only the stop switch, whose
 // silence stops nothing, and the scan, whose silence withholds every note, go on after an error.
@@ -209,7 +222,7 @@ ok('a note the scan gave no answer on is tried again, and known as told', p.note
 
 // What is filed.
 const label = (id, team) => ({ id, name: 'Found in other work', team: team ? { id: team } : null });
-const linear = (found = [], labels = [label('lb-ws', null), label('lb-found', 'team-1')], source = [{ id: 'uuid-ROA-11', identifier: 'ROA-11' }]) => ({ data: { found: { nodes: found }, label: { nodes: labels }, source: { nodes: source } } });
+const linear = (found = [], labels = [label('lb-ws', null), label('lb-found', 'team-1')], source = [{ id: 'uuid-ROA-11', identifier: 'ROA-11' }]) => ({ data: { found: { pageInfo: { hasNextPage: false }, nodes: found }, label: { nodes: labels }, source: { pageInfo: { hasNextPage: false }, nodes: source } } });
 const picked = pickNotes([loopRow(10, 'ROA-11', 5, ['`README.md`: see https://example.com and @someone, and ROA-99.\n### not a heading', 'two'])]);
 const planFiling = (answer, notesIn = picked) => run(fw('Plan the filing'), { 'Parse configuration': parsed, 'Pick the notes': notesIn }, answer)[0].json;
 let pl = planFiling(linear());
@@ -220,6 +233,7 @@ ok('in the team, in the backlog, with exactly the found label, a label of the te
 ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ created: issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier description \} \} \}$/.test(create.query.query), create.query.query);
 ok('its title names the issue it was found in and which point it is', create.query.variables.title === 'Found while working on ROA-11 (1 of 2)', create.query.variables.title);
 const desc = create.query.variables.description;
+ok('its description says what it is, all that was changed in the note, and ends with the marker', desc.includes('except that hidden characters are taken out, angle brackets become spaces, links, mentions and the keys of other issues are broken so that they do not link, and a long note is cut where it says so.'));
 ok('its description says what it is, quotes the note made inert and ends with the marker', desc.startsWith('While working on ROA-11, the author of a change for it noted the point below')
   && desc.includes('\n> ') && desc.endsWith('\n\nNoted with pull request #5 of Owner/node, point 1.') && !desc.includes('https://example.com') && !desc.includes('@someone') && !/\bROA-99\b/.test(desc)
   && desc.includes('> \\### not a heading'), desc);
@@ -230,6 +244,19 @@ const existing = (marker, attachments = [PR + '5'], relations = [{ type: 'relate
 pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.'), existing('Noted with pull request #5 of Owner/node, point 2.')]));
 ok('a note whose issue is there and linked is left alone', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
 pl = planFiling(linear([existing('Noted with pull request \\#5 of Owner/node, point 1\\.'), existing('Noted with pull request #5 of Owner/node, point 2.')]));
+for (const [how, marker] of [['as HTML entities', 'Noted with pull request &#35;5 of Owner&#x2F;node, point 1&period;'], ['with the number and the repository as links', 'Noted with pull request [#5](https://github.com/Owner/node/pull/5) of [Owner/node](<https://github.com/Owner/node>), point 1.'], ['with a named entity', 'Noted with pull request &num;5 of Owner/node, point 1.']]) {
+  pl = planFiling(linear([existing(marker), existing('Noted with pull request #5 of Owner/node, point 2.')]));
+  ok('a marker Linear wrote ' + how + ' is still found', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
+}
+// No cap is silent: a full page, or one that does not say, fails the look rather than file a note again or skip one.
+const paged = (part, info) => { const a = linear(); a.data[part].pageInfo = info; return a; };
+ok('a full page of found issues fails the execution', /full page of found issues/.test(takes(() => planFiling(paged('found', { hasNextPage: true })))));
+ok('so does a full page of source issues', /full page of source issues/.test(takes(() => planFiling(paged('source', { hasNextPage: true })))));
+ok('and an answer that does not say whether there are more', /did not say/.test(takes(() => planFiling(paged('found', undefined)))));
+ok('the query asks for 250 of each and whether there are more', /found: issues\(first: 250,/.test(picked.query.query) && /source: issues\(first: 250,/.test(picked.query.query)
+  && (picked.query.query.match(/pageInfo \{ hasNextPage \}/g) || []).length === 2, picked.query.query);
+ok('notes found in more than 250 issues fail the execution', /more than the 250/.test(takes(() => pickNotes(Array.from({ length: 251 }, (_, i) => loopRow(i + 1, 'ROA-' + (i + 1), i + 1, ['a']))))));
+ok('notes found in 250 issues do not', pickNotes(Array.from({ length: 250 }, (_, i) => loopRow(i + 1, 'ROA-' + (i + 1), i + 1, ['a']))).notes.length === 250);
 ok('a marker Linear wrote with backslashes before its punctuation is still found', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
 pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.', []), existing('Noted with pull request #5 of Owner/node, point 2.', [PR + '5'], [])]));
 ok('a found issue without its attachment gets it again, and one without its relation gets that', pl.create.length === 0 && pl.repair.length === 2
@@ -310,17 +337,55 @@ l = links([{ errors: [{ message: 'no' }] }, { data: { created: { success: true, 
 ok('an issue that was not created, or came back with no id, is linked to nothing and listed as failed', l.length === 1 && l[0].none === true && l[0].failed.length === 2, shown(l));
 l = links([made('found-9'), made('found-10', 'something else')]);
 ok('an issue whose description came back without its marker line is listed as failed, and still linked', l.length === 2 && same(l[0].failed, ['ROA-90: no marker line']), shown(l));
+ok('and a notice is made that it is never filed again', l[0].lost.length === 1 && l[0].lost[0].event === 'found_note_withheld'
+  && l[0].lost[0].text === 'A note found while working on ROA-11 was filed in Linear as ROA-90, but its marker line did not come back, so it is not filed again. ' + second, shown(l[0].lost));
+for (const marker of ['Noted with pull request &#35;5 of Owner/node, point 1&#46;', 'Noted with pull request [#5](https://github.com/Owner/node/pull/5) of Owner/node, point 1.']) {
+  l = links([made('found-9', marker), made('found-10', second)]);
+  ok('a marker that came back as ' + marker.slice(24, 34) + ' counts', l[0].failed.length === 0 && l[0].lost.length === 0, shown(l[0].failed));
+}
 l = links([made('found-9', 'Noted with pull request \\#5 of Owner/node, point 1\\.'), made('found-10', second)]);
 ok('a marker that came back with backslashes before its punctuation counts', l.length === 2 && l[0].failed.length === 0, shown(l[0].failed));
 
 // The end of a look fails the execution for a create or a link that Linear did not take.
-const checkLinks = (planned, answers) => takes(() => run(fw('Check the links'), { 'Plan the links': planned, ...(answers ? { 'Link the issues': answers } : {}) }, answers || planned));
+const checked = (planned, answers) => run(fw('Check the links'), { 'Plan the links': planned, ...(answers ? { 'Link the issues': answers } : {}) }, answers || planned)[0].json;
+const endLook = (c) => takes(() => run(fw('End the look'), { 'Check the links': c }, c));
+const checkLinks = (planned, answers) => endLook(checked(planned, answers));
 ok('a look in which everything was taken ends as usual', checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: true } } }, { data: { attach: { success: true }, relate: { success: true } } }]) === '');
 ok('a link Linear refused fails it', /a link was not made/.test(checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: true } } }, { errors: [{ message: 'no' }] }])));
 ok('so does a link that is not confirmed in full', /a link was not made/.test(checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: false } } }, { data: { attach: { success: true }, relate: { success: true } } }])));
 ok('and a create that failed, after the links that could be made', /ROA-11 point 2: not created/.test(checkLinks(links([made('found-9'), { errors: [{ message: 'no' }] }]), [{ data: { attach: { success: true }, relate: { success: true } } }])));
 ok('and one with nothing to link', /not created/.test(checkLinks(links([{ errors: [{ message: 'no' }] }, { errors: [{ message: 'no' }] }]))));
 ok('a look with nothing to link and nothing failed ends as usual', checkLinks([{ none: true, failed: [] }]) === '');
+ok('the notices of a lost marker are handed on to be written before the look fails', (() => {
+  const c = checked(links([made('found-9', 'mangled'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: true } } }, { data: { attach: { success: true }, relate: { success: true } } }]);
+  return c.lost.length === 1 && /no marker line/.test(endLook(c)) && run(fw('Note the lost'), { 'Check the links': c }, c).length === 1;
+})());
+const lostWrite = graphOf(W).node('Write the lost notice');
+ok('the notice of a lost marker is written to Notices, and a write that fails fails the execution', lostWrite.parameters.dataTableId.cachedResultName === 'Notices' && lostWrite.parameters.operation === 'insert' && lostWrite.onError === undefined);
+ok('Any lost? reads the item it is given', conditionOf(W, 'Any lost?') === '$json.lost.length > 0');
+
+// Three looks at a note whose issue comes back without its marker: one issue and one notice, never one issue a look.
+{
+  const store = [];
+  let creates = 0;
+  const failures = [];
+  const filedIssue = { id: 'f0', identifier: 'ROA-90', description: 'mangled', attachments: { nodes: [{ url: PR + '5' }] }, relations: { nodes: [{ type: 'related', relatedIssue: { id: 'uuid-ROA-11' } }] } };
+  for (let look = 0; look < 3; look++) {
+    const pk = pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], store);
+    if (pk.none) continue;
+    const pf = planFiling(linear(creates > 0 ? [filedIssue] : []), pk);
+    if (pf.none) continue;
+    const wg = run(fw('Weigh the scan'), { 'Plan the filing': pf, 'Parse configuration': parsed }, { statusCode: 200, body: { findings: [], mixed_script: [] } })[0].json;
+    const g = run(fw('Go on with the filing'), { 'Weigh the scan': wg }, {}).map((i) => i.json);
+    const answers = g.filter((x) => x.none !== true).map(() => ({ data: { created: { success: true, issue: { id: 'f0', identifier: 'ROA-90', description: 'mangled' } } } }));
+    creates += answers.length;
+    const pl = run(fw('Plan the links'), { 'Go on with the filing': g, 'Create the issues': answers, 'Weigh the scan': wg }, answers).map((i) => i.json);
+    const c = checked(pl, pl.filter((x) => x.none !== true).map(() => ({ data: { attach: { success: true }, relate: { success: true } } })));
+    c.lost.forEach((n, i) => store.push({ id: 500 + store.length + i, ...n }));
+    failures.push(endLook(c));
+  }
+  ok('three looks at a note whose marker does not come back file one issue and write one notice', creates === 1 && store.length === 1 && failures.length === 1 && /no marker line/.test(failures[0]), shown({ creates, store, failures }));
+}
 
 // The guard on labels.
 ok('the conditions of the filing read the items they are given', conditionOf(W, 'Any notes?') === '$json.none !== true' && conditionOf(W, 'Anything to file?') === '$json.none !== true'

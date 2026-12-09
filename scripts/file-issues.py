@@ -26,8 +26,9 @@ reads back and compares. Keys are kept in subjects/met-norway/tasks/linear.yaml.
 An issue that Report found work filed and that is adopted as an original keeps
 the marker line that ends its description in Linear, since the workflow finds
 a point it filed by that line and would file it again without it. Before it
-sets any description the script reads each one, and stops with nothing changed
-when the original of an issue does not end with the marker line it has.
+creates or sets anything the script reads each description, and stops with
+nothing changed when the original of an issue does not end with the marker
+line it has.
 """
 import json
 import os
@@ -160,6 +161,14 @@ def main():
     order = filing_order(issues)
 
     if not check_only:
+        # The guard runs before anything is created or set, so that a refusal changes nothing in Linear.
+        for i in order:
+            if i not in keys:
+                continue
+            current = call("read", {"id": keys[i]["uuid"]})["issue"]["description"] or ""
+            lost = lost_marker(current, text_for(issues[i], keys))
+            if lost:
+                sys.exit(f"{keys[i]['key']} was filed by Report found work: end its original with the line \"{lost}\", so that the point is not filed again. Nothing was created or set.")
         for i in order:
             if i in keys:
                 continue
@@ -175,11 +184,6 @@ def main():
             cfg["issues"] = keys
             KEYS.write_text(yaml.safe_dump(cfg, sort_keys=False))
             print(f"created {made['identifier']}  {it['title']}")
-        for i in order:
-            current = call("read", {"id": keys[i]["uuid"]})["issue"]["description"] or ""
-            lost = lost_marker(current, text_for(issues[i], keys))
-            if lost:
-                sys.exit(f"{keys[i]['key']} was filed by Report found work: end its original with the line \"{lost}\", so that the point is not filed again. No description was set.")
         for i in order:
             call("update", {"id": keys[i]["uuid"], "input": {"description": text_for(issues[i], keys)}})
         made_relations = set(map(tuple, cfg.get("relations") or []))

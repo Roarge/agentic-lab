@@ -6640,7 +6640,10 @@ const findingsText = rv.findings.length > 0 ? cellText(kept) : '';
 // review, no handover and no prompt. Each top-level bullet is one note, with its lines as written, without the characters
 // that hide or turn text, cut at the end of a line to found_note_chars with a mark that says so, and dropped when it says that
 // nothing was found.
-const FOUND_HEADING = /^###\\s+found outside the issue$/i;
+// A heading is one as CommonMark reads it: at most three spaces before it and no tab, so that a line in indented code, or
+// in a fence inside a list item, is never taken for one.
+const FOUND_HEADING = /^ {0,3}###[ \\t]+found outside the issue(?:[ \\t]+#+)?[ \\t]*$/i;
+const ANY_HEADING = /^ {0,3}#{1,6}(?:[ \\t]|$)/;
 const foundNotes = (() => {
   const f = config.findings;
   if (!f || replay || pick.stage !== 'write' || pr === null || !assess || typeof assess.summary !== 'string') return [];
@@ -6661,13 +6664,13 @@ const foundNotes = (() => {
     }
   }
   let start = -1;
-  lines.forEach((l, i) => { if (outside[i] && FOUND_HEADING.test(l.trim())) start = i; });
+  lines.forEach((l, i) => { if (outside[i] && FOUND_HEADING.test(l)) start = i; });
   if (start < 0) return [];
   const points = [];
   let point = null;
   for (let i = start + 1; i < lines.length; i++) {
     const l = lines[i];
-    if (outside[i] && /^#{1,6}\\s/.test(l.trim())) break;
+    if (outside[i] && ANY_HEADING.test(l)) break;
     if (!outside[i] || l.trim() === '') { point = null; continue; }
     const bullet = l.match(/^ ?[-*+]\\s+(.*)$/);
     if (bullet) { point = [bullet[1]]; points.push(point); } else if (point) point.push(l);

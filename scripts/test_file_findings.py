@@ -135,6 +135,24 @@ class Grouping(unittest.TestCase):
         self.assertEqual(comment["do"], "comment")
         self.assertLess(len(comment["body"]), 65536)
 
+    def test_8000_notices_stay_under_the_limit_in_every_body_and_comment_with_every_id_recorded(self):
+        many = [notice(100000 + i, "loop_fault", "Fault in the loop: the write of ROA-11 ended with the cause verify_error, in Run log row " + str(i) + ". " + "x " * 1500) for i in range(8000)]
+        want = set(range(100000, 108000))
+        for issues in ([], None):
+            with self.subTest(open_issue=issues is None):
+                actions = plan(many) if issues == [] else plan(many, [issue(7, "OPEN", plan(many[:1])[0]["fingerprint"], [])])
+                self.assertEqual(len(actions), 1)
+                a = actions[0]
+                self.assertTrue(a["more"])
+                for body in [a["body"]] + a["more"]:
+                    self.assertLess(len(body), 65536)
+                comments = [{"body": b} for b in a["more"]]
+                first = a["body"] if a["do"] == "create" else issue(7, "OPEN", a["fingerprint"], [])["body"]
+                fp, ids = ff.recorded({"body": first, "comments": ([{"body": a["body"]}] if a["do"] == "comment" else []) + comments})
+                self.assertEqual(fp, a["fingerprint"])
+                self.assertEqual(ids, want)
+                self.assertEqual(plan(many, [{"number": 7, "state": "OPEN", "body": first, "comments": ([{"body": a["body"]}] if a["do"] == "comment" else []) + comments}]), [])
+
     def test_filing_again_files_nothing(self):
         actions = plan(FAULTS)
         filed = [issue(50 + i, "OPEN", a["fingerprint"], a["ids"]) for i, a in enumerate(actions)]
@@ -285,6 +303,18 @@ class Running(unittest.TestCase):
                 mock.patch.object(ff, "findings_config", return_value=CONF), mock.patch.object(ff, "gh") as gh, mock.patch("builtins.print"):
             ff.main(["file-findings.py", "--dry-run"])
             gh.assert_not_called()
+
+    def test_the_rest_of_a_large_group_goes_to_comments_on_the_new_issue(self):
+        many = [notice(100000 + i, "loop_fault", "Fault in the loop: the write of ROA-11 ended with the cause verify_error, in Run log row 1. " + "x " * 1500) for i in range(8000)]
+        def gh(args, body=None):
+            return "https://github.com/Roarge/agentic-lab/issues/321\n" if args[1] == "create" else ""
+        with mock.patch.object(ff, "read_notices", return_value=many), mock.patch.object(ff, "gh_issues", return_value=[]), \
+                mock.patch.object(ff, "findings_config", return_value=CONF), mock.patch.object(ff, "gh", side_effect=gh) as called, mock.patch("builtins.print"):
+            ff.main(["file-findings.py"])
+        calls = [c.args[0] for c in called.call_args_list]
+        self.assertEqual(calls[0][:2], ["issue", "create"])
+        self.assertGreater(len(calls), 1)
+        self.assertTrue(all(c[:3] == ["issue", "comment", "321"] for c in calls[1:]))
 
     def test_a_run_files_through_gh(self):
         with mock.patch.object(ff, "read_notices", return_value=FAULTS[:1]), mock.patch.object(ff, "gh_issues", return_value=[]), \

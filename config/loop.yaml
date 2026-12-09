@@ -232,6 +232,8 @@ findings:
     - mark_not_taken
     - merge_git_failed
     - merge_check_failed
+    - merge_time_limit
+    - merge_no_default_branch
     - tests_not_agreed
   events:
     - loop_fault

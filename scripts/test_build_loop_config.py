@@ -6,6 +6,7 @@ and the merge section not in one the runner refuses.
   python -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
+import re
 import tempfile
 import unittest
 from decimal import Decimal
@@ -750,7 +751,12 @@ class FindingsSection(unittest.TestCase):
         self.assertIn("Each point under this heading may become an issue of its own in the tracker, for a person to look at.", prompt)
         # Build the record finds the heading by this pattern, in any case, and the prompt puts it before the sketch.
         source = (HERE.parent / "workflows" / "src" / "issue-to-pull-request.js").read_text()
-        self.assertIn("const FOUND_HEADING = /^###\\\\s+found outside the issue$/i;", source)
+        m = re.search(r"const FOUND_HEADING = /(.+)/i;", source)
+        self.assertIsNotNone(m)
+        heading = re.compile(m.group(1).replace("\\\\", "\\"), re.I)
+        self.assertTrue(heading.match("### Found outside the issue"))
+        self.assertTrue(heading.match("### FOUND OUTSIDE THE ISSUE"))
+        self.assertFalse(heading.match("    ### Found outside the issue"))
         self.assertLess(prompt.index("### Found outside the issue"), prompt.index("### Sketch"))
 
 

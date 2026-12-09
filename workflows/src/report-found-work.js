@@ -31,10 +31,10 @@ const BANDS = [
   [
     {
       title: 'Filed in Linear',
-      text: 'Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it. Linear refusing a query, a create or a link, a missing label and an unread Run log fail the execution, so that When the loop fails says so.',
+      text: 'Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it. Linear refusing a query, a create or a link, a missing label and an unread Run log fail the execution, so that When the loop fails says so. A new issue whose marker line did not come back gets a notice and is not filed again.',
       rows: [
         ['Find the found issues', 'Plan the filing', 'Anything to file?', 'Scan the notes', 'Weigh the scan', 'Any withheld?', 'Note the withheld', 'Write the withheld notice'],
-        [null, null, null, null, null, null, 'Go on with the filing', 'Any to create?', 'Create the issues', 'Plan the links', 'Any to link?', 'Link the issues', 'Check the links']
+        [null, null, null, null, null, null, 'Go on with the filing', 'Any to create?', 'Create the issues', 'Plan the links', 'Any to link?', 'Link the issues', 'Check the links', 'Any lost?', 'Note the lost', 'Write the lost notice', 'End the look']
       ]
     }
   ]
@@ -175,8 +175,8 @@ const readTheRecentRows = node({
   }
 });
 
-// The notes withheld before. One the scan found something in is never tried again, and one it gave no answer on is not
-// told of twice.
+// The notes withheld before. One the scan found something in, one that held a credential shape and one filed whose marker
+// did not come back are never tried again, and one the scan gave no answer on is not told of twice.
 const readTheWithheldNotices = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -219,7 +219,9 @@ const MARK = 'Noted with pull request #';
 const SOUGHT = 'Noted with pull request';
 const markerOf = (number, k) => MARK + number + ' of ' + repo + ', point ' + k + '.';
 const withheld = $input.all().map((i) => i.json || {}).filter((n) => n.event === 'found_note_withheld' && typeof n.text === 'string');
-const flagged = new Set(withheld.filter((n) => n.text.includes('the scan found something in it') || n.text.includes('it holds a credential shape')).map((n) => n.text.slice(n.text.indexOf(MARK))));
+// A note withheld for good: the scan found something in it, it held a credential shape, or it was filed and its marker
+// line did not come back, so that a look would not know it and would file it again.
+const flagged = new Set(withheld.filter((n) => n.text.includes('the scan found something in it') || n.text.includes('it holds a credential shape') || n.text.includes('its marker line did not come back')).map((n) => n.text.slice(n.text.indexOf(MARK))));
 const told = new Set(withheld.filter((n) => n.text.includes('the scan gave no answer')).map((n) => n.text.slice(n.text.indexOf(MARK))));
 const keyPattern = new RegExp('^' + team + '-([0-9]{1,6})$');
 const notes = [];
@@ -240,13 +242,17 @@ for (const r of rows) {
   });
 }
 if (notes.length === 0) return nothing('');
-const since = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
 const numbers = [...new Set(notes.map((n) => n.issue_number))];
+// The query below gives at most 250 source issues and 250 found issues. More fails the execution rather than skip a note
+// or file one again.
+const MOST_ISSUES = 250;
+if (numbers.length > MOST_ISSUES) throw new Error('the notes of the last seven days were found in ' + numbers.length + ' issues, more than the ' + MOST_ISSUES + ' one look can ask Linear for, so no found note was filed');
+const since = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
 const query = 'query Found($team: ID!, $mark: String!, $label: String!, $numbers: [Float!])'
-  + ' { found: issues(first: 250, filter: { team: { id: { eq: $team } }, createdAt: { gte: "' + since + '" }, description: { contains: $mark } })'
-  + ' { nodes { id identifier description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
+  + ' { found: issues(first: ' + MOST_ISSUES + ', filter: { team: { id: { eq: $team } }, createdAt: { gte: "' + since + '" }, description: { contains: $mark } })'
+  + ' { pageInfo { hasNextPage } nodes { id identifier description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
   + ' label: issueLabels(first: 50, filter: { name: { eq: $label } }) { nodes { id name team { id } } }'
-  + ' source: issues(first: 50, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier } } }';
+  + ' source: issues(first: ' + MOST_ISSUES + ', filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { pageInfo { hasNextPage } nodes { id identifier } } }';
 return [{ json: { none: false, why: '', notes, query: { query, variables: { team: config.linear.team_id, mark: SOUGHT, label: config.findings.found_label, numbers } } } }];`
     }
   }
@@ -311,6 +317,10 @@ const nothing = (why) => [{ json: { none: true, why, create: [], repair: [], sca
 if (data === null || !data.found || !Array.isArray(data.found.nodes) || !data.label || !Array.isArray(data.label.nodes) || !data.source || !Array.isArray(data.source.nodes)) {
   throw new Error('Linear did not answer the query for the found issues: ' + cut(res.errors ? JSON.stringify(res.errors) : 'no data', 300));
 }
+// A full page could leave out a found issue, which would be filed again, or a source issue, whose notes would be skipped.
+for (const part of ['found', 'source']) {
+  if (!data[part].pageInfo || data[part].pageInfo.hasNextPage !== false) throw new Error('Linear gave a full page of ' + part + ' issues, or did not say whether there are more, so no found note was filed');
+}
 const name = config.findings.found_label;
 const labels = data.label.nodes.filter((l) => l && typeof l.id === 'string' && l.name === name);
 const own = labels.find((l) => l.team && l.team.id === config.linear.team_id);
@@ -343,8 +353,17 @@ const SHAPES = [
 // an underscore and a hyphen break such a run, so that a path or a long name in code is not taken for a key.
 const longRun = (t) => (t.match(/[A-Za-z0-9+=]{32,}/g) || []).some((r) => /[0-9]/.test(r) && /[A-Za-z]/.test(r) && !/^[0-9a-f]+$/i.test(r));
 const secretIn = (t) => SHAPES.some((re) => re.test(t)) || longRun(t);
-// Linear may write a stored description with a backslash before punctuation, so a marker is looked for without them.
-const plain = (d) => String(d).split('\\\\').join('');
+// Linear may write a stored description back with a backslash before punctuation, a character as an HTML entity, or a
+// number or a name as a link, so a marker is looked for in the text with each of those undone.
+const ENTITIES = { num: '#', period: '.', comma: ',', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", sol: '/', nbsp: ' ' };
+const plain = (d) => String(d)
+  .replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1')
+  .replace(/<(https?:[^>\\s]*)>/g, '$1')
+  .replace(/&#([0-9]{1,7});/g, (m, n) => String.fromCodePoint(Number(n)))
+  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
+  .split('\\\\').join('')
+  .replace(/[ \\t]+/g, ' ');
 const MOST = 10;
 const subtitleOf = (n) => (n.head !== '' ? 'At commit ' + n.head.slice(0, 12) : '');
 const linkQuery = (parts) => 'mutation Link($id: String!' + (parts.attach ? ', $url: String!, $title: String!, $subtitle: String' : '') + (parts.relate ? ', $related: String!' : '') + ') {'
@@ -375,7 +394,7 @@ for (const n of picked.notes) {
   const quoted = inert(n.text).split('\\n').map((l) => '> ' + l.replace(/^(\\s*)#/, '$1\\\\#')).join('\\n');
   const title = 'Found while working on ' + n.key + ' (' + n.k + ' of ' + n.n + ')';
   const description = 'While working on ' + n.key + ', the author of a change for it noted the point below, outside what that issue asks.'
-    + ' The note is quoted as it was written, except that links, mentions and the keys of other issues are broken so that they do not link, and a long note is cut where it says so.'
+    + ' The note is quoted as it was written, except that hidden characters are taken out, angle brackets become spaces, links, mentions and the keys of other issues are broken so that they do not link, and a long note is cut where it says so.'
     + '\\n\\n' + quoted + '\\n\\n' + n.marker;
   create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, url: n.url, head: n.head, source_id: source.id, secret: false, told: n.told === true, scan_name: 'n' + create.filter((c) => !c.secret).length,
     query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { created: issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier description } } }',
@@ -483,7 +502,7 @@ const noteTheWithheld = node({
   }
 });
 
-// A notice that cannot be written does not stop the filing.
+// A notice that cannot be written fails the execution, before anything is filed.
 const writeTheWithheldNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -561,11 +580,22 @@ const planTheLinks = node({
 // A new issue that Linear confirmed gets the pull request attached, with the commit the note was made at, and a related
 // link to the issue it was found in. The links a found issue lacked come after. A create that Linear refused or that gave
 // no id, and an issue whose description came back without its marker line, which a later look finds it by, are listed in
-// failed, and Check the links fails the execution with them once the links that can be made are made.
+// failed, and End the look fails the execution with them once the links that can be made are made. For an issue without
+// its marker a notice is written first, which keeps every later look from filing the note again.
 const out = [];
 const failed = [];
-// Linear may write a stored description with a backslash before punctuation, so a marker is looked for without them.
-const plain = (d) => String(d).split('\\\\').join('');
+const lost = [];
+// Linear may write a stored description back with a backslash before punctuation, a character as an HTML entity, or a
+// number or a name as a link, so a marker is looked for in the text with each of those undone.
+const ENTITIES = { num: '#', period: '.', comma: ',', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", sol: '/', nbsp: ' ' };
+const plain = (d) => String(d)
+  .replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1')
+  .replace(/<(https?:[^>\\s]*)>/g, '$1')
+  .replace(/&#([0-9]{1,7});/g, (m, n) => String.fromCodePoint(Number(n)))
+  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
+  .split('\\\\').join('')
+  .replace(/[ \\t]+/g, ' ');
 if (ran('Create the issues')) {
   const planned = $('Go on with the filing').all().map((i) => i.json);
   const answers = $('Create the issues').all().map((i) => i.json || {});
@@ -574,15 +604,20 @@ if (ran('Create the issues')) {
     const made = !a.errors && a.data && a.data.created && a.data.created.success === true && a.data.created.issue && typeof a.data.created.issue.id === 'string' ? a.data.created.issue : null;
     if (p.none === true) return;
     if (made === null) { failed.push(p.key + ' point ' + p.k + ': not created'); return; }
-    if (typeof made.description !== 'string' || !plain(made.description).includes(p.marker)) failed.push((typeof made.identifier === 'string' ? made.identifier : p.key + ' point ' + p.k) + ': no marker line');
+    if (typeof made.description !== 'string' || !plain(made.description).includes(p.marker)) {
+      const named = typeof made.identifier === 'string' && /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/.test(made.identifier) ? made.identifier : 'an issue';
+      failed.push(named + ': no marker line');
+      lost.push({ at: new Date().toISOString(), event: 'found_note_withheld', workflow: 'Report found work', execution_id: String($execution.id), sent: false, seen: false,
+        text: 'A note found while working on ' + p.key + ' was filed in Linear as ' + named + ', but its marker line did not come back, so it is not filed again. ' + p.marker });
+    }
     out.push({ none: false, key: p.key, k: p.k, query: {
       query: 'mutation Link($id: String!, $url: String!, $title: String!, $subtitle: String, $related: String!) { attach: attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle }) { success } relate: issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related }) { success } }',
       variables: { id: made.id, url: p.url, title: 'Pull request #' + p.number, subtitle: p.head !== '' ? 'At commit ' + p.head.slice(0, 12) : '', related: p.source_id } } });
   });
 }
 for (const r of $('Weigh the scan').first().json.repair) out.push({ none: false, key: r.key, k: r.k, query: r.query });
-if (out.length === 0) return [{ json: { none: true, failed } }];
-return out.map((json) => ({ json: { ...json, failed } }));`
+if (out.length === 0) return [{ json: { none: true, failed, lost } }];
+return out.map((json) => ({ json: { ...json, failed, lost } }));`
     }
   }
 });
@@ -621,8 +656,8 @@ const linkTheIssues = node({
   }
 });
 
-// The end of a look. It fails the execution, so that When the loop fails writes execution_failed, when a create or a link
-// was refused or gave no id, or a new issue came back without its marker line.
+// What Linear did not take: a create or a link that was refused or gave no id, and a new issue that came back without its
+// marker line, with the notices of the last.
 const checkTheLinks = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -631,8 +666,7 @@ const checkTheLinks = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// text.js: cut
-// text.js: ran
+      jsCode: `// text.js: ran
 const planned = $('Plan the links').all().map((i) => i.json || {});
 const failed = [...(planned[0] && Array.isArray(planned[0].failed) ? planned[0].failed : [])];
 if (ran('Link the issues')) {
@@ -643,13 +677,75 @@ if (ran('Link the issues')) {
     if (!(data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true))) failed.push(p.key + ' point ' + p.k + ': a link was not made');
   });
 }
-if (failed.length > 0) throw new Error('Linear did not take all of the filing of found notes: ' + cut(failed.join(', '), 400) + '. A later look adds a missing link, and files again a note whose issue has no marker line.');
+const lost = planned[0] && Array.isArray(planned[0].lost) ? planned[0].lost : [];
+return [{ json: { failed, lost } }];`
+    }
+  }
+});
+
+const anyLost = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Any lost?', position: at('Any lost?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.lost.length > 0 }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const noteTheLost = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the lost', position: at('Note the lost'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `return $('Check the links').first().json.lost.map((json) => ({ json }));`
+    }
+  }
+});
+
+// A notice that cannot be written fails the execution, as End the look would.
+const writeTheLostNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the lost notice', position: at('Write the lost notice'),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+
+// The end of a look. It fails the execution, so that When the loop fails writes execution_failed, for anything Linear did
+// not take.
+const endTheLook = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'End the look', position: at('End the look'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const failed = $('Check the links').first().json.failed;
+if (failed.length > 0) throw new Error('Linear did not take all of the filing of found notes: ' + cut(failed.join(', '), 400) + '. A later look adds a missing link and files a note that was not created. A note whose issue came back without its marker line is not filed again, and its notice says so.');
 return [{ json: { done: true } }];`
     }
   }
 });
 
-const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues.to(checkTheLinks)).onFalse(checkTheLinks));
+const end = checkTheLinks.to(anyLost.onTrue(noteTheLost.to(writeTheLostNotice).to(endTheLook)).onFalse(endTheLook));
+const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues.to(end)).onFalse(end));
 const filing = goOnWithTheFiling.to(anyToCreate.onTrue(createTheIssues.to(links)).onFalse(links));
 
 const flow = workflow('report-found-work', 'Report found work', { executionOrder: 'v1' })

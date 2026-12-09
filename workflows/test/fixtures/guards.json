@@ -554,6 +554,10 @@
  },
  "report-found-work.js": {
   "guards": {
+   "Any lost?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.lost.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Note the lost", 0]], [["End the look", 0]]]
+   },
    "Any notes?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Find the found issues", 0]]]
@@ -580,6 +584,7 @@
    }
   },
   "before": {
+   "Check the links": [[["Any lost?", 0]]],
    "Go on with the filing": [[["Any to create?", 0]]],
    "Pick the notes": [[["Any notes?", 0]]],
    "Plan the filing": [[["Anything to file?", 0]]],
@@ -590,9 +595,11 @@
   "after": {
    "Check the links": [["Any to link?", 1], ["Link the issues", 0]],
    "Create the issues": [["Any to create?", 0]],
+   "End the look": [["Any lost?", 1], ["Write the lost notice", 0]],
    "Find the found issues": [["Any notes?", 0]],
    "Go on with the filing": [["Any withheld?", 1], ["Write the withheld notice", 0]],
    "Link the issues": [["Any to link?", 0]],
+   "Note the lost": [["Any lost?", 0]],
    "Note the withheld": [["Any withheld?", 0]],
    "Plan the links": [["Any to create?", 1], ["Create the issues", 0]],
    "Read the recent rows": [["Loop stopped?", 1]],
