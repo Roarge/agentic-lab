@@ -140,6 +140,8 @@ export interface Plan {
   criteria: { criterion: string; tests: PlanTest[] }[];
   files_to_change?: string[];
   steps: string[];
+  /** The planner's push-back (D-052, D-151), only when the issue should not go ahead as written. */
+  hold?: { kind: 'needs_answer' | 'too_complex'; reason: string };
 }
 
 const TEST_SUFFIXES = ['.test.mts', '.feature'];

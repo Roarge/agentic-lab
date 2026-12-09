@@ -216,7 +216,8 @@ def pull_requests(out, sources, snapshots, log):
                 f"left out of every figure for people: pull request{'s' if len(kept_out) > 1 else ''} {', '.join(map(str, kept_out))}.", ""]
     out += ["The review level chosen for an issue is not in this table, because the review levels (D-051) are not built, so every pull "
             "request waits for a person. What the router said of each attempt is in the section on the router: it is asked in shadow mode, "
-            "where its answer chooses nothing, and its push-back (D-052) is not built, so no person has overruled it (D-145).", ""]
+            "where its answer chooses nothing, and a hold the planner adds to its plan is recorded and moves no issue, so no person has "
+            "overruled it (D-145, D-151).", ""]
     ours = [d for p, d in everything if p["by_loop"]]
     theirs = [d for p, d in everything if not p["by_loop"]]
     for who, decisions in (("the loop", ours), ("people", theirs)):
@@ -242,8 +243,8 @@ def reverted(out, sources, snapshots):
             patched += t
         rows.append([who, len(mine), back, patched])
     out += table(["Merged by", "Merged changes", "Reverted", "Patched"], rows)
-    out += ["", "Changes merged on an overrule of the router are not given apart, because the router chooses nothing in shadow mode and its "
-            "push-back is not built, so there is no overrule to count (D-052, D-145). A change that went on "
+    out += ["", "Changes merged on an overrule of the router are not given apart, because the router chooses nothing in shadow mode and a "
+            "hold the planner adds to its plan moves no issue there, so there is no overrule to count (D-052, D-145, D-151). A change that went on "
             "because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.", ""]
 
 
@@ -831,6 +832,52 @@ def ready_issues(rows):
     return out
 
 
+HOLD_KINDS = ("needs_answer", "too_complex")
+
+
+def became_of_hold(plan, live):
+    """What became of an issue after a plan with a hold: the first pull request a write against the same tests opened, or how
+    the last write against them ended, or that none was made yet. Only the kind and the outcome are given, never the planner's
+    reason, which is a model's text."""
+    writes = [r for r in live if r["issue_key"] == plan["issue_key"] and r["stage"] == "write" and r.get("tests_tag") == plan.get("tests_tag")
+              and int(r.get("id") or 0) > int(plan.get("id") or 0)]
+    opened = [r for r in writes if r.get("pr_number")]
+    if opened:
+        return f"pull request {opened[0]['pr_number']}"
+    if writes:
+        last = writes[-1]
+        return f"last write `{last.get('outcome') or 'none'}`" + (f" (`{last['cause']}`)" if last.get("cause") else "")
+    return "not written yet"
+
+
+def held_plans(out, rows, live):
+    """The planner's holds in shadow mode (D-052, D-151), counted on the planned rows by kind, each with what became of its
+    issue. A hold moves nothing in shadow mode, so the issue was written as any other. A planned row of shadow mode whose
+    planner was told of the hold has route_hold at none or a kind. One from before the sentence lacks the column or has it
+    empty, and is left out, since its planner could not have held."""
+    shadow = [r for r in rows if r["stage"] == "plan" and r.get("outcome") == "planned"]
+    plans = [r for r in shadow if r.get("route_hold") in ("none",) + HOLD_KINDS]
+    before = len(shadow) - len(plans)
+    left_out = (f" {count(before, 'planned row', 'planned rows')} of shadow mode from before {'is' if before == 1 else 'are'} left out." if before else "")
+    held = [r for r in plans if r.get("route_hold") in HOLD_KINDS]
+    intro = ("In shadow mode the planner is told that it may add a hold to its plan when the issue should not go ahead as written, "
+             "of the kind `needs_answer` or `too_complex`, with a reason. Its tests are agreed as for any plan and the issue goes on to be "
+             "written, so a hold moves nothing and no person has overruled the router. Moving a held issue to Backlog, the comment that "
+             "says why and the label `Go ahead` come with mode on (D-151). ")
+    if not plans:
+        out += [intro + "No plan has been made in shadow mode since the planner was told of the hold." + left_out, ""]
+        return
+    if not held:
+        out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode since the planner was told of the hold, none carried a hold."
+                + left_out, ""]
+        return
+    kinds = " and ".join(f"{sum(1 for r in held if r['route_hold'] == k)} `{k}`" for k in HOLD_KINDS if any(r["route_hold"] == k for r in held))
+    out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode since the planner was told of the hold, {len(held)} carried a "
+            f"hold: {kinds}." + left_out + " The planner's reason is in the row's `route_hold_reason` and is not printed here.", ""]
+    out += table(["Row", "Issue", "Kind", "What became of it"],
+                 [[r["id"], r["issue_key"], f"`{r['route_hold']}`", became_of_hold(r, live)] for r in held]) + [""]
+
+
 def router_said(out, log):
     out += ["## What the router said", ""]
     live = [r for r in one_row_per_attempt(log) if r["source"] == "loop" and r["stage"] in ROUTE_STAGES]
@@ -840,6 +887,7 @@ def router_said(out, log):
         out += ["No row of the Run log holds an answer of the router. With `router.mode` at `shadow` in `config/loop.yaml`, each live plan, "
                 "write and update asks it once, before anything is held, and its answer is written beside what ran and chooses nothing "
                 f"(D-145). For the {count(len(live), 'live row', 'live rows')} of those stages the router was not asked.", ""]
+        out += ["No plan has been made in shadow mode, so no hold of the planner is recorded (D-151).", ""]
         return
     out += [f"The router was asked {count(len(rows), 'time', 'times')} in shadow mode, {span(rows)}, and its answer chose nothing: every "
             "attempt ran on the variant the loop gives it with the router off. "
@@ -891,6 +939,7 @@ def router_said(out, log):
     budget = [r for r in rows if r["route_rule"] == "budget"]
     if budget:
         out += [f"Answered `budget`, since no variant on the way could be held: row{'s' if len(budget) > 1 else ''} {row_list([r['id'] for r in budget])}.", ""]
+    held_plans(out, rows, live)
     ready = ready_issues(rows)
     out += [f"The router is switched on once shadow mode has answered every ask on at least {SWITCH_ON_ISSUES} planned issues (D-082), by a pull "
             "request with these figures, merged by a person. An issue counts when it was planned under shadow mode, every ask about it "

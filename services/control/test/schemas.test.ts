@@ -24,6 +24,12 @@ const INVALID: Record<SchemaName, Record<string, unknown>[]> = {
     { ...VALID.plan, criteria: [{ criterion: '1', tests: [] }] },
     { ...VALID.plan, criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-12/a.test.mts', name: 'a\nb' }] }] },
     { ...VALID.plan, files_to_change: ['/etc/passwd'] },
+    { ...VALID.plan, hold: { kind: 'blocked', reason: 'x' } },
+    { ...VALID.plan, hold: { kind: 'needs_answer' } },
+    { ...VALID.plan, hold: { kind: 'too_complex', reason: 'x'.repeat(301) } },
+    { ...VALID.plan, hold: { kind: 'too_complex', reason: 'x', model: 'x' } },
+    { ...VALID.plan, hold: 'needs_answer' },
+    { ...VALID.plan, hold: [] },
   ],
   route: [
     { ...VALID.route, rule: 'chosen' },
@@ -98,7 +104,7 @@ describe('every schema follows the house rules', () => {
   }
 
   it('has a version in every $id', () => {
-    assert.deepEqual(schemas.versions, { gate_verdict: '1', plan: '1', route: '2', review_verdict: '1' });
+    assert.deepEqual(schemas.versions, { gate_verdict: '1', plan: '2', route: '2', review_verdict: '1' });
   });
 
   it('names no model or vendor field in a model decision, and no free-form object', () => {
@@ -155,6 +161,12 @@ describe('nested model fields', () => {
     const inBasis = { ...base, findings: [{ ...findings[0], rests_on: { kind: 'acceptance_criterion', criterion: '1', model: 'x' } }] };
     assert.ok(schemas.validate('review_verdict', inBasis).length > 0);
   });
+  it('accepts a plan with a hold of each of the two kinds, and no other kind', () => {
+    const schema = JSON.parse(readFileSync(path.join(SCHEMA_DIR, SCHEMA_FILES.plan), 'utf8')) as { properties: { hold: { properties: { kind: { enum: string[] } } } } };
+    assert.deepEqual(schema.properties.hold.properties.kind.enum, ['needs_answer', 'too_complex']);
+    for (const kind of ['needs_answer', 'too_complex']) assert.deepEqual(schemas.validate('plan', { ...VALID.plan, hold: { kind, reason: 'The issue leaves the unit open.' } }), []);
+  });
+
   it('refuses a model field inside a planned test, and a field more inside a variant passed over', () => {
     const plan = { ...VALID.plan, criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/ROA-12/a.test.mts', name: 'a', model: 'x' }] }] };
     assert.ok(schemas.validate('plan', plan).some((e) => e.pointer === '/criteria/0/tests/0/(field)'));

@@ -497,12 +497,12 @@ class WhatTheRouterSaid(unittest.TestCase):
     def log(self):
         return [
             row(id=1, issue_key="ROA-50", stage="plan", outcome="planned", model="claude-opus-5-5", effort="high"),
-            routed(10, "ROA-51", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high"),
+            routed(10, "ROA-51", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high", route_hold="none"),
             routed(11, "ROA-51", "write", "no_choice", self.HAIKU, cost_usd=0.4, run_id="r11", verify_exit=0, review_outcome="pass", review_cost_usd=0.1, pr_number=8),
             routed(12, "ROA-52", "write", "default", ("kimi-k3", "high"), cost_usd=0.3, run_id="r12", verify_exit=1, outcome="failed", cause="check_failed"),
             routed(13, "ROA-53", "write", "error", route_detail="status 503: the loop is stopped", cost_usd=0.2, run_id="r13"),
             routed(14, "ROA-51", "write", "person", ask=self.LATER, cost_usd=0.2, run_id="r14"),
-            routed(15, "ROA-54", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high"),
+            routed(15, "ROA-54", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high", route_hold="none"),
             routed(16, "ROA-54", "write", "error", route_detail="no answer from the control service"),
         ]
 
@@ -551,6 +551,67 @@ class WhatTheRouterSaid(unittest.TestCase):
         self.assertIn("1 of the 10 planned issues: ROA-60.", whole)
         # run_log() leaves the handover row out once a later row took it up, and the takeover's row then stands for the ask.
         self.assertEqual(self.section([plan, takeover]), whole)
+
+    def test_no_plan_made_in_shadow_mode_held_says_so(self):
+        text = self.section(self.log())
+        self.assertIn("Of 2 plans made in shadow mode since the planner was told of the hold, none carried a hold.", text)
+        self.assertIn("a hold moves nothing and no person has overruled the router", text)
+
+    def test_the_holds_are_counted_by_kind_with_what_became_of_each_issue(self):
+        # The planner's push-back in shadow mode (D-151): the hold is in route_hold and route_hold_reason of a planned row, the
+        # tests are agreed as for any plan and the issue goes on to be written.
+        log = self.log() + [
+            routed(30, "ROA-70", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high", tests_tag="tests/ROA-70/v1",
+                   route_hold="needs_answer", route_hold_reason="The issue does not say which unit gusts are given in."),
+            routed(31, "ROA-70", "write", "no_choice", self.HAIKU, tests_tag="tests/ROA-70/v1", outcome="pull_request", pr_number=12, run_id="r31", cost_usd=0.4),
+            routed(32, "ROA-71", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high", tests_tag="tests/ROA-71/v1",
+                   route_hold="too_complex", route_hold_reason="A cache that spans runs and two operations."),
+            routed(33, "ROA-72", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high", tests_tag="tests/ROA-72/v1",
+                   route_hold="needs_answer", route_hold_reason="Which of two endpoints is meant."),
+            routed(34, "ROA-72", "write", "no_choice", self.HAIKU, tests_tag="tests/ROA-72/v1", outcome="failed", cause="check_failed", run_id="r34", cost_usd=0.3),
+        ]
+        text = self.section(log)
+        self.assertIn("Of 5 plans made in shadow mode since the planner was told of the hold, 3 carried a hold: 2 `needs_answer` and 1 `too_complex`.", text)
+        self.assertIn("| 30 | ROA-70 | `needs_answer` | pull request 12 |", text)
+        self.assertIn("| 32 | ROA-71 | `too_complex` | not written yet |", text)
+        self.assertIn("| 33 | ROA-72 | `needs_answer` | last write `failed` (`check_failed`) |", text)
+        # The planner's reason is a model's text and is not printed, and nothing is named but the kind.
+        for reason in ("gusts", "spans runs", "two endpoints"):
+            self.assertNotIn(reason, text)
+        self.assertNotIn(";", text)
+
+    def test_a_hold_on_a_row_that_was_not_planned_is_not_counted(self):
+        log = [routed(40, "ROA-80", "plan", "planner_reference", self.OPUS, outcome="failed", cause="tag_refused", route_hold="needs_answer", route_hold_reason="x"),
+               routed(41, "ROA-81", "plan", "planner_reference", self.OPUS, outcome="planned", route_hold="none", route_hold_reason="")]
+        self.assertIn("Of 1 plan made in shadow mode since the planner was told of the hold, none carried a hold.", self.section(log))
+
+    def test_a_shadow_plan_made_before_the_sentence_is_not_counted(self):
+        # Shadow mode ran before the planner was told of the hold (D-145, D-151). Its planned rows lack route_hold, or have it
+        # empty, and only a row with none or a kind was made by a planner that was told.
+        log = [routed(50, "ROA-90", "plan", "planner_reference", self.OPUS, outcome="planned"),
+               routed(51, "ROA-91", "plan", "planner_reference", self.OPUS, outcome="planned", route_hold=""),
+               routed(52, "ROA-92", "plan", "planner_reference", self.OPUS, outcome="planned", route_hold="none"),
+               routed(53, "ROA-93", "plan", "planner_reference", self.OPUS, outcome="planned", route_hold="too_complex", route_hold_reason="x")]
+        self.assertNotIn("route_hold", log[0])
+        text = self.section(log)
+        self.assertIn("Of 2 plans made in shadow mode since the planner was told of the hold, 1 carried a hold: 1 `too_complex`.", text)
+        self.assertIn("2 planned rows of shadow mode from before are left out.", text)
+        self.assertIn("| 53 | ROA-93 | `too_complex` | not written yet |", text)
+        for r in ("| 50 | ROA-90 | `", "| 51 | ROA-91 | `", "| 52 | ROA-92 | `"):
+            self.assertNotIn(r, text)
+
+    def test_with_only_plans_from_before_the_sentence_none_is_counted(self):
+        text = self.section([routed(50, "ROA-90", "plan", "planner_reference", self.OPUS, outcome="planned")])
+        self.assertIn("No plan has been made in shadow mode since the planner was told of the hold. 1 planned row of shadow mode from before is left out.", text)
+
+    def test_with_no_answer_of_the_router_the_page_says_no_hold_is_recorded(self):
+        text = self.section([row(id=1, issue_key="ROA-50", stage="plan", outcome="planned")])
+        self.assertIn("No plan has been made in shadow mode, so no hold of the planner is recorded (D-151).", text)
+
+    def test_the_pull_requests_and_the_reverted_changes_no_longer_say_the_push_back_is_not_built(self):
+        source = (HERE / "results.py").read_text()
+        self.assertNotIn("push-back (D-052) is not built", source)
+        self.assertNotIn("push-back is not built", source)
 
     def test_the_issues_that_count_towards_switching_on_are_named(self):
         text = self.section(self.log())

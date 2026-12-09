@@ -167,7 +167,7 @@ type KnownReviewRule = (typeof KNOWN_REVIEW_RULES)[number];
 export const VERDICT_FIELDS = ['outcome', 'next_attempt', 'findings', 'severity', 'rests_on', 'kind', 'criterion', 'file', 'name', 'rule', 'expected', 'observed', 'does', 'path', 'line', 'message'] as const;
 
 /** The fields of schemas/plan.schema.json, the only names a pointer may hold. scripts/test_plan_rules.py compares them with the schema. */
-export const PLAN_FIELDS = ['issue_key', 'difficulty', 'difficulty_reason', 'criteria', 'criterion', 'tests', 'file', 'name', 'files_to_change', 'steps'] as const;
+export const PLAN_FIELDS = ['issue_key', 'difficulty', 'difficulty_reason', 'criteria', 'criterion', 'tests', 'file', 'name', 'files_to_change', 'steps', 'hold', 'kind', 'reason'] as const;
 const MAX_ANSWER_TEXT = 1024 * 1024;
 const MAX_FINDINGS = 50;
 const MAX_POINTER = 256;

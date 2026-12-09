@@ -278,6 +278,36 @@ describe('the plan', () => {
     assert.deepEqual(findings({ ...plan, steps: Array.from({ length: 21 }, (_, i) => `Step ${String(i)}.`) }), [['/steps', 'maxItems', 'has more than 20 items']]);
     assert.deepEqual(findings({ ...plan, steps: [] }), [['/steps', 'minItems', 'has no items']]);
   });
+
+  // The planner's push-back (D-052, D-151): a hold with a kind from a fixed list and a reason. A plan with a hold is checked
+  // as every plan is, and the hold comes back in the value as it was given.
+  it('takes a plan with a hold of either kind and keeps the hold in the value', () => {
+    for (const kind of ['needs_answer', 'too_complex']) {
+      const held = { ...plan, hold: { kind, reason: 'The issue does not say which unit the answer is given in.' } };
+      const r = check(held);
+      assert.deepEqual(r.errors, [], kind);
+      assert.deepEqual(r.value, held, kind);
+    }
+  });
+
+  it('refuses a hold that is not of the accepted shape, and names the field', () => {
+    const findings = (hold: unknown): [string, string][] => check({ ...plan, hold }).errors.map((e) => [e.pointer, e.rule]);
+    assert.deepEqual(findings({ kind: 'too_hard', reason: 'x' }), [['/hold/kind', 'enum']]);
+    assert.deepEqual(findings({ kind: 'needs_answer' }), [['/hold/reason', 'required']]);
+    assert.deepEqual(findings({ reason: 'x' }), [['/hold/kind', 'required']]);
+    assert.deepEqual(findings({ kind: 'needs_answer', reason: 'x'.repeat(301) }), [['/hold/reason', 'maxLength']]);
+    assert.deepEqual(findings({ kind: 'needs_answer', reason: 'x', who: 'a person' }), [['/hold/(field)', 'additionalProperties']]);
+    assert.deepEqual(findings('needs_answer'), [['/hold', 'type']]);
+    assert.ok(findings({ kind: 'needs_answer', reason: '' }).some(([p, r]) => p === '/hold/reason' && r === 'minLength'));
+    assert.ok(findings({ kind: 'needs_answer', reason: 'a\u0007b' }).some(([p, r]) => p === '/hold/reason' && r === 'pattern'));
+    assert.equal(check({ ...plan, hold: null }).valid, false);
+  });
+
+  it('never repeats a hold\'s words in a finding', () => {
+    const r = check({ ...plan, hold: { kind: 'zq7marker', reason: 'zq7marker'.repeat(40) } });
+    assert.equal(r.valid, false);
+    assert.ok(!JSON.stringify(r.errors).includes('zq7marker'));
+  });
 });
 
 describe('the review verdict', () => {

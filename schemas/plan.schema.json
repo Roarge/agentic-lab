@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:schema:plan:1",
+  "$id": "urn:schema:plan:2",
   "title": "Plan",
   "description": "The plan for one issue: which named acceptance test checks each acceptance criterion, which files the change is expected to touch, and the steps of the change.",
   "type": "object",
@@ -54,6 +54,22 @@
       "minItems": 1,
       "maxItems": 20,
       "items": { "$ref": "#/$defs/line" }
+    },
+    "hold": {
+      "description": "Only when the issue should not go ahead as written: why, as one of two kinds and a reason.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": {
+          "description": "needs_answer when the issue cannot be planned soundly without an answer from a person, too_complex when the change is too complex for its implementer to make well alone.",
+          "enum": ["needs_answer", "too_complex"]
+        },
+        "reason": {
+          "description": "Why, in one or two plain sentences.",
+          "$ref": "#/$defs/reason"
+        }
+      }
     }
   },
   "$defs": {
