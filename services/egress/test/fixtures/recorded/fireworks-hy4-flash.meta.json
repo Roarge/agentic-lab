@@ -1,0 +1,39 @@
+{
+  "fixture": "fireworks-hy4-flash",
+  "recorded": true,
+  "provider": "fireworks",
+  "model": "accounts/fireworks/models/hy4-flash",
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": {
+      "model": "accounts/fireworks/models/hy4-flash",
+      "max_tokens": 32,
+      "stream": true,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Say hello in three words."
+        }
+      ]
+    },
+    "time_utc": "2026-12-09T12:27:38.110Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream"
+    }
+  },
+  "body_file": "fireworks-hy4-flash.sse",
+  "sha256": "3971f9459a286ed97a03cac4cc8cf7c11dd7e99551b24f96f24291eaadae199c",
+  "metered_by_proxy": {
+    "input": 27,
+    "output": 32,
+    "cache_read": 0,
+    "cache_write_5m": 0,
+    "cache_write_1h": 0
+  },
+  "cost_usd": "0.000010882",
+  "note": "Recorded through the egress proxy by scripts/record-streams.py. Only the content type of the response's headers is kept, and none of the request's."
+}

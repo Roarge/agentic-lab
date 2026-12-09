@@ -62,7 +62,8 @@ export const IGNORED = {
 // made, so that none is deployed before the first recording (D-140). Such a source may be without an export. It is
 // built and its code checked like any other, and once its export is there it is compared in full like any other. The
 // change that commits the first export takes the source off this list. Every other source needs its export.
-export const MADE_ONLY_TO_RECORD = ['record-a-stream.js'];
+// record-a-stream.js left the list with the first recording on 9 December 2026, when its export was committed.
+export const MADE_ONLY_TO_RECORD = [];
 
 // A run of backslashes before u and four hex digits. An odd run is an escape, an even one a backslash and then text.
 const SHORT_ESCAPE = /(\\+)u([0-9A-Fa-f]{4})/g;
@@ -201,8 +202,8 @@ export function codeProblems(source, graph) {
   return problems;
 }
 
-/** Every problem of the exports and sources under one root. */
-export function check(root = ROOT) {
+/** Every problem of the exports and sources under one root, with the sources that may be without an export. */
+export function check(root = ROOT, madeOnlyToRecord = MADE_ONLY_TO_RECORD) {
   const problems = [];
   const dir = path.join(root, 'workflows');
   const exports = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
@@ -220,7 +221,7 @@ export function check(root = ROOT) {
     }
     problems.push(...codeProblems(source, graph));
     if (!existsSync(path.join(dir, exportName))) {
-      if (MADE_ONLY_TO_RECORD.includes(source)) unexported.push(source);
+      if (madeOnlyToRecord.includes(source)) unexported.push(source);
       else problems.push(`${source}: no export named ${exportName}`);
       continue;
     }
