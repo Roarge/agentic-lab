@@ -100,20 +100,31 @@ ok('the settle sends the ref, the provider, the amount and the notes, and no cor
 // ------------------------------------------------------------ what the ledger counted, the row and the notice
 
 const planned = (refs, extra = {}) => ({ execution: 'e645', known: true, more: false, refs, started_at: '2026-12-09T10:10:00.000Z', too_old: false, status: 200, ...extra });
-const refsHere = [ref('anthropic', 'reserved', { reserved_usd: 0.02 }), ref('run', 'reserved', { reserved_usd: 5, model: 'writer-model' }), ref('review', 'settled', { reserved_usd: 1, spent_usd: 0.4 }), ref('fireworks', 'released', { released_usd: 0.5 })];
+// In the order the ledger lists them, which is the order they were reserved in: Plan the spend reserves its groups sorted
+// by name, so a provider's requests come first and the review's run before the writer's.
+const refsHere = [ref('anthropic', 'reserved', { reserved_usd: 0.02 }), ref('fireworks', 'released', { released_usd: 0.5 }), ref('review', 'settled', { reserved_usd: 1, spent_usd: 0.4, model: 'reviewer-model' }),
+  ref('run', 'reserved', { reserved_usd: 5, model: 'writer-model' })];
 const closings = [
   { ref: refsHere[0].ref, provider: 'anthropic', usd: 0.02, how: 'held' },
-  { ref: refsHere[1].ref, provider: 'anthropic', usd: 0.75, how: 'metered' },
+  { ref: refsHere[3].ref, provider: 'anthropic', usd: 0.75, how: 'metered' },
 ];
 const answers = [
   { statusCode: 200, body: { settled: true, ref: refsHere[0].ref, spent_usd: 0.02, notice_crossed_now: true } },
-  { statusCode: 200, body: { settled: true, ref: refsHere[1].ref, spent_usd: 0.75 } },
+  { statusCode: 200, body: { settled: true, ref: refsHere[3].ref, spent_usd: 0.75 } },
 ];
 let r = run(code('Read the settles'), { 'Plan the settles': planned(refsHere), 'Work out the settles': closings, 'Settle the holds': answers }, answers)[0].json;
 ok('the row counts what was held and what the ledger now counts, its own settles included', r.reserved_usd === 6.52 && r.settled_usd === 1.17 && r.settled_now === 2 && r.metered === 1 && r.open === '' && r.notice === 'anthropic', JSON.stringify(r));
 ok('the issue, the source and the writer\'s model come from the holds', r.issue_key === 'ABC-7' && r.source === 'loop' && r.model === 'writer-model' && r.any === true);
+// A replay's write holds the review's run first and the writer's after it, and the row names the writer's model, never the reviewer's.
+{
+  const replayRefs = [ref('review', 'reserved', { reserved_usd: 1, model: 'reviewer-model', source: 'replay' }), ref('run', 'reserved', { reserved_usd: 5, model: 'writer-model', source: 'replay' })];
+  const x = run(code('Read the settles'), { 'Plan the settles': planned(replayRefs) }, [planned([])])[0].json;
+  ok('the row of a replay\'s write names the writer\'s model, though the review\'s run was held first', x.model === 'writer-model' && x.source === 'replay', JSON.stringify(x.model));
+  const y = run(code('Read the settles'), { 'Plan the settles': planned([replayRefs[0]]) }, [planned([])])[0].json;
+  ok('and no model when only the review\'s run was held', y.model === '', JSON.stringify(y.model));
+}
 r = run(code('Read the settles'), { 'Plan the settles': planned(refsHere), 'Work out the settles': closings, 'Settle the holds': [answers[0], { statusCode: 503, body: {} }] }, [answers[0], { statusCode: 503, body: {} }])[0].json;
-ok('a settle the ledger did not take is named as open', r.settled_now === 1 && r.open === refsHere[1].ref + ' status 503' && r.settled_usd === 0.42);
+ok('a settle the ledger did not take is named as open', r.settled_now === 1 && r.open === refsHere[3].ref + ' status 503' && r.settled_usd === 0.42);
 r = run(code('Read the settles'), { 'Plan the settles': planned([ref('run', 'settled', { reserved_usd: 1, spent_usd: 1 })]) }, [planned([])])[0].json;
 ok('nothing to settle still gives one item with what the execution settled itself', r.any === true && r.settled_now === 0 && r.settled_usd === 1 && r.reserved_usd === 1);
 r = run(code('Read the settles'), { 'Plan the settles': planned([ref('run', 'reserved')], { too_old: true }) }, [{}])[0].json;

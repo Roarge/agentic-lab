@@ -318,7 +318,9 @@ return [{ json: {
   started_at: plan.started_at,
   issue_key: pickNote('issue_key'),
   source: pickNote('source'),
-  model: refs.filter((r) => r.kind === 'run').map((r) => r.model).find((x) => typeof x === 'string' && x !== '') || '',
+  // The model of the writer's or the planner's run, whose ref ends in -run. The review's hold is a run's too and is reserved
+  // first, so the first run's hold in the ledger's order would name the reviewer.
+  model: refs.filter((r) => r.kind === 'run' && String(r.ref).endsWith('-run')).map((r) => r.model).find((x) => typeof x === 'string' && x !== '') || '',
   settled_now: closing.length - open.length,
   metered,
   no_run: none,
