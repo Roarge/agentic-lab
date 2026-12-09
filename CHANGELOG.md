@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-10
+
+### Fixed
+
+- The README gives the workflow as 236 nodes in fourteen lanes with five triggers, as the export of 63cc316 holds, where it gave 217 in thirteen. It says that an execution takes a run slot before it holds anything, with the trial of `records/trials/2026-12-09-run-slots.md` (D-152, D-153), that a hand-back claims its issue without a slot (D-154), and that the planner's hold is built in shadow mode while holding the issue for a person is not (D-151, D-052). It links the reviewed controls of 9 December (D-146, D-147).
+
 ## 2026-12-09
 
 ### Added
