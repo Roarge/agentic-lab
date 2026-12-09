@@ -3711,7 +3711,7 @@ else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_all
 else if (noAnswer) {
   cause = 'run_no_answer';
   const last = log.reduce((a, e) => (a === null || Number(e.id) > Number(a.id) ? e : a), null);
-  detail = (wallClock ? 'the run reached its time limit, and ' : '') + 'the last of ' + (usage.requests && usage.requests.forwarded) + ' requests got '
+  detail = (wallClock ? 'the run reached its time limit, and ' : '') + 'the last logged of ' + (usage.requests && usage.requests.forwarded) + ' requests got '
     + (last && typeof last.status === 'number' ? 'status ' + last.status : 'no response')
     + (last && typeof last.status === 'number' && Array.isArray(last.flags) && last.flags.includes('upstream_timeout') ? ' and then ran out of time at the proxy' : '');
 }
