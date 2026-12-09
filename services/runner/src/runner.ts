@@ -36,7 +36,7 @@ import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDige
 import { capFindings, commitsBetween, type Finding, readCommits } from './inspect.js';
 import { CONFLICT_REF, DEFAULT_MARKER_SIZE, MERGE_REFUSALS, mergeDefault, MERGED_REF, type MergeOutcome, MergeRefused } from './merge.js';
 import type { Logger } from './log.js';
-import { armPrices, type ModelTable } from './models.js';
+import { armPrices, type ArmPrices, type ModelTable } from './models.js';
 import { pickStaticAddress } from './net.js';
 import {
   agentSpec,
@@ -51,6 +51,7 @@ import {
   proxySpec,
   NONCE_MOUNT,
   REPORTER_MOUNT,
+  streamClientSpec,
   TYPECHECK_SCRIPT_MOUNT,
   verifySpec,
   type Volume,
@@ -61,7 +62,7 @@ import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import { MODEL_ID, REVIEWER_ROLE, type MergeRequest, type ModelListRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { MODEL_ID, REVIEWER_ROLE, type MergeRequest, type ModelListRequest, type StreamRecordingRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
 import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, withTypeErrors, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 import { readTypecheck, TYPECHECK_IN_RUN_S, TYPECHECK_SCRIPT_FILE, TYPECHECK_STDOUT_MAX_BYTES, TYPECHECK_TIMEOUT_S, typecheckScript, type TypecheckOutcome } from './typecheck.js';
 
@@ -220,7 +221,7 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function newId(prefix: 'w' | 'r' | 'v' | 'm'): string {
+function newId(prefix: 'w' | 'r' | 'v' | 's' | 'm'): string {
   return `${prefix}${randomBytes(8).toString('hex')}`;
 }
 
@@ -495,6 +496,9 @@ export class Runner {
   readonly #models: ModelTable;
   /** Refs whose run start is being decided, so that two requests with one ref cannot both pass the check before either is recorded. */
   readonly #startingRefs = new Set<string>();
+  /** Refs a recording of a stream has used since the runner started, and whether one is under way (D-140). */
+  readonly #recordingRefs = new Set<string>();
+  #recording = false;
 
   constructor(
     config: Config,
@@ -1447,8 +1451,12 @@ export class Runner {
     };
   }
 
-  /** Whether a run was started under the ref. Run records outlive their workspace and a restart. */
+  /**
+   * Whether a run was started under the ref, or a stream recorded under it. Run records outlive their workspace and a
+   * restart, and the refs of recordings are kept in memory since the runner started (D-140).
+   */
   #refUsed(ref: string): boolean {
+    if (this.#recordingRefs.has(ref)) return true;
     for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) return true;
     return false;
   }
@@ -1754,6 +1762,130 @@ export class Runner {
     if (address === undefined) throw new Error('no free address for a proxy on the out network');
     this.#reservedAddresses.add(address);
     return address;
+  }
+
+  // ------------------------------------------------------------ recording a stream
+
+  /**
+   * Records one real response stream through the proxy (D-140). Under a
+   * reservation of the kind run, as a run is, the runner starts a proxy and
+   * arms it for one request to the model at the table's prices with the
+   * amount held as its cost cap, asks it to keep the next response, and
+   * starts a small client on the run network that sends one message with the
+   * prompt. The client holds no key and the proxy puts it on. The answer is
+   * the proxy's recording, its usage and the body that was sent. One at a
+   * time, and each ref once.
+   */
+  async recordStream(req: StreamRecordingRequest, key: Secret): Promise<Record<string, unknown>> {
+    const model = this.#models.modelFor(req);
+    if (model === undefined) {
+      key.forget();
+      throw new RunnerError(400, MODEL_NOT_IN_TABLE, 'model_not_in_table');
+    }
+    const ref = req.reservation_ref;
+    if (this.#recording) {
+      key.forget();
+      throw new RunnerError(409, 'a stream is being recorded already', 'recording_busy');
+    }
+    if (this.#startingRefs.has(ref) || this.#refUsed(ref)) {
+      key.forget();
+      throw refusal('reservation_used');
+    }
+    this.#recording = true;
+    this.#recordingRefs.add(ref);
+    try {
+      const provider = this.#config.upstreamProviders.get(req.upstream_host);
+      if (provider === undefined) throw new RunnerError(500, 'the upstream host has no provider in RUNNER_UPSTREAM_PROVIDERS');
+      const cap = capUnder(await this.#reservations.read(ref), provider);
+      return await this.#recordStream(req, key, armPrices({ prices: model.prices, ...(model.long_prompt === undefined ? {} : { long_prompt: model.long_prompt }) }, model), cap);
+    } finally {
+      key.forget();
+      this.#recording = false;
+    }
+  }
+
+  async #recordStream(req: StreamRecordingRequest, key: Secret, prices: ArmPrices, cap: number): Promise<Record<string, unknown>> {
+    const id = newId('s');
+    const prefix = `${this.#config.namePrefix}-${id}`;
+    const labels = { 'agentic-lab.runner': this.#config.instance, 'agentic-lab.run': id, 'agentic-lab.kind': 'run-network' };
+    const adminToken = randomBytes(32).toString('hex');
+    const body = JSON.stringify({ model: req.model, max_tokens: req.max_tokens, stream: true, messages: [{ role: 'user', content: req.prompt }] });
+    let networkId: string | null = null;
+    let proxyId: string | null = null;
+    let clientId: string | null = null;
+    let address: string | null = null;
+    try {
+      networkId = await createNetwork(this.#docker, `${prefix}-net`, labels);
+      if (!runNetworkIsolated(await inspectNetwork(this.#docker, networkId))) throw new Error('the run network has a host address on its bridge');
+      address = await this.#allocateProxyAddress();
+      proxyId = await createContainer(
+        this.#docker,
+        `${prefix}-proxy`,
+        proxySpec({ image: this.#config.egressImage, instance: this.#config.instance, run: id, runNetwork: `${prefix}-net`, outNetwork: this.#config.outNetwork, outAddress: address, adminToken, upstreamHost: req.upstream_host }),
+      );
+      await startContainer(this.#docker, proxyId);
+      let healthy = false;
+      for (let i = 0; i < 100 && !healthy; i++) {
+        try {
+          healthy = (await this.#admin(address, adminToken, 'GET', '/healthz', undefined, 2000)).status === 200;
+        } catch {
+          // not listening yet
+        }
+        if (!healthy) await sleep(200);
+      }
+      if (!healthy) throw new Error('the egress proxy did not become ready');
+      const priced: Record<string, unknown> = { ...prices.prices };
+      if (prices.long_prompt !== undefined) priced['long_prompt'] = prices.long_prompt;
+      const arm = {
+        upstream: req.upstream,
+        auth_header: req.auth_header,
+        key: key.reveal(),
+        allowed_betas: [],
+        models: { [req.model]: priced },
+        caps: { cost_usd: cap, requests: 1, max_in_flight: 1 },
+        upstream_timeout_ms: 90_000,
+      };
+      const armed = await this.#admin(address, adminToken, 'POST', '/arm', arm);
+      arm.key = '';
+      key.forget();
+      if (armed.status !== 200) throw new Error(`the egress proxy refused to arm (${String(armed.status)})`);
+      const recordingArmed = await this.#admin(address, adminToken, 'POST', '/recording', { responses: 1 });
+      if (recordingArmed.status !== 200) throw new Error(`the egress proxy refused to record (${String(recordingArmed.status)})`);
+      clientId = await createContainer(this.#docker, `${prefix}-client`, streamClientSpec({ image: this.#config.verifyImage, instance: this.#config.instance, run: id, network: `${prefix}-net`, body }));
+      await startContainer(this.#docker, clientId);
+      let exit: number | null = null;
+      try {
+        exit = await waitContainer(this.#docker, clientId, AbortSignal.timeout(120_000));
+      } catch {
+        await stopContainer(this.#docker, clientId, 2).catch(() => undefined);
+      }
+      const recording = await this.#admin(address, adminToken, 'GET', '/recording', undefined, 10_000);
+      const usage = await this.#admin(address, adminToken, 'GET', '/usage', undefined, 10_000);
+      const responses = isRecord(recording.json) && Array.isArray(recording.json['responses']) ? recording.json['responses'] : [];
+      const totals = isRecord(usage.json) && isRecord(usage.json['totals']) ? usage.json['totals'] : {};
+      const costUsd = typeof totals['cost_usd'] === 'string' ? totals['cost_usd'] : null;
+      this.#log('stream_recorded', { provider: this.#config.upstreamProviders.get(req.upstream_host) ?? null, client_exit: exit, responses: responses.length, cost_usd: costUsd });
+      return {
+        model: req.model,
+        request: { method: 'POST', path: '/v1/messages', body: JSON.parse(body) as unknown },
+        client_exit: exit,
+        recording: responses[0] ?? null,
+        usage: usage.status === 200 ? usage.json : null,
+        cost_usd: costUsd,
+      };
+    } catch (err) {
+      this.#log('stream_not_recorded', { message: err instanceof Error ? err.message.slice(0, 200) : 'unknown', client_started: clientId !== null });
+      // Before the client was made nothing can have been sent. After, whether the request reached the provider is not
+      // known, so the caller settles all it held.
+      if (clientId === null) throw new RunnerError(503, 'the stream could not be recorded, and nothing was sent', 'recording_not_started');
+      throw new RunnerError(503, 'the stream could not be recorded, and the request may have been sent', 'recording_failed');
+    } finally {
+      if (address !== null) await this.#admin(address, adminToken, 'POST', '/disarm', undefined, 10_000).catch(() => undefined);
+      if (clientId !== null) await removeContainer(this.#docker, clientId).catch(() => undefined);
+      if (proxyId !== null) await removeContainer(this.#docker, proxyId).catch(() => undefined);
+      if (address !== null) this.#reservedAddresses.delete(address);
+      if (networkId !== null) await removeNetwork(this.#docker, networkId).catch(() => undefined);
+    }
   }
 
   async #admin(address: string, token: string, method: string, route: string, body?: unknown, timeoutMs = 10_000, stop?: AbortSignal): Promise<{ status: number; json: unknown }> {

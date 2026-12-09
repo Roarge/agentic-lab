@@ -1,8 +1,10 @@
 // The export check, scripts/check-workflows.mjs, and the builder it compares with, workflows/build/graph.mjs. Each refusal
 // of the check is shown here on an export or a source that breaks it, so that a refusal that is taken out fails a case.
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { buildSource, inlineSource, stampSource, workflowStamp, WORKFLOW_SHA_MARK } from '../build/graph.mjs';
-import { check, compare, exportProblems, codeProblems, changedOnTheWay, IGNORED } from '../../scripts/check-workflows.mjs';
+import { check, compare, exportProblems, codeProblems, changedOnTheWay, IGNORED, MADE_ONLY_TO_RECORD } from '../../scripts/check-workflows.mjs';
 import { cases as counter } from './lib.mjs';
 
 const { ok, end } = counter();
@@ -13,7 +15,38 @@ const takes = (f) => { try { f(); return true; } catch (e) { return e.message; }
 // ---------------------------------------------------------------- the exports as they stand
 
 const today = check();
-ok('every export agrees with its source today, and all seven sources are compared', today.problems.length === 0 && today.compared === 7, today.problems.slice(0, 5).join(' | '));
+ok('every export agrees with its source today, and all seven sources with an export are compared', today.problems.length === 0 && today.compared === 7, today.problems.slice(0, 5).join(' | '));
+
+// A source made only to record (D-140) may be without its export until the first recording, and no other may.
+ok('the one source made only to record is Record a stream', JSON.stringify(MADE_ONLY_TO_RECORD) === '["record-a-stream.js"]');
+ok('and it is the one source without an export today', JSON.stringify(today.unexported) === '["record-a-stream.js"]');
+const mentions = (problems, part) => problems.some((p) => p.includes(part));
+const scratch = mkdtempSync(path.join(tmpdir(), 'check-workflows-'));
+const inScratch = (sources, exports = {}) => {
+  const root = mkdtempSync(path.join(scratch, 'root-'));
+  mkdirSync(path.join(root, 'workflows', 'src'), { recursive: true });
+  for (const [name, from] of Object.entries(sources)) copyFileSync(new URL(`../src/${from}`, import.meta.url), path.join(root, 'workflows', 'src', name));
+  for (const [name, json] of Object.entries(exports)) writeFileSync(path.join(root, 'workflows', name), JSON.stringify(json, null, 2));
+  return check(root);
+};
+const recordOnly = inScratch({ 'record-a-stream.js': 'record-a-stream.js' });
+ok('a source made only to record passes without its export, and is built and named as without one', recordOnly.problems.length === 0 && recordOnly.compared === 0
+  && JSON.stringify(recordOnly.unexported) === '["record-a-stream.js"]', recordOnly.problems.join(' | '));
+const otherName = inScratch({ 'record-a-stream.js': 'record-a-stream.js', 'record-another.js': 'record-a-stream.js' });
+ok('the same source under another name still needs its export', mentions(otherName.problems, 'record-another.js: no export named record-another.json') && otherName.problems.length === 1
+  && JSON.stringify(otherName.unexported) === '["record-a-stream.js"]', otherName.problems.join(' | '));
+const probeMissing = inScratch({ 'probe-a-writer.js': 'probe-a-writer.js' });
+ok('a deployed source without its export still fails', mentions(probeMissing.problems, 'probe-a-writer.js: no export named probe-a-writer.json') && probeMissing.unexported.length === 0);
+const recordGraph = buildSource(read('../src/record-a-stream.js'), 'record-a-stream.js');
+// n8n's layout gives each node a place when the source gives none, and an export holds those places.
+const recordExport = { name: recordGraph.name, nodes: clone(recordGraph.nodes).map((n, i) => (n.position === undefined ? { ...n, position: [i * 200, 0] } : n)), connections: clone(recordGraph.connections), settings: clone(recordGraph.settings) };
+const recordExported = inScratch({ 'record-a-stream.js': 'record-a-stream.js' }, { 'record-a-stream.json': recordExport });
+ok('once its export is there, it is compared in full like any other', recordExported.problems.length === 0 && recordExported.compared === 1 && recordExported.unexported.length === 0, recordExported.problems.join(' | '));
+const recordStale = clone(recordExport);
+recordStale.nodes[0].parameters = { ...recordStale.nodes[0].parameters, changed: true };
+const recordDiffers = inScratch({ 'record-a-stream.js': 'record-a-stream.js' }, { 'record-a-stream.json': recordStale });
+ok('and an export of it that differs from the source fails', mentions(recordDiffers.problems, `record-a-stream.js against record-a-stream.json: node '${recordStale.nodes[0].name}'.parameters.changed`), recordDiffers.problems.join(' | '));
+rmSync(scratch, { recursive: true, force: true });
 
 // ---------------------------------------------------------------- the rules of an export (scripts/export-workflow.py)
 

@@ -12,6 +12,7 @@ import {
   parseModelListRequest,
   parsePushRequest,
   parseRunRequest,
+  parseStreamRecordingRequest,
   parseTagRequest,
   parseTestsBeforeRequest,
   parseVerifyRequest,
@@ -95,6 +96,18 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
         // the answer's shape does not change.
         const unusual = Object.entries(body.texts).flatMap(([name, text]) => scanUnusualLetters(text).map((line) => ({ name, line })));
         send(res, 200, { findings, mixed_script: unusual });
+        return;
+      }
+      case 'POST /stream-recordings': {
+        // One real stream recorded through a proxy, under a reservation of the kind run (D-140).
+        const key = modelKeyFromHeaders(req.headers);
+        if (key === undefined) throw new HttpError(401, 'a model key is required in x-api-key or Authorization: Bearer');
+        try {
+          const body = parseStreamRecordingRequest(await readJson(req), allowedHosts);
+          send(res, 200, await runner.recordStream(body, key));
+        } finally {
+          key.forget();
+        }
         return;
       }
       case 'POST /model-lists': {

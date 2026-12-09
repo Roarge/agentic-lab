@@ -456,6 +456,33 @@
    "Wait for the writer": [["Note the run", 0], ["Run finished?", 1]]
   }
  },
+ "record-a-stream.js": {
+  "guards": {
+   "Anthropic model?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Prepare the recording\").first().json.provider }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "anthropic"}], "combinator": "and"},
+    "outputs": [[["Record with the Anthropic key", 0]], [["Record with the Fireworks key", 0]]]
+   },
+   "Budget held?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Anthropic model?", 0]], [["The answer", 0]]]
+   },
+   "Model known?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.known }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Reserve the budget", 0]], [["The answer", 0]]]
+   }
+  },
+  "before": {
+   "Assess the budget": [[["Budget held?", 0]]],
+   "Prepare the recording": [[["Model known?", 0]]]
+  },
+  "after": {
+   "Anthropic model?": [["Budget held?", 0]],
+   "Record with the Anthropic key": [["Anthropic model?", 0]],
+   "Record with the Fireworks key": [["Anthropic model?", 1]],
+   "Reserve the budget": [["Model known?", 0]],
+   "The answer": [["Budget held?", 1], ["Model known?", 1], ["Settle the budget", 0]]
+  }
+ },
  "report-closed-pull-requests.js": {
   "guards": {
    "Any closed?": {

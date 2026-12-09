@@ -34,6 +34,8 @@ The Anthropic SDKs do not retry the first two and do retry the third.
 | `GET /usage` | Token totals per price set and in all, exact cost, refusals by reason and by field name, unmetered, incomplete and client-closed responses, whether a cap was reached and by how much it was overshot, and one entry per forwarded request |
 | `POST /disarm` | Forgets the key, cuts requests in flight and refuses everything from then on |
 | `GET /healthz` | `{"status":"ok","state":...}` |
+| `POST /recording` | `{"responses": N, "seconds": S}`, N from 1 to 8 and S from 1 to 600, 300 when left out. The responses to the next N requests forwarded within S seconds are kept, see below. Refused with 409 once disarmed |
+| `GET /recording` | `{responses: [{path, model, status, content_type, bytes, truncated, complete, body_base64}], left}`. Each kept response is given once and then cleared |
 | `POST /models` | One shot, on a proxy that was never armed, and the proxy cannot be armed after it. Reads the provider's list of models (D-144). See below |
 
 Environment: `ADMIN_TOKEN` (per run, at least 32 characters), `ADMIN_BIND` (one IP address), `ALLOWED_UPSTREAM_HOSTS` (comma list, matched against the host and port of the upstream URL), `WRITER_BIND` (optional, one IP address), `WRITER_PORT`, `ADMIN_PORT`.
@@ -77,6 +79,10 @@ Usage is read from the JSON body or, for streams, from `message_start` and every
 A client that hangs up does not stop the charge, so the proxy keeps reading the upstream response to its end and meters it. The request counts as in flight until then. Only disarm and the upstream idle timeout cut an upstream response short.
 
 Cost is computed in integer pico-USD from token totals kept per price set. Cache writes whose lifetime the response does not state are priced at the one-hour rate and flagged. A response from a model that was not armed is priced at the highest armed price in each category and flagged.
+
+## Recording
+
+Off until `POST /recording` asks for it (D-140). The body of each kept response is stored as its bytes came from the upstream, up to 1 MiB, and 4 MiB across the responses not yet read, with `truncated` set when it was longer. Of the response's headers only the content type is kept, and nothing of the request but its path and model. `complete` says whether the response reached its end. Disarm stops recording and forgets what was kept, and the writer listener answers 404 on both routes. The runner uses it to record streams for the tests, through `POST /stream-recordings`.
 
 ## What it guarantees
 
