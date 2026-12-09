@@ -93,5 +93,19 @@ class Refuse(unittest.TestCase):
             self.assert_refused(changed(body_base64=base64.b64encode(body).decode(), bytes=len(body)))
 
 
+class Ledger(unittest.TestCase):
+    def test_an_open_hold_is_named_with_the_command_that_settles_it(self):
+        lines = record.ledger_lines("claude-haiku-5-5", {**ANSWER, "budget_open": "rec42-x-run", "settle_usd": 0.01})
+        self.assertEqual(lines, ["claude-haiku-5-5: the hold rec42-x-run is still open. Settle it by hand: scripts/ledger.py settle rec42-x-run anthropic 0.01"])
+
+    def test_a_hold_that_may_exist_is_named_for_a_look_in_the_ledger(self):
+        lines = record.ledger_lines("hy4-flash", {"outcome": "budget_unavailable", "provider": "fireworks", "budget_open": "", "budget_check": "rec43-y-run"})
+        self.assertEqual(len(lines), 1)
+        self.assertIn("scripts/ledger.py settle rec43-y-run fireworks 0", lines[0])
+
+    def test_nothing_to_do_when_settled(self):
+        self.assertEqual(record.ledger_lines("x", {**ANSWER, "budget_open": "", "budget_check": ""}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

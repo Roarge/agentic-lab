@@ -1,7 +1,7 @@
-// Source of the n8n workflow "Record a stream" (D-140). It records one real response stream from one configured model
+// Source of the n8n workflow "Record a stream" (D-140). It records one real response stream from the cheapest configured model of a provider
 // through the runner, which starts an egress proxy, arms it for one request and asks it to keep the response's bytes. The
 // request is a prompt of a few words with at most 32 tokens out. The workflow holds a small cap in the ledger first, under
-// a ref that says it is a run's, and settles what the proxy metered. scripts/record-streams.py calls it on a local
+// a ref that says it is a run's, and settles it as a run's hold is settled. scripts/record-streams.py calls it on a local
 // address, writes the streams as fixtures, and it is published only while that script runs. A node names its credential
 // by type and name, never by id (D-094).
 import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
@@ -53,6 +53,13 @@ const asked = $('Receive request').first().json.body || {};
 const modelId = typeof asked.model === 'string' ? asked.model : '';
 const model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;
 if (!model) return [{ json: { known: false, answer: { outcome: 'unknown_model', model: cut(modelId, 80) } } }];
+// Only the cheapest model of its provider is recorded: the lowest output price, then the lowest input price.
+const price = (m) => [Number(m.prices.output), Number(m.prices.input)];
+const cheaper = (a, b) => price(a)[0] < price(b)[0] || (price(a)[0] === price(b)[0] && price(a)[1] < price(b)[1]);
+const rivals = Object.values(config.models).filter((m) => m.provider === model.provider && m !== model);
+if (rivals.some((m) => cheaper(m, model) || (!cheaper(model, m) && !cheaper(m, model)))) {
+  return [{ json: { known: false, answer: { outcome: 'not_the_cheapest', model: cut(modelId, 80) } } }];
+}
 const startedAt = new Date().toISOString();
 const hold = {
   ref: 'rec' + $execution.id + '-' + startedAt.replace(/[^0-9T]/g, '').slice(0, 15) + '-run',
@@ -123,11 +130,14 @@ const a = $input.first().json || {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const ok = a.statusCode === 200 && b.allowed === true && b.ref === hold.ref && b.provider === hold.provider;
 const refused = a.statusCode === 409 && b.allowed === false;
+// Anything short of a confirmed hold ends the recording, and nothing is settled. A stopped loop answers 503 and holds
+// nothing, and settling then would spend under a ref that was never held. An answer that never came, or a 200 that
+// does not match, may hide a hold, which is named for a person to look up in the ledger.
+const unknown = !ok && (typeof a.statusCode !== 'number' || a.statusCode === 200);
 return [{ json: {
   ok,
-  cause: ok ? '' : (refused ? (b.line === 'month' ? 'budget_month' : 'budget_stop') : 'budget_unavailable'),
-  // An answer that never came, or a fault inside the ledger, may hide a hold that was made. It is closed like one that was confirmed.
-  lost: !ok && !refused && (typeof a.statusCode !== 'number' || a.statusCode >= 500 || a.statusCode === 200),
+  cause: ok ? '' : (refused ? (b.line === 'month' ? 'budget_month' : 'budget_stop') : (a.statusCode === 503 ? 'loop_stopped' : 'budget_unavailable')),
+  check_ref: unknown ? hold.ref : '',
 } }];`
     }
   }
@@ -203,8 +213,6 @@ const recordWithFireworks = node({
   }
 });
 
-// What the hold is settled with: what the proxy metered, nothing when the runner says nothing was sent, and all that was
-// held when a request may have been billed and its cost is not known.
 const closeTheBudget = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -215,41 +223,38 @@ const closeTheBudget = node({
       language: 'javaScript',
       jsCode: `// text.js: ran
 // text.js: cut
+// Reached only with a confirmed hold. It is settled as a run is: with what the proxy metered when it metered every
+// request, with nothing when the runner sent nothing, and otherwise with all that was held or the metered cost where
+// that is more.
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const prep = $('Prepare the recording').first().json;
 const hold = prep.hold;
-const budget = first('Assess the budget');
 const rec = first('Record with the Anthropic key') || first('Record with the Fireworks key');
 const body = rec && rec.body && typeof rec.body === 'object' ? rec.body : {};
 const code = typeof body.code === 'string' ? body.code : '';
-const recorded = Boolean(rec) && rec.statusCode === 200 && body.recording !== null && typeof body.recording === 'object';
-const none = !budget || (!budget.ok && !budget.lost);
+const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+const r = body.usage && typeof body.usage.requests === 'object' && body.usage.requests !== null ? body.usage.requests : null;
+const counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (r ? n(r[k]) : null));
+const unmetered = counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);
+const requests = r ? n(r.forwarded) : null;
+const cost = typeof body.cost_usd === 'string' && body.cost_usd !== '' ? Number(body.cost_usd) : NaN;
+const paid = Number.isFinite(cost) && cost > 0;
+const turnedAway = (status) => [400, 401, 403, 404, 409, 413, 415, 422, 429].includes(status);
 let usd = hold.usd;
-if (budget && budget.ok && rec && typeof rec.statusCode === 'number') {
-  const cost = Number(body.cost_usd);
-  const notSent = code.startsWith('reservation_') || ['ledger_unavailable', 'recording_not_started', 'recording_busy', 'model_not_in_table'].includes(code) || [400, 401, 404, 413, 415].includes(rec.statusCode);
-  if (rec.statusCode === 200 && typeof body.cost_usd === 'string' && Number.isFinite(cost) && cost >= 0) usd = cost;
-  else if (notSent) usd = 0;
+if (rec && typeof rec.statusCode === 'number') {
+  if (rec.statusCode < 200 || rec.statusCode > 299) {
+    const notSent = code.startsWith('reservation_') || ['ledger_unavailable', 'recording_not_started', 'recording_busy', 'model_not_in_table'].includes(code);
+    usd = notSent || turnedAway(rec.statusCode) ? 0 : hold.usd;
+  } else if (unmetered === 0 && paid) usd = cost;
+  else if (unmetered === 0 && cost === 0 && requests === 0) usd = 0;
+  else usd = Math.max(hold.usd, paid ? cost : 0);
 }
+const recorded = Boolean(rec) && rec.statusCode === 200 && body.recording !== null && typeof body.recording === 'object';
 const tokens = body.usage && body.usage.totals && typeof body.usage.totals.tokens === 'object' ? body.usage.totals.tokens : null;
 const answer = recorded
-  ? { outcome: 'recorded', model: prep.model_id, provider: prep.provider, api_model: prep.api_model, recorded_at: prep.started_at, request: body.request, client_exit: body.client_exit, recording: body.recording, metered: tokens, cost_usd: body.cost_usd }
-  : { outcome: none ? (budget ? budget.cause : 'not_recorded') : 'not_recorded', model: prep.model_id, provider: prep.provider, status: rec && typeof rec.statusCode === 'number' ? rec.statusCode : null, code: cut(code, 40), error: cut(typeof body.error === 'string' ? body.error : '', 300) };
-return [{ json: { none, settle: { ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, source: 'probe' }, answer } }];`
-    }
-  }
-});
-
-const somethingToSettle = ifElse({
-  version: 2.2,
-  config: {
-    name: 'Something to settle?',
-    parameters: {
-      conditions: {
-        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
-        conditions: [{ leftValue: expr('{{ $json.none === false }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
-        combinator: 'and'
-      }
+  ? { outcome: 'recorded', model: prep.model_id, provider: prep.provider, api_model: prep.api_model, recorded_at: prep.started_at, request: body.request, client_exit: body.client_exit, recording: body.recording, metered: tokens, requests_unmetered: unmetered, cost_usd: body.cost_usd }
+  : { outcome: 'not_recorded', model: prep.model_id, provider: prep.provider, status: rec && typeof rec.statusCode === 'number' ? rec.statusCode : null, code: cut(code, 40), error: cut(typeof body.error === 'string' ? body.error : '', 300) };
+return [{ json: { settle: { ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, source: 'probe' }, answer } }];`
     }
   }
 });
@@ -284,11 +289,16 @@ const theAnswer = node({
 // A hold that was not settled stays open in the ledger, and is settled by hand.
 const prep = $('Prepare the recording').first().json;
 if (!prep.known) return [{ json: prep.answer }];
+if (!ran('Close the budget')) {
+  // No hold was confirmed, so nothing was recorded or settled.
+  const budget = $('Assess the budget').first().json;
+  return [{ json: { outcome: budget.cause, model: prep.model_id, provider: prep.provider, budget_settled_usd: null, budget_open: '', budget_check: budget.check_ref } }];
+}
 const closing = $('Close the budget').first().json;
 const a = ran('Settle the budget') ? $('Settle the budget').first().json : null;
 const b = a && a.body && typeof a.body === 'object' ? a.body : {};
 const settled = Boolean(a) && a.statusCode === 200 && b.settled === true && b.ref === closing.settle.ref && typeof b.spent_usd === 'number';
-return [{ json: { ...closing.answer, budget_settled_usd: settled ? b.spent_usd : null, budget_open: closing.none === false && !settled ? closing.settle.ref : '' } }];`
+return [{ json: { ...closing.answer, budget_settled_usd: settled ? b.spent_usd : null, budget_open: settled ? '' : closing.settle.ref, settle_usd: closing.settle.usd, budget_check: '' } }];`
     }
   }
 });
@@ -306,7 +316,7 @@ const answer = node({
 });
 
 const reply = theAnswer.to(answer);
-const close = closeTheBudget.to(somethingToSettle.onTrue(settleTheBudget.to(reply)).onFalse(reply));
+const close = closeTheBudget.to(settleTheBudget.to(reply));
 
 export default workflow('record-a-stream', 'Record a stream', { executionOrder: 'v1' })
   .add(receiveRequest)
@@ -315,5 +325,5 @@ export default workflow('record-a-stream', 'Record a stream', { executionOrder: 
   .to(modelKnown
     .onTrue(reserveTheBudget.to(assessTheBudget).to(budgetHeld
       .onTrue(anthropicModel.onTrue(recordWithAnthropic.to(close)).onFalse(recordWithFireworks.to(close)))
-      .onFalse(close)))
+      .onFalse(reply)))
     .onFalse(reply));

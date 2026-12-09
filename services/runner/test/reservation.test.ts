@@ -19,7 +19,7 @@ import { capOf, RESERVATION_REFUSALS, Runner, RunnerError } from '../src/runner.
 import { Secret } from '../src/secret.js';
 import { createServer } from '../src/server.js';
 import { Store, type WorkspaceRecord } from '../src/store.js';
-import { parseRunRequest, type RunRequest } from '../src/validate.js';
+import { parseRunRequest, parseStreamRecordingRequest, type RunRequest } from '../src/validate.js';
 import { TEST_PRICES, tableJson, testTable } from './table.js';
 
 const dirs: string[] = [];
@@ -173,6 +173,16 @@ describe('a run and its reservation', () => {
     assert.equal(s.store.runs.get(id)?.provider, 'fireworks');
     await ended(s, id);
     await assert.rejects(s.runner.startRun(W2, request(s.config, 'f'), key()), refusedWith('reservation_used'));
+  });
+
+  it('refuses a ref a recording of a stream was started under, even one that failed (D-140)', async () => {
+    const s = await setup({ rec: HELD });
+    const recording = parseStreamRecordingRequest(
+      { reservation_ref: 'rec', upstream: 'https://api.anthropic.com', auth_header: 'x-api-key', model: 'claude-haiku-5-5', prompt: 'Say hello.', max_tokens: 8 },
+      s.config.allowedUpstreamHosts,
+    );
+    await assert.rejects(s.runner.recordStream(recording, key()), (err: unknown) => err instanceof RunnerError && err.code === 'recording_not_started');
+    await assert.rejects(s.runner.startRun(W1, request(s.config, 'rec'), key()), refusedWith('reservation_used'));
   });
 
   it('refuses a ref the ledger has never seen, and creates nothing', async () => {

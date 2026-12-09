@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, describe, it } from 'node:test';
 
-import { MAX_RECORDED_BYTES } from '../src/server.js';
+import { MAX_RECORDED_BYTES, MAX_RECORDED_TOTAL_BYTES } from '../src/server.js';
 import { admin, armBody, fixture, messageRequest, REAL_KEY, send, startFakeUpstream, startProxy, WRITER_HEADERS, type FakeUpstream, type RunningProxy } from './helpers.js';
 
 interface Recording {
@@ -106,9 +106,42 @@ describe('the recording arm', () => {
     assert.equal(got.responses[0]?.truncated, true);
   });
 
+  it('keeps no more than its total across the responses not yet read', async () => {
+    running = await startProxy([upstream.host]);
+    upstream.setHandler((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(Buffer.alloc(MAX_RECORDED_BYTES, 0x20));
+    });
+    assert.equal((await admin(running, 'POST', '/arm', armBody(upstream, { caps: { cost_usd: 1, requests: 10, max_in_flight: 1 } }))).status, 200);
+    assert.equal((await admin(running, 'POST', '/recording', { responses: 5 })).status, 200);
+    for (let i = 0; i < 5; i++) await post();
+    const got = await read(running);
+    assert.equal(got.responses.length, 5);
+    assert.equal(got.responses.reduce((sum, r) => sum + r.bytes, 0), MAX_RECORDED_TOTAL_BYTES);
+    assert.equal(got.responses[4]?.truncated, true);
+  });
+
+  it('forgets what it kept on disarm', async () => {
+    running = await startProxy([upstream.host]);
+    assert.equal((await admin(running, 'POST', '/arm', armBody(upstream))).status, 200);
+    assert.equal((await admin(running, 'POST', '/recording', { responses: 2 })).status, 200);
+    await post();
+    assert.equal((await admin(running, 'POST', '/disarm')).status, 200);
+    assert.deepEqual(await read(running), { responses: [], left: 0 });
+  });
+
+  it('stops recording when its time is up', async () => {
+    running = await startProxy([upstream.host]);
+    assert.equal((await admin(running, 'POST', '/arm', armBody(upstream))).status, 200);
+    assert.equal((await admin(running, 'POST', '/recording', { responses: 1, seconds: 1 })).status, 200);
+    await new Promise((r) => setTimeout(r, 1100));
+    await post();
+    assert.deepEqual(await read(running), { responses: [], left: 0 });
+  });
+
   it('refuses a count outside 1 to 8, another field, and a disarmed proxy, and is behind the admin token', async () => {
     running = await startProxy([upstream.host]);
-    for (const body of [{ responses: 0 }, { responses: 9 }, { responses: 1.5 }, { responses: '1' }, { responses: 1, keep_headers: true }, [1]]) {
+    for (const body of [{ responses: 0 }, { responses: 9 }, { responses: 1.5 }, { responses: '1' }, { responses: 1, keep_headers: true }, { responses: 1, seconds: 0 }, { responses: 1, seconds: 601 }, [1]]) {
       assert.equal((await admin(running, 'POST', '/recording', body)).status, 400, JSON.stringify(body));
     }
     assert.equal((await admin(running, 'POST', '/recording', { responses: 1 }, 'wrong-token-wrong-token-wrong-token')).status, 401);

@@ -1399,8 +1399,12 @@ export class Runner {
     }
   }
 
-  /** Whether a run was started under the ref. Run records outlive their workspace and a restart. */
+  /**
+   * Whether a run was started under the ref, or a stream recorded under it. Run records outlive their workspace and a
+   * restart, and the refs of recordings are kept in memory since the runner started (D-140).
+   */
   #refUsed(ref: string): boolean {
+    if (this.#recordingRefs.has(ref)) return true;
     for (const run of this.#store.runs.values()) if (run.reservation_ref === ref) return true;
     return false;
   }
@@ -1731,7 +1735,7 @@ export class Runner {
       key.forget();
       throw new RunnerError(409, 'a stream is being recorded already', 'recording_busy');
     }
-    if (this.#startingRefs.has(ref) || this.#refUsed(ref) || this.#recordingRefs.has(ref)) {
+    if (this.#startingRefs.has(ref) || this.#refUsed(ref)) {
       key.forget();
       throw refusal('reservation_used');
     }

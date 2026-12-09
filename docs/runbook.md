@@ -311,15 +311,21 @@ The router answers from `config/generated/routing-table.json` as it was when the
 
 ## Recording the streams the proxy's tests read
 
-Recording calls each provider once, so a person runs it, after the change that brings the tooling is on main (D-140). It costs a few dozen tokens on `claude-haiku-5-5` and on `hy4-flash`, under a hold of one cent each.
+Recording calls each provider once, so a person runs it, after the change that brings the tooling is on main (D-140). It costs a few dozen tokens on `claude-haiku-5-5` and on `hy4-flash`, the cheapest model of each provider and the only ones the workflow takes, under a hold of one cent each. The loop's stop switch is left alone: a stopped loop makes the control service refuse every hold, and the recording then ends with nothing held.
 
-1. Stop the loop with `scripts/loop-switch.py stop "recording streams"`, or wait until no execution is running, since runs go one at a time.
-2. `scripts/build-images.sh`, then `docker compose up -d socket-proxy runner`, so the runner and the proxy it starts know the recording routes.
-3. Import `workflows/src/record-a-stream.js` as the workflow `Record a stream`. Set `Anthropic account` on `Record with the Anthropic key` and `Bearer Auth account` on `Record with the Fireworks key`, give `Receive request` a path of its own and publish it.
-4. `RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py`. It prints each fixture it wrote, its cost and what was settled, and exits with 1 when a model was not recorded or a hold is still open.
-5. Unpublish `Record a stream`, and start the loop again if it was stopped.
-6. Read `scripts/ledger.py show`. A hold the script named as open is settled by hand with the cost it printed, or with the whole cent when it printed none.
-7. Read each `.sse` under `services/egress/test/fixtures/recorded/` before committing it, then run the egress tests. A recorded stream on which `test/recorded.test.ts` fails is a fault in the meter, to be fixed in the same change as the recording.
+1. Unpublish `Issue to pull request`.
+2. Wait until no execution of it is running.
+3. `scripts/build-images.sh`.
+4. `docker compose up -d socket-proxy runner`, so the runner and the proxy it starts know the recording routes.
+5. Create the workflow `Record a stream` from the output of `node workflows/build/inline.mjs workflows/src/record-a-stream.js`, never from the source as it stands, since its Code nodes name helpers that the build writes out.
+6. Set `Anthropic account` on `Record with the Anthropic key` and `Bearer Auth account` on `Record with the Fireworks key`, give `Receive request` a path of its own, kept out of the repository, and publish the workflow.
+7. `RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py`. It prints each fixture it wrote, its cost and what was settled. It exits with 1 when a model was not recorded or the ledger needs a hand, and prints the command for that.
+8. Unpublish `Record a stream`.
+9. Publish `Issue to pull request` again.
+10. Settle by hand each hold the script named, with the command it printed, which has the form `scripts/ledger.py settle <ref> <provider> <usd>`. A hold it names as not answered is looked up first with `scripts/ledger.py open`, and settled at 0 only when it is there.
+11. Read both files of each fixture under `services/egress/test/fixtures/recorded/`, the `.sse` and the `.meta.json`.
+12. `docker build -f services/egress/Dockerfile --target test .` A recorded stream on which `test/recorded.test.ts` fails is a fault in the meter, to be fixed in the same change as the recording.
+13. Export `Record a stream` with `scripts/export-workflow.py`, run `node scripts/check-workflows.mjs`, and commit the export with the fixtures.
 
 ## Not built yet
 

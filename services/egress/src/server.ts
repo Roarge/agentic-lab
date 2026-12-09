@@ -298,9 +298,15 @@ interface Recorded {
   complete: boolean;
 }
 
-/** The most responses one call of POST /recording may ask for, and the most bytes kept of one response. */
+/**
+ * The most responses one call of POST /recording may ask for, the most bytes kept of one response and of all those
+ * not yet read, and the longest and the default time an arm of the recording lasts.
+ */
 export const MAX_RECORDED_RESPONSES = 8;
 export const MAX_RECORDED_BYTES = 1024 * 1024;
+export const MAX_RECORDED_TOTAL_BYTES = 4 * 1024 * 1024;
+export const MAX_RECORDING_SECONDS = 600;
+export const DEFAULT_RECORDING_SECONDS = 300;
 
 export function createEgressProxy(options: EgressOptions): EgressProxy {
   if (options.adminToken.length < 32 || !/^[\x21-\x7e]+$/.test(options.adminToken)) {
@@ -318,7 +324,13 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
   let loggedCap = false;
   // The recording arm (D-140): how many of the next responses to keep, and those kept and not yet read.
   let recordLeft = 0;
+  let recordUntil = 0;
+  let recordedBytes = 0;
   const recorded: Recorded[] = [];
+  const recordingLeft = (): number => {
+    if (recordLeft > 0 && Date.now() >= recordUntil) recordLeft = 0;
+    return recordLeft;
+  };
 
   function refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: RefusalReason, name?: string): void {
     refusals.add(reason, name);
@@ -523,7 +535,7 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     const started = performance.now();
     const time = new Date().toISOString();
     let recording: Recorded | undefined;
-    if (recordLeft > 0) {
+    if (recordingLeft() > 0) {
       recordLeft -= 1;
       recording = { path: call.path, model: call.model, status: null, contentType: null, chunks: [], bytes: 0, truncated: false, complete: false };
     }
@@ -620,7 +632,8 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       if (encoded) flags.push('response_encoded');
       if (meterFault) flags.push('meter_fault');
 
-      if (recording !== undefined) {
+      // A recording that ends after disarm is dropped, as disarm cleared the rest.
+      if (recording !== undefined && state !== 'disarmed') {
         recording.complete = outcome === 'completed';
         recorded.push(recording);
         log('response_recorded', { id, bytes: recording.bytes, truncated: recording.truncated, complete: recording.complete });
@@ -749,11 +762,12 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       }
 
       up.on('data', (chunk: Buffer) => {
-        if (recording !== undefined && !recording.truncated) {
-          const room = MAX_RECORDED_BYTES - recording.bytes;
+        if (recording !== undefined && !recording.truncated && state !== 'disarmed') {
+          const room = Math.max(0, Math.min(MAX_RECORDED_BYTES - recording.bytes, MAX_RECORDED_TOTAL_BYTES - recordedBytes));
           const kept = chunk.length <= room ? chunk : chunk.subarray(0, room);
           recording.chunks.push(Buffer.from(kept));
           recording.bytes += kept.length;
+          recordedBytes += kept.length;
           if (kept.length < chunk.length) recording.truncated = true;
         }
         if (streamMeter !== undefined && !meterFault) {
@@ -909,10 +923,12 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
   }
 
   /**
-   * POST /recording with {"responses": N}: the next N responses the writer
-   * listener forwards are kept, body bytes as they came and the content type,
-   * and no other header of the response and nothing of the request. Off
-   * until asked, and a second call sets the count again. Refused after disarm.
+   * POST /recording with {"responses": N, "seconds": S}: the responses to
+   * the next N requests the writer listener forwards within S seconds
+   * (default 300) are kept, body bytes as they came and the content type, and
+   * no other header of the response and nothing of the request. Off until
+   * asked, and a second call sets the count and the time again. Refused after
+   * disarm, which clears what was kept.
    */
   async function armRecording(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (state === 'disarmed') {
@@ -935,20 +951,25 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       sendJson(res, 400, { errors: ['body is not valid JSON'] });
       return;
     }
-    const responses = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>)['responses'] : undefined;
-    const known = typeof parsed === 'object' && parsed !== null && Object.keys(parsed).every((k) => k === 'responses');
-    if (!known || typeof responses !== 'number' || !Number.isInteger(responses) || responses < 1 || responses > MAX_RECORDED_RESPONSES) {
-      sendJson(res, 400, { errors: [`responses must be a whole number from 1 to ${String(MAX_RECORDED_RESPONSES)}, and the only field`] });
+    const fields = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+    const responses = fields?.['responses'];
+    const seconds = fields?.['seconds'] ?? DEFAULT_RECORDING_SECONDS;
+    const whole = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max;
+    if (fields === null || !Object.keys(fields).every((k) => k === 'responses' || k === 'seconds') || !whole(responses, MAX_RECORDED_RESPONSES) || !whole(seconds, MAX_RECORDING_SECONDS)) {
+      sendJson(res, 400, { errors: [`responses must be a whole number from 1 to ${String(MAX_RECORDED_RESPONSES)}, seconds one from 1 to ${String(MAX_RECORDING_SECONDS)}, and no other field`] });
       return;
     }
     recordLeft = responses;
-    log('recording_armed', { responses });
-    sendJson(res, 200, { state, responses });
+    recordUntil = Date.now() + seconds * 1000;
+    log('recording_armed', { responses, seconds });
+    sendJson(res, 200, { state, responses, seconds });
   }
 
   /** GET /recording: the responses kept so far, each once. They are cleared as they are read. */
   function readRecording(res: http.ServerResponse): void {
-    const out = recorded.splice(0, recorded.length).map((r) => ({
+    const taken = recorded.splice(0, recorded.length);
+    for (const r of taken) recordedBytes -= r.bytes;
+    const out = taken.map((r) => ({
       path: r.path,
       model: r.model,
       status: r.status,
@@ -958,12 +979,15 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       complete: r.complete,
       body_base64: Buffer.concat(r.chunks, r.bytes).toString('base64'),
     }));
-    log('recording_read', { responses: out.length, left: recordLeft });
-    sendJson(res, 200, { responses: out, left: recordLeft });
+    const left = recordingLeft();
+    log('recording_read', { responses: out.length, left });
+    sendJson(res, 200, { responses: out, left });
   }
 
   function disarm(): void {
     recordLeft = 0;
+    recorded.length = 0;
+    recordedBytes = 0;
     if (state === 'disarmed') return;
     state = 'disarmed';
     config?.key.forget();

@@ -4,7 +4,8 @@
   RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py [model id ...]
 
 The n8n workflow `Record a stream` answers on that URL while it is published.
-For each model, `claude-haiku-5-5` and `hy4-flash` when none is named, it holds
+For each model, `claude-haiku-5-5` and `hy4-flash` when none is named, the
+cheapest of each provider and the only ones the workflow takes, it holds
 one cent in the ledger as a run's, asks the runner to start an egress proxy,
 arm it for one request and keep the response's bytes, sends a prompt of a few
 words with at most 32 tokens out through the proxy, settles what the proxy
@@ -97,6 +98,19 @@ def write(answer, out=OUT):
     return sse, meta_file
 
 
+def ledger_lines(model, answer):
+    """What a person has to do in the ledger after this answer, as lines to print."""
+    if not isinstance(answer, dict):
+        return []
+    lines = []
+    if answer.get("budget_open"):
+        usd = answer.get("settle_usd")
+        lines.append(f"{model}: the hold {answer['budget_open']} is still open. Settle it by hand: scripts/ledger.py settle {answer['budget_open']} {answer.get('provider')} {usd if usd is not None else 0.01}")
+    if answer.get("budget_check"):
+        lines.append(f"{model}: the ledger did not answer the hold {answer['budget_check']}. Look it up with scripts/ledger.py open, and when it is held, settle it at 0, as nothing was sent: scripts/ledger.py settle {answer['budget_check']} {answer.get('provider')} 0")
+    return lines
+
+
 def ask(url, model):
     req = urllib.request.Request(url, data=json.dumps({"model": model}).encode(), headers={"Content-Type": "application/json"}, method="POST")
     try:
@@ -115,11 +129,11 @@ def main():
     for model in models:
         try:
             answer = ask(url, model)
+            for line in ledger_lines(model, answer):
+                print(line, file=sys.stderr)
+                failed = True
             sse, meta = write(answer)
             print(f"{model}: {sse.relative_to(ROOT)} ({sse.stat().st_size} bytes), USD {answer.get('cost_usd')}, settled {answer.get('budget_settled_usd')}")
-            if answer.get("budget_open"):
-                print(f"{model}: the hold {answer['budget_open']} is still open in the ledger. Settle it by hand.")
-                failed = True
         except Refused as e:
             print(f"{model}: {e}", file=sys.stderr)
             failed = True
