@@ -852,19 +852,28 @@ def became_of_hold(plan, live):
 
 def held_plans(out, rows, live):
     """The planner's holds in shadow mode (D-052, D-151), counted on the planned rows by kind, each with what became of its
-    issue. A hold moves nothing in shadow mode, so the issue was written as any other."""
-    plans = [r for r in rows if r["stage"] == "plan" and r.get("outcome") == "planned"]
+    issue. A hold moves nothing in shadow mode, so the issue was written as any other. A planned row of shadow mode whose
+    planner was told of the hold has route_hold at none or a kind. One from before the sentence lacks the column or has it
+    empty, and is left out, since its planner could not have held."""
+    shadow = [r for r in rows if r["stage"] == "plan" and r.get("outcome") == "planned"]
+    plans = [r for r in shadow if r.get("route_hold") in ("none",) + HOLD_KINDS]
+    before = len(shadow) - len(plans)
+    left_out = (f" {count(before, 'planned row', 'planned rows')} of shadow mode from before {'is' if before == 1 else 'are'} left out." if before else "")
     held = [r for r in plans if r.get("route_hold") in HOLD_KINDS]
     intro = ("In shadow mode the planner is told that it may add a hold to its plan when the issue should not go ahead as written, "
              "of the kind `needs_answer` or `too_complex`, with a reason. Its tests are agreed as for any plan and the issue goes on to be "
              "written, so a hold moves nothing and no person has overruled the router. Moving a held issue to Backlog, the comment that "
              "says why and the label `Go ahead` come with mode on (D-151). ")
+    if not plans:
+        out += [intro + "No plan has been made in shadow mode since the planner was told of the hold." + left_out, ""]
+        return
     if not held:
-        out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode, none carried a hold.", ""]
+        out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode since the planner was told of the hold, none carried a hold."
+                + left_out, ""]
         return
     kinds = " and ".join(f"{sum(1 for r in held if r['route_hold'] == k)} `{k}`" for k in HOLD_KINDS if any(r["route_hold"] == k for r in held))
-    out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode, {len(held)} carried a hold: {kinds}. The planner's "
-            "reason is in the row's `route_hold_reason` and is not printed here.", ""]
+    out += [intro + f"Of {count(len(plans), 'plan', 'plans')} made in shadow mode since the planner was told of the hold, {len(held)} carried a "
+            f"hold: {kinds}." + left_out + " The planner's reason is in the row's `route_hold_reason` and is not printed here.", ""]
     out += table(["Row", "Issue", "Kind", "What became of it"],
                  [[r["id"], r["issue_key"], f"`{r['route_hold']}`", became_of_hold(r, live)] for r in held]) + [""]
 

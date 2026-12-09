@@ -45,7 +45,7 @@ const BANDS = [
     },
     {
       title: 'Route',
-      text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the prompts, the branch and what Linear is told stay as they are with the router off, and no route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and a live plan, write or update under it stops here.',
+      text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the branch and what Linear is told stay as they are with the router off, and so do the prompts, except that a planner is told it may add a hold to its plan (D-151). No route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and a live plan, write or update under it stops here.',
       rows: [['Ask the router?', 'Compose the route ask', 'Ask the router', 'Weigh the route']]
     },
     {
@@ -6264,15 +6264,18 @@ const returned = pick.may_return === true && !replay && returning.includes(cause
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
   : (cause ? 'failed' : handing ? 'review_due' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 // The planner's hold (D-052, D-151): on a planned row in shadow mode, the kind and the planner's reason from the plan the
-// control service took, the reason without the characters that hide or turn text. The tests were agreed and tagged as for any
-// plan, and the outcome, the cause and the report are those of any plan, so the hold moves nothing. It goes into the row and
-// nowhere else. Moving a held issue to Backlog, the comment that says why and the label Go ahead come with mode on (D-145).
+// control service took, the reason without the characters that hide or turn text, or none when the plan has no hold, so that
+// the row says the planner was told of the hold. The tests were agreed and tagged as for any plan, and the outcome, the cause
+// and the report are those of any plan, so the hold moves nothing. It goes into the row and nowhere else. Moving a held issue
+// to Backlog, the comment that says why and the label Go ahead come with mode on (D-145).
 const HOLD_KINDS = ['needs_answer', 'too_complex'];
 const hold = (() => {
   if (outcome !== 'planned' || route.route_mode !== 'shadow' || !planCheck || !planCheck.ok) return null;
   let p = null;
   try { p = JSON.parse(planCheck.plan); } catch (e) { p = null; }
-  const h = p && typeof p === 'object' ? p.hold : null;
+  if (!p || typeof p !== 'object') return null;
+  if (!('hold' in p)) return { kind: 'none', reason: '' };
+  const h = p.hold;
   if (!h || typeof h !== 'object' || !HOLD_KINDS.includes(h.kind) || typeof h.reason !== 'string') return null;
   return { kind: h.kind, reason: cut(clean(h.reason).trim(), 300) };
 })();
@@ -6837,7 +6840,7 @@ const row = {
   provider_away: providerAway,
   providers_answered: providersAnswered,
   ...route,
-  // The planner's hold in shadow mode, its kind and reason, or empty (D-151).
+  // The planner's hold on a planned row in shadow mode, its kind and reason, or none and no reason, and otherwise empty (D-151).
   route_hold: hold ? hold.kind : '',
   route_hold_reason: hold ? hold.reason : '',
   config_sha: base.config_sha,

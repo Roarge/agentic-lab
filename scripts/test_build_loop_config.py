@@ -609,7 +609,7 @@ class PlannerHold(unittest.TestCase):
         good = "Add `hold` with `needs_answer` or `too_complex` and a reason of at most 300 characters.\n"
         build.hold_prompt({"planner_hold": good})
         for text in (good.replace("`too_complex`", "`too_big`"), good.replace("`needs_answer` or ", ""), good.replace("300", "200"),
-                     good.replace("`hold`", "a hold"), good + "Or `not_now`.\n", ""):
+                     good.replace("`hold`", "a hold"), good + "Or `not_now`.\n", good + "Or `later`.\n", ""):
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as caught:
                     build.hold_prompt({"planner_hold": text})

@@ -132,8 +132,11 @@ ok('a plan with a hold is a planned row whose tests were tagged, as any plan', h
   && heldRecord.row.tests_tag === planShadow.tag_next, shown([heldRecord.outcome, heldRecord.cause, heldRecord.row.tests_tag]));
 ok('its row names the kind of hold and the planner\'s reason', heldRecord.row.route_hold === 'needs_answer' && heldRecord.row.route_hold_reason === REASON,
   shown([heldRecord.row.route_hold, heldRecord.row.route_hold_reason]));
-ok('a plan without a hold has both columns, empty', 'route_hold' in plainRecord.row && 'route_hold_reason' in plainRecord.row && plainRecord.row.route_hold === ''
-  && plainRecord.row.route_hold_reason === '', shown([plainRecord.row.route_hold, plainRecord.row.route_hold_reason]));
+// A planned row in shadow mode says none when its plan has no hold, so that the page can tell a plan whose planner was told
+// of the hold from one made before the sentence, which has the column empty or lacks it.
+ok('a plan without a hold made in shadow mode says none, with no reason', 'route_hold' in plainRecord.row && 'route_hold_reason' in plainRecord.row
+  && plainRecord.row.route_hold === 'none' && plainRecord.row.route_hold_reason === '', shown([plainRecord.row.route_hold, plainRecord.row.route_hold_reason]));
+ok('none is no kind of the schema, so it cannot be taken for a hold', !KINDS.includes('none'));
 const without = (r, ...keys) => { const out = { ...r, row: { ...r.row } }; delete out.row.finished_at; for (const k of keys) delete out.row[k]; return out; };
 ok('apart from the plan it holds and the two columns, the row and the report of a held plan are those of a plan without one',
   same(without(heldRecord, 'plan', 'route_hold', 'route_hold_reason'), without(plainRecord, 'plan', 'route_hold', 'route_hold_reason')), shown([heldRecord.report, plainRecord.report]));
@@ -147,11 +150,16 @@ const hidden = 'Which unit​ is meant‮ for gusts?⁦';
 const cleaned = recordOf(ranPlan(SHADOW, checkOf({ statusCode: 200, body: { valid: true, errors: [], value: { ...PLAN, hold: { kind: 'needs_answer', reason: hidden } } } })));
 ok('the reason is kept without the characters that hide or turn text', cleaned.row.route_hold_reason === 'Which unit is meant for gusts?', shown(cleaned.row.route_hold_reason));
 const offRecord = recordOf(ranPlan(OFF, heldCheck));
+const offPlain = recordOf(ranPlan(OFF, plainCheck));
+ok('with the router off a plan without a hold leaves both columns empty, not none', offPlain.outcome === 'planned' && offPlain.row.route_hold === '' && offPlain.row.route_hold_reason === '',
+  shown([offPlain.row.route_hold, offPlain.row.route_hold_reason]));
 ok('with the router off a hold is not recorded, since the planner was not told of it', offRecord.outcome === 'planned' && offRecord.row.route_hold === '' && offRecord.row.route_hold_reason === '',
   shown([offRecord.row.route_hold, offRecord.row.route_hold_reason]));
 const strange = recordOf(ranPlan(SHADOW, { ...heldCheck, plan: JSON.stringify({ ...PLAN, hold: { kind: 'later', reason: REASON } }) }));
 ok('a kind outside the two is not recorded', strange.row.route_hold === '' && strange.row.route_hold_reason === '', shown(strange.row.route_hold));
 const untagged = recordOf(ranPlan(SHADOW, heldCheck, { 'Check the tag': { ok: false, cause: 'tag_refused', detail: 'status 409', tag: '' } }));
+const untaggedPlain = recordOf(ranPlan(SHADOW, plainCheck, { 'Check the tag': { ok: false, cause: 'tag_refused', detail: 'status 409', tag: '' } }));
+ok('nor none, when it had no hold', untaggedPlain.outcome === 'failed' && untaggedPlain.row.route_hold === '', shown(untaggedPlain.row.route_hold));
 ok('a planning that did not end planned records no hold', untagged.outcome === 'failed' && untagged.row.route_hold === '' && untagged.row.route_hold_reason === '',
   shown([untagged.outcome, untagged.row.route_hold]));
 

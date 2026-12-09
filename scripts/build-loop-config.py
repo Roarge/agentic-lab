@@ -252,7 +252,7 @@ def hold_prompt(prompts):
     kinds = hold["properties"]["kind"]["enum"]
     most = schema["$defs"]["reason"]["maxLength"]
     text = prompts.get("planner_hold", "")
-    named = set(re.findall(r"`([a-z]+(?:_[a-z]+)+)`", text))
+    named = set(re.findall(r"`([a-z_]+)`", text)) - {"hold", "kind", "reason"}
     if "`hold`" not in text or any(f"`{k}`" not in text for k in kinds) or named - set(kinds) or str(most) not in text:
         fail(f"prompts/planner.hold.md: must name `hold`, each kind of the plan schema's hold ({', '.join(kinds)}) and no other, and the limit of {most} characters")
 
