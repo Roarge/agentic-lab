@@ -1,0 +1,39 @@
+{
+  "fixture": "anthropic-claude-haiku-5-5",
+  "recorded": true,
+  "provider": "anthropic",
+  "model": "claude-haiku-5-5",
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "body": {
+      "model": "claude-haiku-5-5",
+      "max_tokens": 32,
+      "stream": true,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Say hello in three words."
+        }
+      ]
+    },
+    "time_utc": "2026-12-09T12:27:34.930Z"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/event-stream; charset=utf-8"
+    }
+  },
+  "body_file": "anthropic-claude-haiku-5-5.sse",
+  "sha256": "adb6d70a94c258233cd0843e414973ed9b044f9c714c97ea876ccf0a87d7dfe1",
+  "metered_by_proxy": {
+    "input": 16,
+    "output": 13,
+    "cache_read": 0,
+    "cache_write_5m": 0,
+    "cache_write_1h": 0
+  },
+  "cost_usd": "0.0000081",
+  "note": "Recorded through the egress proxy by scripts/record-streams.py. Only the content type of the response's headers is kept, and none of the request's."
+}

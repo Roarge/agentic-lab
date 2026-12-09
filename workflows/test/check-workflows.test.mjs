@@ -15,11 +15,13 @@ const takes = (f) => { try { f(); return true; } catch (e) { return e.message; }
 // ---------------------------------------------------------------- the exports as they stand
 
 const today = check();
-ok('every export agrees with its source today, and all seven sources with an export are compared', today.problems.length === 0 && today.compared === 7, today.problems.slice(0, 5).join(' | '));
+ok('every export agrees with its source today, and all eight sources with an export are compared', today.problems.length === 0 && today.compared === 8, today.problems.slice(0, 5).join(' | '));
 
 // A source made only to record (D-140) may be without its export until the first recording, and no other may.
-ok('the one source made only to record is Record a stream', JSON.stringify(MADE_ONLY_TO_RECORD) === '["record-a-stream.js"]');
-ok('and it is the one source without an export today', JSON.stringify(today.unexported) === '["record-a-stream.js"]');
+// Record a stream left the list with its first export, so the cases below name it on a list of their own.
+ok('no source is made only to record any longer, now that Record a stream is exported', JSON.stringify(MADE_ONLY_TO_RECORD) === '[]');
+ok('and no source is without an export today', today.unexported.length === 0);
+const ONLY_TO_RECORD = ['record-a-stream.js'];
 const mentions = (problems, part) => problems.some((p) => p.includes(part));
 const scratch = mkdtempSync(path.join(tmpdir(), 'check-workflows-'));
 const inScratch = (sources, exports = {}) => {
@@ -27,7 +29,7 @@ const inScratch = (sources, exports = {}) => {
   mkdirSync(path.join(root, 'workflows', 'src'), { recursive: true });
   for (const [name, from] of Object.entries(sources)) copyFileSync(new URL(`../src/${from}`, import.meta.url), path.join(root, 'workflows', 'src', name));
   for (const [name, json] of Object.entries(exports)) writeFileSync(path.join(root, 'workflows', name), JSON.stringify(json, null, 2));
-  return check(root);
+  return check(root, ONLY_TO_RECORD);
 };
 const recordOnly = inScratch({ 'record-a-stream.js': 'record-a-stream.js' });
 ok('a source made only to record passes without its export, and is built and named as without one', recordOnly.problems.length === 0 && recordOnly.compared === 0
@@ -46,6 +48,18 @@ const recordStale = clone(recordExport);
 recordStale.nodes[0].parameters = { ...recordStale.nodes[0].parameters, changed: true };
 const recordDiffers = inScratch({ 'record-a-stream.js': 'record-a-stream.js' }, { 'record-a-stream.json': recordStale });
 ok('and an export of it that differs from the source fails', mentions(recordDiffers.problems, `record-a-stream.js against record-a-stream.json: node '${recordStale.nodes[0].name}'.parameters.changed`), recordDiffers.problems.join(' | '));
+// A review finding: the exemption covers only the missing export. The code of an exempt source is still checked, so the
+// case fails if the exemption is ever moved above the check of the code. The backslashes are those of this file: the
+// source reads \\u2028, and the code of the node \u2028.
+const plain = read('../src/record-a-stream.js');
+const escaped = plain.replace('const row = $input.first().json;', () => 'const sep = /[\\\\u2028]/; const row = $input.first().json;');
+const escapedRoot = mkdtempSync(path.join(scratch, 'root-'));
+mkdirSync(path.join(escapedRoot, 'workflows', 'src'), { recursive: true });
+writeFileSync(path.join(escapedRoot, 'workflows', 'src', 'record-a-stream.js'), escaped);
+const escapedExempt = check(escapedRoot, ONLY_TO_RECORD);
+ok('an exempt source without its export whose Code node holds a four-digit escape still gives a code problem', escaped !== plain
+  && mentions(escapedExempt.problems, "record-a-stream.js: the code of node 'Prepare the recording' holds \\u2028") && escapedExempt.compared === 0
+  && JSON.stringify(escapedExempt.unexported) === '["record-a-stream.js"]', escapedExempt.problems.join(' | '));
 rmSync(scratch, { recursive: true, force: true });
 
 // ---------------------------------------------------------------- the rules of an export (scripts/export-workflow.py)

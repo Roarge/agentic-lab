@@ -1,0 +1,516 @@
+{
+  "connections": {
+    "Anthropic model?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Record with the Anthropic key",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Record with the Fireworks key",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Assess the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Budget held?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Budget held?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Anthropic model?",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "The answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Close the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Settle the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Model known?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Reserve the budget",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "The answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Prepare the recording": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Model known?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Prepare the recording",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Receive request": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Record with the Anthropic key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Close the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Record with the Fireworks key": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Close the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Reserve the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Assess the budget",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Settle the budget": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "The answer",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "The answer": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Answer",
+            "type": "main"
+          }
+        ]
+      ]
+    }
+  },
+  "description": "Records one real response stream from the cheapest configured model of a provider through the runner and an egress proxy, under a hold of one cent. Published only while scripts/record-streams.py runs (D-140).",
+  "name": "Record a stream",
+  "nodeGroups": [],
+  "nodes": [
+    {
+      "id": "00165909-52ba-42f6-8ddb-5dd0a017f9ad",
+      "name": "Receive request",
+      "parameters": {
+        "httpMethod": "POST",
+        "options": {
+          "ipWhitelist": "127.0.0.1,::1,172.16.0.0/12"
+        },
+        "path": "set-when-imported",
+        "responseMode": "responseNode"
+      },
+      "position": [
+        0,
+        240
+      ],
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "8aaf83ab-3996-46fe-9db6-bb4c9772c8a4",
+      "name": "Read configuration",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Loop configuration",
+          "mode": "id",
+          "value": "KdqeuJdfTzCn26uy"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "name",
+              "keyValue": "loop"
+            }
+          ]
+        },
+        "limit": 1,
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "position": [
+        224,
+        240
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "23479011-ca5b-41c0-847b-97f6a00536d4",
+      "name": "Prepare the recording",
+      "parameters": {
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// One model of the configuration, a prompt of a few words and a cap of one cent, held in the ledger as a run's (D-064).\nconst row = $input.first().json;\nconst config = JSON.parse(row.value);\nconst asked = $('Receive request').first().json.body || {};\nconst modelId = typeof asked.model === 'string' ? asked.model : '';\nconst model = Object.prototype.hasOwnProperty.call(config.models, modelId) ? config.models[modelId] : null;\nif (!model) return [{ json: { known: false, answer: { outcome: 'unknown_model', model: cut(modelId, 80) } } }];\n// Only the cheapest model of its provider is recorded: the lowest output price, then the lowest input price.\nconst price = (m) => [Number(m.prices.output), Number(m.prices.input)];\nconst cheaper = (a, b) => price(a)[0] < price(b)[0] || (price(a)[0] === price(b)[0] && price(a)[1] < price(b)[1]);\nconst rivals = Object.values(config.models).filter((m) => m.provider === model.provider && m !== model);\nif (rivals.some((m) => cheaper(m, model) || (!cheaper(model, m) && !cheaper(m, model)))) {\n  return [{ json: { known: false, answer: { outcome: 'not_the_cheapest', model: cut(modelId, 80) } } }];\n}\nconst startedAt = new Date().toISOString();\nconst hold = {\n  ref: 'rec' + $execution.id + '-' + startedAt.replace(/[^0-9T]/g, '').slice(0, 15) + '-run',\n  kind: 'run',\n  provider: model.provider,\n  usd: 0.01,\n  model: new RegExp('^[a-z0-9][a-z0-9./_-]*$').test(modelId) ? modelId.slice(0, 100) : 'other',\n  source: 'probe',\n};\nreturn [{ json: {\n  known: true,\n  control: config.control.url,\n  runner: config.runner.url,\n  hold,\n  model_id: modelId,\n  provider: model.provider,\n  api_model: model.api_model,\n  body: { reservation_ref: hold.ref, upstream: model.upstream, auth_header: model.auth_header, model: model.api_model, prompt: 'Say hello in three words.', max_tokens: 32 },\n  started_at: startedAt,\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        448,
+        240
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "aaa29133-6a75-47b5-8249-cf67447f6415",
+      "name": "Model known?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.known }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        672,
+        240
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "d76c4cda-0085-461c-8f4b-785005601142",
+      "name": "Reserve the budget",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare the recording\").first().json.hold) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare the recording\").first().json.control }}/ledger/reserve"
+      },
+      "position": [
+        896,
+        176
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "6f05111d-21b6-411b-a744-b2c8aa8b5729",
+      "name": "Assess the budget",
+      "parameters": {
+        "jsCode": "const hold = $('Prepare the recording').first().json.hold;\nconst a = $input.first().json || {};\nconst b = a.body && typeof a.body === 'object' ? a.body : {};\nconst ok = a.statusCode === 200 && b.allowed === true && b.ref === hold.ref && b.provider === hold.provider;\nconst refused = a.statusCode === 409 && b.allowed === false;\n// Anything short of a confirmed hold ends the recording, and nothing is settled, since settling would spend under a\n// ref that may never have been held. The control service's refusals that write nothing are named by their code, or by\n// their fixed text where they have none. A failed write whose outcome is not known, an answer that never came, a 200\n// that does not match and any answer not named here may hide a hold, which is named for a person to look up.\nconst code = typeof b.code === 'string' ? b.code : '';\nconst error = typeof b.error === 'string' ? b.error : '';\nconst CLEAN = [\n  [503, 'the loop is stopped', 'loop_stopped'],\n  [503, 'the ledger journal is full', 'ledger_full'],\n  [503, 'the ledger journal is nearly full', 'ledger_nearly_full'],\n  [503, 'too many reservations are open', 'ledger_too_many_open'],\n  [503, 'the clock is more than an hour behind', 'ledger_clock_behind'],\n  [503, 'the ledger journal could not be read', 'ledger_unavailable'],\n  [503, 'there is no ledger journal', 'ledger_unavailable'],\n  [503, 'the ledger journal could not be written, so the ledger accepts nothing', 'ledger_unavailable'],\n  [503, 'the ledger journal was changed by something other than this service', 'ledger_unavailable'],\n  [500, 'the ledger journal could not be written, so nothing was recorded', 'ledger_not_written'],\n];\nconst clean = (CLEAN.find(([status, text]) => a.statusCode === status && error.startsWith(text)) || [])[2]\n  || (a.statusCode === 503 && code === 'clock_behind' ? 'ledger_clock_behind' : '');\nlet cause = '';\nif (!ok) {\n  if (refused) cause = b.line === 'month' ? 'budget_month' : 'budget_stop';\n  else if (code === 'outcome_unknown') cause = 'ledger_outcome_unknown';\n  else if (clean) cause = clean;\n  else cause = 'budget_unavailable';\n}\nconst named = !ok && !refused && !clean;\nreturn [{ json: { ok, cause, check_ref: named ? hold.ref : '' } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        1120,
+        176
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "f0570c40-9829-4e4f-a45c-4fff95874424",
+      "name": "Budget held?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1344,
+        176
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "a6ab1c1a-21dc-4223-9d75-cdbc9ae154aa",
+      "name": "Anthropic model?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Prepare the recording\").first().json.provider }}",
+              "operator": {
+                "operation": "equals",
+                "type": "string"
+              },
+              "rightValue": "anthropic"
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        1568,
+        96
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "anthropicApi": {
+          "name": "Anthropic account"
+        }
+      },
+      "id": "f3ba0de3-0509-4d51-802e-6d8d9bf9051a",
+      "name": "Record with the Anthropic key",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare the recording\").first().json.body) }}",
+        "method": "POST",
+        "nodeCredentialType": "anthropicApi",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare the recording\").first().json.runner }}/stream-recordings"
+      },
+      "position": [
+        1792,
+        0
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "b71b3979-ff21-46a6-a3f1-7905c80121b5",
+      "name": "Close the budget",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\n// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// Reached only with a confirmed hold. It is settled as a run is: with what the proxy metered when it metered every\n// request, with nothing when the runner sent nothing, and otherwise with all that was held or the metered cost where\n// that is more.\nconst first = (name) => (ran(name) ? $(name).first().json : null);\nconst prep = $('Prepare the recording').first().json;\nconst hold = prep.hold;\nconst rec = first('Record with the Anthropic key') || first('Record with the Fireworks key');\nconst body = rec && rec.body && typeof rec.body === 'object' ? rec.body : {};\nconst code = typeof body.code === 'string' ? body.code : '';\nconst n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);\nconst r = body.usage && typeof body.usage.requests === 'object' && body.usage.requests !== null ? body.usage.requests : null;\nconst counts = ['in_flight', 'upstream_failures', 'unmetered_success_responses', 'incomplete_streams'].map((k) => (r ? n(r[k]) : null));\nconst unmetered = counts.some((x) => x === null) ? null : counts.reduce((a, b) => a + b, 0);\nconst requests = r ? n(r.forwarded) : null;\nconst cost = typeof body.cost_usd === 'string' && body.cost_usd !== '' ? Number(body.cost_usd) : NaN;\nconst paid = Number.isFinite(cost) && cost > 0;\nconst turnedAway = (status) => [400, 401, 403, 404, 409, 413, 415, 422, 429].includes(status);\nlet usd = hold.usd;\nif (rec && typeof rec.statusCode === 'number') {\n  if (rec.statusCode < 200 || rec.statusCode > 299) {\n    const notSent = code.startsWith('reservation_') || ['ledger_unavailable', 'recording_not_started', 'recording_busy', 'model_not_in_table'].includes(code);\n    usd = notSent || turnedAway(rec.statusCode) ? 0 : hold.usd;\n  } else if (unmetered === 0 && paid) usd = cost;\n  else if (unmetered === 0 && cost === 0 && requests === 0) usd = 0;\n  else usd = Math.max(hold.usd, paid ? cost : 0);\n}\nconst recorded = Boolean(rec) && rec.statusCode === 200 && body.recording !== null && typeof body.recording === 'object';\nconst tokens = body.usage && body.usage.totals && typeof body.usage.totals.tokens === 'object' ? body.usage.totals.tokens : null;\nconst answer = recorded\n  ? { outcome: 'recorded', model: prep.model_id, provider: prep.provider, api_model: prep.api_model, recorded_at: prep.started_at, request: body.request, client_exit: body.client_exit, recording: body.recording, metered: tokens, requests_unmetered: unmetered, cost_usd: body.cost_usd }\n  : { outcome: 'not_recorded', model: prep.model_id, provider: prep.provider, status: rec && typeof rec.statusCode === 'number' ? rec.statusCode : null, code: cut(code, 40), error: cut(typeof body.error === 'string' ? body.error : '', 300) };\nreturn [{ json: { settle: { ref: hold.ref, provider: hold.provider, usd: Math.ceil(usd * 1e9) / 1e9, model: hold.model, source: 'probe' }, answer } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2016,
+        96
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "71870ef8-3b9d-422c-b8b6-712cd642da50",
+      "name": "Settle the budget",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.settle) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare the recording\").first().json.control }}/ledger/settle"
+      },
+      "position": [
+        2240,
+        96
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "aeb1f80b-a3ff-48b1-ac11-93ef6e4b7aca",
+      "name": "The answer",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\n// A hold that was not settled stays open in the ledger, and is settled by hand.\nconst prep = $('Prepare the recording').first().json;\nif (!prep.known) return [{ json: prep.answer }];\nif (!ran('Close the budget')) {\n  // No hold was confirmed, so nothing was recorded or settled.\n  const budget = $('Assess the budget').first().json;\n  return [{ json: { outcome: budget.cause, model: prep.model_id, provider: prep.provider, budget_settled_usd: null, budget_open: '', budget_check: budget.check_ref } }];\n}\nconst closing = $('Close the budget').first().json;\nconst a = ran('Settle the budget') ? $('Settle the budget').first().json : null;\nconst b = a && a.body && typeof a.body === 'object' ? a.body : {};\nconst settled = Boolean(a) && a.statusCode === 200 && b.settled === true && b.ref === closing.settle.ref && typeof b.spent_usd === 'number';\nreturn [{ json: { ...closing.answer, budget_settled_usd: settled ? b.spent_usd : null, budget_open: settled ? '' : closing.settle.ref, settle_usd: closing.settle.usd, budget_check: '' } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2464,
+        336
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "3a2dc904-e876-4cb3-8be6-1a8a6cdcf79c",
+      "name": "Answer",
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}"
+      },
+      "position": [
+        2688,
+        336
+      ],
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5
+    },
+    {
+      "credentials": {
+        "httpBearerAuth": {
+          "name": "Bearer Auth account"
+        }
+      },
+      "id": "e12ae7f4-1622-4144-a226-535dcbaf226f",
+      "name": "Record with the Fireworks key",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "genericCredentialType",
+        "contentType": "json",
+        "genericAuthType": "httpBearerAuth",
+        "jsonBody": "={{ JSON.stringify($(\"Prepare the recording\").first().json.body) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Prepare the recording\").first().json.runner }}/stream-recordings"
+      },
+      "position": [
+        1792,
+        192
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    }
+  ],
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,6 +1,8 @@
 # Fixtures
 
-Every response file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses go in `recorded/`, written by `scripts/record-streams.py` (D-140), each stream as `<provider>-<model>.sse` beside a `<provider>-<model>.meta.json` that gives the request body, the status, the content type, the SHA-256 of the stream and what the proxy metered. `test/recorded.test.ts` meters every stream there and the ones below, and compares the counts with the usage each stream reports.
+Every response file in this folder, outside `recorded/`, was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses go in `recorded/`, written by `scripts/record-streams.py` (D-140), each stream as `<provider>-<model>.sse` beside a `<provider>-<model>.meta.json` that gives the request body, the status, the content type, the SHA-256 of the stream and what the proxy metered. `test/recorded.test.ts` meters every stream there and the ones below, and compares the counts with the usage each stream reports.
+
+The two streams in `recorded/` were recorded through the egress proxy on 9 December 2026: `anthropic-claude-haiku-5-5.sse` from Anthropic and `fireworks-hy4-flash.sse` from Fireworks. The Fireworks stream departs from the compatibility page in one respect. Its `message_start` carries 27 tokens in and 1 out, not zeros, and the final `message_delta` carries 27 and 32. All 32 tokens out went to a thinking block that ends with an empty `signature_delta`, and the text block after it is empty.
 
 Sources used:
 

@@ -341,7 +341,7 @@ Recording calls each provider once, so a person runs it, after the change that b
 2. Wait until no execution of it is running.
 3. `scripts/build-images.sh`.
 4. `docker compose up -d socket-proxy runner`, so the runner and the proxy it starts know the recording routes.
-5. Create the workflow `Record a stream` from the output of `node workflows/build/inline.mjs workflows/src/record-a-stream.js`, never from the source as it stands, since its Code nodes name helpers that the build writes out.
+5. Create the workflow `Record a stream` from the output of `node workflows/build/inline.mjs workflows/src/record-a-stream.js`, never from the source as it stands, since its Code nodes name helpers that the build writes out. Since the first recording it is in n8n, unpublished, and a changed source is brought to it from the same output.
 6. Set `Anthropic account` on `Record with the Anthropic key` and `Bearer Auth account` on `Record with the Fireworks key`, give `Receive request` a path of its own, kept out of the repository, and publish the workflow.
 7. `RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py`. It prints each fixture it wrote, its cost and what was settled. It exits with 1 when a model was not recorded or the ledger needs a hand, and prints the command for that.
 8. Unpublish `Record a stream`.
@@ -349,7 +349,7 @@ Recording calls each provider once, so a person runs it, after the change that b
 10. Settle by hand each hold the script named, with the command it printed, which has the form `scripts/ledger.py settle <ref> <provider> <usd>`. A hold the ledger could not confirm, after no answer or a write whose outcome it does not know (`ledger_outcome_unknown`), is looked up first with `scripts/ledger.py open`, once the control service has been restarted in the second case, and settled at 0 only when it is there. Every other refusal of the ledger is named by its cause and holds nothing.
 11. Read both files of each fixture under `services/egress/test/fixtures/recorded/`, the `.sse` and the `.meta.json`.
 12. `docker build -f services/egress/Dockerfile --target test .` A recorded stream on which `test/recorded.test.ts` fails is a fault in the meter, to be fixed in the same change as the recording.
-13. Export `Record a stream` with `scripts/export-workflow.py`, take `record-a-stream.js` off `MADE_ONLY_TO_RECORD` in `scripts/check-workflows.mjs` and its case in `workflows/test/check-workflows.test.mjs`, run `node scripts/check-workflows.mjs`, and commit the export with the fixtures.
+13. Export `Record a stream` with `scripts/export-workflow.py`, run `node scripts/check-workflows.mjs`, and commit the export with the fixtures. The first recording, on 9 December 2026, also took `record-a-stream.js` off `MADE_ONLY_TO_RECORD` in `scripts/check-workflows.mjs`.
 
 ## A model is new, or no longer listed
 
