@@ -497,8 +497,10 @@ class RouterSection(unittest.TestCase):
             build.router_section(section)
         self.assertIn("router", str(caught.exception.code))
 
-    def test_the_real_files_build_with_the_router_off(self):
-        self.assertEqual(build.build()["router"], {"mode": "off"})
+    def test_the_real_files_build_with_the_router_in_shadow(self):
+        # Pinned on purpose: changing the mode in config/loop.yaml must also
+        # change this line, so the switch shows in the tests (D-145).
+        self.assertEqual(build.build()["router"], {"mode": "shadow"})
 
     def test_takes_off_or_shadow(self):
         for mode in ("off", "shadow"):
