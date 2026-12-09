@@ -60,6 +60,14 @@ const escapedExempt = check(escapedRoot, ONLY_TO_RECORD);
 ok('an exempt source without its export whose Code node holds a four-digit escape still gives a code problem', escaped !== plain
   && mentions(escapedExempt.problems, "record-a-stream.js: the code of node 'Prepare the recording' holds \\u2028") && escapedExempt.compared === 0
   && JSON.stringify(escapedExempt.unexported) === '["record-a-stream.js"]', escapedExempt.problems.join(' | '));
+// The command line calls check() with no list, so its default is the list a deployed source meets. With that default,
+// a source on no list of its own still needs its export, which fails a default that exempts anything.
+const defaultRoot = mkdtempSync(path.join(scratch, 'root-'));
+mkdirSync(path.join(defaultRoot, 'workflows', 'src'), { recursive: true });
+copyFileSync(new URL('../src/record-a-stream.js', import.meta.url), path.join(defaultRoot, 'workflows', 'src', 'record-a-stream.js'));
+const byDefault = check(defaultRoot);
+ok('with no list given, as the command line calls it, a source without its export fails', mentions(byDefault.problems, 'record-a-stream.js: no export named record-a-stream.json')
+  && byDefault.unexported.length === 0, byDefault.problems.join(' | '));
 rmSync(scratch, { recursive: true, force: true });
 
 // ---------------------------------------------------------------- the rules of an export (scripts/export-workflow.py)
