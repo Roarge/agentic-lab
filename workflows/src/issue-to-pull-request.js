@@ -37,7 +37,7 @@ const BANDS = [
   [
     {
       title: 'Route',
-      text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the prompts, the branch and what Linear is told stay as they are with the router off, and no route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and an execution under it stops here.',
+      text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the prompts, the branch and what Linear is told stay as they are with the router off, and no route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and a live plan, write or update under it stops here.',
       rows: [['Ask the router?', 'Compose the route ask', 'Ask the router', 'Weigh the route']]
     },
     {
@@ -1796,7 +1796,10 @@ const mayStart = ifElse({
 // rules name for it, once, before Plan the spend, so that the headroom the router reads is the ledger's before this execution
 // holds anything and an ask that fails costs nothing. The answer goes into the Run log row through Build the record and is
 // read by nothing else. A replay and a takeover do not ask: a replay names its own model, and a takeover's row carries the
-// answer of the row it took up. With the mode off no new code runs. Mode on reaches Compose the route ask, which stops it.
+// answer of the row it took up. With the mode off this guard still runs and is false, and Build the record still writes the
+// ten route columns, empty, or for a takeover copied from the handover row, so the Run log needs the columns before this
+// workflow is in n8n. Mode on reaches Compose the route ask, which stops a live plan, write or update. A replay or a takeover
+// under mode on goes on as with off.
 const askTheRouterQ = ifElse({
   version: 2.2,
   config: {
@@ -1867,14 +1870,20 @@ if (pick.stage === 'write') {
   if (made.length + 1 !== pick.attempt) detail = 'the earlier attempts are not those Pick one issue counted';
   else if (attempt > 1) {
     // The attempt before is the latest that counts against the cap (D-085), and never one that ended at the gate or the budget,
-    // which says nothing of the writer (D-082). A row with no cause is named by its outcome, such as a pull request after
-    // which a person put the ready label back, and the router answers that a person decides.
+    // which says nothing of the writer (D-082). The rows that do not count are those Pick one issue leaves out: the earliest
+    // listed in attempts.not_counted, as many as it left out, so that a row listed past its limit counts here as it does
+    // there. A handover whose review no later row took up, still review_due or reviewing, is passed over too: Pick one issue
+    // counts it, but its change was never reviewed, so it says nothing of how the writer did. A row with no cause is named by
+    // its outcome, such as a pull request after which a person put the ready label back, and the router answers that a
+    // person decides.
     const listed = Array.isArray((config.attempts || {}).not_counted) ? config.attempts.not_counted : [];
-    const last = latest(made.filter((r) => !listed.includes(Number(r.id)) && !String(r.cause || '').startsWith('gate_') && !String(r.cause || '').startsWith('budget_')));
+    const leftOut = new Set(made.filter((r) => listed.includes(Number(r.id))).sort(order).filter((r, i) => i < (Number(pick.attempts_not_counted) || 0)).map((r) => Number(r.id)));
+    const unreviewed = (r) => !r.cause && (r.outcome === 'review_due' || r.outcome === 'reviewing');
+    const last = latest(made.filter((r) => !leftOut.has(Number(r.id)) && !unreviewed(r) && !String(r.cause || '').startsWith('gate_') && !String(r.cause || '').startsWith('budget_')));
     const v = variantOf(last);
     const cause = last ? String(last.cause || last.outcome || '') : '';
     const word = last && last.review_next_attempt !== null && last.review_next_attempt !== undefined ? String(last.review_next_attempt) : '';
-    if (!last) detail = 'no earlier attempt counts and ended after the gate and the budget, so the attempt before this one cannot be named';
+    if (!last) detail = 'no earlier attempt counts and ended in a way the router can be told of, so the attempt before this one cannot be named';
     else if (!v || !CAUSE.test(cause) || !WORDS.includes(word)) detail = 'the row ' + cut(String(last.id), 20) + ' of the attempt before names no model, effort, cause or word the router takes';
     else earlier = { model: v.model, effort: v.effort, cause, review_next_attempt: word };
   }

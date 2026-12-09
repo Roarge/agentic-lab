@@ -31,8 +31,13 @@ const noTags = { statusCode: 200, body: [] };
 const issue = { id: 'uuid-' + KEY, key: KEY, title: 'Read the forecast', url: 'https://linear.app/x/' + KEY, text: '### 1. It works\n\nRead the forecast for a place.',
   labels: ['Feature'], updated_at: '2026-12-08T05:00:00Z' };
 const at = (id) => new Date(Date.UTC(2026, 11, 8, 6, 0, 0) + id * 60000).toISOString();
+// A planning row as shadow mode leaves it, with the router's answer to its ask in the route columns, so that a node that
+// passed the row on whole would pass a route on with it.
 const planRow = (id, level, extra = {}) => ({ id, source: 'loop', stage: 'plan', outcome: 'planned', cause: '', issue_key: KEY, tests_tag: TAG, head_sha: commitOf(TAG),
-  run_id: 'rplan' + id, model: config.planner.model, effort: config.planner.effort, plan: JSON.stringify({ issue_key: KEY, difficulty: level, criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/' + KEY + '/a.test.mts', name: 'works' }] }] }), started_at: at(id), ...extra });
+  run_id: 'rplan' + id, model: config.planner.model, effort: config.planner.effort, plan: JSON.stringify({ issue_key: KEY, difficulty: level, criteria: [{ criterion: '1', tests: [{ file: 'test/acceptance/' + KEY + '/a.test.mts', name: 'works' }] }] }), started_at: at(id),
+  route_mode: 'shadow', route_rule: 'planner_reference', route_model: config.planner.model, route_effort: config.planner.effort, route_cost_cap_usd: 3, route_difficulty: '',
+  route_ask: JSON.stringify({ source: 'loop', mode: 'shadow', stage: 'plan', difficulty: null, attempt: 1, earlier: null, pull_request_writer: null }),
+  route_passed_over: '[]', route_table: '808-0123456789ab', route_detail: '', ...extra });
 const writeRow = (id, extra = {}) => ({ id, source: 'loop', stage: 'write', outcome: 'failed', cause: 'check_failed', detail: 'exit 1', issue_key: KEY, tests_tag: TAG,
   base_sha: commitOf(TAG), run_id: 'r' + id, branch: 'issue/' + KEY + '-read-the-forecast-' + id, head_sha: sha('1'), pr_number: null, model: WRITER, effort: 'medium',
   verify_output: 'FAIL', review_outcome: '', review_next_attempt: '', review_findings: '', started_at: at(id), ...extra });
@@ -149,6 +154,14 @@ ok('and each names the latest counted attempt, past the one that does not count'
 const seventh = pickOf([PLANNED, ...seven], { cfg: C563 });
 ok('the seventh is past the cap and never reaches the router', seventh.attempts_used === true
   && attempt(() => evaluate(conditionOf(F, 'Agreed and under the cap?'), {}, seventh)) === false);
+// Pick one issue leaves out at most two listed rows, the earliest, and counts any listed after them. The ask passes over the
+// same two and names the third, which Pick one issue counts.
+const THREE = { ...SHADOW, attempts: { ...config.attempts, not_counted: [530, 531, 532] } };
+const threeRows = [writeRow(530), writeRow(531, { model: 'claude-sonnet-5-5' }), writeRow(532, { effort: 'high' })];
+const threePick = pickOf([PLANNED, ...threeRows], { cfg: THREE });
+const threeListed = keep('three listed as not counted', composeOf([PLANNED, ...threeRows], threePick, THREE));
+ok('with three rows listed, Pick one issue leaves two out and the ask names the third, which it counts', threePick.attempt === 4 && threePick.attempts_not_counted === 2
+  && threePick.attempt_counted === 2 && same(threeListed.ask, ask({ attempt: 2, earlier: earlierOf(threeRows[2]) })), shown([threePick.attempt_counted, threeListed]));
 const firstCounted = keep('first counted after one not counted', askOf([PLANNED, writeRow(563)], { cfg: C563 }));
 ok('the first counted attempt after one that does not count asks as a first attempt', same(firstCounted.ask, ask({})), shown(firstCounted));
 ok('without the list the same rows count', askOf([PLANNED, writeRow(563)], { cfg: { ...SHADOW, attempts: { ...config.attempts, not_counted: [] } } }).ask.attempt === 2);
@@ -160,6 +173,16 @@ const back = keep('after a pull request, the label put back', askOf([PLANNED, op
 ok('an attempt with no cause is named by its outcome', same(back.ask, ask({ attempt: 2, earlier: earlierOf(opened, 'pull_request') })), shown(back));
 const weakened = keep('after a weakened check', askOf([PLANNED, writeRow(521, { cause: 'review_weakened_check', review_outcome: 'fail' })]));
 ok('a weakened check is named as it ended', weakened.ask.earlier.cause === 'review_weakened_check');
+// A handover whose review no later row took up is counted by Pick one issue, but its change was never reviewed and no person
+// decided anything of it, so it is not named as the attempt before.
+const untaken = writeRow(523, { outcome: 'review_due', cause: '', verify_output: '' });
+const pastUntaken = keep('past a handover nobody took up', askOf([PLANNED, failedCheck, untaken]));
+ok('a handover nobody took up counts as an attempt and is passed over as the one before', pickOf([PLANNED, failedCheck, untaken]).attempt_counted === 3
+  && same(pastUntaken.ask, ask({ attempt: 3, earlier: earlierOf(failedCheck) })), shown(pastUntaken));
+const stillReviewing = askOf([PLANNED, failedCheck, writeRow(524, { outcome: 'reviewing', cause: '', verify_output: '' })]);
+ok('and so is one whose takeover stopped while reviewing', same(stillReviewing.ask, ask({ attempt: 3, earlier: earlierOf(failedCheck) })), shown(stillReviewing));
+const onlyUntaken = askOf([PLANNED, untaken]);
+ok('with only such a handover before it the attempt is not asked, and says why', onlyUntaken.ask === null && /no earlier attempt/.test(onlyUntaken.detail), shown(onlyUntaken));
 const unnamed = askOf([PLANNED, writeRow(522, { outcome: '', cause: '' })]);
 ok('a row with neither a cause nor an outcome is not asked', unnamed.ask === null && unnamed.detail !== '', shown(unnamed));
 
@@ -232,10 +255,10 @@ ok('an ask that could not be composed is an error with the workflow\'s own detai
 
 const PARAMS = graphOf(F).nodes.map((n) => [n.name, JSON.stringify(n.parameters || {})]);
 const naming = (re) => PARAMS.filter(([, p]) => re.test(p)).map(([name]) => name).sort();
-ok('only Build the record names Weigh the route', same(naming(/["'\\]Weigh the route["'\\]/), ['Build the record']), shown(naming(/Weigh the route/)));
-ok('only Ask the router and Weigh the route name Compose the route ask', same(naming(/["'\\]Compose the route ask["'\\]/), ['Ask the router', 'Weigh the route']), shown(naming(/Compose the route ask/)));
-ok('the router\'s answer reaches Weigh the route alone, as its input, and no node names it', same(naming(/["'\\]Ask the router["'\\]/), [])
-  && same(targets(F, 'Ask the router', 0), ['Weigh the route']) && same(targets(F, 'Ask the router', 1), []), shown(naming(/["'\\]Ask the router["'\\]/)));
+ok('only Build the record names Weigh the route', same(naming(/["'\\`]Weigh the route["'\\`]/), ['Build the record']), shown(naming(/Weigh the route/)));
+ok('only Ask the router and Weigh the route name Compose the route ask', same(naming(/["'\\`]Compose the route ask["'\\`]/), ['Ask the router', 'Weigh the route']), shown(naming(/Compose the route ask/)));
+ok('the router\'s answer reaches Weigh the route alone, as its input, and no node names it', same(naming(/["'\\`]Ask the router["'\\`]/), [])
+  && same(targets(F, 'Ask the router', 0), ['Weigh the route']) && same(targets(F, 'Ask the router', 1), []), shown(naming(/["'\\`]Ask the router["'\\`]/)));
 ok('only Weigh the route and Build the record name a route column', same(naming(/route_(mode|rule|model|effort|cost_cap_usd|difficulty|ask|passed_over|table|detail)/), ['Build the record', 'Weigh the route']),
   shown(naming(/route_[a-z]/)));
 ok('only Compose the route ask and the guard read router.mode', same(naming(/\.router\b/), ['Ask the router?', 'Compose the route ask']), shown(naming(/\.router\b/)));

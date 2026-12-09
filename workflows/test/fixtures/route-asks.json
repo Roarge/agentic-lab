@@ -128,6 +128,23 @@
    }
   },
   {
+   "name": "three listed as not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 2,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "high",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
    "name": "first counted after one not counted",
    "ask": {
     "source": "loop",
@@ -168,6 +185,23 @@
      "model": "claude-haiku-5-5",
      "effort": "medium",
      "cause": "review_weakened_check",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "past a handover nobody took up",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 3,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "check_failed",
      "review_next_attempt": ""
     },
     "pull_request_writer": null
