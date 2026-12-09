@@ -322,7 +322,7 @@ Recording calls each provider once, so a person runs it, after the change that b
 7. `RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py`. It prints each fixture it wrote, its cost and what was settled. It exits with 1 when a model was not recorded or the ledger needs a hand, and prints the command for that.
 8. Unpublish `Record a stream`.
 9. Publish `Issue to pull request` again.
-10. Settle by hand each hold the script named, with the command it printed, which has the form `scripts/ledger.py settle <ref> <provider> <usd>`. A hold it names as not answered is looked up first with `scripts/ledger.py open`, and settled at 0 only when it is there.
+10. Settle by hand each hold the script named, with the command it printed, which has the form `scripts/ledger.py settle <ref> <provider> <usd>`. A hold the ledger could not confirm, after no answer or a write whose outcome it does not know (`ledger_outcome_unknown`), is looked up first with `scripts/ledger.py open`, once the control service has been restarted in the second case, and settled at 0 only when it is there. Every other refusal of the ledger is named by its cause and holds nothing.
 11. Read both files of each fixture under `services/egress/test/fixtures/recorded/`, the `.sse` and the `.meta.json`.
 12. `docker build -f services/egress/Dockerfile --target test .` A recorded stream on which `test/recorded.test.ts` fails is a fault in the meter, to be fixed in the same change as the recording.
 13. Export `Record a stream` with `scripts/export-workflow.py`, run `node scripts/check-workflows.mjs`, and commit the export with the fixtures.

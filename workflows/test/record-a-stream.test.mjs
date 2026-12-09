@@ -1,4 +1,5 @@
 // Recording one real stream (D-140): what is asked for, what the hold is settled with, and what is answered.
+import { readFileSync } from 'node:fs';
 import { cases as counter, codeNodes, edge, paramsOf, run, runsThrough } from './lib.mjs';
 
 const FILE = 'record-a-stream.js';
@@ -74,6 +75,35 @@ b = assess({ statusCode: 409, body: { allowed: false, line: 'month' } });
 ok('a refusal by the month line ends it as budget_month', b.ok === false && b.cause === 'budget_month');
 b = assess({ error: { message: 'timeout' } });
 ok('no answer ends it, and names the ref that may be held', b.ok === false && b.check_ref === prep.hold.ref);
+
+// The control service's own texts, read from its source, so a changed text shows here.
+const ledgerSource = readFileSync(new URL('../../services/control/src/ledger.ts', import.meta.url), 'utf8');
+const serverSource = readFileSync(new URL('../../services/control/src/server.ts', import.meta.url), 'utf8');
+const TEXT = Object.fromEntries([...ledgerSource.slice(ledgerSource.indexOf('export const LEDGER_TEXT')).matchAll(/^  (\w+): (['"])(.*?)\2,$/gm)].map((m) => [m[1], m[3]]));
+const STOPPED = /STOPPED_BODY = \{ error: '([^']+)' \}/.exec(serverSource)[1];
+ok('the texts were found', ['full', 'nearlyFull', 'tooManyOpen', 'clockBehind', 'outcomeUnknown', 'unreadable', 'missing', 'unwritable', 'changed', 'notWritten'].every((k) => typeof TEXT[k] === 'string') && STOPPED === 'the loop is stopped');
+const refusals = [
+  ['the stop switch', 503, { error: STOPPED }, 'loop_stopped'],
+  ['a full journal', 503, { error: TEXT.full }, 'ledger_full'],
+  ['a nearly full journal', 503, { error: TEXT.nearlyFull }, 'ledger_nearly_full'],
+  ['too many open reservations', 503, { error: TEXT.tooManyOpen }, 'ledger_too_many_open'],
+  ['a clock behind the journal', 503, { error: TEXT.clockBehind, code: 'clock_behind' }, 'ledger_clock_behind'],
+  ['an unreadable journal', 503, { error: TEXT.unreadable }, 'ledger_unavailable'],
+  ['a missing journal', 503, { error: TEXT.missing }, 'ledger_unavailable'],
+  ['an unwritable journal', 503, { error: TEXT.unwritable }, 'ledger_unavailable'],
+  ['a changed journal', 503, { error: TEXT.changed }, 'ledger_unavailable'],
+  ['a write that was taken back', 500, { error: TEXT.notWritten }, 'ledger_not_written'],
+];
+for (const [what, statusCode, body, cause] of refusals) {
+  b = assess({ statusCode, body });
+  ok(`${what} is named by its own cause, holds nothing and names no ref`, b.ok === false && b.cause === cause && b.check_ref === '', JSON.stringify(b));
+}
+b = assess({ statusCode: 503, body: { error: TEXT.outcomeUnknown, code: 'outcome_unknown' } });
+ok('a write whose outcome is not known names the hold that may be in the journal, under a cause of its own', b.ok === false && b.cause === 'ledger_outcome_unknown' && b.check_ref === prep.hold.ref, JSON.stringify(b));
+b = assess({ statusCode: 503, body: { error: 'something new' } });
+ok('a 503 with a text not named here may hide a hold, and names it', b.ok === false && b.cause === 'budget_unavailable' && b.check_ref === prep.hold.ref);
+b = assess({ statusCode: 502, body: {} });
+ok('so does another fault on the far side', b.cause === 'budget_unavailable' && b.check_ref === prep.hold.ref);
 
 const answer = (closing, settle) => {
   const ran = { 'Prepare the recording': prep, 'Close the budget': closing };

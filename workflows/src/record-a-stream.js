@@ -130,15 +130,35 @@ const a = $input.first().json || {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const ok = a.statusCode === 200 && b.allowed === true && b.ref === hold.ref && b.provider === hold.provider;
 const refused = a.statusCode === 409 && b.allowed === false;
-// Anything short of a confirmed hold ends the recording, and nothing is settled. A stopped loop answers 503 and holds
-// nothing, and settling then would spend under a ref that was never held. An answer that never came, or a 200 that
-// does not match, may hide a hold, which is named for a person to look up in the ledger.
-const unknown = !ok && (typeof a.statusCode !== 'number' || a.statusCode === 200);
-return [{ json: {
-  ok,
-  cause: ok ? '' : (refused ? (b.line === 'month' ? 'budget_month' : 'budget_stop') : (a.statusCode === 503 ? 'loop_stopped' : 'budget_unavailable')),
-  check_ref: unknown ? hold.ref : '',
-} }];`
+// Anything short of a confirmed hold ends the recording, and nothing is settled, since settling would spend under a
+// ref that may never have been held. The control service's refusals that write nothing are named by their code, or by
+// their fixed text where they have none. A failed write whose outcome is not known, an answer that never came, a 200
+// that does not match and any answer not named here may hide a hold, which is named for a person to look up.
+const code = typeof b.code === 'string' ? b.code : '';
+const error = typeof b.error === 'string' ? b.error : '';
+const CLEAN = [
+  [503, 'the loop is stopped', 'loop_stopped'],
+  [503, 'the ledger journal is full', 'ledger_full'],
+  [503, 'the ledger journal is nearly full', 'ledger_nearly_full'],
+  [503, 'too many reservations are open', 'ledger_too_many_open'],
+  [503, 'the clock is more than an hour behind', 'ledger_clock_behind'],
+  [503, 'the ledger journal could not be read', 'ledger_unavailable'],
+  [503, 'there is no ledger journal', 'ledger_unavailable'],
+  [503, 'the ledger journal could not be written, so the ledger accepts nothing', 'ledger_unavailable'],
+  [503, 'the ledger journal was changed by something other than this service', 'ledger_unavailable'],
+  [500, 'the ledger journal could not be written, so nothing was recorded', 'ledger_not_written'],
+];
+const clean = (CLEAN.find(([status, text]) => a.statusCode === status && error.startsWith(text)) || [])[2]
+  || (a.statusCode === 503 && code === 'clock_behind' ? 'ledger_clock_behind' : '');
+let cause = '';
+if (!ok) {
+  if (refused) cause = b.line === 'month' ? 'budget_month' : 'budget_stop';
+  else if (code === 'outcome_unknown') cause = 'ledger_outcome_unknown';
+  else if (clean) cause = clean;
+  else cause = 'budget_unavailable';
+}
+const named = !ok && !refused && !clean;
+return [{ json: { ok, cause, check_ref: named ? hold.ref : '' } }];`
     }
   }
 });

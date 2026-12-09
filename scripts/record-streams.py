@@ -107,7 +107,7 @@ def ledger_lines(model, answer):
         usd = answer.get("settle_usd")
         lines.append(f"{model}: the hold {answer['budget_open']} is still open. Settle it by hand: scripts/ledger.py settle {answer['budget_open']} {answer.get('provider')} {usd if usd is not None else 0.01}")
     if answer.get("budget_check"):
-        lines.append(f"{model}: the ledger did not answer the hold {answer['budget_check']}. Look it up with scripts/ledger.py open, and when it is held, settle it at 0, as nothing was sent: scripts/ledger.py settle {answer['budget_check']} {answer.get('provider')} 0")
+        lines.append(f"{model}: the ledger could not confirm the hold {answer['budget_check']} ({answer.get('outcome')}). Look it up with scripts/ledger.py open, after a restart of the control service when the outcome is ledger_outcome_unknown, and when it is held, settle it at 0, as nothing was sent: scripts/ledger.py settle {answer['budget_check']} {answer.get('provider')} 0")
     return lines
 
 
