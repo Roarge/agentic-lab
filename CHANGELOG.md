@@ -23,6 +23,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Fixed
 
+- The export check has a case for the list a deployed source meets when `check()` is called with no list, as the command line calls it, so a default that exempts a source now fails a case. D-140 says how the meter keeps its counts (a review of pull request 160).
 - Two test cases no longer fail on a loaded machine (issue 52, D-136). The control service's case on linear cost times each function on its own on a text and on one four times as long, in place of a limit of 3 seconds on all of them together, its glob case has 30 seconds in place of 1, the runner's case of two watches beside each other gives each walk 10 minutes in place of 30 seconds, and its case on memory for the depth of a tree gives its walk 10 minutes in place of 60 seconds.
 - "Where to look first" in a pull request of the loop, and the count of the author's own test files, no longer credit the lines of a file whose name git quoted to the file before it, and list that file under the path the runner gives (issue 59, D-137). `Check the plan` no longer finds a scenario of such a file under the file before it. Both read the diff through a new helper, `diffFiles` in `workflows/src/lib/text.js`, with cases in `workflows/test/diff-files.test.mjs`. The source is changed and the workflow in n8n is not yet deployed.
 
