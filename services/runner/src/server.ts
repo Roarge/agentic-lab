@@ -9,6 +9,7 @@ import { RunnerError, type Runner } from './runner.js';
 import { credentialFromAuthorization, modelKeyFromHeaders } from './secret.js';
 import {
   parseIdentityScanRequest,
+  parseModelListRequest,
   parsePushRequest,
   parseRunRequest,
   parseTagRequest,
@@ -94,6 +95,18 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
         // the answer's shape does not change.
         const unusual = Object.entries(body.texts).flatMap(([name, text]) => scanUnusualLetters(text).map((line) => ({ name, line })));
         send(res, 200, { findings, mixed_script: unusual });
+        return;
+      }
+      case 'POST /model-lists': {
+        // A provider's list of models, read through a proxy that puts the key on the request (D-144).
+        const key = modelKeyFromHeaders(req.headers);
+        if (key === undefined) throw new HttpError(401, 'a model key is required in x-api-key or Authorization: Bearer');
+        try {
+          const body = parseModelListRequest(await readJson(req));
+          send(res, 200, await runner.listModels(body, key));
+        } finally {
+          key.forget();
+        }
         return;
       }
       case 'POST /stop-all': {

@@ -315,9 +315,10 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 - set each credential by name on the nodes that use one
 - give each webhook a path of its own and keep it out of the repository
-- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request`, of `Probe a writer` and of `Weekly safety checks`
+- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request`, of `Probe a writer`, of `Weekly safety checks` and of `Check for new models`
 - publish `Weekly safety checks`
 - publish `Report closed pull requests`
+- publish `Check for new models`, after giving its two data table nodes the id of `Model lists` and naming `When the loop fails` as its failure workflow
 - push the configuration with `scripts/push-loop-config.py`
 - after a workflow was exported again, run `node scripts/check-workflows.mjs`, which compares each export with the graph built from its source and names every field that differs
 
@@ -331,6 +332,18 @@ The router answers from `config/generated/routing-table.json` as it was when the
 2. `docker build -f services/control/Dockerfile --target test .`, which runs the control service's tests, the real policy's among them, on that table.
 3. `docker build -f services/control/Dockerfile -t agentic-lab/control .`
 4. `docker compose up -d control`
+
+## A model is new, or no longer listed
+
+The workflow `Check for new models` reads the list of models of each provider once a week, through a proxy the runner starts for it, and keeps the lists in the data table `Model lists` (D-144). It writes a notice only when it has something to say.
+
+`models_first_list` comes with the first list of a provider, or after the row in `Model lists` was removed. It counts the listed models that are not in `config/models.yaml` and names any configured model the provider does not list. Nothing needs doing unless it names one.
+
+`models_new` names models the provider lists now and did not list a week before, and that are in no model's `api_model`. Nothing in the loop changes by itself. To try one, find its price on the provider's page, add it to `config/models.yaml` with `status: candidate`, its prices and its scan terms, run `scripts/build-loop-config.py`, build the runner image again and push the configuration with `scripts/push-loop-config.py`. The router cannot choose a candidate. It is admitted only by writing the merged issues again in replays (D-057, GitHub issue 45). A model that is not wanted needs nothing: it is not named again.
+
+`models_gone` names configured models the provider no longer lists. A run on one may be refused, which ends its attempt with a cause like any other refusal. Read the provider's page on deprecations. Then hold the model out under `admission.held_out` in `config/routing.yaml`, in a pull request merged by hand as every change to the routing rules is, or take it out of `config/models.yaml`.
+
+`models_not_listed` says the list of one provider could not be read and gives the runner's answer. The check tries again a day later and keeps the list it had. An answer with `provider_status` and a status of 401 or 403 points at the credential in n8n: `Anthropic account` for Anthropic and `Bearer Auth account` for Fireworks. A 400 from Fireworks may mean it does not take the filter for serverless models as written, and the format in `services/egress/src/list.ts` is changed and the egress image built again. `list_proxy_failed` means the proxy did not start, as for a run that cannot start one: see `docker compose logs runner`.
 
 ## Not built yet
 
