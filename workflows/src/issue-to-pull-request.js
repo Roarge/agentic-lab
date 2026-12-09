@@ -7006,7 +7006,7 @@ const closeTheBudget = node({
 // text.js: ran
 const first = (name) => (ran(name) ? $(name).first().json : null);
 const budget = first('Assess the budget');
-// An update that met a conflict held the settling run and its review once the conflict was known.
+// An update that met a conflict held the settling run alone once the conflict was known.
 const settling = first('Assess the settling budget');
 const row = $('Build the record').first().json.row;
 const paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
