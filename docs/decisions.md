@@ -2699,7 +2699,7 @@ Points were set aside where the requirements or a decision file leave them open,
 
 **Applied.** `scripts/test_check_identity.py` holds a web-editor commit by the same account, which passes, and one by another address and one with a co-author line, which fail. The check passes for the 606 commits on main.
 
-## D-136 Two cases that timed their work on the clock measure it in a way load does not break
+## D-136 Two cases that timed their work on the clock are made to hold on a loaded machine
 
 *2026-12-09. Issue 52.*
 
