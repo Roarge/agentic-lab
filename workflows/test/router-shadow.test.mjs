@@ -166,6 +166,53 @@ const firstCounted = keep('first counted after one not counted', askOf([PLANNED,
 ok('the first counted attempt after one that does not count asks as a first attempt', same(firstCounted.ask, ask({})), shown(firstCounted));
 ok('without the list the same rows count', askOf([PLANNED, writeRow(563)], { cfg: { ...SHADOW, attempts: { ...config.attempts, not_counted: [] } } }).ask.attempt === 2);
 
+// Rows listed as not counted and rows whose model gave no answer, mixed in every order, against a model of the count made
+// apart from the node: the earliest two listed rows are left out, then the earliest two unlisted rows that got no answer,
+// and the attempt just before, in Pick one issue and in the ask alike, is the latest row of the rest (D-085, D-146).
+{
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const byTime = (a, b) => a.started_at.localeCompare(b.started_at) || a.id - b.id;
+  let cases = 0;
+  const wrong = [];
+  for (let listedN = 0; listedN <= 4; listedN += 1) {
+    for (let unansweredN = 0; unansweredN <= 3; unansweredN += 1) {
+      for (let round = 0; round < 6; round += 1) {
+        const total = Math.max(listedN, unansweredN) + rand(3);
+        if (total === 0) continue;
+        // Shuffled ids, so that the earliest by time is not the lowest id.
+        const ids = Array.from({ length: total }, (x, i) => 600 + i * 3 + rand(3));
+        // Each row a variant of its own, as far as the models and efforts go, so that naming the wrong row shows.
+        const models = [WRITER, 'kimi-k3', 'claude-sonnet-5-5'];
+        const rows = ids.map((id, i) => writeRow(id, { started_at: at(700 + ((i * 7 + rand(5)) % (total * 7))) + '', verify_output: 'FAIL ' + id, model: models[i % 3], effort: ['medium', 'high'][Math.floor(i / 3) % 2] }));
+        const order = rows.slice();
+        for (let i = order.length - 1; i > 0; i -= 1) { const j = rand(i + 1); [order[i], order[j]] = [order[j], order[i]]; }
+        const listedRows = order.slice(0, listedN);
+        // Some rows that got no answer are also listed, when the round says so.
+        const unansweredRows = (round % 2 === 0 ? order.slice(total - unansweredN) : order.slice(listedN, listedN + unansweredN).concat(order.slice(0, Math.max(0, listedN + unansweredN - total)))).slice(0, unansweredN);
+        unansweredRows.forEach((r) => { r.cause = 'run_no_answer'; r.verify_output = ''; });
+        const cfg = { ...SHADOW, attempts: { ...config.attempts, max: 20, not_counted: listedRows.map((r) => r.id) } };
+        const pick = pickOf([PLANNED, ...rows], { cfg });
+        const isListed = (r) => listedRows.includes(r);
+        const leftListed = rows.filter(isListed).sort(byTime).slice(0, 2);
+        const leftUnanswered = rows.filter((r) => r.cause === 'run_no_answer' && !isListed(r)).sort(byTime).slice(0, 2);
+        const left = new Set([...leftListed, ...leftUnanswered]);
+        const rest = rows.filter((r) => !left.has(r)).sort(byTime);
+        const last = rest.length > 0 ? rest[rest.length - 1] : null;
+        const want = { attempt: total + 1, counted: total + 1 - left.size, notCounted: leftListed.length, noAnswer: leftUnanswered.length,
+          failure: last && last.cause === 'check_failed' ? last.id : null };
+        const got = { attempt: pick.attempt, counted: pick.attempt_counted, notCounted: pick.attempts_not_counted, noAnswer: pick.attempts_no_answer, failure: pick.earlier_failure_row };
+        const composed = composeOf([PLANNED, ...rows], pick, cfg);
+        const wantEarlier = last === null ? null : earlierOf(last);
+        const gotEarlier = composed.ask ? composed.ask.earlier : 'no ask: ' + composed.detail;
+        cases += 1;
+        if (!same(got, want) || !same(gotEarlier, wantEarlier) || (composed.ask && composed.ask.attempt !== want.counted)) wrong.push({ listedN, unansweredN, round, want, got, wantEarlier, gotEarlier });
+      }
+    }
+  }
+  ok('in ' + cases + ' mixes of listed rows and rows that got no answer, the count and the attempt just before are those of the model', wrong.length === 0 && cases > 100, shown(wrong.slice(0, 2)));
+}
+
 // ---------------------------------------------------------------- the person's decisions, and rows the router names a person for
 
 const opened = writeRow(520, { outcome: 'pull_request', cause: '', pr_number: 31, review_outcome: 'pass' });

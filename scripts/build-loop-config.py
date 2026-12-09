@@ -270,6 +270,18 @@ def reuse_hours(gate):
     return hours
 
 
+def provider_pause(section):
+    """How many executions in a row without an answer from one provider pause
+    it, and for how many minutes (D-146). Nought minutes ends a pause."""
+    if not isinstance(section, dict) or set(section) != {"after_executions", "minutes"}:
+        fail("loop.yaml: provider_pause must hold after_executions and minutes and nothing else")
+    for key, low, top in (("after_executions", 1, 50), ("minutes", 0, 1440)):
+        v = section[key]
+        if isinstance(v, bool) or not isinstance(v, int) or not low <= v <= top:
+            fail(f"loop.yaml: provider_pause.{key} must be a whole number from {low} to {top}")
+    return {"after_executions": section["after_executions"], "minutes": section["minutes"]}
+
+
 def release_label(gate, ready):
     """The label with which a person releases a hold of the gate's
     classifier (D-079). A plain name that is no kind, no requester and not
@@ -765,6 +777,7 @@ def build():
         "merge": merge,
         "gate": gate,
         "reviewer": reviewer,
+        "provider_pause": provider_pause(loop.get("provider_pause")),
         "tests_before": tests_before_section(loop.get("tests_before"), loop["run"], planner),
         "safety": safety,
         "probe": loop["probe"],

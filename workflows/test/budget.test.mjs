@@ -1,6 +1,6 @@
 // The loop's side of the budget: what is held under which ref, the body that starts a run, which line the ledger
 // kept, what a reservation is settled with, and the one notice for a month that is spent.
-import { cases as counter, codeNodes, run } from './lib.mjs';
+import { cases as counter, codeNodes, run, targets, sources, conditionOf, graphOf } from './lib.mjs';
 
 const code = codeNodes('issue-to-pull-request.js');
 const { ok, end } = counter();
@@ -113,7 +113,7 @@ ok('and its hold is settled at nothing', settled(out, 'run') === 0);
 
 // ---- one notice for a month that is spent
 const months = [{ provider: 'fireworks', month: '2026-12', asked_usd: 1, free_usd: 0.4 }];
-const describe = (budgetMonths, notices) => run(code('Describe the month'), { 'Assess the budget': { months: budgetMonths } }, notices)[0].json;
+const describe = (budgetMonths, notices) => run(code('Describe the month'), { 'Assess the budget': { months: budgetMonths }, 'Pick one issue': pickWrite('hy4-flash') }, notices)[0].json;
 let d = describe(months, [{}]);
 ok('the first refusal of a month writes a notice a person can act on', d.event === 'month_budget_spent' && d.text.includes('for 2026-12 at fireworks ') && d.text.includes('USD 1 was asked') && d.text.includes('USD 0.4 is free this month') && d.workflow === 'Issue to pull request' && d.execution_id === '501' && d.sent === false && !('none' in d), d.text);
 d = describe(months, [{ event: 'month_budget_spent', text: d.text }]);
@@ -124,6 +124,75 @@ d = describe([...months, { provider: 'anthropic', month: '2026-12', asked_usd: 0
 ok('two providers refused in one execution give one notice that names both', d.text.includes('at fireworks ') && d.text.includes('at anthropic ') && d.text.includes('fireworks or anthropic'));
 d = describe([{ provider: 'fireworks', month: '', asked_usd: 1, free_usd: 'an unknown amount' }], [{ error: 'the table could not be read' }]);
 ok('no month from the ledger and no table: the clock\'s month, and a notice all the same', d.event === 'month_budget_spent' && d.text.includes('for ' + new Date().toISOString().slice(0, 7) + ' at fireworks ') && d.text.includes('an unknown amount is free'));
+
+// ---- a month refused at the hold for settling a merge, and a month already told of (D-146)
+
+const F = 'issue-to-pull-request.js';
+const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+const updatePick = { ...pickWrite('hy4-flash'), stage: 'update', pull_request: { number: 7 }, settle_values: {} };
+const settlingHolds = run(code('Plan the settling spend'), { 'Parse configuration': base, 'Pick one issue': updatePick }, {}).map((i) => i.json);
+const settleConfig = { ...config, prompts: { ...config.prompts, writer_settle_system: 'system', writer_settle_task: 'task' } };
+const assessSettling = (answers) => run(code('Assess the settling budget'), { 'Parse configuration': { ...base, config: settleConfig }, 'Pick one issue': updatePick, 'Prepare run': { workspace_id: 'w1', merge: { conflicts: ['a.ts'], marker_size: 7 } },
+  'Plan the settling spend': settlingHolds }, answers)[0].json;
+let s = assessSettling(settlingHolds.map((h) => no(h, 'month', 0.2)));
+ok('a month refused at the settling hold names the provider and the month, as before the gate', s.ok === false && s.cause === 'budget_month' && s.months.length === 1 && s.months[0].provider === 'fireworks'
+  && s.months[0].month === '2026-12' && s.months[0].free_usd === 0.2, JSON.stringify(s.months));
+ok('a total refused there names no month, and a held settling names none', assessSettling(settlingHolds.map((h) => no(h, 'total'))).months.length === 0 && assessSettling(settlingHolds.map(yes)).months.length === 0);
+ok('the settling refusal goes to the month\'s notice and not straight to the record', same(targets(F, 'Settling budget held?', 1), ['Month spent?'])
+  && same(sources(F, 'Month spent?').map((x) => x.join(' ')).sort(), ['Budget held? 1', 'Settling budget held? 1']), JSON.stringify(sources(F, 'Month spent?')));
+const describeFrom = (ranNodes, notices = [{}]) => run(code('Describe the month'), { 'Pick one issue': pickWrite('hy4-flash'), ...ranNodes }, notices)[0].json;
+d = describeFrom({ 'Assess the budget': { ok: true, months: [] }, 'Assess the settling budget': s });
+ok('the notice of a settling refusal names its month and provider', d.event === 'month_budget_spent' && d.text.includes('for 2026-12 at fireworks ') && d.text.includes('USD 0.2 is free'), d.text);
+d = describeFrom({ 'Assess the budget': { ok: false, cause: 'budget_month', months, held: [], lost: [] }, 'Assess the settling budget': { ok: true, months: [] } });
+ok('a settling hold that was held leaves the refusal before the gate to name the month', d.event === 'month_budget_spent' && d.text.includes('for 2026-12 at fireworks ') && d.text.includes('USD 1 was asked'), d.text);
+ok('the notice no longer says that each try writes a row', !/writes a row each time/.test(describe(months, [{}]).text));
+
+// Once the month is told of, a live plan or write that the month's line refuses before the gate ends quietly: no row, no
+// record and nothing in Linear. What it held at another provider is closed at nothing first.
+const told = [{ event: 'month_budget_spent', text: describe(months, [{}]).text }];
+const mainRefused = (extra = {}) => ({ ok: false, cause: 'budget_month', months, held: [], lost: [], ...extra });
+const quietOf = (ranNodes) => describeFrom(ranNodes, told);
+let q = quietOf({ 'Assess the budget': mainRefused() });
+ok('a month already told of, refused before the gate in a live write, ends quietly', q.none === true && q.quiet === true, JSON.stringify(q));
+ok('a planning the same', quietOf({ 'Assess the budget': mainRefused(), 'Pick one issue': { ...pickWrite('hy4-flash'), stage: 'plan' } }).quiet === true);
+for (const [label, ranNodes] of [
+  ['a replay, whose row its set waits for', { 'Assess the budget': mainRefused(), 'Pick one issue': { ...pickWrite('hy4-flash'), replay: true } }],
+  ['a takeover, whose issue has to go back to Todo', { 'Assess the budget': mainRefused(), 'Pick one issue': { ...pickWrite('hy4-flash'), takeover: { row_id: 7 } } }],
+  ['an update, whose rows the look at open pull requests reads', { 'Assess the budget': mainRefused(), 'Pick one issue': updatePick }],
+  ['a refusal at the settling hold, which always writes its row', { 'Assess the budget': { ok: true, months: [] }, 'Assess the settling budget': s, 'Pick one issue': updatePick }],
+  ['a total refused as well', { 'Assess the budget': mainRefused({ cause: 'budget_stop' }) }],
+  ['a hold that may have been made', { 'Assess the budget': mainRefused({ lost: [holds[0]] }) }],
+]) {
+  q = quietOf(ranNodes);
+  ok('no quiet end for ' + label, q.none === true && q.quiet === false, JSON.stringify(q));
+}
+ok('a month told of goes quiet or to the record, and a new one is written first', same(targets(F, 'New this month?', 1), ['Told already?']) && same(targets(F, 'Told already?', 0), ['Free the holds'])
+  && same(targets(F, 'Told already?', 1), ['Build the record']) && same(targets(F, 'Free the holds', 0), ['Settle the freed holds']) && same(targets(F, 'Settle the freed holds', 0), ['Check the freed holds'])
+  && same(targets(F, 'Check the freed holds', 0), ['Write the freed holds notice']) && same(targets(F, 'Write the freed holds notice', 0), [])
+  && same(targets(F, 'New this month?', 0), ['Write the month notice']) && same(targets(F, 'Write the month notice', 0), ['Build the record']), JSON.stringify([targets(F, 'Told already?', 0), targets(F, 'Told already?', 1)]));
+ok('the quiet end is decided on the notice', conditionOf(F, 'Told already?') === '$json.quiet === true');
+const freed = run(code('Free the holds'), { 'Assess the budget': mainRefused({ held: [holds[0]] }) }, {}).map((i) => i.json);
+ok('what was held at another provider is closed at nothing', freed.length === 1 && freed[0].ref === holds[0].ref && freed[0].usd === 0 && freed[0].provider === holds[0].provider
+  && Object.keys(freed[0]).sort().join() === 'issue_key,model,provider,ref,source,usd', JSON.stringify(freed));
+ok('nothing held, nothing to close', run(code('Free the holds'), { 'Assess the budget': mainRefused() }, {}).length === 0);
+const freeing = graphOf(F).node('Settle the freed holds');
+ok('the holds are settled at the ledger as every other, and a failure stops nothing', freeing.parameters.url === graphOf(F).node('Settle the budget').parameters.url
+  && freeing.parameters.jsonBody === graphOf(F).node('Settle the budget').parameters.jsonBody && freeing.onError === 'continueRegularOutput');
+// A hold that could not be closed at nothing leaves a notice with its ref, since the quiet end writes no row.
+const twoFreed = [{ ...holds[0], usd: 0 }, { ...holds[1], usd: 0 }];
+const checkFreed = (answers) => run(code('Check the freed holds'), { 'Free the holds': twoFreed, 'Pick one issue': pickWrite('hy4-flash') }, answers, { executionId: 4400 }).map((i) => i.json);
+const settledOf = (h) => ({ statusCode: 200, body: { settled: true, ref: h.ref, spent_usd: 0 } });
+ok('holds that were closed leave nothing to say', checkFreed([settledOf(twoFreed[0]), settledOf(twoFreed[1])]).length === 0);
+let notFreed = checkFreed([settledOf(twoFreed[0]), { statusCode: 503, body: {} }]);
+ok('a hold that could not be closed leaves one notice that names its ref and how to settle it', notFreed.length === 1 && notFreed[0].event === 'holds_not_freed'
+  && notFreed[0].text.includes(twoFreed[1].ref) && !notFreed[0].text.includes(twoFreed[0].ref) && notFreed[0].text.includes('status 503') && notFreed[0].text.includes('scripts/ledger.py')
+  && notFreed[0].execution_id === '4400' && notFreed[0].workflow === 'Issue to pull request' && notFreed[0].sent === false && notFreed[0].seen === false, JSON.stringify(notFreed));
+notFreed = checkFreed([{ error: 'timeout' }, { statusCode: 200, body: { settled: true, ref: 'another' } }]);
+ok('and so do a close with no answer and one the ledger gave for another ref', notFreed.length === 1 && notFreed[0].text.includes(twoFreed[0].ref) && notFreed[0].text.includes(twoFreed[1].ref)
+  && notFreed[0].text.includes('no answer'), JSON.stringify(notFreed));
+const freedWrite = graphOf(F).node('Write the freed holds notice');
+ok('the notice goes to the table of notices, and a write that fails stops nothing', freedWrite.parameters.operation === 'insert' && freedWrite.parameters.dataTableId.cachedResultName === 'Notices'
+  && freedWrite.onError === 'continueRegularOutput');
 
 // ---- a probe holds its cap first, starts under that hold and settles it
 const probeCode = codeNodes('probe-a-writer.js');

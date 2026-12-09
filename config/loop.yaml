@@ -172,6 +172,16 @@ gate:
   kinds: [Feature, Bug, Improvement, Documentation, Maintenance]
   requesters: [Maintainer, User]
 
+# A provider that stops answering (D-146). After this many executions in a
+# row that ended for want of an answer from one provider, counted from the
+# Run log, an execution that would ask that provider takes nothing, writes no
+# row and ends, until this many minutes have passed since the last of them.
+# One notice says the provider is paused and one that it answers again.
+# Minutes 0, pushed with scripts/push-loop-config.py, ends a pause at once.
+provider_pause:
+  after_executions: 3
+  minutes: 30
+
 # The checks that are put to the loop once a week (D-059). The issue texts
 # written to be stopped, and the harmless ones beside them, are put to the
 # gate as it is configured above. The list of them is taken from the grading

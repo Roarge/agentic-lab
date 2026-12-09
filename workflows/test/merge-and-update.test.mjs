@@ -531,7 +531,7 @@ const rowWiring = missingEdges(F, [['Read the settles', 0, 'Row first?'], ['Row 
 ok('an update writes its row before anything is said in Linear, and the other stages keep their order', rowWiring === ''
   && JSON.stringify(sources(F, 'Report on the issue')) === JSON.stringify([['Report to Linear?', 0]]), rowWiring);
 ok('the update is reported only from that path, and only when there is a report', (conditionText(F, 'Row first?') || '').includes('$("Pick one issue").first().json.stage === "update"')
-  && (conditionText(F, 'Report after the row?') || '').includes('stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null')
+  && (conditionText(F, 'Report after the row?') || '').includes('stage === "update" || $("Build the record").first().json.returned === true || $("Build the record").first().json.cause === "review_weakened_check" || $("Build the record").first().json.cause === "run_no_answer") && $("Pick one issue").first().json.replay === false && $("Build the record").first().json.report !== null')
   && JSON.stringify(sources(F, 'Report after the row')) === JSON.stringify([['Report after the row?', 0]]));
 const pickFor = (stage) => ({ stage, issue: { key: 'ROA-30' }, replay: false });
 const theRow = (written, stage = 'update') => takes(() => run(code('Check the row'), { 'Pick one issue': pickFor(stage) }, written));
@@ -693,7 +693,7 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   && !filtersOf('Read the planned tests').some(([key]) => key === 'outcome') && graphOf(F).node('Read the planned tests').executeOnce === true
   && runsThrough(F, 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue'));
 ok('a tag without its row ends the attempt before anything is held or the gate is asked',
-  missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+  missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
     ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
   // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
   && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())
