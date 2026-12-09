@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Changed
 
+- The snapshot of the node repository's pull requests is taken again at 06:43 UTC on 9 December 2026, a minute after the merge of pull request 81, with the Run log copy to row 808, its last row at that time. The new rows keep the columns of the earlier ones and add `review_kind` and `review_of`, which `scripts/results.py` reads to count a review by an agent run apart and to leave out a handover row that a later row took up (D-092). The findings that D-102 and D-108 left for this snapshot, the first agreed tests of ROA-75 and of ROA-33, are not added here, because `records/agreed-tests/findings.yaml` goes into the hash of the loop configuration and a new hash has to be stored in n8n with it. The results page counts 74 pull requests by the loop and 67 merged changes, at USD 1.8503 of live spend each. The routing record and `docs/models.md` are written again from the same rows, as routing table `808-5ba505823b77`, and the router's answers are those of the table before. Row 650 of ROA-33 counts against `claude-haiku-5-5` at hard until its finding is added.
 - `scripts/check-identity.sh` accepts a commit made in GitHub's web editor by the repository's own account: the root commit's address as author whatever the display name, and GitHub's web-flow identity as committer, as for the merges of D-088. Commit `27d4e50` no longer fails main (D-134).
 
 ## 2026-12-08
