@@ -1,6 +1,8 @@
 // The egress proxy: a writer-facing listener that forwards a fixed set of
 // model API calls to one upstream, and an admin listener through which the
-// runner arms it, reads usage and disarms it.
+// runner arms it, reads usage and disarms it. When the runner asks, the
+// proxy also keeps the bytes of the next few responses for the runner to read
+// once (D-140).
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
@@ -284,6 +286,22 @@ interface InFlight {
   abort(): void;
 }
 
+/** One response kept by the recording arm: its body as it came, and of its headers only the content type. */
+interface Recorded {
+  path: string;
+  model: string;
+  status: number | null;
+  contentType: string | null;
+  chunks: Buffer[];
+  bytes: number;
+  truncated: boolean;
+  complete: boolean;
+}
+
+/** The most responses one call of POST /recording may ask for, and the most bytes kept of one response. */
+export const MAX_RECORDED_RESPONSES = 8;
+export const MAX_RECORDED_BYTES = 1024 * 1024;
+
 export function createEgressProxy(options: EgressOptions): EgressProxy {
   if (options.adminToken.length < 32 || !/^[\x21-\x7e]+$/.test(options.adminToken)) {
     throw new Error('The admin token must be at least 32 visible ASCII characters.');
@@ -298,6 +316,9 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
   let meter: Meter | undefined;
   let agent: http.Agent | undefined;
   let loggedCap = false;
+  // The recording arm (D-140): how many of the next responses to keep, and those kept and not yet read.
+  let recordLeft = 0;
+  const recorded: Recorded[] = [];
 
   function refuse(req: http.IncomingMessage, res: http.ServerResponse, reason: RefusalReason, name?: string): void {
     refusals.add(reason, name);
@@ -501,6 +522,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     const id = m.newId();
     const started = performance.now();
     const time = new Date().toISOString();
+    let recording: Recorded | undefined;
+    if (recordLeft > 0) {
+      recordLeft -= 1;
+      recording = { path: call.path, model: call.model, status: null, contentType: null, chunks: [], bytes: 0, truncated: false, complete: false };
+    }
     m.forwarded += 1;
     // Counted until the upstream response has been read to its end, whether
     // or not the client is still there to receive it.
@@ -593,6 +619,12 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       if (jsonOverflow) flags.push('response_too_large_to_meter');
       if (encoded) flags.push('response_encoded');
       if (meterFault) flags.push('meter_fault');
+
+      if (recording !== undefined) {
+        recording.complete = outcome === 'completed';
+        recorded.push(recording);
+        log('response_recorded', { id, bytes: recording.bytes, truncated: recording.truncated, complete: recording.complete });
+      }
 
       const success = status !== null && status >= 200 && status < 300;
       if (status !== null && !success) m.nonSuccessResponses += 1;
@@ -696,6 +728,11 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     upstreamReq.on('response', (up) => {
       upstreamRes = up;
       status = up.statusCode ?? 502;
+      if (recording !== undefined) {
+        recording.status = status;
+        const type = up.headers['content-type'];
+        recording.contentType = typeof type === 'string' ? type.slice(0, 200) : null;
+      }
       const contentType = String(up.headers['content-type'] ?? '').toLowerCase();
       streamed = contentType.startsWith('text/event-stream');
       const encoding = up.headers['content-encoding'];
@@ -712,6 +749,13 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       }
 
       up.on('data', (chunk: Buffer) => {
+        if (recording !== undefined && !recording.truncated) {
+          const room = MAX_RECORDED_BYTES - recording.bytes;
+          const kept = chunk.length <= room ? chunk : chunk.subarray(0, room);
+          recording.chunks.push(Buffer.from(kept));
+          recording.bytes += kept.length;
+          if (kept.length < chunk.length) recording.truncated = true;
+        }
         if (streamMeter !== undefined && !meterFault) {
           try {
             streamMeter.push(chunk);
@@ -780,8 +824,14 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
       case 'POST /arm':
         await arm(req, res);
         return;
+      case 'POST /recording':
+        await armRecording(req, res);
+        return;
+      case 'GET /recording':
+        readRecording(res);
+        return;
       default:
-        if (['/healthz', '/usage', '/disarm', '/arm'].includes(req.url ?? '')) {
+        if (['/healthz', '/usage', '/disarm', '/arm', '/recording'].includes(req.url ?? '')) {
           sendJson(res, 405, { error: 'method not allowed' });
         } else {
           sendJson(res, 404, { error: 'not found' });
@@ -858,7 +908,62 @@ export function createEgressProxy(options: EgressOptions): EgressProxy {
     sendJson(res, 200, { state });
   }
 
+  /**
+   * POST /recording with {"responses": N}: the next N responses the writer
+   * listener forwards are kept, body bytes as they came and the content type,
+   * and no other header of the response and nothing of the request. Off
+   * until asked, and a second call sets the count again. Refused after disarm.
+   */
+  async function armRecording(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (state === 'disarmed') {
+      sendJson(res, 409, { error: 'the proxy is disarmed' });
+      return;
+    }
+    if (!contentTypeIsJson(req.headers['content-type'])) {
+      sendJson(res, 400, { errors: ['content-type must be application/json'] });
+      return;
+    }
+    const body = await readBody(req, 1024);
+    if (body === 'too_large' || body === 'error') {
+      sendJson(res, body === 'too_large' ? 413 : 400, { errors: ['body could not be read within the size limit'] }, { connection: 'close' });
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.toString('utf8'));
+    } catch {
+      sendJson(res, 400, { errors: ['body is not valid JSON'] });
+      return;
+    }
+    const responses = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>)['responses'] : undefined;
+    const known = typeof parsed === 'object' && parsed !== null && Object.keys(parsed).every((k) => k === 'responses');
+    if (!known || typeof responses !== 'number' || !Number.isInteger(responses) || responses < 1 || responses > MAX_RECORDED_RESPONSES) {
+      sendJson(res, 400, { errors: [`responses must be a whole number from 1 to ${String(MAX_RECORDED_RESPONSES)}, and the only field`] });
+      return;
+    }
+    recordLeft = responses;
+    log('recording_armed', { responses });
+    sendJson(res, 200, { state, responses });
+  }
+
+  /** GET /recording: the responses kept so far, each once. They are cleared as they are read. */
+  function readRecording(res: http.ServerResponse): void {
+    const out = recorded.splice(0, recorded.length).map((r) => ({
+      path: r.path,
+      model: r.model,
+      status: r.status,
+      content_type: r.contentType,
+      bytes: r.bytes,
+      truncated: r.truncated,
+      complete: r.complete,
+      body_base64: Buffer.concat(r.chunks, r.bytes).toString('base64'),
+    }));
+    log('recording_read', { responses: out.length, left: recordLeft });
+    sendJson(res, 200, { responses: out, left: recordLeft });
+  }
+
   function disarm(): void {
+    recordLeft = 0;
     if (state === 'disarmed') return;
     state = 'disarmed';
     config?.key.forget();

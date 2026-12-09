@@ -2699,6 +2699,24 @@ Points were set aside where the requirements or a decision file leave them open,
 
 **Applied.** `scripts/test_check_identity.py` holds a web-editor commit by the same account, which passes, and one by another address and one with a co-author line, which fail. The check passes for the 606 commits on main.
 
+## D-140 Real streams are recorded through the egress proxy, with the keys left in n8n
+
+*2026-12-09. GitHub issue 5.*
+
+**Context.** Issue 5 is done when the proxy's metering is tested against recorded streams from both providers. The fixtures under `services/egress/test/fixtures/` were written by hand from the documentation on 3 December 2026, because no key existed on the machine then. The keys now live in n8n's credential store and reach the runner only in a header of a request n8n makes. A script on the host that called a provider would need a key in a file or a variable, which the rules on secrets rule out.
+
+**Options.** A script with a key of its own. A Code node in n8n that calls the provider and returns the body, which would put the key and the response in the same execution data and go round the proxy, so the recording would not be of what the proxy reads. A recording arm in the proxy itself, armed by the runner, with one request sent through it.
+
+**Decision.** The last. The proxy's admin listener takes `POST /recording` with a count from 1 to 8. The responses to that many of the next requests are kept as their bytes came, up to 1 MiB each, with the content type as the one header kept and nothing of the request. `GET /recording` gives them once and clears them. Recording is off until asked, a disarmed proxy refuses it, and the writer listener does not know the route. The runner's new route `POST /stream-recordings` starts a proxy on a run network of its own, arms it for one request to the model at the prices of the runner's table with the amount held as its cost cap, asks for one recording, and starts a small client container from the verify image on the run network. The client holds no key and sends one message: the prompt, at most 64 tokens out and `stream` set. The runner answers with the recording, the proxy's usage and the body that was sent. It takes one recording at a time and each reservation once, and the reservation must be a run's, as for a run (D-064).
+
+The n8n workflow `Record a stream` holds one cent in the ledger as a run's under the source `probe`, calls the route with the provider's credential and settles what the proxy metered. It settles all that was held when a request may have been sent and its cost is not known, and nothing when the runner says nothing was sent. `scripts/record-streams.py` calls the workflow on a local address for `claude-haiku-5-5` and `hy4-flash`, the cheapest model of each provider, with the prompt "Say hello in three words." and at most 32 tokens out. It writes each stream to `services/egress/test/fixtures/recorded/<provider>-<model>.sse`, byte for byte, beside a `.meta.json` with the request body, the status, the content type, the SHA-256 of the bytes and what the proxy metered. It writes nothing for a response that is not a 200, not a stream, cut short, without its `message_stop` or holding anything shaped like a key.
+
+`services/egress/test/recorded.test.ts` reads the usage a stream reports without the meter's code: each count is the last one a `message_delta` gives, and otherwise the one in `message_start`. The meter then reads the same bytes whole, one byte at a time and in uneven pieces, and must reach the same counts. The test runs on the streams written by hand now, and on every recorded stream once one is in the folder, where it also checks the hash and the counts the proxy metered at the time.
+
+**Reason.** The key never leaves n8n and the runner, as for a run, and the recording is the proxy's own view of the bytes, so the test holds the meter to what it will read in a live run. The cost is two requests of a few dozen tokens each, under a cap of one cent each.
+
+**Applied.** The tooling and its tests are built against synthetic streams and stand-ins for Docker, the admin listener and the ledger. No provider was called in building it. A person makes the recording after review, once the egress and runner images are built again and the workflow is imported and published, with the steps in `docs/runbook.md`. Issue 5 stays open until the recorded streams and their test are on main.
+
 ## D-141 The results page has one chart, of live spend on each issue by stage
 
 *2026-12-09. GitHub issue 25.*

@@ -1,6 +1,6 @@
 # Fixtures
 
-Every response file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses will be added later, in their own files, and named as recordings.
+Every response file in this folder was written by hand on 3 December 2026 from the published documentation. None of them is a recording of a real response. No key for either provider existed on the machine where they were written, so nothing could be recorded. Recorded responses go in `recorded/`, written by `scripts/record-streams.py` (D-140), each stream as `<provider>-<model>.sse` beside a `<provider>-<model>.meta.json` that gives the request body, the status, the content type, the SHA-256 of the stream and what the proxy metered. `test/recorded.test.ts` meters every stream there and the ones below, and compares the counts with the usage each stream reports.
 
 Sources used:
 

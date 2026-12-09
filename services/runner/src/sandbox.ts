@@ -137,6 +137,41 @@ export function proxySpec(o: {
   };
 }
 
+/**
+ * What the stream client runs (D-140): one request to the proxy on the run
+ * network, with the body from BODY, read to its end and thrown away. The
+ * proxy keeps the bytes. The exit code says how it went: 0 for a success,
+ * 2 for an answer that was not, 3 for no answer.
+ */
+export const STREAM_CLIENT_SCRIPT = `const body = process.env.BODY || '';
+fetch('http://${PROXY_ALIAS}:${String(PROXY_WRITER_PORT)}/v1/messages', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', accept: 'text/event-stream' },
+  body,
+  signal: AbortSignal.timeout(100000),
+}).then(async (r) => { await r.arrayBuffer(); process.exit(r.ok ? 0 : 2); }, () => process.exit(3));`;
+
+/** The container that sends the one request of a recording, on the run network and nowhere else. It holds no key. */
+export function streamClientSpec(o: { image: string; instance: string; run: string; network: string; body: string }): ContainerSpec {
+  return {
+    Image: o.image,
+    User: USER,
+    Env: [`BODY=${o.body}`],
+    Entrypoint: ['node'],
+    Cmd: ['-e', STREAM_CLIENT_SCRIPT],
+    Labels: labels(o.instance, o.run, 'client'),
+    HostConfig: {
+      NetworkMode: o.network,
+      ...HARDENING,
+      CapDrop: [...HARDENING.CapDrop],
+      SecurityOpt: [...HARDENING.SecurityOpt],
+      PidsLimit: 32,
+      Memory: 128 * 1024 * 1024,
+      Tmpfs: { '/tmp': 'rw,noexec,nosuid,size=16m' },
+    },
+  };
+}
+
 // Run inside the export container. No git command runs with the work
 // copy's configuration: a fresh bare repository, whose configuration the
 // runner wrote, fetches the agent's HEAD over file://, so that only

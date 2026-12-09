@@ -569,5 +569,38 @@ export function parseTagRequest(input: unknown): TagRequest {
   return { tag: str(obj, 'tag', 'body', REF, 200), expect_sha: expectSha(obj) };
 }
 
+/**
+ * A request to record one real stream through the proxy (D-140): one small
+ * message to the model with the prompt, at most MAX_RECORD_TOKENS out,
+ * under a reservation of the kind run, as a run's spend is held.
+ */
+export interface StreamRecordingRequest {
+  reservation_ref: string;
+  upstream: string;
+  upstream_host: string;
+  auth_header: 'x-api-key' | 'bearer';
+  model: string;
+  prompt: string;
+  max_tokens: number;
+}
+
+export const MAX_RECORD_PROMPT = 200;
+export const MAX_RECORD_TOKENS = 64;
+// Printable text on one line, so the request body stays a few words.
+const RECORD_PROMPT = /^[^\p{Cc}\p{Cf}]+$/u;
+
+export function parseStreamRecordingRequest(input: unknown, allowedHosts: ReadonlySet<string>): StreamRecordingRequest {
+  const obj = fields(input, 'body', ['reservation_ref', 'upstream', 'auth_header', 'model', 'prompt', 'max_tokens']);
+  const reservationRef = str(obj, 'reservation_ref', 'body', RESERVATION_REF, 64);
+  const up = upstream(obj['upstream'], allowedHosts);
+  const auth = obj['auth_header'];
+  if (auth !== 'x-api-key' && auth !== 'bearer') throw new ValidationError('body.auth_header must be "x-api-key" or "bearer"');
+  const model = str(obj, 'model', 'body', MODEL_ID, 200);
+  const prompt = str(obj, 'prompt', 'body', RECORD_PROMPT, MAX_RECORD_PROMPT);
+  if (prompt.trim() === '') throw new ValidationError('body.prompt must not be blank');
+  const maxTokens = int(obj, 'max_tokens', 'body', 1, MAX_RECORD_TOKENS);
+  return { reservation_ref: reservationRef, upstream: up.url, upstream_host: up.host, auth_header: auth, model, prompt, max_tokens: maxTokens };
+}
+
 export const WORKSPACE_ID = /^w[0-9a-f]{16}$/;
 export const RUN_ID = /^r[0-9a-f]{16}$/;

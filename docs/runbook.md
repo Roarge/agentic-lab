@@ -309,6 +309,18 @@ The router answers from `config/generated/routing-table.json` as it was when the
 3. `docker build -f services/control/Dockerfile -t agentic-lab/control .`
 4. `docker compose up -d control`
 
+## Recording the streams the proxy's tests read
+
+Recording calls each provider once, so a person runs it, after the change that brings the tooling is on main (D-140). It costs a few dozen tokens on `claude-haiku-5-5` and on `hy4-flash`, under a hold of one cent each.
+
+1. Stop the loop with `scripts/loop-switch.py stop "recording streams"`, or wait until no execution is running, since runs go one at a time.
+2. `scripts/build-images.sh`, then `docker compose up -d socket-proxy runner`, so the runner and the proxy it starts know the recording routes.
+3. Import `workflows/src/record-a-stream.js` as the workflow `Record a stream`. Set `Anthropic account` on `Record with the Anthropic key` and `Bearer Auth account` on `Record with the Fireworks key`, give `Receive request` a path of its own and publish it.
+4. `RECORD_HOOK_URL=http://127.0.0.1:5678/webhook/<path> scripts/record-streams.py`. It prints each fixture it wrote, its cost and what was settled, and exits with 1 when a model was not recorded or a hold is still open.
+5. Unpublish `Record a stream`, and start the loop again if it was stopped.
+6. Read `scripts/ledger.py show`. A hold the script named as open is settled by hand with the cost it printed, or with the whole cent when it printed none.
+7. Read each `.sse` under `services/egress/test/fixtures/recorded/` before committing it, then run the egress tests. A recorded stream on which `test/recorded.test.ts` fails is a fault in the meter, to be fixed in the same change as the recording.
+
 ## Not built yet
 
 These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. A new version of agreed tests after the default branch changed them, a month notice when the month's line refuses a settling run, and a row or notice when the look at open pull requests could not be made are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
