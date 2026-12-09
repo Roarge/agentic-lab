@@ -13,11 +13,15 @@
 // when the runner never started a run under it. Every other hold is settled
 // at the amount held, since the request under it may have been billed.
 //
+// For an attempt of a live run that stopped with its issue In Progress, the
+// issue goes back to the backlog without the ready label, with the label
+// "Failed" and a comment (D-142). A replay says nothing in Linear.
+//
 // n8n 3.4.3 runs a row of a replay set as an execution in the mode
 // evaluation, with the workflow's own settings, and starts the error
 // workflow for every mode but manual. A replay that fails is settled and
 // recorded here too, under the source its holds were made with.
-import { workflow, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 
 const anExecutionFailed = trigger({
   type: 'n8n-nodes-base.errorTrigger',
@@ -113,7 +117,11 @@ const url = (v) => (typeof v === 'string' && new RegExp('^https?://[A-Za-z0-9.-]
 const control = config && config.control ? url(config.control.url) : '';
 const runner = config && config.runner ? url(config.runner.url) : '';
 const why = letter === '' ? 'other_workflow' : (id === '' ? 'no_execution' : (control === '' || runner === '' ? 'no_configuration' : ''));
-return [{ json: { look: why === '', why, execution: why === '' ? letter + id : '', control, runner } }];`
+// What marking the issue in Linear needs, or null when the configuration does not have it.
+const l = config && config.linear ? config.linear : {};
+const linear = typeof l.team_id === 'string' && typeof l.label_ready === 'string' && l.states && typeof l.states['In Progress'] === 'string' && typeof l.states['Backlog'] === 'string'
+  ? { team_id: l.team_id, label_ready: l.label_ready, in_progress: l.states['In Progress'], backlog: l.states['Backlog'] } : null;
+return [{ json: { look: why === '', why, execution: why === '' ? letter + id : '', control, runner, linear } }];`
     }
   }
 });
@@ -448,6 +456,142 @@ const writeTheRow = node({
   }
 });
 
+// The issue of an attempt of a live run that stopped (D-142). Only its holds name it, so an execution that held nothing marks
+// nothing. A replay and a probe say nothing in Linear.
+const askAboutTheIssue = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Ask about the issue',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `const look = $('Plan the look').first().json;
+const closed = $('Read the settles').first().json;
+const ask = closed.any === true && closed.too_old !== true && closed.source === 'loop' && new RegExp('^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$').test(closed.issue_key) && look.linear !== null;
+return [{ json: { ask, query: ask ? {
+  query: 'query Stopped($key: String!, $names: [String!]) { issue(id: $key) { id identifier team { id } state { id } labels(first: 50) { nodes { id name } } }'
+    + ' outcome: issueLabels(first: 50, filter: { name: { in: $names } }) { nodes { id name team { id } } } }',
+  variables: { key: closed.issue_key, names: ['Held for a person', 'Closed unmerged', 'Failed'] },
+} : null } }];`
+    }
+  }
+});
+
+const markTheIssueQ = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Mark the issue?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.ask === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const readTheIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Read the issue',
+    credentials: { linearApi: newCredential('Linear account') },
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.query) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const planTheMark = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Plan the mark',
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The issue is marked only while it is In Progress in the loop's team, where the stopped attempt left it. One that is
+// anywhere else was moved since, by a person or by the attempt's own report, and is left as it is. The move ends the issue's
+// attempts, so no further writer is started under a count that may have missed this one, and a person decides what follows.
+const look = $('Plan the look').first().json;
+const closed = $('Read the settles').first().json;
+const res = $input.first().json || {};
+const data = !res.errors && res.data && typeof res.data === 'object' ? res.data : null;
+const issue = data && data.issue && typeof data.issue === 'object' ? data.issue : null;
+const key = closed.issue_key;
+if (issue === null || typeof issue.id !== 'string') return [{ json: { mark: false, key, said: 'Linear did not give the issue ' + key + ', so it was not marked.' } }];
+if (!issue.team || issue.team.id !== look.linear.team_id || !issue.state || issue.state.id !== look.linear.in_progress) {
+  return [{ json: { mark: false, key, said: 'The issue ' + key + ' was not In Progress, so it was left as it is.' } }];
+}
+const found = data.outcome && Array.isArray(data.outcome.nodes) ? data.outcome.nodes.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string') : [];
+const labelOf = (name) => {
+  const own = found.find((l) => l.name === name && l.team && l.team.id === look.linear.team_id);
+  const any = found.find((l) => l.name === name && !l.team);
+  return own ? own.id : (any ? any.id : '');
+};
+const failed = labelOf('Failed');
+const outcomeIds = ['Held for a person', 'Closed unmerged', 'Failed'].map(labelOf).filter((id) => id !== '');
+const on = (issue.labels && Array.isArray(issue.labels.nodes) ? issue.labels.nodes : []).map((l) => l && l.id).filter((id) => typeof id === 'string');
+const off = on.filter((id) => id === look.linear.label_ready || (outcomeIds.includes(id) && id !== failed));
+const decl = ['$id: String!', '$state: String!', '$body: String!'];
+const fields = ['issueUpdate(id: $id, input: { stateId: $state }) { success }'];
+const variables = { id: issue.id, state: look.linear.backlog };
+off.forEach((id, i) => { decl.push('$off' + i + ': String!'); fields.push('off' + i + ': issueRemoveLabel(id: $id, labelId: $off' + i + ') { success }'); variables['off' + i] = id; });
+if (failed !== '' && !on.includes(failed)) { decl.push('$failed: String!'); fields.push('failed: issueAddLabel(id: $id, labelId: $failed) { success }'); variables.failed = failed; }
+fields.push('commentCreate(input: { issueId: $id, body: $body }) { success }');
+variables.body = 'An attempt at this issue stopped before it finished, because a step of the loop failed. Anything it had published to GitHub is still there.'
+  + ' The issue is back in the backlog and is no longer marked as ready, and the loop makes no further attempt at it on its own. A person looks at what the attempt left and puts the ready label back for another attempt.';
+return [{ json: { mark: true, key, label: failed !== '', report: { query: 'mutation Stopped(' + decl.join(', ') + ') { ' + fields.join(' ') + ' }', variables } } }];`
+    }
+  }
+});
+
+const markIt = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Mark it?',
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $json.mark === true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const markTheIssue = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Mark the issue',
+    credentials: { linearApi: newCredential('Linear account') },
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.report) }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
 const composeTheNotice = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -485,6 +629,15 @@ else {
   else if (row && !row.readable) said += ' The Run log could not be read, so no row was written for it.';
   else if (written.length === 1 && typeof written[0].id === 'number') said += ' Its row in the Run log has the cause execution_stopped.';
   else said += ' The Run log did not take its row.';
+  // What Linear was told of the issue (D-142).
+  if (ran('Mark the issue')) {
+    const plan = $('Plan the mark').first().json;
+    const a = $('Mark the issue').first().json || {};
+    const data = !a.errors && a.data && typeof a.data === 'object' ? a.data : null;
+    const took = data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);
+    said += took ? ' The issue ' + plan.key + ' is back in the backlog without the ready label' + (plan.label ? ', with the label Failed' : '') + ' and a comment.'
+      : ' Linear did not confirm all of the move of the issue ' + plan.key + ' to the backlog without the ready label, so look at it.';
+  } else if (ran('Plan the mark')) said += ' ' + $('Plan the mark').first().json.said;
 }
 return [{ json: { at: failure.at, event: failure.event, text: failure.text + said, workflow: failure.workflow, execution_id: failure.execution_id, sent: false, seen: false } }];`
     }
@@ -522,8 +675,12 @@ export default workflow('when-the-loop-fails', 'When the loop fails', { executio
     .onTrue(readItsRows
       .to(runLogRow)
       .to(writeTheRowQ
-        .onTrue(shapeTheRow.to(writeTheRow).to(composeTheNotice))
-        .onFalse(composeTheNotice)))
+        .onTrue(shapeTheRow.to(writeTheRow).to(askAboutTheIssue))
+        .onFalse(askAboutTheIssue)))
+    .onFalse(composeTheNotice))
+  .add(askAboutTheIssue)
+  .to(markTheIssueQ
+    .onTrue(readTheIssue.to(planTheMark).to(markIt.onTrue(markTheIssue.to(composeTheNotice)).onFalse(composeTheNotice)))
     .onFalse(composeTheNotice))
   .add(composeTheNotice)
   .to(writeTheNotice);
