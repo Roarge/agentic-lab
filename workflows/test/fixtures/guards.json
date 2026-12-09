@@ -298,7 +298,7 @@
    },
    "Told already?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.quiet === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Free the holds", 0]], [["Build the record", 0]]]
+    "outputs": [[["Give back the slot of the freed holds", 0]], [["Build the record", 0]]]
    },
    "Update pushed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -385,10 +385,10 @@
    "Compose the gate": [["Ask the gate?", 0]],
    "Compose the route ask": [["Ask the router?", 0]],
    "Find ready issues": [["Check what was written", 0], ["Look at open pull requests?", 1], ["Stopped unnoticed?", 1]],
-   "Free the holds": [["Told already?", 0]],
    "From a replay set?": [["Fault in the loop?", 1], ["Write the fault notice", 0]],
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
+   "Give back the slot of the freed holds": [["Told already?", 0]],
    "Give back the slot quietly": [["Check the ended handover", 0], ["Replay without a slot?", 1], ["Review taken up?", 1]],
    "Go on with the issue": [["Slot held?", 0]],
    "Go on?": [["Gate away in a live run?", 1]],

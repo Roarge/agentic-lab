@@ -647,11 +647,13 @@ return [{ json: { at: failure.at, event: failure.event, text: failure.text + sai
   }
 });
 
+// A notice the table does not take must not keep the run slots from being given back after it.
 const writeTheNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
     name: 'Write the notice',
+    onError: 'continueRegularOutput',
     parameters: {
       resource: 'row',
       operation: 'insert',

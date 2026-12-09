@@ -196,11 +196,12 @@ const reach = (starts, stop = () => false) => {
 const into = new Set(Object.values(g.connections).flatMap((c) => c.main.flatMap((l) => (l || []).map((t) => t.node))));
 const triggers = g.nodes.filter((n) => !n.type.includes('stickyNote') && !into.has(n.name)).map((n) => n.name);
 ok('the triggers are the five of the loop', same([...triggers].sort(), ['Every five minutes', 'Replay request', 'Replay set', 'Run now', 'Stop or start the loop']), shown(triggers));
-const GUARDED = ['Reserve the budget', 'Reserve the settling budget', 'Mark the review taken'];
+const GUARDED = ['Reserve the budget', 'Reserve the settling budget', 'Mark the review taken', 'Create workspace', 'Start writer with the Anthropic key',
+  'Start writer with the Fireworks key', 'Start the reviewer'];
 const everywhere = reach(triggers);
 ok('without the check, a trigger reaches each guarded node', GUARDED.every((n) => everywhere.has(n)), shown(GUARDED.filter((n) => !everywhere.has(n))));
 const unchecked = reach(triggers, (n, output) => n === 'Slot held?' && output === 0);
-ok('no path from any trigger reaches the reservation, the settling reservation or the mark of a review taken without a slot held', has(F, 'Slot held?') && GUARDED.every((n) => !unchecked.has(n)),
+ok('no path from any trigger reaches a reservation, the mark of a review taken, a new workspace or the start of a run without a slot held', has(F, 'Slot held?') && GUARDED.every((n) => !unchecked.has(n)),
   shown(GUARDED.filter((n) => unchecked.has(n))));
 ok('and none reaches the record without asking for a slot, so the holder is always known when it is given back', has(F, 'Ask for a slot')
   && !reach(triggers, (n) => n === 'Ask for a slot').has('Build the record') && !reach(triggers, (n) => n === 'Ask for a slot').has('Give back the slot quietly'));
@@ -219,8 +220,45 @@ const afterTake = reach(['Assess the slot'], (n) => RELEASES.includes(n));
 ok('every path after a take passes a release before it ends, the quiet ends included', RELEASES.every((n) => has(F, n)) && ends(afterTake, RELEASES).length === 0, shown(ends(afterTake, RELEASES)));
 ok('the quiet ends are the live execution with no slot, the takeover that lost its mark and the end of a send-back', same(sources(F, 'Give back the slot quietly').sort(),
   [['Check the ended handover', 0], ['Replay without a slot?', 1], ['Review taken up?', 1]]), shown(sources(F, 'Give back the slot quietly')));
-ok('and the end after freed holds, once they are settled', same(targets(F, 'Settle the freed holds'), ['Give back the slot of the freed holds'])
-  && same(targets(F, 'Give back the slot of the freed holds'), ['Check the freed holds']));
+ok('and the end after freed holds, before they are freed, since an execution whose every hold was refused frees none', same(targets(F, 'Told already?', 0), ['Give back the slot of the freed holds'])
+  && same(targets(F, 'Give back the slot of the freed holds'), ['Free the holds']) && same(targets(F, 'Settle the freed holds'), ['Check the freed holds']),
+  shown([targets(F, 'Told already?', 0), targets(F, 'Give back the slot of the freed holds'), targets(F, 'Settle the freed holds')]));
+const noneFreed = attempt(() => run(code('Free the holds'), { 'Assess the budget': { ok: false, cause: 'budget_month', quiet: true, held: [], lost: [] } }, [{}]).map((i) => i.json));
+ok('an execution whose every hold was refused frees nothing, so nothing after Free the holds runs, and its slot was given back before',
+  Array.isArray(noneFreed) && noneFreed.length === 0 && !afterTake.has('Free the holds') && reach(['Told already?']).has('Give back the slot of the freed holds')
+  && !reach(['Told already?'], (n) => n === 'Give back the slot of the freed holds').has('Free the holds'), shown([noneFreed, afterTake.has('Free the holds')]));
+
+// A node that gives no item ends the execution as surely as an output with nothing on it, and the graph cannot show it. So
+// between a take and its release, no Code node may return an empty list at its top level, one that returns a list it maps
+// is named here with the reason the list is never empty, and a table read or update always gives an item.
+const NEVER_EMPTY = {
+  'Plan the spend': 'a live execution holds the gate, a replay of a write its run, a replay of the gate its gate and a takeover its review',
+  'Plan the settling spend': 'it always holds the settling run',
+  'Close the budget': 'it gives { none: true } when there is nothing to close',
+  'Check the row': 'it passes on what Write run log gave, an insert that always gives an item',
+};
+const emptyEnds = [...afterTake].filter((n) => !RELEASES.includes(n)).flatMap((n) => {
+  const x = g.node(n);
+  if (x.type === 'n8n-nodes-base.dataTable') return x.parameters.operation === 'insert' || x.alwaysOutputData === true ? [] : [n + ': a ' + x.parameters.operation + ' that may give no item'];
+  if (x.type !== 'n8n-nodes-base.code') return [];
+  const top = String(x.parameters.jsCode).split('\n').filter((l) => /^(if \(.*\) )?return\b/.test(l));
+  if (top.some((l) => /return \[\]/.test(l))) return [n + ': returns an empty list'];
+  if (top.some((l) => /^return\b(?!\s*\[)/.test(l)) && !NEVER_EMPTY[n]) return [n + ': returns a list it builds, which may be empty'];
+  return [];
+});
+ok('no node between a take and its release can end the execution by giving no item', emptyEnds.length === 0, shown(emptyEnds));
+const close = attempt(() => run(code('Close the budget'), { 'Build the record': { row: {} } }, [{}]).map((i) => i.json));
+ok('Close the budget gives an item when there is nothing to close', Array.isArray(close) && close.length === 1 && close[0].none === true, shown(close));
+const spendConfig = { models: { 'claude-haiku-5-5': { provider: 'anthropic', prices: { input: 1, output: 5 } }, 'claude-opus-5-5': { provider: 'anthropic', prices: { input: 5, output: 25 } },
+  'hy4-flash': { provider: 'fireworks', prices: { input: 0.2, output: 0.8 } } },
+  gate: { tries_without_answer: 12, classifier: { model: 'claude-haiku-5-5', max_output_tokens: 400 } }, reviewer: { model: 'claude-opus-5-5', caps: { cost_usd: 1 } },
+  prompts: { gate_system: 'system', gate_task: 'task' } };
+const spendPick = { stage: 'write', ask_gate: true, model_id: 'hy4-flash', issue: { key: 'ROA-5' }, replay: false, run_body: { caps: { cost_usd: 1 } } };
+const spendOf = (pick) => attempt(() => run(code('Plan the spend'), { 'Parse configuration': { config: spendConfig, started_at: START }, 'Pick one issue': pick, 'Choose the issue': { issue: { title: 't', text: 'x' } } }, [{}], { executionId: 3300 }).map((i) => i.json));
+const kinds = [['a live plan', { ...spendPick, stage: 'plan', no_criteria: true }], ['a live update', { ...spendPick, stage: 'update' }], ['a replay of a write', { ...spendPick, replay: true, ask_gate: false }],
+  ['a replay of the gate', { ...spendPick, stage: 'gate', model_id: 'claude-haiku-5-5', replay: true }], ['a takeover', { ...spendPick, ask_gate: false, takeover: { row_id: 7 } }]];
+ok('Plan the spend holds something for every kind of execution that takes a slot', kinds.every(([, pick]) => Array.isArray(spendOf(pick)) && spendOf(pick).length >= 1),
+  shown(kinds.map(([what, pick]) => [what, spendOf(pick)])));
 ok('a takeover goes on only when its mark stood', same(targets(F, 'Check the takeover'), ['Review taken up?']) && same(targets(F, 'Review taken up?', 0), ['Agreed and under the cap?'])
   && cond(F, 'Review taken up?') === '$json.taken_up === true');
 
@@ -238,7 +276,7 @@ ok('the end of a send-back gives one item on, so that the slot is given back', A
 const freedHolds = [{ ref: HOLDER + '-anthropic', provider: 'anthropic', usd: 0, model: 'm', issue_key: 'ROA-11', source: 'loop' }];
 const freedCheck = attempt(() => run(code('Check the freed holds'), { 'Free the holds': freedHolds, 'Settle the freed holds': [{ statusCode: 503, body: {} }], 'Pick one issue': pickOf('write') },
   [{ statusCode: 200, body: { released: true } }], { executionId: 3300 }).map((i) => i.json));
-ok('the check of the freed holds reads what the ledger answered, not what the release answered', Array.isArray(freedCheck) && freedCheck.length === 1 && freedCheck[0].event === 'holds_not_freed', shown(freedCheck));
+ok('the check of the freed holds reads what the ledger answered, by name', Array.isArray(freedCheck) && freedCheck.length === 1 && freedCheck[0].event === 'holds_not_freed', shown(freedCheck));
 
 // ---------------------------------------------------------------- a replay with no slot holds nothing and is not an attempt
 
@@ -285,6 +323,8 @@ ok('and a replay of the gate that took none says none', gateOnly.row && gateOnly
 ok('the failure workflow gives back the slot after its notice, whichever way it went', same(targets(FAILS, 'Write the notice'), ['Give back the slot?'])
   && same(targets(FAILS, 'Give back the slot?', 0), ['Give back the run slot']) && same(targets(FAILS, 'Give back the slot?', 1), [])
   && same(sources(FAILS, 'Write the notice'), [['Compose the notice', 0]]), shown([targets(FAILS, 'Write the notice'), has(FAILS, 'Give back the slot?') && targets(FAILS, 'Give back the slot?', 0)]));
+ok('a notice the table Notices does not take still goes on to the release, as every other write of the failure workflow does', has(FAILS, 'Write the notice')
+  && nodeOf(FAILS, 'Write the notice').onError === 'continueRegularOutput', shown(has(FAILS, 'Write the notice') && nodeOf(FAILS, 'Write the notice').onError));
 const lookOf = (execution, why = '') => ({ look: why === '', why, execution, control: config.control.url, runner: config.runner.url, linear: null });
 const giveBack = (l) => attempt(() => evaluate('={{ ' + cond(FAILS, 'Give back the slot?') + ' }}', { 'Plan the look': l }));
 ok('an execution of the loop gets its slot back, even when it held nothing', giveBack(lookOf('e645')) === true);

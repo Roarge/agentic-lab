@@ -166,8 +166,8 @@ for (const [label, ranNodes] of [
   q = quietOf(ranNodes);
   ok('no quiet end for ' + label, q.none === true && q.quiet === false, JSON.stringify(q));
 }
-ok('a month told of goes quiet or to the record, and a new one is written first', same(targets(F, 'New this month?', 1), ['Told already?']) && same(targets(F, 'Told already?', 0), ['Free the holds'])
-  && same(targets(F, 'Told already?', 1), ['Build the record']) && same(targets(F, 'Free the holds', 0), ['Settle the freed holds']) && same(targets(F, 'Settle the freed holds', 0), ['Give back the slot of the freed holds']) && same(targets(F, 'Give back the slot of the freed holds', 0), ['Check the freed holds'])
+ok('a month told of goes quiet or to the record, and a new one is written first', same(targets(F, 'New this month?', 1), ['Told already?']) && same(targets(F, 'Told already?', 0), ['Give back the slot of the freed holds'])
+  && same(targets(F, 'Told already?', 1), ['Build the record']) && same(targets(F, 'Give back the slot of the freed holds', 0), ['Free the holds']) && same(targets(F, 'Free the holds', 0), ['Settle the freed holds']) && same(targets(F, 'Settle the freed holds', 0), ['Check the freed holds'])
   && same(targets(F, 'Check the freed holds', 0), ['Write the freed holds notice']) && same(targets(F, 'Write the freed holds notice', 0), [])
   && same(targets(F, 'New this month?', 0), ['Write the month notice']) && same(targets(F, 'Write the month notice', 0), ['Build the record']), JSON.stringify([targets(F, 'Told already?', 0), targets(F, 'Told already?', 1)]));
 ok('the quiet end is decided on the notice', conditionOf(F, 'Told already?') === '$json.quiet === true');

@@ -58,11 +58,11 @@ const BANDS = [
     },
     {
       title: 'Budget',
-      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once, whichever hold its line refused. Once told, a live plan or write that the line refuses here closes what it held at nothing, gives back its run slot and ends without a row.',
+      text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once, whichever hold its line refused. Once told, a live plan or write that the line refuses here gives back its run slot, closes what it held at nothing and ends without a row.',
       rows: [
         ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
         ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?', 'Told already?'],
-        [null, null, null, 'Write the month notice', 'Free the holds', 'Settle the freed holds', 'Give back the slot of the freed holds', 'Check the freed holds', 'Write the freed holds notice']
+        [null, null, null, 'Write the month notice', 'Give back the slot of the freed holds', 'Free the holds', 'Settle the freed holds', 'Check the freed holds', 'Write the freed holds notice']
       ]
     },
     {
@@ -2237,7 +2237,7 @@ const releaseOf = (name) => node({
 // On each end without a row after a take: a live execution with no slot, a takeover whose mark of its row did not stand,
 // and the end of a send-back.
 const giveBackTheSlotQuietly = releaseOf('Give back the slot quietly');
-// At the end after freed holds, once they are settled.
+// At the end after freed holds, before they are freed, since an execution whose every hold was refused frees none.
 const giveBackTheSlotOfTheFreedHolds = releaseOf('Give back the slot of the freed holds');
 // At the end of the record, after the workspace is removed, so that the claim lasts until Linear has been told.
 const giveBackTheSlot = releaseOf('Give back the slot');
@@ -2784,7 +2784,7 @@ const checkTheFreedHolds = node({
       language: 'javaScript',
       jsCode: `// text.js: cut
 const freed = $('Free the holds').all().map((i) => i.json);
-// What the ledger answered, read by name, since the release of the run slot comes between.
+// What the ledger answered, read by name.
 const answers = $('Settle the freed holds').all().map((i) => i.json);
 const open = [];
 freed.forEach((h, i) => {
@@ -7757,7 +7757,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord))
-      .onFalse(toldAlready.onTrue(freeTheHolds.to(settleTheFreedHolds).to(giveBackTheSlotOfTheFreedHolds).to(checkTheFreedHolds).to(writeTheFreedHoldsNotice)).onFalse(buildTheRecord))))
+      .onFalse(toldAlready.onTrue(giveBackTheSlotOfTheFreedHolds.to(freeTheHolds).to(settleTheFreedHolds).to(checkTheFreedHolds).to(writeTheFreedHoldsNotice)).onFalse(buildTheRecord))))
     .onFalse(buildTheRecord)))
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)
