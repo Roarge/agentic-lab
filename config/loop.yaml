@@ -254,7 +254,7 @@ findings:
   # Set at deploy to the id of the last notice before Report found work and
   # the fault notices were published. 0 lets file-findings.py run only with
   # --dry-run.
-  from_notice: 0
+  from_notice: 12
 
 # The stage that reads a finished change against its issue before a pull
 # request is opened (D-040). One request to the model's own API from n8n, in a
