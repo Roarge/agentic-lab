@@ -4,7 +4,7 @@ What to do when the loop stops, says something or goes quiet. It covers what is 
 
 ## What the loop does by itself, and what it leaves to a person
 
-Left alone, the loop takes one ready issue at a time, holds the most that issue can cost in the ledger, and ends an attempt it cannot finish with a cause in the Run log. It also brings its own open pull requests up to date with the default branch when they stop merging. It stops taking work by itself in two cases: the ledger refuses a reservation, or the weekly safety checks find that the gate let through an issue it must stop.
+Left alone, the loop takes one ready issue at a time, holds the most that issue can cost in the ledger, and ends an attempt it cannot finish with a cause in the Run log. It also brings its own open pull requests up to date with the default branch when they stop merging, and tells Linear what became of each issue it took, down to the merge or close of its pull request. It stops taking work by itself in two cases: the ledger refuses a reservation, or the weekly safety checks find that the gate let through an issue it must stop.
 
 The events below are the values of the column `event` in the table `Notices`.
 
@@ -73,11 +73,13 @@ A pass is due when the last one that gave a figure is seven days old (`safety.ev
 
 Notice event `execution_failed`, with the execution's number, the node it stopped at and the start of the error's message. Anything in the message that looks like a key is replaced by `[removed]`, and so is any run of 32 or more letters and digits, which can take a path or a hash with it. The execution itself, opened in n8n, has the whole message. n8n writes this only for executions of a published workflow. One started by hand from the canvas shows its error on the canvas and leaves no notice.
 
-Nothing was settled or marked for that execution, so three things may be left behind.
+For an execution of `Issue to pull request` or of `Probe a writer`, the workflow `When the loop fails` settles what the execution left held in the ledger and writes its row in the Run log, with the cause `execution_stopped`, the issue, the source, what was held and what the ledger now counts (D-143). It does so for a row of a replay set too, which n8n runs in the mode `evaluation` and which keeps the source `replay`. A run's hold is settled with what the runner says the run's proxy metered, once the run has ended and every request was metered, with nothing when no run was started under it, and otherwise at the amount held. Every other hold is settled at the amount held. The notice says what was settled and whether the row was written. The row has no stage, so it counts as no attempt.
 
-1. A reservation. `scripts/ledger.py open` lists what is held. Settle it at the amount held with `scripts/ledger.py settle <ref> <provider> <usd>`, since a part that may have been billed counts in full. The row cannot be lowered afterwards, so check the figure first.
-2. An issue in progress. In Linear, an issue with the ready label that sits in In Progress while no execution is running was taken by the broken one. Before it goes back, find out whether a writer's run was started for it, since a run that no row records is an attempt the count does not see, and a move back to Todo would buy another writer under the same number. Open the execution in n8n, whose number the notice gives. A run was started when the node `Note the run` ran and shows `started` true and a `run_id`. When the execution stopped before that node, or its data cannot be read, look in the runner's log with `docker compose logs runner`: the line `workspace_created` at about the execution's time gives the `workspace_id` and its `base_sha`, and a run was started for it when a line `run_queued` names that `workspace_id`, with the `run_id`.
-   - No run was started: no attempt was made. Move the issue back to Todo by hand, or take the label off if it should not be tried again.
+What can still be left behind:
+
+1. A reservation. The notice names each hold that was not settled after `Not settled:`, or says that the ledger did not list what the execution held, or that the refs under its number are an older execution's. `scripts/ledger.py open` lists what is held. Settle such a hold at the amount held with `scripts/ledger.py settle <ref> <provider> <usd>`, since a part that may have been billed counts in full. The amount cannot be lowered afterwards, so check the figure first. When the notice says the Run log did not take the row, nothing more is needed for the budget, since the ledger has the settle.
+2. An issue in progress. When the execution held anything for an issue of a live run that it left In Progress, `When the loop fails` moves the issue to Backlog, takes the ready label off, puts on `Failed` and comments that an attempt stopped, and the notice says so (D-142). The loop makes no further attempt at it on its own. Otherwise, in Linear, an issue with the ready label that sits in In Progress while no execution is running was taken by the broken one. Before either goes back to Todo with the label, find out whether a writer's run was started for it, since a run that no row records is an attempt the count does not see, and a move back to Todo would buy another writer under the same number. Open the execution in n8n, whose number the notice gives. A run was started when the node `Note the run` ran and shows `started` true and a `run_id`. When the execution stopped before that node, or its data cannot be read, look in the runner's log with `docker compose logs runner`: the line `workspace_created` at about the execution's time gives the `workspace_id` and its `base_sha`, and a run was started for it when a line `run_queued` names that `workspace_id`, with the `run_id`.
+   - No run was started: no attempt was made. Move the issue back to Todo with the label by hand, or leave it in Backlog without the label if it should not be tried again.
    - A run was started, at the stage `write` (the node `Pick one issue` gives the stage): either record it or end the issue's attempts. To record it, enter a row by hand in the table `Run log` with `source` `loop`, `stage` `write`, `outcome` `failed`, `cause` `run_lost`, a sentence in `detail` that says it was entered by hand, and these as the execution or the log gives them: `issue_key`, `attempt`, `branch` and `tests_tag` from `Pick one issue`, `base_sha` and `workspace_id` from `Prepare run` or the line `workspace_created`, `run_id` from `Note the run` or the line `run_queued`, `started_at` as the time the execution started, and `execution_id`. Then move the issue to Todo with the label. Without `base_sha` equal to the tag's commit and the `run_id`, the row does not count. To end its attempts instead, move the issue to Backlog without the label. A planner's run needs no row, since planning again counts nothing, and an update's is dealt with as in the steps for `Check the row` below.
 3. A workspace or a run on the runner. `scripts/stop-all.sh` removes every run's containers.
 
@@ -116,7 +118,7 @@ The loop keeps trying the same ready issue every five minutes while a budget is 
 
 Notice event `month_budget_spent` is written the first time a month's line refuses a reservation, once for each provider and month. It names the provider, the month, what one attempt asked for and what is free. Nothing has to be done: the line lifts when the month turns in UTC, and the issue is still ready. Until then the loop goes on asking every five minutes, so stop it if the rows are not wanted, and start it in the new month. `scripts/ledger.py show` gives the month's figures beside the totals. A month's line is raised the same way as a total: a change to `config/loop.yaml`, a new image of the control service and a person's decision.
 
-A run is held under a reservation of its own, apart from the gate and the review, and the runner takes the run's cost cap from that reservation. So `scripts/ledger.py open` can show two reservations for one execution, and one that ends in `-run` belongs to a writer or a planner. Settle each at the amount held if its execution broke off. A probe holds and settles its own cap in the same way since 4 December 2026, and its cost no longer has to be entered by hand.
+A run is held under a reservation of its own, apart from the gate and the review, and the runner takes the run's cost cap from that reservation. So `scripts/ledger.py open` can show two reservations for one execution, and one that ends in `-run` belongs to a writer or a planner. The workflow `When the loop fails` settles each when its execution broke off, and what it could not settle is settled by hand at the amount held. A probe holds and settles its own cap in the same way since 4 December 2026, and its cost no longer has to be entered by hand.
 
 ## A provider does not answer
 
@@ -286,6 +288,20 @@ With `merge.open_pull_requests` above 0 and that many open pull requests of the 
 
 If GitHub does not list the pull requests, or the Run log cannot be read, no issue is taken in that execution, and no row says so either. Ready issues that stay in Todo while executions succeed and write no rows point to this. Check the credential `GitHub App account` and GitHub's status page. Do not open the execution's data to find out, because n8n keeps GitHub's answers with it and one of them can carry a short-lived token.
 
+## What Linear says of an issue the loop took
+
+Three labels say what became of an issue the loop took, beside its state and its comment (D-142). The loop finds each by its name, so it has to exist in Linear for the team or for the whole workspace, and one that does not exist is simply not put on. An issue carries at most one of them, and the loop takes the others off when it puts one on.
+
+- `Held for a person`: the gate held the issue for a person, the attempts are used up, the tests were not agreed, or the change is up as a draft or its pull request waits in Backlog for a person. The comment says which.
+- `Failed`: an attempt ended without a pull request for any other cause, the gate gave up asking, or an execution stopped in an error with the issue In Progress.
+- `Closed unmerged`: the loop's pull request for the issue was closed without a merge.
+
+An issue the loop takes again, or whose pull request is opened or brought up to date, loses all three.
+
+The workflow `Report closed pull requests` looks every five minutes, while the loop is not stopped, at the loop's pull requests that were closed in the last seven days, the latest one of each issue. When one was merged, its issue goes to Done without the ready label and gets a comment with the address of the merge commit. When one was closed without a merge, its issue goes to Backlog without the ready label, with `Closed unmerged` and a comment. An issue is told once: the comment is asked for only after Linear confirmed the move, and an issue that has it already is left alone. So is an issue that is In Progress or cancelled, and a closed pull request whose issue a person has put back with the ready label or that is done. A person who wants another attempt after a close puts the ready label back and moves the issue to Todo.
+
+When the label or a move is wrong, put it right by hand in Linear. Nothing the loop does reads these labels, so taking one off changes nothing but what a reader sees.
+
 ## Everything is stuck
 
 1. `scripts/stop-all.sh` ends every run without asking n8n or the runner.
@@ -299,8 +315,9 @@ An export in `workflows/` holds no credential, no webhook path and not the setti
 
 - set each credential by name on the nodes that use one
 - give each webhook a path of its own and keep it out of the repository
-- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request` and of `Weekly safety checks`
+- publish `When the loop fails`, then name it as the failure workflow of `Issue to pull request`, of `Probe a writer` and of `Weekly safety checks`
 - publish `Weekly safety checks`
+- publish `Report closed pull requests`
 - push the configuration with `scripts/push-loop-config.py`
 - after a workflow was exported again, run `node scripts/check-workflows.mjs`, which compares each export with the graph built from its source and names every field that differs
 
@@ -317,4 +334,4 @@ The router answers from `config/generated/routing-table.json` as it was when the
 
 ## Not built yet
 
-These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. A new version of agreed tests after the default branch changed them, a month notice when the month's line refuses a settling run, and a row or notice when the look at open pull requests could not be made are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). A failed execution does not yet mark its issue in Linear.
+These events have a design in D-061 and no procedure, because the loop does not yet act on them: a pause when a provider is down for many tries in a row, and notices sent by mail. A new version of agreed tests after the default branch changed them, a month notice when the month's line refuses a settling run, and a row or notice when the look at open pull requests could not be made are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). An execution that failed before it held anything leaves its issue In Progress without a label of its outcome.

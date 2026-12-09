@@ -274,20 +274,25 @@ if (from) {
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
   if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
 }
-const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { name } } } }';
-const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!) {'
+const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }';
+// The labels that say what became of an issue the loop took (D-142). They are found by name, and one that does not exist in
+// Linear is simply not put on. The gate and a takeover never see them.
+const outcome_labels = { held: 'Held for a person', closed: 'Closed unmerged', failed: 'Failed' };
+const query = 'query Ready($team: ID!, $label: ID!, $inProgress: ID!, $outcomeNames: [String!]) {'
   + ' ready: issues(first: 50, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { type: { in: ["backlog", "unstarted"] } } }) {'
-  + ' nodes { id identifier number title description url updatedAt labels { nodes { name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
-  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { name } } } } }';
+  + ' nodes { id identifier number title description url updatedAt labels { nodes { id name } } inverseRelations(first: 50) { nodes { type issue { identifier state { type } } } } } }'
+  + ' busy: issues(first: 5, filter: { team: { id: { eq: $team } }, labels: { id: { eq: $label } }, state: { id: { eq: $inProgress } } }) { nodes { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }'
+  + ' outcome: issueLabels(first: 50, filter: { name: { in: $outcomeNames } }) { nodes { id name team { id } } } }';
 return [{ json: {
   config,
   config_sha: row.inputs_sha256,
   started_at: new Date().toISOString(),
   stop_form,
   replay,
+  outcome_labels,
   find_ready: replay
     ? { query: one, variables: { id: replay.issue_key } }
-    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'] } },
+    : { query, variables: { team: config.linear.team_id, label: config.linear.label_ready, inProgress: config.linear.states['In Progress'], outcomeNames: Object.values(outcome_labels) } },
 } }];`
     }
   }
@@ -1316,8 +1321,26 @@ if (replay) {
   issue = ready[0];
   pull = open.get(issue.identifier) || null;
 }
+// The labels that say what became of the issue (D-142) are left out of its labels, so that the gate, the reuse of its answer
+// and a takeover read the issue as they did before one was put on. Their ids are kept apart, the ids of those on the issue
+// and of each in Linear, a label of the team before one of the whole workspace. A replay finds none, and says nothing in Linear.
+const names = base.outcome_labels || {};
+const outcomeNames = Object.values(names);
+const issueLabels = (issue.labels && issue.labels.nodes) || [];
+const found = !replay && res.data.outcome && Array.isArray(res.data.outcome.nodes) ? res.data.outcome.nodes.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string') : [];
+const labelOf = (name) => {
+  const own = found.find((l) => l.name === name && l.team && l.team.id === config.linear.team_id);
+  const any = found.find((l) => l.name === name && !l.team);
+  return own ? own.id : (any ? any.id : '');
+};
+const outcomeIds = Object.fromEntries(Object.entries(names).map(([k, n]) => [k, labelOf(n)]));
+const outcome = {
+  ids: outcomeIds,
+  on: issueLabels.filter((l) => l && typeof l.id === 'string' && Object.values(outcomeIds).includes(l.id)).map((l) => l.id),
+};
 return [{ json: {
-  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: ((issue.labels && issue.labels.nodes) || []).map((l) => String(l.name)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  issue: { id: issue.id, key: issue.identifier, title: issue.title, url: issue.url, text: issue.description || '', labels: issueLabels.map((l) => String(l.name)).filter((n) => !outcomeNames.includes(n)), updated_at: typeof issue.updatedAt === 'string' ? issue.updatedAt : '' },
+  outcome,
   // The open pull request of the loop for this issue, if there is one. The issue is then brought up to date and not written again.
   pull_request: pull,
   // An issue already In Progress, which goes on only as the review of a change handed over by an earlier execution.
@@ -3237,6 +3260,7 @@ const checkThePlan = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: cut
+// text.js: diffFiles
 const pick = $('Pick one issue').first().json;
 const assess = $('Assess run').first().json;
 const res = $('Validate the plan').first().json;
@@ -3250,14 +3274,11 @@ else if (!b.valid || !b.value) { cause = 'plan_invalid'; detail = cut(JSON.strin
 else if (got.statusCode !== 200 || typeof d.diff !== 'string') { cause = 'plan_check_error'; detail = 'the tests could not be read: status ' + got.statusCode; }
 else if (d.head !== assess.head_sha) { cause = 'head_moved'; detail = 'the tests read are not the commit inspected'; }
 else {
-  // Every test the plan names has to be in the files that were committed.
-  const added = {};
-  let current = '';
-  for (const line of d.diff.split('\\n')) {
-    const m = /^diff --git a\\/(.+) b\\/(.+)$/.exec(line);
-    if (m) { current = m[2]; added[current] = []; continue; }
-    if (current && line.startsWith('+') && !line.startsWith('+++')) added[current].push(line.slice(1));
-  }
+  // Every test the plan names has to be in the files that were committed. A file whose path git quoted is read back, and the
+  // lines of a file are never counted for the file before it (D-137).
+  const added = Object.create(null);
+  const listed = Array.isArray(d.files) ? d.files.map((f) => f && f.path) : null;
+  for (const f of diffFiles(d.diff, listed)) if (f.path !== null) added[f.path] = (added[f.path] || []).concat(f.added);
   const scenario = /^\\s*Scenario(?: Outline)?:\\s*/;
   const missing = [];
   for (const c of b.value.criteria) {
@@ -5114,6 +5135,7 @@ const quoted = (t) => odd.reduce((s, c) => s.split(c).join('\\n'), inert(t)).spl
 // the team, keeps the sketch out.
 // text.js: clean
 // text.js: keysInert
+// text.js: diffFiles
 const authorLines = (assess.summary || '').split(/\\r\\n|[\\r\\n\\v\\f]/);
 const heading = (l) => /^#{1,6}(?:\\s|$)/.test(l.trim());
 const partAt = (title) => {
@@ -5179,21 +5201,12 @@ const findingLines = review.findings.map((f) => '- **' + (f.severity === 'blocki
 // A pass that overruled the reviewer's own fail is left for a person, like a fail.
 const reviewPassed = review.made && review.outcome === 'pass' && review.overruled !== true;
 const count = (k, one, many) => k + ' ' + (k === 1 ? one : many);
-// What the change touches, counted from the diff the review was given. A path git had to quote is not listed.
+// What the change touches, counted from the diff the review was given. Each file starts at its header, a path git quoted is
+// read back to the text the runner lists it under, and a file whose path cannot be read is counted for no file (D-137).
 const got = ran('Get the change for review') ? $('Get the change for review').first().json : null;
 const diff = got && got.statusCode === 200 && got.body && typeof got.body.diff === 'string' ? got.body.diff : '';
-const touched = [];
-let file = null;
-let inHunk = false;
-for (const line of diff.split('\\n')) {
-  const head = new RegExp('^diff --git a/(.+) b/(.+)$').exec(line);
-  if (head) { file = { path: head[2], added: 0, deleted: 0 }; touched.push(file); inHunk = false; continue; }
-  if (!file) continue;
-  if (line.startsWith('@@')) { inHunk = true; continue; }
-  if (!inHunk) continue;
-  if (line.startsWith('+')) file.added += 1;
-  else if (line.startsWith('-')) file.deleted += 1;
-}
+const listed = got && got.body && Array.isArray(got.body.files) ? got.body.files.map((f) => f && f.path) : null;
+const touched = diffFiles(diff, listed).filter((f) => f.path !== null).map((f) => ({ path: f.path, added: f.added.length, deleted: f.deleted }));
 const isTest = (p) => p.startsWith('test/');
 // Where a file sits, by its first folder.
 const folders = {};
@@ -5735,11 +5748,15 @@ const heldSaid = cause !== 'review_weakened_check' ? ''
   : ' The loop makes no further attempt at this issue on its own, so that a person can see whether the agreed tests or the change are at fault.'
     + (pick.may_return === true ? ' For another attempt, which is told what the review found, a person closes the pull request and puts the ready label back.' : '');
 let report = null;
+// The label that says what became of the issue (D-142): held for a person, failed, or none for an issue that is in the loop's
+// hands or waits for review. Undefined leaves the labels as they are.
+let outcomeLabel;
 // A review handed over says nothing yet. The issue stays In Progress with its label until the execution that takes it up ends.
 if (handing) {
   report = null;
 } else if (returned) {
   // The label stays, so the next execution finds the issue again.
+  outcomeLabel = '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5752,6 +5769,7 @@ if (handing) {
     },
   };
 } else if (outcome === 'pull_request') {
+  outcomeLabel = '';
   const ciText = (ci.conclusion === 'success' ? 'CI passed.' : 'CI ended as ' + ci.conclusion + ', so it is opened as a draft.') + (reviewed && reviewed.note ? ' ' + reviewed.note : '');
   report = {
     // The label goes when an attempt ends, whichever way, so that the next issue can start.
@@ -5760,11 +5778,13 @@ if (handing) {
   };
 } else if (outcome === 'planned') {
   // The label stays, so the next execution finds the issue again and starts a writer from the tag.
+  outcomeLabel = '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'], body: 'Acceptance tests for this issue are agreed as tag ' + tick + tagCheck.tag + tick + '.' },
   };
 } else if (gateGaveUp) {
+  outcomeLabel = 'failed';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5799,6 +5819,7 @@ if (handing) {
   // Every hold of the classifier gets the same words, whatever its concerns, so that the comment says nothing the
   // classifier answered (D-041). Which of them a release applies to is for Compose the gate to decide.
   const classifierHold = stop.outcome === 'person' && stop.cause === 'classifier' && stop.classifier === 'person';
+  outcomeLabel = 'held';
   const named = tick + releaseName + tick;
   const releaseSaid = releaseName === '' ? ''
     : (classifierHold
@@ -5836,12 +5857,15 @@ if (handing) {
     + (cause === 'review_weakened_check' ? (reviewed && typeof reviewed.weakened_text === 'string' ? reviewed.weakened_text : '')
       : (concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : ''))
     + ' A person has to bring it up to date. The loop takes it up again only once the head of its branch has changed, or once the issue is back in Todo with the ready label.';
+  // A pull request that goes to the backlog waits for a person.
+  outcomeLabel = pull.draft || (outcome === 'updated' && !ciPassed) ? 'held' : '';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states[pull.draft || (outcome === 'updated' && !ciPassed) ? 'Backlog' : 'In Review'], label: config.linear.label_ready, body },
   };
 } else if (!replay && pr) {
   // The change is up as a draft for a person to look at, and the issue leaves the queue.
+  outcomeLabel = 'held';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5856,6 +5880,8 @@ if (handing) {
     },
   };
 } else if (!replay) {
+  // Attempts that are used up and tests the loop did not agree wait for a person. Every other end without a pull request failed.
+  outcomeLabel = cause === 'attempts_used' || cause === 'tests_not_agreed' ? 'held' : 'failed';
   report = {
     query: 'mutation Report($id: String!, $state: String!, $label: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: {
@@ -5883,6 +5909,24 @@ if (handing) {
       query: 'mutation Report($id: String!, $state: String!, $label: String!) { issueRemoveLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
       variables: { id: pick.issue.id, state: config.linear.states['Backlog'], label: config.linear.label_ready },
     };
+  }
+}
+// The outcome label goes with the report, in the same request: the one that applies is put on when it is not on already, and
+// every other outcome label on the issue is taken off. Each has a field of its own, so Linear confirms each, and a report
+// is confirmed only when all of them are. A label that does not exist in Linear is neither put on nor named.
+if (report !== null && outcomeLabel !== undefined && !replay) {
+  const o = (ran('Choose the issue') ? $('Choose the issue').first().json.outcome : null) || { ids: {}, on: [] };
+  const want = outcomeLabel !== '' && o.ids && typeof o.ids[outcomeLabel] === 'string' ? o.ids[outcomeLabel] : '';
+  const off = (Array.isArray(o.on) ? o.on : []).filter((id) => typeof id === 'string' && id !== '' && id !== want);
+  const add = want !== '' && !(Array.isArray(o.on) && o.on.includes(want)) ? want : '';
+  const head = new RegExp('^mutation ([A-Za-z]+)[(]([^)]*)[)] [{] ([^]*) [}]$').exec(report.query);
+  if (head && (off.length > 0 || add !== '')) {
+    const decl = [head[2]];
+    const fields = [head[3]];
+    const variables = { ...report.variables };
+    off.forEach((id, i) => { decl.push('$outcomeOff' + i + ': String!'); fields.push('outcomeOff' + i + ': issueRemoveLabel(id: $id, labelId: $outcomeOff' + i + ') { success }'); variables['outcomeOff' + i] = id; });
+    if (add !== '') { decl.push('$outcomeOn: String!'); fields.push('outcomeOn: issueAddLabel(id: $id, labelId: $outcomeOn) { success }'); variables.outcomeOn = add; }
+    report = { query: 'mutation ' + head[1] + '(' + decl.join(', ') + ') { ' + fields.join(' ') + ' }', variables };
   }
 }
 const m = (assess && assess.metrics) || {};
@@ -6156,7 +6200,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
   const stateName = Object.keys(states).find((k) => states[k] === vars.state) || 'the state it had';
   const query = report && typeof report.query === 'string' ? report.query : '';
   const would = report === null ? ' There was no report to send, so the issue stays as it is.'
-    : ' The report would have moved it to ' + stateName + (query.includes('issueRemoveLabel') ? ' without the ready label' : ' with the ready label')
+    : ' The report would have moved it to ' + stateName + (query.includes('labelId: $label)') ? ' without the ready label' : ' with the ready label')
       + (query.includes('commentCreate') ? ', with a comment' : '') + ', so put it there by hand.';
   const linear = pick.takeover ? ' This attempt took up the review handed over in the row ' + pick.takeover.row_id + ', which is still at reviewing: leave it so.'
       + ' The report to Linear was not sent, and the issue is still In Progress with the ready label.' + would

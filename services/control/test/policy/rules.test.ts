@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
-import { evaluateDiff, evaluateGate, type ChangedFile, type Issue } from '../../src/policy.js';
+import { evaluateDiff, evaluateGate, NOT_SIMPLE, type ChangedFile, type Issue } from '../../src/policy.js';
 import { issue, REAL_POLICY_PATH } from '../helpers.js';
 import { REAL_POLICY_TEXT, realPolicy as policy } from './real.js';
 
@@ -87,6 +87,23 @@ describe('the policy file', () => {
     for (const p of ['.github/x', 'test/support/a', 'test/fixtures/a.json', 'test/acceptance/ROA-1/a.test.mts', 'scripts/check.sh', 'AGENTS.md', 'vitest.config.mts', 'tsconfig.json', 'tsconfig.typecheck.json', 'package-lock.json', 'docs/specification.md', 'docs/requirements.md']) {
       assert.deepEqual(evaluateDiff(policy, [file(p)]).rules, ['never-touch'], p);
     }
+  });
+});
+
+describe('a simple change under the policy', () => {
+  it('may touch node code, tests and documentation', () => {
+    for (const p of ['nodes/MetNo/MetNo.node.ts', 'test/unit/round.test.mts', 'docs/usage.md', 'README.md', 'CHANGELOG.md']) {
+      const r = evaluateDiff(policy, [file(p)]);
+      assert.equal(r.simple, true, `${p}: ${r.not_simple.join(' ')}`);
+    }
+  });
+  it('does not touch credential code, feature files or their steps (GitHub issue 58)', () => {
+    for (const p of ['credentials/MetNoApi.credentials.ts', 'features/forecast.feature', 'features/steps/forecast.steps.mts']) {
+      const r = evaluateDiff(policy, [file(p)]);
+      assert.equal(r.simple, false, p);
+      assert.deepEqual(r.not_simple, [NOT_SIMPLE.path], p);
+    }
+    assert.equal(evaluateDiff(policy, [file('nodes/MetNo/MetNo.node.ts'), file('features/steps/forecast.steps.mts')]).simple, false);
   });
 });
 

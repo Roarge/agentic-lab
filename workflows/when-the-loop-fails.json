@@ -11,7 +11,54 @@
         ]
       ]
     },
-    "Describe the failure": {
+    "Any of its refs?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read its rows",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Compose the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Anything held?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the runs",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Read the settles",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Ask about the issue": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Mark the issue?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Compose the notice": {
       "main": [
         [
           {
@@ -21,9 +68,257 @@
           }
         ]
       ]
+    },
+    "Describe the failure": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read configuration",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Look in the ledger?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the holds",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Compose the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Mark it?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Mark the issue",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Compose the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Mark the issue": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Compose the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Mark the issue?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the issue",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Compose the notice",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan the look": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Look in the ledger?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan the mark": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Mark it?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Plan the settles": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Anything held?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read configuration": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan the look",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read its rows": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Run log row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the holds": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan the settles",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the issue": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Plan the mark",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the runs": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Work out the settles",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the settles": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Any of its refs?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Run log row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write the row?",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Settle the holds": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the settles",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Shape the row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Write the row",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Work out the settles": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Settle the holds",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Write the row": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Ask about the issue",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Write the row?": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Shape the row",
+            "type": "main"
+          }
+        ],
+        [
+          {
+            "index": 0,
+            "node": "Ask about the issue",
+            "type": "main"
+          }
+        ]
+      ]
     }
   },
-  "description": "Started by n8n when an execution of a workflow that names it ends in an error. Writes one notice to the table Notices and settles nothing.",
+  "description": "Started by n8n when an execution of a workflow that names it ends in an error. Settles what a failed execution of the loop or a probe left held, writes its Run log row, marks its issue in Linear and writes one notice.",
   "name": "When the loop fails",
   "nodeGroups": [],
   "nodes": [
@@ -42,7 +337,7 @@
       "id": "5f217b71-22e7-4b20-bd91-8cebda0771ba",
       "name": "Describe the failure",
       "parameters": {
-        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// An error's message can quote what a service answered, so it is cut short and anything shaped like a key is taken out.\n// The patterns are wide on purpose: a notice that loses a path or a hash is still a notice, and the execution's number leads to the rest.\nconst e = $input.first().json || {};\nconst ex = e.execution && typeof e.execution === 'object' ? e.execution : {};\nconst tr = e.trigger && typeof e.trigger === 'object' ? e.trigger : {};\nconst wf = e.workflow && typeof e.workflow === 'object' ? e.workflow : {};\nconst clean = (t, max) => cut(String(t === undefined || t === null ? '' : t)\n  .replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ')\n  .replace(/-----BEGIN[^-]*-----.*?(-----END[^-]*-----|$)/g, '[removed]')\n  .replace(/(:\\/\\/)[^\\/\\s@]+@/g, '$1[removed]@')\n  .replace(/([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^&\\s\"']+/gi, '$1[removed]')\n  .replace(/(bearer|basic)(\\s+|%20|\\s*[:=]\\s*)[^\\s\"',;]+/gi, '[removed]')\n  .replace(/token(\\s+|%20|\\s*[:=]\\s*)[A-Za-z0-9_+\\/=.~-]{20,}/gi, '[removed]')\n  .replace(/(sk-ant-|lin_api_|lin_oauth_|ghp_|ghs_|gho_|ghu_|ghr_|github_pat_|fw_|n8n_api_)[A-Za-z0-9_-]*/g, '[removed]')\n  .replace(/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9._-]+/g, '[removed]')\n  // What is left of a key that a line break cut in two, and any long run of letters and digits, which is what a key looks like.\n  .replace(/\\[removed\\]\\s?[A-Za-z0-9_+\\/=.~-]{12,}/g, '[removed]')\n  .replace(/[A-Za-z0-9_+\\/=~-]{32,}/g, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[removed]' : run))\n  .trim(), max);\nconst error = ex.error && typeof ex.error === 'object' ? ex.error : tr.error && typeof tr.error === 'object' ? tr.error : {};\nconst name = clean(wf.name, 100) || 'a workflow';\nconst where = clean(ex.lastNodeExecuted, 100);\nconst message = clean(error.message, 300);\nconst id = ex.id === undefined || ex.id === null ? '' : clean(ex.id, 40);\nconst text = (id === '' ? 'A trigger of ' + name + ' failed' : 'Execution ' + id + ' of ' + name + ' ended in an error')\n  + (where === '' ? '' : ' at the node ' + where)\n  + (message === '' ? '.' : ': ' + message + (/[.!?]$/.test(message) ? '' : '.'))\n  + ' Nothing was settled or marked for it. See what is still held with scripts/ledger.py open, and which issue is in progress.';\nreturn [{ json: { at: new Date().toISOString(), event: 'execution_failed', text, workflow: name, execution_id: id, sent: false, seen: false } }];",
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// An error's message can quote what a service answered, so it is cut short and anything shaped like a key is taken out.\n// The patterns are wide on purpose: a notice that loses a path or a hash is still a notice, and the execution's number leads to the rest.\nconst e = $input.first().json || {};\nconst ex = e.execution && typeof e.execution === 'object' ? e.execution : {};\nconst tr = e.trigger && typeof e.trigger === 'object' ? e.trigger : {};\nconst wf = e.workflow && typeof e.workflow === 'object' ? e.workflow : {};\nconst clean = (t, max) => cut(String(t === undefined || t === null ? '' : t)\n  .replace(/[\\u0000-\\u001f\\u007f\\s]+/g, ' ')\n  .replace(/-----BEGIN[^-]*-----.*?(-----END[^-]*-----|$)/g, '[removed]')\n  .replace(/(:\\/\\/)[^\\/\\s@]+@/g, '$1[removed]@')\n  .replace(/([?&](?:api[_-]?key|key|token|access_token|secret|password|sig|signature)=)[^&\\s\"']+/gi, '$1[removed]')\n  .replace(/(bearer|basic)(\\s+|%20|\\s*[:=]\\s*)[^\\s\"',;]+/gi, '[removed]')\n  .replace(/token(\\s+|%20|\\s*[:=]\\s*)[A-Za-z0-9_+\\/=.~-]{20,}/gi, '[removed]')\n  .replace(/(sk-ant-|lin_api_|lin_oauth_|ghp_|ghs_|gho_|ghu_|ghr_|github_pat_|fw_|n8n_api_)[A-Za-z0-9_-]*/g, '[removed]')\n  .replace(/eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9._-]+/g, '[removed]')\n  // What is left of a key that a line break cut in two, and any long run of letters and digits, which is what a key looks like.\n  .replace(/\\[removed\\]\\s?[A-Za-z0-9_+\\/=.~-]{12,}/g, '[removed]')\n  .replace(/[A-Za-z0-9_+\\/=~-]{32,}/g, (run) => (/[0-9]/.test(run) && /[A-Za-z]/.test(run) ? '[removed]' : run))\n  .trim(), max);\nconst error = ex.error && typeof ex.error === 'object' ? ex.error : tr.error && typeof tr.error === 'object' ? tr.error : {};\nconst name = clean(wf.name, 100) || 'a workflow';\nconst where = clean(ex.lastNodeExecuted, 100);\nconst message = clean(error.message, 300);\nconst id = ex.id === undefined || ex.id === null ? '' : clean(ex.id, 40);\n// How n8n ran it: evaluation for a row of a replay set, webhook, trigger and so on.\nconst mode = clean(ex.mode || tr.mode, 20);\nconst text = (id === '' ? 'A trigger of ' + name + ' failed' : 'Execution ' + id + ' of ' + name + ' ended in an error')\n  + (where === '' ? '' : ' at the node ' + where)\n  + (message === '' ? '.' : ': ' + message + (/[.!?]$/.test(message) ? '' : '.'));\nreturn [{ json: { at: new Date().toISOString(), event: 'execution_failed', text, workflow: name, execution_id: id, mode, sent: false, seen: false } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -76,6 +371,560 @@
       ],
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1
+    },
+    {
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "5e99a59c-80f4-4904-90e2-a873b490d7e2",
+      "name": "Read configuration",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Loop configuration",
+          "mode": "id",
+          "value": "KdqeuJdfTzCn26uy"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "name",
+              "keyValue": "loop"
+            }
+          ]
+        },
+        "limit": 1,
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": false
+      },
+      "position": [
+        2400,
+        1400
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "345c066b-718e-4a12-b83e-4a7065702674",
+      "name": "Plan the look",
+      "parameters": {
+        "jsCode": "// Which refs in the ledger are the failed execution's. The loop names its refs e and the execution's number, and a probe p.\nconst failure = $('Describe the failure').first().json;\nconst LETTERS = { 'Issue to pull request': 'e', 'Probe a writer': 'p' };\nconst letter = Object.prototype.hasOwnProperty.call(LETTERS, failure.workflow) ? LETTERS[failure.workflow] : '';\nconst id = new RegExp('^[1-9][0-9]{0,19}$').test(failure.execution_id) ? failure.execution_id : '';\nlet config = null;\ntry {\n  const row = $input.first().json || {};\n  config = typeof row.value === 'string' ? JSON.parse(row.value) : null;\n} catch (e) {\n  config = null;\n}\nconst url = (v) => (typeof v === 'string' && new RegExp('^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$').test(v) ? v : '');\nconst control = config && config.control ? url(config.control.url) : '';\nconst runner = config && config.runner ? url(config.runner.url) : '';\nconst why = letter === '' ? 'other_workflow' : (id === '' ? 'no_execution' : (control === '' || runner === '' ? 'no_configuration' : ''));\n// What marking the issue in Linear needs, or null when the configuration does not have it.\nconst l = config && config.linear ? config.linear : {};\nconst linear = typeof l.team_id === 'string' && typeof l.label_ready === 'string' && l.states && typeof l.states['In Progress'] === 'string' && typeof l.states['Backlog'] === 'string'\n  ? { team_id: l.team_id, label_ready: l.label_ready, in_progress: l.states['In Progress'], backlog: l.states['Backlog'] } : null;\nreturn [{ json: { look: why === '', why, execution: why === '' ? letter + id : '', control, runner, linear } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        1600
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "d604de7d-1304-4e29-a6ff-549974d1601c",
+      "name": "Look in the ledger?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.look === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        1800
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "215680f6-1444-48af-b068-dbb835ad2e38",
+      "name": "Read the holds",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $json.control }}/ledger/executions/{{ $json.execution }}"
+      },
+      "position": [
+        2400,
+        2000
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "f554a85a-eadb-41b2-b0f8-32d08adf2b82",
+      "name": "Plan the settles",
+      "parameters": {
+        "jsCode": "// The refs of the failed execution. n8n counts executions from 1 again if its database is replaced, so the refs of an\n// older execution with the same number may be listed too. Each ref carries the time its execution started, and only those\n// of the latest start are taken, and only when that start is within the hours below. An execution of the loop ends at n8n's\n// limit of one hour, so a start further back than this is an older execution's.\nconst HOURS = 6;\nconst look = $('Plan the look').first().json;\nconst a = $input.first().json || {};\nconst b = a.body && typeof a.body === 'object' ? a.body : null;\nconst known = a.statusCode === 200 && b !== null && b.execution === look.execution && Array.isArray(b.refs);\nconst base = { execution: look.execution, known, more: known && b.more === true, refs: [], started_at: '', too_old: false, status: typeof a.statusCode === 'number' ? a.statusCode : null };\nif (!known) return [{ json: { none: true, ...base } }];\nconst stampOf = (ref) => {\n  const m = new RegExp('^' + look.execution + '-([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})-').exec(String(ref));\n  return m ? m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6] + '.000Z' : '';\n};\nconst stamped = b.refs.filter((r) => r && typeof r === 'object' && typeof r.ref === 'string' && stampOf(r.ref) !== '' && Number.isFinite(Date.parse(stampOf(r.ref))));\nif (stamped.length === 0) return [{ json: { none: true, ...base } }];\nconst latest = stamped.map((r) => stampOf(r.ref)).sort().pop();\nconst refs = stamped.filter((r) => stampOf(r.ref) === latest);\nconst tooOld = Date.now() - Date.parse(latest) > HOURS * 3600 * 1000;\nconst out = { ...base, refs, started_at: latest, too_old: tooOld };\nconst num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);\nconst held = tooOld ? [] : refs.filter((r) => r.state === 'reserved' && typeof r.provider === 'string' && num(r.reserved_usd) !== null);\nif (held.length === 0) return [{ json: { none: true, ...out } }];\nreturn held.map((r) => ({ json: { none: false, ...out, hold: { ref: r.ref, provider: r.provider, kind: r.kind === 'run' ? 'run' : 'requests', usd: r.reserved_usd, model: r.model, issue_key: r.issue_key, source: r.source } } }));",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        2200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "fc27c134-89fa-4620-8323-e6fead5b5a34",
+      "name": "Anything held?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.none !== true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        2400
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "d8e42ed7-14ea-4b23-8be6-3039bf94d85b",
+      "name": "Read the runs",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "method": "GET",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "={{ $(\"Plan the look\").first().json.runner }}/reservations/{{ $json.hold.ref }}"
+      },
+      "position": [
+        2400,
+        2600
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "51ae7c1b-367b-4b3a-a7a1-7b2151c8ee98",
+      "name": "Work out the settles",
+      "parameters": {
+        "jsCode": "// What each hold is settled with, by the rules of the loop's own settle (D-045). A request to a model's API may have been\n// billed, and nobody knows what it cost, so it counts with all that was held for it. A run counts with what its proxy\n// metered once the run has ended and the proxy says it metered every request, with nothing when the runner started no run\n// under the hold, and otherwise with all that was held, or the metered cost where that is more.\nconst holds = $('Plan the settles').all().map((i) => i.json.hold);\nconst answers = $input.all().map((i) => i.json || {});\nconst paid = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;\nconst settle = (h, a) => {\n  if (h.kind !== 'run') return { usd: h.usd, how: 'held' };\n  const b = a && a.statusCode === 200 && a.body && typeof a.body === 'object' && a.body.ref === h.ref ? a.body : null;\n  if (b === null) return { usd: h.usd, how: 'held' };\n  if (b.run === null) return b.starting === false ? { usd: 0, how: 'no_run' } : { usd: h.usd, how: 'held' };\n  const run = b.run && typeof b.run === 'object' ? b.run : {};\n  const cost = typeof run.cost_usd === 'string' && run.cost_usd.trim() !== '' ? Number(run.cost_usd) : (typeof run.cost_usd === 'number' ? run.cost_usd : NaN);\n  const metered = run.finished === true && run.requests_unmetered === 0;\n  if (metered && paid(cost)) return { usd: cost, how: 'metered' };\n  if (metered && cost === 0 && run.requests_forwarded === 0) return { usd: 0, how: 'metered' };\n  return { usd: Math.max(h.usd, paid(cost) ? cost : 0), how: 'held' };\n};\nreturn holds.map((h, i) => {\n  const s = settle(h, answers[i]);\n  const note = (v) => (typeof v === 'string' && v !== '' ? v : undefined);\n  return { json: { ref: h.ref, provider: h.provider, usd: Math.ceil(s.usd * 1e9) / 1e9, how: s.how, held_usd: h.usd, model: note(h.model), issue_key: note(h.issue_key), source: note(h.source) } };\n});",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        2800
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "559037c1-29ae-41ab-a9cb-e42b96e20061",
+      "name": "Settle the holds",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}",
+        "method": "POST",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "={{ $(\"Plan the look\").first().json.control }}/ledger/settle"
+      },
+      "position": [
+        2400,
+        3000
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "99144735-ec7c-456a-bc0f-965c83356c29",
+      "name": "Read the settles",
+      "parameters": {
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\nconst ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\n// One item whatever was settled. The amounts are those the ledger says it holds, and what the execution settled itself\n// before it stopped counts as well.\nconst plan = $('Plan the settles').first().json;\nconst closing = ran('Settle the holds') ? $('Work out the settles').all().map((i) => i.json) : [];\nconst answers = ran('Settle the holds') ? $input.all().map((i) => i.json || {}) : [];\nconst num = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);\nconst refs = plan.too_old ? [] : plan.refs;\nlet reserved = 0;\nlet settled = 0;\nfor (const r of refs) {\n  reserved += r.state === 'released' ? num(r.released_usd) : num(r.reserved_usd);\n  if (r.state === 'settled') settled += num(r.spent_usd);\n}\nconst notice = [];\nconst open = [];\nlet metered = 0;\nlet none = 0;\nclosing.forEach((c, i) => {\n  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};\n  const b = a.body && typeof a.body === 'object' ? a.body : {};\n  if (a.statusCode === 200 && b.settled === true && b.ref === c.ref && typeof b.spent_usd === 'number' && Number.isFinite(b.spent_usd)) {\n    settled += b.spent_usd;\n    if (c.how === 'metered') metered += 1;\n    if (c.how === 'no_run') none += 1;\n    if (b.notice_crossed_now === true && !notice.includes(c.provider)) notice.push(c.provider);\n  } else {\n    open.push(c.ref + ' ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer'));\n  }\n});\n// The issue and the source the holds were made for, which every hold of one execution shares.\nconst pickNote = (k) => { const v = refs.map((r) => r[k]).find((x) => typeof x === 'string' && x !== ''); return v === undefined ? '' : v; };\nreturn [{ json: {\n  known: plan.known,\n  status: plan.status,\n  any: refs.length > 0,\n  too_old: plan.too_old,\n  more: plan.more,\n  started_at: plan.started_at,\n  issue_key: pickNote('issue_key'),\n  source: pickNote('source'),\n  // The model of the writer's or the planner's run, whose ref ends in -run. The review's hold is a run's too and is reserved\n  // first, so the first run's hold in the ledger's order would name the reviewer.\n  model: refs.filter((r) => r.kind === 'run' && String(r.ref).endsWith('-run')).map((r) => r.model).find((x) => typeof x === 'string' && x !== '') || '',\n  settled_now: closing.length - open.length,\n  metered,\n  no_run: none,\n  reserved_usd: Math.round(reserved * 1e6) / 1e6,\n  settled_usd: Math.round(settled * 1e9) / 1e9,\n  notice: notice.join(','),\n  open: cut(open.join(', '), 500),\n} }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        3200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "21a5ce64-06c1-4d63-ac27-f1f58208b88e",
+      "name": "Any of its refs?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.any === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        3400
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "49ea0434-cf92-476f-8390-9586ca59af58",
+      "name": "Read its rows",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "execution_id",
+              "keyValue": "={{ $(\"Describe the failure\").first().json.execution_id }}"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "position": [
+        2400,
+        3600
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "177e9d40-1c52-474f-9a78-f7b25e6a7eca",
+      "name": "Run log row",
+      "parameters": {
+        "jsCode": "// A text is cut between two characters, never inside the pair of code units that writes one.\nconst cut = (t, n) => { const s = String(t); const c = s.charCodeAt(n - 1); return s.slice(0, s.length > n && c >= 55296 && c <= 56319 ? n - 1 : n); };\n// The row of an execution that stopped. It has a cause of its own and no stage, so that it counts as no attempt, no\n// planning, no update and no answer of the gate. A table that could not be read writes no row, since the execution's own\n// row may be there.\nconst failure = $('Describe the failure').first().json;\nconst closed = $('Read the settles').first().json;\nconst rows = $input.all().map((i) => i.json || {});\nconst readable = !rows.some((r) => r.error !== undefined);\nconst has = rows.some((r) => r.id !== undefined && String(r.execution_id) === failure.execution_id);\nconst row = {\n  started_at: closed.started_at,\n  finished_at: new Date().toISOString(),\n  source: closed.source || 'loop',\n  issue_key: closed.issue_key,\n  stage: '',\n  model: closed.model,\n  outcome: 'failed',\n  cause: 'execution_stopped',\n  detail: cut(failure.text + (failure.mode ? ' Mode ' + failure.mode + '.' : ''), 600),\n  execution_id: failure.execution_id,\n  budget_reserved_usd: closed.reserved_usd,\n  budget_settled_usd: closed.settled_usd,\n  budget_notice: closed.notice,\n  budget_open: closed.open,\n};\nreturn [{ json: { write: readable && !has, readable, has, row } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        3800
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "dfcbadaa-e592-4e51-adc4-7209b9bf47bd",
+      "name": "Write the row?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.write === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        4000
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "id": "83b6222e-42d3-4c8a-a511-63639945011d",
+      "name": "Shape the row",
+      "parameters": {
+        "jsCode": "return [{ json: $input.first().json.row }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        4200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "alwaysOutputData": true,
+      "id": "1283eff1-7d60-4146-a90d-4050d05f9e12",
+      "name": "Write the row",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": null
+        },
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "operation": "insert",
+        "resource": "row"
+      },
+      "position": [
+        2400,
+        4400
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
+    },
+    {
+      "id": "691713ad-6d13-484b-91b2-5648ea5bb8bc",
+      "name": "Compose the notice",
+      "parameters": {
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\n// One notice, whichever way it went, that says what was settled and recorded and what is left for a person.\nconst failure = $('Describe the failure').first().json;\nconst look = $('Plan the look').first().json;\nconst closed = ran('Read the settles') ? $('Read the settles').first().json : null;\nconst usd = (v) => 'USD ' + (Math.round(v * 1e6) / 1e6);\nconst show = ' See what is still held with scripts/ledger.py open, and never press Retry on the execution in n8n.';\nlet said = '';\nif (look.why === 'other_workflow') said = ' Nothing of the ledger was settled for it, since this workflow settles only the holds of the loop and of a probe.';\nelse if (look.why === 'no_execution') said = ' Nothing was settled for it, since it has no execution to look up in the ledger.';\nelse if (look.why === 'no_configuration') said = ' Nothing was settled for it, since the stored configuration could not be read.' + show;\nelse if (closed === null) said = ' Nothing was settled for it.' + show;\nelse if (!closed.known) said = ' The ledger did not list what it held' + (closed.status === null ? '' : ' (status ' + closed.status + ')') + ', so nothing was settled.' + show;\nelse if (!closed.any) said = ' It held nothing in the ledger.';\nelse if (closed.too_old) said = ' The ledger holds refs under its number from more than six hours before, which are an older execution\\'s, so nothing was settled.' + show;\nelse {\n  said = closed.settled_now > 0\n    ? ' What it left held in the ledger was settled, ' + closed.settled_now + (closed.settled_now === 1 ? ' hold' : ' holds')\n      + (closed.metered > 0 ? ', ' + closed.metered + ' with what the run metered' : '') + (closed.no_run > 0 ? ', ' + closed.no_run + ' with nothing since no run was started under it' : '')\n      + ', and it counts ' + usd(closed.settled_usd) + ' of ' + usd(closed.reserved_usd) + ' held.'\n    : ' It had settled what it held before it stopped, ' + usd(closed.settled_usd) + ' of ' + usd(closed.reserved_usd) + ' held.';\n  if (closed.open !== '') said += ' Not settled: ' + closed.open + '. Settle each by hand with scripts/ledger.py settle at the amount held.';\n  if (closed.more) said += ' The ledger lists more refs under its number than it gives at once, so look at the rest with scripts/ledger.py open.';\n  const row = ran('Run log row') ? $('Run log row').first().json : null;\n  const written = ran('Write the row') ? $('Write the row').all().map((i) => i.json || {}) : [];\n  if (row && row.has) said += ' Its own row is in the Run log.';\n  else if (row && !row.readable) said += ' The Run log could not be read, so no row was written for it.';\n  else if (written.length === 1 && typeof written[0].id === 'number') said += ' Its row in the Run log has the cause execution_stopped.';\n  else said += ' The Run log did not take its row.';\n  // What Linear was told of the issue (D-142).\n  if (ran('Mark the issue')) {\n    const plan = $('Plan the mark').first().json;\n    const a = $('Mark the issue').first().json || {};\n    const data = !a.errors && a.data && typeof a.data === 'object' ? a.data : null;\n    const took = data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true);\n    said += took ? ' The issue ' + plan.key + ' is back in the backlog without the ready label' + (plan.label ? ', with the label Failed' : '') + ' and a comment.'\n      : ' Linear did not confirm all of the move of the issue ' + plan.key + ' to the backlog without the ready label, so look at it.';\n  } else if (ran('Plan the mark')) said += ' ' + $('Plan the mark').first().json.said;\n}\nreturn [{ json: { at: failure.at, event: failure.event, text: failure.text + said, workflow: failure.workflow, execution_id: failure.execution_id, sent: false, seen: false } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        5800
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "8411b597-4cff-4265-8db8-fb783ff6fe8b",
+      "name": "Ask about the issue",
+      "parameters": {
+        "jsCode": "const look = $('Plan the look').first().json;\nconst closed = $('Read the settles').first().json;\nconst ask = closed.any === true && closed.too_old !== true && closed.source === 'loop' && new RegExp('^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$').test(closed.issue_key) && look.linear !== null;\nreturn [{ json: { ask, query: ask ? {\n  query: 'query Stopped($key: String!, $names: [String!]) { issue(id: $key) { id identifier team { id } state { id } labels(first: 50) { nodes { id name } } }'\n    + ' outcome: issueLabels(first: 50, filter: { name: { in: $names } }) { nodes { id name team { id } } } }',\n  variables: { key: closed.issue_key, names: ['Held for a person', 'Closed unmerged', 'Failed'] },\n} : null } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        4600
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "563ab9c7-4cf6-42bb-ae87-c39a8817abee",
+      "name": "Mark the issue?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ask === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        4800
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "b5b069fa-8cac-4352-9ae7-5255e5dcdf2c",
+      "name": "Read the issue",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.query) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        2400,
+        5000
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
+    },
+    {
+      "id": "802bcd18-0427-43bf-b75c-cc9ef04552ef",
+      "name": "Plan the mark",
+      "parameters": {
+        "jsCode": "// The issue is marked only while it is In Progress in the loop's team, where the stopped attempt left it. One that is\n// anywhere else was moved since, by a person or by the attempt's own report, and is left as it is. The move ends the issue's\n// attempts, so no further writer is started under a count that may have missed this one, and a person decides what follows.\nconst look = $('Plan the look').first().json;\nconst closed = $('Read the settles').first().json;\nconst res = $input.first().json || {};\nconst data = !res.errors && res.data && typeof res.data === 'object' ? res.data : null;\nconst issue = data && data.issue && typeof data.issue === 'object' ? data.issue : null;\nconst key = closed.issue_key;\nif (issue === null || typeof issue.id !== 'string') return [{ json: { mark: false, key, said: 'Linear did not give the issue ' + key + ', so it was not marked.' } }];\nif (!issue.team || issue.team.id !== look.linear.team_id || !issue.state || issue.state.id !== look.linear.in_progress) {\n  return [{ json: { mark: false, key, said: 'The issue ' + key + ' was not In Progress, so it was left as it is.' } }];\n}\nconst found = data.outcome && Array.isArray(data.outcome.nodes) ? data.outcome.nodes.filter((l) => l && typeof l.id === 'string' && typeof l.name === 'string') : [];\nconst labelOf = (name) => {\n  const own = found.find((l) => l.name === name && l.team && l.team.id === look.linear.team_id);\n  const any = found.find((l) => l.name === name && !l.team);\n  return own ? own.id : (any ? any.id : '');\n};\nconst failed = labelOf('Failed');\nconst outcomeIds = ['Held for a person', 'Closed unmerged', 'Failed'].map(labelOf).filter((id) => id !== '');\nconst on = (issue.labels && Array.isArray(issue.labels.nodes) ? issue.labels.nodes : []).map((l) => l && l.id).filter((id) => typeof id === 'string');\nconst off = on.filter((id) => id === look.linear.label_ready || (outcomeIds.includes(id) && id !== failed));\nconst decl = ['$id: String!', '$state: String!', '$body: String!'];\nconst fields = ['issueUpdate(id: $id, input: { stateId: $state }) { success }'];\nconst variables = { id: issue.id, state: look.linear.backlog };\noff.forEach((id, i) => { decl.push('$off' + i + ': String!'); fields.push('off' + i + ': issueRemoveLabel(id: $id, labelId: $off' + i + ') { success }'); variables['off' + i] = id; });\nif (failed !== '' && !on.includes(failed)) { decl.push('$failed: String!'); fields.push('failed: issueAddLabel(id: $id, labelId: $failed) { success }'); variables.failed = failed; }\nfields.push('commentCreate(input: { issueId: $id, body: $body }) { success }');\nvariables.body = 'An attempt at this issue stopped before it finished, because a step of the loop failed. Anything it had published to GitHub is still there.'\n  + ' The issue is back in the backlog and is no longer marked as ready, and the loop makes no further attempt at it on its own. A person looks at what the attempt left and puts the ready label back for another attempt.';\nreturn [{ json: { mark: true, key, label: failed !== '', report: { query: 'mutation Stopped(' + decl.join(', ') + ') { ' + fields.join(' ') + ' }', variables } } }];",
+        "language": "javaScript",
+        "mode": "runOnceForAllItems"
+      },
+      "position": [
+        2400,
+        5200
+      ],
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2
+    },
+    {
+      "id": "fdff01d4-7700-46d3-a603-43da706e45eb",
+      "name": "Mark it?",
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.mark === true }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              }
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          }
+        }
+      },
+      "position": [
+        2400,
+        5400
+      ],
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2
+    },
+    {
+      "credentials": {
+        "linearApi": {
+          "name": "Linear account"
+        }
+      },
+      "id": "1621fa87-b733-4755-88df-5b501faf0e06",
+      "name": "Mark the issue",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "contentType": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}",
+        "method": "POST",
+        "nodeCredentialType": "linearApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "url": "https://api.linear.app/graphql"
+      },
+      "position": [
+        2400,
+        5600
+      ],
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5
     }
   ],
   "settings": {
