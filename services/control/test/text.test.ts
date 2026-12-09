@@ -78,13 +78,27 @@ describe('cost on hostile text', () => {
   it('stays linear on long runs that a backtracking pattern would choke on', () => {
     const set = compilePhrases(Array.from({ length: 300 }, (_, i) => `a a a a a a a w${String(i)}`));
     const near = { first: set, then: compilePhrases(['a']), within: 8, anyOrder: true };
-    const text = 'a '.repeat(50_000);
-    const started = performance.now();
-    const t = tokenise(text);
-    containsPhrase(t.words, set);
-    nearMatch(t, near);
-    urlHosts(':// '.repeat(25_000) + 'https://'.repeat(10_000));
-    assert.ok(performance.now() - started < 3000, `took ${String(performance.now() - started)} ms`);
+    const run = (n: number): number => {
+      const started = performance.now();
+      const t = tokenise('a '.repeat(n));
+      containsPhrase(t.words, set);
+      nearMatch(t, near);
+      urlHosts(':// '.repeat(n / 2) + 'https://'.repeat(n / 5));
+      return performance.now() - started;
+    };
+    // The cost is compared between a text and one four times as long, and not
+    // with a limit in milliseconds. A limit of 3 seconds failed once, after
+    // 4,968 ms, while other builds ran on the same machine, and a loaded
+    // machine slows both lengths alike. Linear work grows about four times,
+    // quadratic work sixteen times. Each length keeps its fastest of three
+    // rounds, so a round that another process interrupted does not count.
+    let short = Infinity;
+    let long = Infinity;
+    for (let round = 0; round < 3; round++) {
+      short = Math.min(short, run(12_500));
+      long = Math.min(long, run(50_000));
+    }
+    assert.ok(long < 9 * short, `${String(Math.round(short))} ms, then ${String(Math.round(long))} ms at four times the length`);
   });
 });
 
@@ -111,6 +125,9 @@ describe('globs', () => {
     const started = performance.now();
     assert.ok(!anyGlobMatches(globs, `${'a/'.repeat(300)}y`));
     assert.ok(!anyGlobMatches(globs, 'a'.repeat(200)));
-    assert.ok(performance.now() - started < 1000);
+    // It takes a few milliseconds, and a matcher that backtracks on these
+    // inputs does not end at all, so a limit a loaded machine keeps still tells
+    // the two apart.
+    assert.ok(performance.now() - started < 30_000);
   });
 });

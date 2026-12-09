@@ -2714,3 +2714,15 @@ The chart is SVG written by the script with no library. Mermaid was set aside, a
 **Reason.** The chart shows what the closing paragraph states, that planning is most of the cost of almost every issue, ROA-5 the one issue that cost more to write than to plan. It also shows the issues dearest to write, ROA-30, ROA-20 and ROA-32 at USD 1.37, 0.93 and 0.47, and the dearest issue in all, ROA-28 at USD 9.64. Drawn from the rows that give the table its totals, the two cannot disagree.
 
 **Applied.** `scripts/test_results.py` checks that each bar is its issue's own cost split by stage with replays left out, the order of the bars, the note on parts too thin to draw, both sets of colours, the chart and the page with no live spend, the steps of the axis, and that the chart for the records on disk is the one on disk.
+
+## D-136 Two cases that timed their work on the clock measure it in a way load does not break
+
+*2026-12-09. Issue 52.*
+
+**What happened.** On 4 December the test stages of the control image and of the runner image each failed once while other builds ran on the same machine. In the control service the case `stays linear on long runs that a backtracking pattern would choke on` held its work to 3 seconds and took 4,968 ms. In the runner the case `keeps a run of 20,000 files within its cap beside a run of 36,000 empty directories` gave each walk 30 seconds. On 9 December, at a load average of about 10 on an 8-core machine, the control case took 2.1 seconds and the runner case failed again, with the large run's walk ending at its 30 seconds, after 135 seconds in all.
+
+**Decision.** The control case compares the cost of a text with that of one four times as long, keeping the fastest of three rounds for each, and fails when the longer costs nine times as much or more. Linear work grows about four times and quadratic work sixteen times, and a loaded machine slows both lengths alike. Its ratio was 3.0 to 4.3 alone and 1.9 to 3.4 with twelve busy processes beside it. The glob case beside it, which takes a few milliseconds, has 30 seconds in place of 1, since a matcher that backtracks on its inputs does not end.
+
+The runner case gives each walk 10 minutes in place of 30 seconds and still checks that two watches walking 56,000 entries at once stay within their caps and call nothing back. It no longer tells a queue from two walks at once. The case `starts a walk's clock when the walk starts` does that with a walk of 101 entries beside one of 10,000 directories, and was left as it is since it did not fail. A count of work was weighed for the runner and left: the walk reads the clock itself, and a clock that counts readings counts both walks together.
+
+**Applied.** In `services/control/test/text.test.ts` and `services/runner/test/runner.test.ts`, each change with a comment that says why. The runner case passed at a load average of about 8 in 100 seconds.
