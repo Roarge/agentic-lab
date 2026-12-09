@@ -139,12 +139,11 @@ services:
       # The control service, asked on the loop network before every run
       # whether its reservation is held and for how much (D-056).
       RUNNER_CONTROL_URL: ${RUNNER_CONTROL_URL:-http://control-api:8091}
-      # One run above CONTROL_RUNS_AT_ONCE, the executions that may hold a
-      # run slot at once (D-151). An execution under a slot runs one run at a
-      # time, writer then reviewer, and the one run over is room for a probe
-      # or a recording, which take no slot, so that a run under a slot never
-      # waits in this queue holding its reservation. Raise both together.
-      RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-2}
+      # One run at a time until several at once have been tried on purpose.
+      # It stays at least CONTROL_RUNS_AT_ONCE, the executions that may hold a
+      # run slot at once (D-152). Once the workflow takes slots it goes one
+      # above that, as room for a probe or a recording, which take no slot.
+      RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-1}
       RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-1}
       RUNNER_MAX_CONCURRENT_DEPS: ${RUNNER_MAX_CONCURRENT_DEPS:-1}
       # The cap on what one agent run or verification may write, checked every 5 seconds.
@@ -199,9 +198,9 @@ services:
       # reservation.
       CONTROL_LEDGER_NEW: ${CONTROL_LEDGER_NEW:-no}
       # How many executions of the loop may hold a run slot at once, taken
-      # before anything is held in the ledger (D-151). 1 to 16. One at a
+      # before anything is held in the ledger (D-152). 1 to 16. One at a
       # time until several at once have been tried on purpose. The runner's
-      # RUNNER_MAX_CONCURRENT_RUNS stays at least one above it.
+      # RUNNER_MAX_CONCURRENT_RUNS stays at least as high.
       CONTROL_RUNS_AT_ONCE: ${CONTROL_RUNS_AT_ONCE:-1}
       # The API listens on the service's loop address only. control-api is
       # an alias that exists on loop and nowhere else.

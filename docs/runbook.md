@@ -436,7 +436,7 @@ The workflow `Check for new models` reads the list of models of each provider on
 
 ## A run slot is stuck
 
-An execution of the loop takes a run slot in the control service before it holds anything in the ledger, and gives it back at its end (D-151). The limit is `CONTROL_RUNS_AT_ONCE` in `compose.yaml`, 1 for now. Once `Issue to pull request` takes slots (the workflow part of GitHub issue 174), a live execution that finds every slot taken ends without a row and the next one tries again, and a replay ends with a row whose cause is `no_run_slot`. A slot that nobody gives back frees itself 70 minutes after it was taken. The workflow `When the loop fails` gives back the slot of an execution n8n stopped, but n8n starts it only for executions of a published workflow, so an execution started by hand that stopped keeps its slot until the lease runs out.
+An execution of the loop takes a run slot in the control service before it holds anything in the ledger, and gives it back at its end (D-152). The limit is `CONTROL_RUNS_AT_ONCE` in `compose.yaml`, 1 for now. Once `Issue to pull request` takes slots (the workflow part of GitHub issue 174), a live execution that finds every slot taken ends without a row and the next one tries again, and a replay ends with a row whose cause is `no_run_slot`. A slot that nobody gives back frees itself 70 minutes after it was taken. The workflow `When the loop fails` gives back the slot of an execution n8n stopped, but n8n starts it only for executions of a published workflow, so an execution started by hand that stopped keeps its slot until the lease runs out.
 
 1. `scripts/ledger.py slots` lists each slot with the time it was taken, the time it frees itself, its holder, its issue (with `claimed` for a live execution) and its stage. The holder is `e`, the execution's number and the time it started.
 2. For each holder, look up the execution in n8n by its number and read its status only. One that is still running keeps its slot. Never give back the slot of an execution that runs, or a second execution could take the same issue.
@@ -464,7 +464,7 @@ The rounds are all replays of ROA-17 on `hy4-flash` at medium effort, with the r
 3. For each round, set `RUNNER_MAX_CONCURRENT_RUNS` in `.env`, run `docker compose up -d runner`, and start the replays through MCP with the trigger `Replay request`, all in one message.
 4. While a round runs, read `scripts/ledger.py open` twenty seconds in, and the runner's queue with `GET /healthz` every eight seconds through `docker compose exec`. Count the containers by role.
 5. After it, read the Run log rows and `scripts/ledger.py show`. Read no execution data.
-6. After the last round, take `RUNNER_MAX_CONCURRENT_RUNS` out of `.env`, so that the default in `compose.yaml` holds again, run `docker compose up -d runner` and publish `Issue to pull request` again. The default is one above `CONTROL_RUNS_AT_ONCE` since D-151.
+6. After the last round, set `RUNNER_MAX_CONCURRENT_RUNS` back to 1, run `docker compose up -d runner` and publish `Issue to pull request` again.
 
 What to record for each round: the reservations held at once, each row's settled amount against what the ledger settled, the runner's queue, the containers by role, how the verify slot and the reviewer runs queued, wall time against the hour n8n gives an execution, that each run had its own workspace and proxy, that the ledger moved by exactly the sum settled, and that no row of the trial names a provider in `provider_away`.
 

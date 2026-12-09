@@ -74,7 +74,7 @@ describe('control in compose.yaml', () => {
     assert.ok(!JSON.stringify(control).toLowerCase().includes('docker.sock'));
   });
 
-  it('sets the limit on runs at once, 1 unless the environment says otherwise, at least one below the limit of the runner', () => {
+  it('sets the limit on runs at once, 1 unless the environment says otherwise, and no higher than the limit of the runner', () => {
     const env = control['environment'] as Record<string, string>;
     assert.equal(env['CONTROL_RUNS_AT_ONCE'], '${CONTROL_RUNS_AT_ONCE:-1}');
     const runner = (compose.services['runner'] ?? {})['environment'] as Record<string, string>;
@@ -86,9 +86,10 @@ describe('control in compose.yaml', () => {
     const slots = defaultOf(env['CONTROL_RUNS_AT_ONCE'], 'CONTROL_RUNS_AT_ONCE');
     const runs = defaultOf(runner['RUNNER_MAX_CONCURRENT_RUNS'], 'RUNNER_MAX_CONCURRENT_RUNS');
     assert.equal(slots, 1);
-    // An execution that holds a slot runs one run at a time, writer then reviewer, and the one run over the limit is
-    // room for a probe or a recording, which take no slot, so that a run under a slot never waits in the runner's
-    // queue while it holds its reservation.
-    assert.ok(runs >= slots + 1, `RUNNER_MAX_CONCURRENT_RUNS ${String(runs)} is below CONTROL_RUNS_AT_ONCE ${String(slots)} plus 1`);
+    // An execution that holds a slot runs one run at a time, writer then reviewer, so a run under a slot never waits
+    // in the runner's queue while it holds its reservation. Until the workflow takes slots the runner stays at one run
+    // at a time. The second part of GitHub issue 174 raises it to the control limit plus 1 when the workflow takes
+    // slots, as room for a probe or a recording, which take no slot, and this check then becomes slots + 1.
+    assert.ok(runs >= slots, `RUNNER_MAX_CONCURRENT_RUNS ${String(runs)} is below CONTROL_RUNS_AT_ONCE ${String(slots)}`);
   });
 });

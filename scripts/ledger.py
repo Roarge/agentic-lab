@@ -5,7 +5,7 @@
   scripts/ledger.py open                          the reservations that are still held
   scripts/ledger.py settle <ref> <provider> <usd> count a spend, with or without a reservation
   scripts/ledger.py ack <provider>                say that a crossed notice line has been passed on
-  scripts/ledger.py slots                         the run slots that are held, and until when (D-151)
+  scripts/ledger.py slots                         the run slots that are held, and until when (D-152)
   scripts/ledger.py release-slot <holder>         give back the run slot of an execution that holds it no longer
 
 The ledger belongs to the control service, which listens on the loop

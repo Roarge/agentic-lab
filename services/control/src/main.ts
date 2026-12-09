@@ -7,7 +7,7 @@
 //   CONTROL_ROUTING_PATH  the routing table scripts/routing-table.py writes, config/generated/routing-table.json in the image
 //   CONTROL_DATA_DIR      where the stop switch and the ledger journal are kept
 //   CONTROL_LEDGER_NEW    yes to let the ledger create a journal that is not there, no otherwise
-//   CONTROL_RUNS_AT_ONCE  how many executions may hold a run slot at once, 1 to 16, 1 when unset (D-151)
+//   CONTROL_RUNS_AT_ONCE  how many executions may hold a run slot at once, 1 to 16, 1 when unset (D-152)
 //   CONTROL_BIND          an IP address, or a name only the loop network resolves
 //   CONTROL_PORT          default 8091
 

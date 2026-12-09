@@ -1,4 +1,4 @@
-"""The run slots in scripts/ledger.py: reading them and giving one back by hand (D-151). The control service is not asked:
+"""The run slots in scripts/ledger.py: reading them and giving one back by hand (D-152). The control service is not asked:
 each case answers in its place and records what would have been sent."""
 import contextlib
 import importlib.util

@@ -1,4 +1,4 @@
-// The run slots (GitHub issue 174, D-151). An execution of the loop takes a
+// The run slots (GitHub issue 174, D-152). An execution of the loop takes a
 // slot here before it holds anything in the ledger, so that an execution that
 // waits for its turn holds nothing, and a live execution claims its issue in
 // the same step, so that two executions that start together cannot take the

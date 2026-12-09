@@ -158,7 +158,7 @@ export interface ControlDeps extends ServerLimits {
   schemas: Schemas;
   stop: StopSwitch;
   ledger: Ledger;
-  /** The run slots, taken before anything is held (D-151). */
+  /** The run slots, taken before anything is held (D-152). */
   slots: RunSlots;
   /** The routing table baked into the image, read and checked against its examples at start. */
   routing: RoutingTable;
@@ -214,7 +214,7 @@ const ROUTES: Record<string, readonly string[]> = {
 // The run slots are read and given back while the loop is stopped as well. A
 // slot given back lets nothing start, since a take is refused while the loop
 // is stopped, and the workflow for a failed execution gives back the slot of
-// the execution it settles (D-151).
+// the execution it settles (D-152).
 const OPEN_WHILE_STOPPED: ReadonlySet<string> = new Set(['/ledger', '/ledger/settle', EXECUTION_ROUTE, '/slots', '/slots/release']);
 
 interface Target {
