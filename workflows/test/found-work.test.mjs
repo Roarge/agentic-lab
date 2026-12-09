@@ -105,9 +105,11 @@ ok('the probe of a writer has no such column', !/found_notes/.test([...codeNodeM
 // Cut at a line, and cleaned.
 const long = ['### Found outside the issue', '', '- ' + 'a'.repeat(300), '  ' + 'b'.repeat(250), '  ' + 'c'.repeat(200), '- short'].join('\n');
 notes = notesOf(record(opened(long)));
-ok('a note longer than found_note_chars is cut at the end of a line', notes[0] === 'a'.repeat(300) + '\n  ' + 'b'.repeat(250) && notes[1] === 'short', shown(notes.map((n) => n.length)));
+ok('a note longer than found_note_chars is cut at the end of a line, with a mark that says so', notes[0] === 'a'.repeat(300) + '\n  ' + 'b'.repeat(250) + '\n(cut at 600 characters)' && notes[1] === 'short', shown(notes.map((n) => n.length)));
 notes = notesOf(record(opened('### Found outside the issue\n\n- ' + 'x'.repeat(900))));
-ok('a single line longer than that is cut at the bound', notes.length === 1 && notes[0].length === 600, shown(notes.map((n) => n.length)));
+ok('a single line longer than that is cut at the bound, with the mark', notes.length === 1 && notes[0] === 'x'.repeat(600) + '\n(cut at 600 characters)', shown(notes.map((n) => n.length)));
+notes = notesOf(record(opened('### Found outside the issue\n\n- ' + 'y'.repeat(600))));
+ok('a note of exactly the bound is not cut and has no mark', same(notes, ['y'.repeat(600)]));
 const hidden = String.fromCharCode(0x202e) + 'evil' + String.fromCharCode(0x200b) + 'word' + String.fromCharCode(0x2066) + String.fromCharCode(0x7);
 notes = notesOf(record(opened('### Found outside the issue\n\n- a ' + hidden + ' b')));
 ok('characters that hide or turn text are taken out, and so are control characters', notes[0] === 'a evilword b', shown(notes));
@@ -115,6 +117,15 @@ notes = notesOf(record(opened('### Found outside the issue\n\n' + fence + 'text\
 ok('a bullet inside a fenced block is not a point, and the section ends at the next heading', same(notes, ['a point']), shown(notes));
 notes = notesOf(record(opened('### FOUND OUTSIDE THE ISSUE\n- one\n\n### Found outside the issue\n- two')));
 ok('the heading is read in any case, and the last one counts as the sketch does', same(notes, ['two']), shown(notes));
+// A fence closes only on a fence of the same character at least as long (CommonMark). The four-backtick wrapper the
+// prompt shows, with a three-backtick block inside it, stays one block, so a heading copied inside it is not the section.
+const wrapped = ['### Found outside the issue', '- real', '', tick.repeat(4) + 'markdown', '### Found outside the issue', '', fence + 'text', '- inside', fence, '', '- also inside', tick.repeat(4)].join('\n');
+notes = notesOf(record(opened(wrapped)));
+ok('a four-backtick wrapper with a three-backtick block inside it is one block, and nothing in it counts', same(notes, ['real']), shown(notes));
+notes = notesOf(record(opened(['### Found outside the issue', '~~~', '- in tildes', fence, '- still in tildes', '~~~', '- after'].join('\n'))));
+ok('a tilde fence is not closed by backticks', same(notes, ['after']), shown(notes));
+notes = notesOf(record(opened(['### Found outside the issue', tick.repeat(4), '- in', tick.repeat(5), '- after'].join('\n'))));
+ok('a longer fence of the same character closes it', same(notes, ['after']), shown(notes));
 
 // ---------------------------------------------------------------- nothing in the loop reads them again
 
@@ -148,9 +159,14 @@ ok('the path from the rows to the links is wired', missingEdges(W, [
   ['Weigh the scan', 0, 'Any withheld?'], ['Any withheld?', 0, 'Note the withheld'], ['Note the withheld', 0, 'Write the withheld notice'], ['Write the withheld notice', 0, 'Go on with the filing'],
   ['Any withheld?', 1, 'Go on with the filing'], ['Go on with the filing', 0, 'Any to create?'], ['Any to create?', 0, 'Create the issues'], ['Create the issues', 0, 'Plan the links'],
   ['Any to create?', 1, 'Plan the links'], ['Plan the links', 0, 'Any to link?'], ['Any to link?', 0, 'Link the issues'],
+  ['Link the issues', 0, 'Check the links'], ['Any to link?', 1, 'Check the links'],
 ]) === '', missingEdges(W, []));
+// A failure fails the execution, so that When the loop fails says so (review of D-147). Only the stop switch, whose
+// silence stops nothing, and the scan, whose silence withholds every note, go on after an error.
+const goesOn = graphOf(W).nodes.filter((n) => n.onError !== undefined).map((n) => n.name).sort();
+ok('no node of Report found work goes on after an error but the stop switch and the scan', same(goesOn, ['Read the stop switch', 'Scan the notes']), shown(goesOn));
 const rowsRead = graphOf(W).node('Read the recent rows');
-ok('the rows are read once from the Run log, the loop\'s only, from the last seven days', rowsRead.executeOnce === true && rowsRead.alwaysOutputData === true && rowsRead.onError === 'continueRegularOutput'
+ok('the rows are read once from the Run log, the loop\'s only, from the last seven days', rowsRead.executeOnce === true && rowsRead.alwaysOutputData === true && rowsRead.onError === undefined
   && rowsRead.parameters.dataTableId.cachedResultName === 'Run log' && same(rowsRead.parameters.filters.conditions.map((c) => [c.keyName, c.condition]), [['source', 'eq'], ['started_at', 'gte']])
   && rowsRead.parameters.filters.conditions[0].keyValue === 'loop' && /7 \* 24 \* 3600 \* 1000/.test(rowsRead.parameters.filters.conditions[1].keyValue), shown(rowsRead.parameters));
 const scanNode = graphOf(W).node('Scan the notes');
@@ -160,8 +176,8 @@ for (const name of ['Find the found issues', 'Create the issues', 'Link the issu
   ok(name + ' asks Linear with the stored credential', n.parameters.url === 'https://api.linear.app/graphql' && n.credentials && n.credentials.linearApi && n.credentials.linearApi.name === 'Linear account');
 }
 const noticeWrite = graphOf(W).node('Write the withheld notice');
-ok('a withheld note is written to Notices, and a write that fails does not stop the filing', noticeWrite.parameters.dataTableId.cachedResultName === 'Notices' && noticeWrite.parameters.operation === 'insert'
-  && noticeWrite.onError === 'continueRegularOutput' && noticeWrite.alwaysOutputData === true);
+ok('a withheld note is written to Notices, and a write that fails fails the execution', noticeWrite.parameters.dataTableId.cachedResultName === 'Notices' && noticeWrite.parameters.operation === 'insert'
+  && noticeWrite.onError === undefined && noticeWrite.alwaysOutputData === true);
 // Its failure workflow, When the loop fails, is set in n8n after an import, since that setting is not in the exports.
 ok('Report found work runs in the order v1', graphOf(W).settings && graphOf(W).settings.executionOrder === 'v1');
 ok('every node of Report found work has a place in a lane', graphOf(W).nodes.filter((n) => !n.type.endsWith('stickyNote')).every((n) => Array.isArray(n.position)) && graphOf(W).nodes.filter((n) => n.type.endsWith('stickyNote')).length === 2);
@@ -173,17 +189,20 @@ const pickNotes = (rows, withheld = []) => run(fw('Pick the notes'), { 'Parse co
 let p = pickNotes([loopRow(10, 'ROA-11', 5, ['one', 'two']), loopRow(11, 'ROA-12', 6, [])]);
 ok('each note of a row is one, numbered k of n', p.none === false && same(p.notes.map((n) => [n.key, n.number, n.k, n.n, n.text]), [['ROA-11', 5, 1, 2, 'one'], ['ROA-11', 5, 2, 2, 'two']]), shown(p.notes));
 ok('each note carries its marker line', p.notes[0].marker === 'Noted with pull request #5 of Owner/node, point 1.' && p.notes[0].url === PR + '5' && p.notes[0].head === sha('d'));
-ok('the query asks for the found issues by the marker, the found label by name and the source issues by number', p.query.variables.mark === 'Noted with pull request #'
+ok('the query asks for the found issues by the words of the marker, the found label by name and the source issues by number', p.query.variables.mark === 'Noted with pull request'
   && p.query.variables.label === 'Found in other work' && same(p.query.variables.numbers, [11]) && p.query.variables.team === 'team-1'
   && p.query.query.includes('description: { contains: $mark }') && p.query.query.includes('issueLabels(first: 50, filter: { name: { eq: $label } })'), p.query.query);
 ok('a row of a replay is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { source: 'replay' })]).none === true);
 ok('a row whose pull request is in another repository is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { pr_url: 'https://github.com/Other/node/pull/5' })]).none === true);
 ok('a row whose address does not match its number is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { pr_url: PR + '6' })]).none === true);
 ok('a row with notes that are not a list of texts is not read', pickNotes([loopRow(10, 'ROA-11', 5, ['one'], { found_notes: '{"a":1}' })]).none === true && pickNotes([loopRow(10, 'ROA-11', 5, [], { found_notes: 'not json' })]).none === true);
-ok('a Run log that could not be read files nothing', pickNotes([{ error: 'no table' }]).none === true);
+ok('a Run log that could not be read fails the execution', /the Run log could not be read/.test(takes(() => pickNotes([{ error: 'no table' }]))));
+ok('so do notices that could not be read', /the notices could not be read/.test(takes(() => pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], [{ error: 'no table' }]))));
 const flaggedNotice = { id: 3, event: 'found_note_withheld', text: 'A note found while working on ROA-11 was not filed in Linear: the scan found something in it. Noted with pull request #5 of Owner/node, point 1.' };
 p = pickNotes([loopRow(10, 'ROA-11', 5, ['one', 'two'])], [flaggedNotice]);
 ok('a note the scan found something in is never tried again', same(p.notes.map((n) => n.k), [2]), shown(p.notes));
+p = pickNotes([loopRow(10, 'ROA-11', 5, ['one', 'two'])], [{ ...flaggedNotice, text: flaggedNotice.text.replace('the scan found something in it', 'it holds a credential shape') }]);
+ok('nor is a note that held a credential shape', same(p.notes.map((n) => n.k), [2]), shown(p.notes));
 const unscannedNotice = { ...flaggedNotice, text: flaggedNotice.text.replace('the scan found something in it', 'the scan gave no answer, so it is tried again at the next look') };
 p = pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], [unscannedNotice]);
 ok('a note the scan gave no answer on is tried again, and known as told', p.notes.length === 1 && p.notes[0].told === true, shown(p.notes));
@@ -198,7 +217,7 @@ ok('a note without its issue is filed', pl.none === false && pl.create.length ==
 const create = pl.create[0];
 ok('in the team, in the backlog, with exactly the found label, a label of the team before one of the workspace', create.query.variables.team === 'team-1' && create.query.variables.state === config.linear.states['Backlog']
   && create.query.variables.label === 'lb-found' && create.query.query.includes('labelIds: [$label]') && (create.query.query.match(/labelIds/g) || []).length === 1, shown(create.query));
-ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ created: issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier \} \} \}$/.test(create.query.query), create.query.query);
+ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ created: issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier description \} \} \}$/.test(create.query.query), create.query.query);
 ok('its title names the issue it was found in and which point it is', create.query.variables.title === 'Found while working on ROA-11 (1 of 2)', create.query.variables.title);
 const desc = create.query.variables.description;
 ok('its description says what it is, quotes the note made inert and ends with the marker', desc.startsWith('While working on ROA-11, the author of a change for it noted the point below')
@@ -210,21 +229,47 @@ const existing = (marker, attachments = [PR + '5'], relations = [{ type: 'relate
   attachments: { nodes: attachments.map((url) => ({ url })) }, relations: { nodes: relations } });
 pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.'), existing('Noted with pull request #5 of Owner/node, point 2.')]));
 ok('a note whose issue is there and linked is left alone', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
+pl = planFiling(linear([existing('Noted with pull request \\#5 of Owner/node, point 1\\.'), existing('Noted with pull request #5 of Owner/node, point 2.')]));
+ok('a marker Linear wrote with backslashes before its punctuation is still found', pl.none === true || (pl.create.length === 0 && pl.repair.length === 0), shown(pl));
 pl = planFiling(linear([existing('Noted with pull request #5 of Owner/node, point 1.', []), existing('Noted with pull request #5 of Owner/node, point 2.', [PR + '5'], [])]));
 ok('a found issue without its attachment gets it again, and one without its relation gets that', pl.create.length === 0 && pl.repair.length === 2
   && pl.repair[0].query.query.includes('attachmentCreate') && !pl.repair[0].query.query.includes('issueRelationCreate')
   && pl.repair[1].query.query.includes('issueRelationCreate') && !pl.repair[1].query.query.includes('attachmentCreate'), shown(pl.repair));
 ok('the relation is related, never blocks', pl.repair[1].query.query.includes('type: related') && !/blocks|duplicate/.test(pl.repair[1].query.query) && pl.repair[1].query.variables.related === 'uuid-ROA-11');
-pl = planFiling(linear([], []));
-ok('without the found label in Linear nothing is filed', pl.none === true && /label/.test(pl.why), shown(pl));
-pl = planFiling(linear([], [label('lb-other', 'team-2')]));
-ok('nor with the label of another team alone', pl.none === true);
+ok('without the found label in Linear the execution fails', /the label Found in other work is not in Linear/.test(takes(() => planFiling(linear([], [])))));
+ok('and so it does with the label of another team alone', /is not in Linear/.test(takes(() => planFiling(linear([], [label('lb-other', 'team-2')])))));
 pl = planFiling(linear([], undefined, []));
 ok('a note whose source issue Linear does not give is not filed', pl.none === true || pl.create.length === 0);
-ok('a Linear that does not answer files nothing', planFiling({ errors: [{ message: 'x' }] }).none === true);
+ok('a query Linear refuses fails the execution', /Linear did not answer the query/.test(takes(() => planFiling({ errors: [{ message: 'x' }] }))) && /Linear did not answer/.test(takes(() => planFiling({}))));
 const many = pickNotes(Array.from({ length: 6 }, (_, i) => loopRow(20 + i, 'ROA-11', 30 + i, ['a', 'b', 'c'])));
 pl = planFiling(linear(), many);
 ok('at most ten notes are dealt with in one look', pl.create.length === 10, String(pl.create.length));
+
+// A note in the shape of a credential is withheld for good, as a flagged note is, and is never sent to the scan or to Linear.
+const KEYS = {
+  'an Anthropic key': 'sk-ant-' + 'api03-' + 'Ab1Cd2Ef3Gh4Ij5Kl6Mn',
+  'a GitHub token': 'ghs' + '_' + 'Q1w2E3r4T5y6U7i8O9p0A1s2D3f4G5h6J7k8',
+  'a short GitHub token': 'ghp' + '_' + 'Ab12Cd34Ef',
+  'a Linear key': 'lin' + '_api_' + 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4',
+  'a short Fireworks key': 'fw' + '_' + 'a1B2c3D4e5F6',
+  'a password in an address': 'https://' + 'user:pa55word' + '@example.com/x',
+  'a long run of letters and digits with no prefix': 'Q1w2E3r4T5y6U7i8'.repeat(2) + 'Zz',
+};
+for (const [what, secret] of Object.entries(KEYS)) {
+  const withSecret = pickNotes([loopRow(10, 'ROA-11', 5, ['clean point', 'the client sends ' + secret + ' in a test'])]);
+  const plan = planFiling(linear(), withSecret);
+  const held = plan.create.find((c) => c.k === 2);
+  ok('a note with ' + what + ' is marked and kept out of the scan and the create', held && held.secret === true && held.query === undefined && !JSON.stringify(plan.scan).includes(secret)
+    && Object.keys(plan.scan.texts).length === 1 && plan.create.find((c) => c.k === 1).scan_name === 'n0', shown(plan.create.map((c) => [c.k, c.secret, c.scan_name])));
+  const weighed = run(fw('Weigh the scan'), { 'Plan the filing': plan, 'Parse configuration': parsed }, { statusCode: 200, body: { findings: [], mixed_script: [] } })[0].json;
+  ok('and is withheld with a notice that names the reason and never the match, whatever the scan says', weighed.create.length === 1 && weighed.create[0].k === 1 && weighed.notices.length === 1
+    && weighed.notices[0].text === 'A note found while working on ROA-11 was not filed in Linear: it holds a credential shape. Noted with pull request #5 of Owner/node, point 2.'
+    && !JSON.stringify(weighed).includes(secret), shown(weighed.notices));
+}
+for (const [what, text] of [['a commit hash', 'see ' + 'abcdef0123456789'.repeat(2) + 'abcdef01'], ['a path with a key of the tracker', 'test/acceptance/ROA-12/sunrise_times_in_the_arctic_2026.test.mts'], ['the name of a prefix alone', 'the variable fw_ is unused']]) {
+  const plan = planFiling(linear(), pickNotes([loopRow(10, 'ROA-11', 5, ['x ' + text])]));
+  ok('a note with ' + what + ' is not taken for a credential', plan.create[0].secret === false, shown(plan.create[0].secret));
+}
 
 // The second scan.
 const toFile = planFiling(linear());
@@ -244,6 +289,8 @@ w = weigh({ statusCode: 500, body: {} });
 ok('a scan that gives no answer files nothing, and says so once', w.create.length === 0 && w.notices.length === 2 && w.notices.every((n) => n.text.includes('the scan gave no answer, so it is tried again at the next look')));
 w = run(fw('Weigh the scan'), { 'Plan the filing': { ...toFile, create: toFile.create.map((c) => ({ ...c, told: true })) }, 'Parse configuration': parsed }, { statusCode: 500 })[0].json;
 ok('and not again for a note already told of', w.create.length === 0 && w.notices.length === 0);
+w = weigh({ statusCode: 503, body: { findings: [], mixed_script: [] } });
+ok('an answer of the scan with any status but 200 withholds every note, whatever its body says', w.create.length === 0 && w.notices.length === 2, shown(w));
 w = weigh({ statusCode: 200, body: { findings: [{ name: 'nx' }], mixed_script: [] } });
 ok('a finding that names no note withholds every note', w.create.length === 0 && w.notices.length === 2);
 
@@ -251,13 +298,29 @@ ok('a finding that names no note withholds every note', w.create.length === 0 &&
 const goOn = run(fw('Go on with the filing'), { 'Weigh the scan': weigh({ statusCode: 200, body: { findings: [], mixed_script: [] } }) }, {}).map((i) => i.json);
 ok('the filing goes on with one item for each issue to create', goOn.length === 2 && goOn[0].query.variables.title.endsWith('(1 of 2)'));
 const links = (answers) => run(fw('Plan the links'), { 'Go on with the filing': goOn, 'Create the issues': answers, 'Weigh the scan': { create: [], repair: [], notices: [] } }, answers).map((i) => i.json);
-let l = links([{ data: { created: { success: true, issue: { id: 'found-9', identifier: 'ROA-90' } } } }, { errors: [{ message: 'no' }] }]);
+const made = (id, marker = 'Noted with pull request #5 of Owner/node, point 1.') => ({ data: { created: { success: true, issue: { id, identifier: 'ROA-90', description: 'x\n\n' + marker } } } });
+const second = 'Noted with pull request #5 of Owner/node, point 2.';
+let l = links([made('found-9'), { errors: [{ message: 'no' }] }]);
 ok('a created issue gets the pull request attached with its head, and a related link to the issue it was found in', l.length === 1 && l[0].query.variables.id === 'found-9'
   && l[0].query.variables.url === PR + '5' && l[0].query.variables.subtitle.includes(sha('d').slice(0, 12)) && l[0].query.variables.related === 'uuid-ROA-11'
   && l[0].query.query.includes('attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle })')
   && l[0].query.query.includes('issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related })'), shown(l));
-l = links([{ errors: [{ message: 'no' }] }, { data: {} }]);
-ok('an issue that was not created is linked to nothing', l.length === 1 && l[0].none === true, shown(l));
+ok('and a create Linear refused is listed as failed', same(l[0].failed, ['ROA-11 point 2: not created']), shown(l[0].failed));
+l = links([{ errors: [{ message: 'no' }] }, { data: { created: { success: true, issue: { identifier: 'ROA-91' } } } }]);
+ok('an issue that was not created, or came back with no id, is linked to nothing and listed as failed', l.length === 1 && l[0].none === true && l[0].failed.length === 2, shown(l));
+l = links([made('found-9'), made('found-10', 'something else')]);
+ok('an issue whose description came back without its marker line is listed as failed, and still linked', l.length === 2 && same(l[0].failed, ['ROA-90: no marker line']), shown(l));
+l = links([made('found-9', 'Noted with pull request \\#5 of Owner/node, point 1\\.'), made('found-10', second)]);
+ok('a marker that came back with backslashes before its punctuation counts', l.length === 2 && l[0].failed.length === 0, shown(l[0].failed));
+
+// The end of a look fails the execution for a create or a link that Linear did not take.
+const checkLinks = (planned, answers) => takes(() => run(fw('Check the links'), { 'Plan the links': planned, ...(answers ? { 'Link the issues': answers } : {}) }, answers || planned));
+ok('a look in which everything was taken ends as usual', checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: true } } }, { data: { attach: { success: true }, relate: { success: true } } }]) === '');
+ok('a link Linear refused fails it', /a link was not made/.test(checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: true } } }, { errors: [{ message: 'no' }] }])));
+ok('so does a link that is not confirmed in full', /a link was not made/.test(checkLinks(links([made('found-9'), made('found-10', second)]), [{ data: { attach: { success: true }, relate: { success: false } } }, { data: { attach: { success: true }, relate: { success: true } } }])));
+ok('and a create that failed, after the links that could be made', /ROA-11 point 2: not created/.test(checkLinks(links([made('found-9'), { errors: [{ message: 'no' }] }]), [{ data: { attach: { success: true }, relate: { success: true } } }])));
+ok('and one with nothing to link', /not created/.test(checkLinks(links([{ errors: [{ message: 'no' }] }, { errors: [{ message: 'no' }] }]))));
+ok('a look with nothing to link and nothing failed ends as usual', checkLinks([{ none: true, failed: [] }]) === '');
 
 // The guard on labels.
 ok('the conditions of the filing read the items they are given', conditionOf(W, 'Any notes?') === '$json.none !== true' && conditionOf(W, 'Anything to file?') === '$json.none !== true'

@@ -564,7 +564,7 @@
    },
    "Any to link?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Link the issues", 0]]]
+    "outputs": [[["Link the issues", 0]], [["Check the links", 0]]]
    },
    "Any withheld?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.notices.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -588,6 +588,7 @@
    "Weigh the scan": [[["Any withheld?", 0]]]
   },
   "after": {
+   "Check the links": [["Any to link?", 1], ["Link the issues", 0]],
    "Create the issues": [["Any to create?", 0]],
    "Find the found issues": [["Any notes?", 0]],
    "Go on with the filing": [["Any withheld?", 1], ["Write the withheld notice", 0]],

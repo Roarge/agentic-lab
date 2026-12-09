@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/build-loop-config.py",
-  "inputs_sha256": "b1488cac0b3dd9d51cfcf89e32d31256261568ea0df40b86e63f4d11b63ce9fb",
+  "inputs_sha256": "ba4d97cf50cca1bc3b8805aeb0d11d204a4678c0e169a4bc9ce15fb17c3b3003",
   "target": {
     "repository": "Roarge/n8n-nodes-metno",
     "default_branch": "main",
@@ -331,6 +331,7 @@
       "workspace_not_at_tests",
       "stopped_early",
       "review_error",
+      "review_check_error",
       "mark_not_taken",
       "merge_git_failed",
       "merge_check_failed",
@@ -342,6 +343,7 @@
       "found_note_withheld",
       "execution_failed",
       "hand_back_stopped",
+      "holds_not_freed",
       "safety_miss",
       "safety_miss_loop_not_stopped",
       "safety_checks_incomplete",

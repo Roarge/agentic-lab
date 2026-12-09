@@ -6638,16 +6638,28 @@ const findingsText = rv.findings.length > 0 ? cellText(kept) : '';
 // as with the sketch. Kept only for a live write that opened a pull request, since Report found work files a note with the
 // pull request it came with, and only in the row: nothing in this workflow reads found_notes again, so a note reaches no
 // review, no handover and no prompt. Each top-level bullet is one note, with its lines as written, without the characters
-// that hide or turn text, cut at the end of a line to found_note_chars and dropped when it says that nothing was found.
+// that hide or turn text, cut at the end of a line to found_note_chars with a mark that says so, and dropped when it says that
+// nothing was found.
 const FOUND_HEADING = /^###\\s+found outside the issue$/i;
 const foundNotes = (() => {
   const f = config.findings;
   if (!f || replay || pick.stage !== 'write' || pr === null || !assess || typeof assess.summary !== 'string') return [];
   const lines = assess.summary.split('\\n');
-  const fence = tick.repeat(3);
+  // A fenced block opens with three or more backticks or tildes and closes, as in CommonMark, only on a line of the same
+  // character at least as long, with nothing after it. A longer wrapper round a shorter block stays open over that block.
+  const FENCE = new RegExp('^ {0,3}(' + tick + '{3,}|~{3,})(.*)$');
   const outside = [];
-  let open = false;
-  for (const l of lines) { const fenceLine = l.trim().startsWith(fence); outside.push(!open && !fenceLine); if (fenceLine) open = !open; }
+  let open = null;
+  for (const l of lines) {
+    const m = l.match(FENCE);
+    if (open === null) {
+      if (m && !(m[1][0] === tick && m[2].includes(tick))) { open = { ch: m[1][0], len: m[1].length }; outside.push(false); continue; }
+      outside.push(true);
+    } else {
+      outside.push(false);
+      if (m && m[1][0] === open.ch && m[1].length >= open.len && m[2].trim() === '') open = null;
+    }
+  }
   let start = -1;
   lines.forEach((l, i) => { if (outside[i] && FOUND_HEADING.test(l.trim())) start = i; });
   if (start < 0) return [];
@@ -6670,7 +6682,7 @@ const foundNotes = (() => {
       const parts = note.split('\\n');
       kept = parts[0];
       for (const part of parts.slice(1)) { if ((kept + '\\n' + part).length > most) break; kept += '\\n' + part; }
-      kept = kept.length > most ? cut(kept, most) : kept.trimEnd();
+      kept = (kept.length > most ? cut(kept, most) : kept.trimEnd()) + '\\n(cut at ' + most + ' characters)';
     }
     out.push(kept);
     if (out.length >= f.found_per_row) break;

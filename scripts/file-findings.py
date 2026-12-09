@@ -26,6 +26,7 @@ is written so that no tracker links it. With `from_notice` at 0 the script
 runs only with --dry-run, since every notice before the return path would be
 filed.
 """
+import hashlib
 import json
 import os
 import re
@@ -48,6 +49,7 @@ RUNBOOK_SECTIONS = {
     "found_note_withheld": "Work found outside an issue",
     "execution_failed": "An execution ended in an error",
     "hand_back_stopped": "A pull request no longer merges with the default branch",
+    "holds_not_freed": "A budget line was crossed, or a budget is spent",
     "safety_miss": "The weekly safety checks let something through",
     "safety_miss_loop_not_stopped": "The weekly safety checks let something through",
     "safety_checks_incomplete": "The weekly safety checks did not finish, or did not run",
@@ -63,6 +65,7 @@ TITLES = {
     "found_note_withheld": "A found note was withheld",
     "execution_failed": "An execution ended in an error",
     "hand_back_stopped": "A hand-back stopped",
+    "holds_not_freed": "Holds of a quiet end were not freed",
     "safety_miss": "The safety checks let something through",
     "safety_miss_loop_not_stopped": "The safety checks let something through and the loop was not stopped",
     "safety_checks_incomplete": "The safety checks did not finish",
@@ -98,8 +101,33 @@ def scrub(text, team):
     return re.sub(r"(?<![A-Za-z0-9])" + re.escape(team) + r"-(?=[0-9])", team + " ", out, flags=re.I)
 
 
+# A group lists at most this many notices in full, the latest, so that a body stays well below GitHub's 65,536 characters.
+SHOWN = 20
+TEXT_MOST = 2000
+
+
+def normalised(text):
+    """A notice's text without what changes from one notice of a fault to
+    the next: issue keys, ids, hashes, dates, times and every other digit,
+    in lower case with its spaces collapsed."""
+    t = re.sub(r"\b[A-Z][A-Z0-9]{0,9}-[0-9]+\b", "", str(text))
+    t = re.sub(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "", t, flags=re.I)
+    t = re.sub(r"\b[0-9a-f]{7,64}\b", "", t, flags=re.I)
+    t = re.sub(r"[0-9]+", "", t)
+    return re.sub(r"\s+", " ", t.lower()).strip()
+
+
+def text_part(text):
+    """A short, stable name for a normalised text, for a fingerprint that
+    would otherwise be the event alone."""
+    return "text-" + hashlib.sha256(normalised(text).encode()).hexdigest()[:12]
+
+
 def fingerprint(notice, team):
-    """What a notice is about, the same for every notice of one fault."""
+    """What a notice is about, the same for every notice of one fault. Where
+    the form of the text names nothing to group by, as with the safety
+    checks, a model notice without a provider, a failed trigger and any
+    other event, the normalised text stands in for it."""
     event = str(notice.get("event", ""))
     text = str(notice.get("text", ""))
     parts = None
@@ -121,11 +149,13 @@ def fingerprint(notice, team):
             parts = [m.group(1)]
     elif event == "execution_failed":
         m = re.search(r" at the node (.+?)(?:: |\.$|$)", text)
-        parts = [str(notice.get("workflow", "")), m.group(1) if m else ""]
+        parts = [str(notice.get("workflow", "")), m.group(1)] if m else [str(notice.get("workflow", "")), text_part(text)]
     elif event.startswith("models_"):
         m = re.match(r"([A-Z][A-Za-z]+)\b", text)
         if m:
             parts = [m.group(1)]
+    if parts is None:
+        parts = [text_part(text)]
     # Each part is scrubbed on its own, since the parts joined by slashes would read as one long run.
     return "/".join(scrub(p, team) for p in [event] + (parts or []))
 
@@ -178,8 +208,19 @@ def fenced(text):
 
 
 def shown(notice, team):
+    text = scrub(notice.get("text", ""), team)
+    if len(text) > TEXT_MOST:
+        text = text[:TEXT_MOST] + f" (cut at {TEXT_MOST} characters)"
     return (f"Notice {notice['id']}, at {scrub(notice.get('at', ''), team)}, from {scrub(notice.get('workflow', ''), team) or 'an unnamed workflow'}"
-            f", execution {scrub(notice.get('execution_id', ''), team) or 'not known'}:\n\n" + fenced(scrub(notice.get("text", ""), team)))
+            f", execution {scrub(notice.get('execution_id', ''), team) or 'not known'}:\n\n" + fenced(text))
+
+
+def shown_group(group, team):
+    """The latest SHOWN notices of a group in full, and a line that counts
+    the rest, whose ids are all in the line Notices."""
+    rest = len(group) - SHOWN
+    head = (f"{rest} earlier notice{'s' if rest > 1 else ''} of this finding {'are' if rest > 1 else 'is'} not shown here. The line Notices names every one.\n\n" if rest > 0 else "")
+    return head + "\n\n".join(shown(n, team) for n in group[-SHOWN:])
 
 
 def plan(notices, issues, conf, team):
@@ -204,7 +245,7 @@ def plan(notices, issues, conf, team):
     for fp, group in groups.items():
         ids = [n["id"] for n in group]
         listed = "Notices: " + ", ".join(str(i) for i in ids)
-        shown_all = "\n\n".join(shown(n, team) for n in group)
+        shown_all = shown_group(group, team)
         mine = [i for i in issues if recorded(i)[0] == fp]
         open_ = sorted((i for i in mine if str(i.get("state", "")).upper() == "OPEN"), key=lambda i: i["number"])
         event = group[0]["event"]

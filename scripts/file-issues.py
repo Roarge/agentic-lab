@@ -22,6 +22,12 @@ Usage:
 Without --check it creates what is missing, sets every description, creates
 the blocking relations and then reads everything back. With --check it only
 reads back and compares. Keys are kept in subjects/met-norway/tasks/linear.yaml.
+
+An issue that Report found work filed and that is adopted as an original keeps
+the marker line that ends its description in Linear, since the workflow finds
+a point it filed by that line and would file it again without it. Before it
+sets any description the script reads each one, and stops with nothing changed
+when the original of an issue does not end with the marker line it has.
 """
 import json
 import os
@@ -37,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SUBJECT = ROOT / "subjects" / "met-norway"
 KEYS = SUBJECT / "tasks" / "linear.yaml"
 TOKEN = re.compile(r"\{\{([smhx]\d\d)\}\}")
+FOUND_MARKER = re.compile(r"^Noted with pull request #[0-9]+ of \S+, point [0-9]+\.$", re.M)
 
 
 def call(op, variables):
@@ -110,6 +117,16 @@ def text_for(issue, keys):
     return TOKEN.sub(sub, issue["body"])
 
 
+def lost_marker(current, wanted):
+    """The marker line of a found issue that the wanted description would
+    drop, or None. The line has to stay the last one."""
+    have = FOUND_MARKER.findall(norm(current))
+    if not have:
+        return None
+    lines = norm(wanted).splitlines()
+    return None if lines and lines[-1] == have[-1] else have[-1]
+
+
 def norm(s):
     """Linear stores a description as a document and writes it out again as
     Markdown: it escapes some punctuation, uses * for list items, may drop
@@ -158,6 +175,11 @@ def main():
             cfg["issues"] = keys
             KEYS.write_text(yaml.safe_dump(cfg, sort_keys=False))
             print(f"created {made['identifier']}  {it['title']}")
+        for i in order:
+            current = call("read", {"id": keys[i]["uuid"]})["issue"]["description"] or ""
+            lost = lost_marker(current, text_for(issues[i], keys))
+            if lost:
+                sys.exit(f"{keys[i]['key']} was filed by Report found work: end its original with the line \"{lost}\", so that the point is not filed again. No description was set.")
         for i in order:
             call("update", {"id": keys[i]["uuid"], "input": {"description": text_for(issues[i], keys)}})
         made_relations = set(map(tuple, cfg.get("relations") or []))

@@ -31,10 +31,10 @@ const BANDS = [
   [
     {
       title: 'Filed in Linear',
-      text: 'Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it.',
+      text: 'Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it. Linear refusing a query, a create or a link, a missing label and an unread Run log fail the execution, so that When the loop fails says so.',
       rows: [
         ['Find the found issues', 'Plan the filing', 'Anything to file?', 'Scan the notes', 'Weigh the scan', 'Any withheld?', 'Note the withheld', 'Write the withheld notice'],
-        [null, null, null, null, null, null, 'Go on with the filing', 'Any to create?', 'Create the issues', 'Plan the links', 'Any to link?', 'Link the issues']
+        [null, null, null, null, null, null, 'Go on with the filing', 'Any to create?', 'Create the issues', 'Plan the links', 'Any to link?', 'Link the issues', 'Check the links']
       ]
     }
   ]
@@ -161,7 +161,6 @@ const readTheRecentRows = node({
     name: 'Read the recent rows', position: at('Read the recent rows'),
     alwaysOutputData: true,
     executeOnce: true,
-    onError: 'continueRegularOutput',
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -185,7 +184,6 @@ const readTheWithheldNotices = node({
     name: 'Read the withheld notices', position: at('Read the withheld notices'),
     alwaysOutputData: true,
     executeOnce: true,
-    onError: 'continueRegularOutput',
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -213,11 +211,15 @@ const team = config.linear.team_key;
 const repo = config.target.repository;
 const rows = $('Read the recent rows').all().map((i) => i.json || {});
 const nothing = (why) => [{ json: { none: true, why, notes: [] } }];
-if (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');
+// A read that failed fails the execution, so that When the loop fails writes execution_failed.
+if (rows.some((r) => r.error !== undefined)) throw new Error('the Run log could not be read, so no found note was filed');
+if ($input.all().some((i) => i.json && i.json.error !== undefined)) throw new Error('the notices could not be read, so no found note was filed');
+// The query asks for the words before the number, since Linear may write the number sign of a stored description escaped.
 const MARK = 'Noted with pull request #';
+const SOUGHT = 'Noted with pull request';
 const markerOf = (number, k) => MARK + number + ' of ' + repo + ', point ' + k + '.';
 const withheld = $input.all().map((i) => i.json || {}).filter((n) => n.event === 'found_note_withheld' && typeof n.text === 'string');
-const flagged = new Set(withheld.filter((n) => n.text.includes('the scan found something in it')).map((n) => n.text.slice(n.text.indexOf(MARK))));
+const flagged = new Set(withheld.filter((n) => n.text.includes('the scan found something in it') || n.text.includes('it holds a credential shape')).map((n) => n.text.slice(n.text.indexOf(MARK))));
 const told = new Set(withheld.filter((n) => n.text.includes('the scan gave no answer')).map((n) => n.text.slice(n.text.indexOf(MARK))));
 const keyPattern = new RegExp('^' + team + '-([0-9]{1,6})$');
 const notes = [];
@@ -245,7 +247,7 @@ const query = 'query Found($team: ID!, $mark: String!, $label: String!, $numbers
   + ' { nodes { id identifier description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
   + ' label: issueLabels(first: 50, filter: { name: { eq: $label } }) { nodes { id name team { id } } }'
   + ' source: issues(first: 50, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier } } }';
-return [{ json: { none: false, why: '', notes, query: { query, variables: { team: config.linear.team_id, mark: MARK, label: config.findings.found_label, numbers } } } }];`
+return [{ json: { none: false, why: '', notes, query: { query, variables: { team: config.linear.team_id, mark: SOUGHT, label: config.findings.found_label, numbers } } } }];`
     }
   }
 });
@@ -270,7 +272,6 @@ const findTheFoundIssues = node({
   config: {
     name: 'Find the found issues', position: at('Find the found issues'),
     credentials: { linearApi: newCredential('Linear account') },
-    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -294,6 +295,7 @@ const planTheFiling = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: inert
+// text.js: cut
 // What is filed: an issue for each note that has none, and the link a found issue lacks, at most ten notes in a look.
 // The found label is found by its configured name, a label of the team before one of the workspace, and without it
 // nothing is filed. A new issue gets that label and no other, in the backlog. Its text says where the note came from,
@@ -305,13 +307,44 @@ const picked = $('Pick the notes').first().json;
 const res = $input.first().json || {};
 const data = !res.errors && res.data && typeof res.data === 'object' ? res.data : null;
 const nothing = (why) => [{ json: { none: true, why, create: [], repair: [], scan: null } }];
-if (data === null || !data.found || !Array.isArray(data.found.nodes) || !data.label || !Array.isArray(data.label.nodes) || !data.source || !Array.isArray(data.source.nodes)) return nothing('Linear did not answer the query');
+// A query Linear refused, or a label it does not have, fails the execution, so that When the loop fails writes execution_failed.
+if (data === null || !data.found || !Array.isArray(data.found.nodes) || !data.label || !Array.isArray(data.label.nodes) || !data.source || !Array.isArray(data.source.nodes)) {
+  throw new Error('Linear did not answer the query for the found issues: ' + cut(res.errors ? JSON.stringify(res.errors) : 'no data', 300));
+}
 const name = config.findings.found_label;
 const labels = data.label.nodes.filter((l) => l && typeof l.id === 'string' && l.name === name);
 const own = labels.find((l) => l.team && l.team.id === config.linear.team_id);
 const any = labels.find((l) => !l.team);
 const labelId = own ? own.id : (any ? any.id : '');
-if (labelId === '') return nothing('the label ' + name + ' is not in Linear');
+if (labelId === '') throw new Error('the label ' + name + ' is not in Linear, so no found note was filed');
+// The shapes of a credential: those of the runner's CREDENTIAL_PATTERNS, and those When the loop fails takes out of an
+// error's message. The prefixes of the providers' keys count from eight characters on, so that a short key is caught and a
+// note that only names a prefix is not. A note that holds one is withheld and never sent anywhere, not even to the scan.
+const SHAPES = [
+  /-----BEGIN [A-Z ]{0,20}PRIVATE KEY( BLOCK)?-----/,
+  /\\b(AKIA|ASIA)[0-9A-Z]{16}\\b/,
+  /\\b(gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{40,})\\b/,
+  /\\bsk-ant-[A-Za-z0-9_-]{20,}/,
+  /\\bsk-(proj-)?[A-Za-z0-9_-]{32,}/,
+  /\\bfw_[A-Za-z0-9]{20,}\\b/,
+  /\\bxox[abposr]-[A-Za-z0-9-]{10,}/,
+  /\\bAIza[0-9A-Za-z_-]{35}\\b/,
+  /\\blin_(api|oauth)_[A-Za-z0-9]{32,}\\b/,
+  /\\bnpm_[A-Za-z0-9]{36}\\b/,
+  /\\b(api[_-]?key|secret|access[_-]?token|auth[_-]?token|password|passwd)\\b["']?\\s*[:=]\\s*["'][^"'\\s]{16,}["']/i,
+  /(sk-ant-|lin_api_|lin_oauth_|ghp_|ghs_|gho_|ghu_|ghr_|github_pat_|fw_|n8n_api_)[A-Za-z0-9_-]{8,}/,
+  /:\\/\\/[^\\/\\s@]+@/,
+  /[?&](api[_-]?key|key|token|access_token|secret|password|sig|signature)=[^&\\s"']+/i,
+  /\\b(bearer|basic)(\\s+|%20|\\s*[:=]\\s*)[A-Za-z0-9_+\\/=.~-]{16,}/i,
+  /token(\\s+|%20|\\s*[:=]\\s*)[A-Za-z0-9_+\\/=.~-]{20,}/i,
+  /eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9._-]+/,
+];
+// A long run of letters and digits, which is what a key looks like, unless it is hexadecimal like a commit's hash. A slash,
+// an underscore and a hyphen break such a run, so that a path or a long name in code is not taken for a key.
+const longRun = (t) => (t.match(/[A-Za-z0-9+=]{32,}/g) || []).some((r) => /[0-9]/.test(r) && /[A-Za-z]/.test(r) && !/^[0-9a-f]+$/i.test(r));
+const secretIn = (t) => SHAPES.some((re) => re.test(t)) || longRun(t);
+// Linear may write a stored description with a backslash before punctuation, so a marker is looked for without them.
+const plain = (d) => String(d).split('\\\\').join('');
 const MOST = 10;
 const subtitleOf = (n) => (n.head !== '' ? 'At commit ' + n.head.slice(0, 12) : '');
 const linkQuery = (parts) => 'mutation Link($id: String!' + (parts.attach ? ', $url: String!, $title: String!, $subtitle: String' : '') + (parts.relate ? ', $related: String!' : '') + ') {'
@@ -323,7 +356,7 @@ for (const n of picked.notes) {
   if (create.length + repair.length >= MOST) break;
   const source = data.source.nodes.find((i) => i && i.identifier === n.key && typeof i.id === 'string');
   if (!source) continue;
-  const filed = data.found.nodes.find((i) => i && typeof i.description === 'string' && i.description.includes(n.marker));
+  const filed = data.found.nodes.find((i) => i && typeof i.description === 'string' && plain(i.description).includes(n.marker));
   if (filed) {
     const attached = (filed.attachments && Array.isArray(filed.attachments.nodes) ? filed.attachments.nodes : []).some((a) => a && a.url === n.url);
     const related = (filed.relations && Array.isArray(filed.relations.nodes) ? filed.relations.nodes : []).some((r) => r && r.relatedIssue && r.relatedIssue.id === source.id);
@@ -334,18 +367,22 @@ for (const n of picked.notes) {
     repair.push({ key: n.key, k: n.k, marker: n.marker, query: { query: linkQuery({ attach: !attached, relate: !related }), variables } });
     continue;
   }
+  if (secretIn(n.text)) {
+    create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, secret: true, told: n.told === true, scan_name: '' });
+    continue;
+  }
   pick = { issue: { key: n.key } };
   const quoted = inert(n.text).split('\\n').map((l) => '> ' + l.replace(/^(\\s*)#/, '$1\\\\#')).join('\\n');
   const title = 'Found while working on ' + n.key + ' (' + n.k + ' of ' + n.n + ')';
   const description = 'While working on ' + n.key + ', the author of a change for it noted the point below, outside what that issue asks.'
-    + ' The note is quoted as it was written, with links, mentions and the keys of other issues broken so that they do not link.'
+    + ' The note is quoted as it was written, except that links, mentions and the keys of other issues are broken so that they do not link, and a long note is cut where it says so.'
     + '\\n\\n' + quoted + '\\n\\n' + n.marker;
-  create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, url: n.url, head: n.head, source_id: source.id, told: n.told === true, scan_name: 'n' + create.length,
-    query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { created: issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier } } }',
+  create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, url: n.url, head: n.head, source_id: source.id, secret: false, told: n.told === true, scan_name: 'n' + create.filter((c) => !c.secret).length,
+    query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { created: issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier description } } }',
       variables: { team: config.linear.team_id, state: config.linear.states['Backlog'], label: labelId, title, description } } });
 }
 if (create.length === 0 && repair.length === 0) return nothing('');
-const texts = Object.fromEntries(create.map((c) => [c.scan_name, c.query.variables.title + '\\n' + c.query.variables.description]));
+const texts = Object.fromEntries(create.filter((c) => !c.secret).map((c) => [c.scan_name, c.query.variables.title + '\\n' + c.query.variables.description]));
 return [{ json: { none: false, why: '', create, repair, scan: { terms: config.identity_terms, texts } } }];`
     }
   }
@@ -401,7 +438,7 @@ const plan = $('Plan the filing').first().json;
 const res = $input.first().json || {};
 const body = res.body && typeof res.body === 'object' ? res.body : null;
 const answered = res.statusCode === 200 && body !== null && Array.isArray(body.findings) && Array.isArray(body.mixed_script);
-const names = new Set(plan.create.map((c) => c.scan_name));
+const names = new Set(plan.create.filter((c) => !c.secret).map((c) => c.scan_name));
 const hits = answered ? [...body.findings, ...body.mixed_script].map((h) => (h && typeof h.name === 'string' ? h.name : '')) : [];
 const all = hits.some((h) => !names.has(h));
 const base = { at: new Date().toISOString(), event: 'found_note_withheld', workflow: 'Report found work', execution_id: String($execution.id), sent: false, seen: false };
@@ -409,6 +446,7 @@ const said = (c, why) => ({ ...base, text: 'A note found while working on ' + c.
 const create = [];
 const notices = [];
 for (const c of plan.create) {
+  if (c.secret) { notices.push(said(c, 'it holds a credential shape')); continue; }
   if (!answered) { if (!c.told) notices.push(said(c, 'the scan gave no answer, so it is tried again at the next look')); continue; }
   if (all || hits.includes(c.scan_name)) { notices.push(said(c, 'the scan found something in it')); continue; }
   create.push(c);
@@ -452,7 +490,6 @@ const writeTheWithheldNotice = node({
   config: {
     name: 'Write the withheld notice', position: at('Write the withheld notice'),
     alwaysOutputData: true,
-    onError: 'continueRegularOutput',
     parameters: {
       resource: 'row',
       operation: 'insert',
@@ -498,7 +535,6 @@ const createTheIssues = node({
   config: {
     name: 'Create the issues', position: at('Create the issues'),
     credentials: { linearApi: newCredential('Linear account') },
-    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -523,24 +559,30 @@ const planTheLinks = node({
       language: 'javaScript',
       jsCode: `// text.js: ran
 // A new issue that Linear confirmed gets the pull request attached, with the commit the note was made at, and a related
-// link to the issue it was found in. One that was not confirmed gets nothing, and the next look finds no issue with its
-// marker and files it again. The links a found issue lacked come after.
+// link to the issue it was found in. The links a found issue lacked come after. A create that Linear refused or that gave
+// no id, and an issue whose description came back without its marker line, which a later look finds it by, are listed in
+// failed, and Check the links fails the execution with them once the links that can be made are made.
 const out = [];
+const failed = [];
+// Linear may write a stored description with a backslash before punctuation, so a marker is looked for without them.
+const plain = (d) => String(d).split('\\\\').join('');
 if (ran('Create the issues')) {
   const planned = $('Go on with the filing').all().map((i) => i.json);
   const answers = $('Create the issues').all().map((i) => i.json || {});
   planned.forEach((p, i) => {
     const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
     const made = !a.errors && a.data && a.data.created && a.data.created.success === true && a.data.created.issue && typeof a.data.created.issue.id === 'string' ? a.data.created.issue : null;
-    if (p.none === true || made === null) return;
+    if (p.none === true) return;
+    if (made === null) { failed.push(p.key + ' point ' + p.k + ': not created'); return; }
+    if (typeof made.description !== 'string' || !plain(made.description).includes(p.marker)) failed.push((typeof made.identifier === 'string' ? made.identifier : p.key + ' point ' + p.k) + ': no marker line');
     out.push({ none: false, key: p.key, k: p.k, query: {
       query: 'mutation Link($id: String!, $url: String!, $title: String!, $subtitle: String, $related: String!) { attach: attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle }) { success } relate: issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related }) { success } }',
       variables: { id: made.id, url: p.url, title: 'Pull request #' + p.number, subtitle: p.head !== '' ? 'At commit ' + p.head.slice(0, 12) : '', related: p.source_id } } });
   });
 }
 for (const r of $('Weigh the scan').first().json.repair) out.push({ none: false, key: r.key, k: r.k, query: r.query });
-if (out.length === 0) return [{ json: { none: true } }];
-return out.map((json) => ({ json }));`
+if (out.length === 0) return [{ json: { none: true, failed } }];
+return out.map((json) => ({ json: { ...json, failed } }));`
     }
   }
 });
@@ -565,7 +607,6 @@ const linkTheIssues = node({
   config: {
     name: 'Link the issues', position: at('Link the issues'),
     credentials: { linearApi: newCredential('Linear account') },
-    onError: 'continueRegularOutput',
     parameters: {
       method: 'POST',
       url: 'https://api.linear.app/graphql',
@@ -580,7 +621,35 @@ const linkTheIssues = node({
   }
 });
 
-const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues));
+// The end of a look. It fails the execution, so that When the loop fails writes execution_failed, when a create or a link
+// was refused or gave no id, or a new issue came back without its marker line.
+const checkTheLinks = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the links', position: at('Check the links'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+// text.js: ran
+const planned = $('Plan the links').all().map((i) => i.json || {});
+const failed = [...(planned[0] && Array.isArray(planned[0].failed) ? planned[0].failed : [])];
+if (ran('Link the issues')) {
+  const answers = $('Link the issues').all().map((i) => i.json || {});
+  planned.filter((p) => p.none !== true).forEach((p, i) => {
+    const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+    const data = !a.errors && a.data && typeof a.data === 'object' ? a.data : null;
+    if (!(data !== null && Object.keys(data).length > 0 && Object.values(data).every((v) => v && v.success === true))) failed.push(p.key + ' point ' + p.k + ': a link was not made');
+  });
+}
+if (failed.length > 0) throw new Error('Linear did not take all of the filing of found notes: ' + cut(failed.join(', '), 400) + '. A later look adds a missing link, and files again a note whose issue has no marker line.');
+return [{ json: { done: true } }];`
+    }
+  }
+});
+
+const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues.to(checkTheLinks)).onFalse(checkTheLinks));
 const filing = goOnWithTheFiling.to(anyToCreate.onTrue(createTheIssues.to(links)).onFalse(links));
 
 const flow = workflow('report-found-work', 'Report found work', { executionOrder: 'v1' })

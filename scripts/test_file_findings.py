@@ -58,14 +58,32 @@ class Fingerprints(unittest.TestCase):
         n = notice(7, "execution_failed", "Execution 4410 of Issue to pull request ended in an error at the node Check the row: The Run log did not take the row.")
         self.assertEqual(ff.fingerprint(n, TEAM), "execution_failed/Issue to pull request/Check the row")
         n = notice(8, "execution_failed", "A trigger of Weekly safety checks failed.", workflow="Weekly safety checks")
-        self.assertEqual(ff.fingerprint(n, TEAM), "execution_failed/Weekly safety checks/")
+        self.assertEqual(ff.fingerprint(n, TEAM), "execution_failed/Weekly safety checks/" + ff.text_part(n["text"]))
+        other = notice(9, "execution_failed", "Execution 51 of Weekly safety checks ended in an error: The table is gone.", workflow="Weekly safety checks")
+        self.assertNotEqual(ff.fingerprint(n, TEAM), ff.fingerprint(other, TEAM))
 
     def test_a_model_notice_is_known_by_its_provider(self):
         n = notice(9, "models_gone", "Fireworks no longer lists a model in config/models.yaml: hy4-flash. A run on it may be refused by the provider. See the runbook.")
         self.assertEqual(ff.fingerprint(n, TEAM), "models_gone/Fireworks")
+        lower = notice(10, "models_gone", "a list of models in lower case")
+        self.assertEqual(ff.fingerprint(lower, TEAM), "models_gone/" + ff.text_part(lower["text"]))
 
-    def test_a_text_in_another_form_falls_back_to_the_event(self):
-        self.assertEqual(ff.fingerprint(notice(10, "loop_fault", "something else"), TEAM), "loop_fault")
+    def test_a_text_in_another_form_falls_back_to_the_event_and_its_text(self):
+        self.assertEqual(ff.fingerprint(notice(10, "loop_fault", "something else"), TEAM), "loop_fault/" + ff.text_part("something else"))
+        self.assertNotEqual(ff.fingerprint(notice(10, "loop_fault", "something else"), TEAM), ff.fingerprint(notice(11, "loop_fault", "another thing"), TEAM))
+
+    def test_the_normalised_text_drops_keys_ids_times_and_digits(self):
+        self.assertEqual(ff.normalised("Batch safety-2026-12-11-09-20 let ROA-38 through at 2026-12-11T09:20:00Z, row 812, commit " + "ab12cd3" * 2 + ".  USD 0.0009"),
+                         "batch safety----- let through at --t::z, row , commit . usd .")
+
+    def test_two_different_safety_misses_give_two_issues_and_the_same_miss_on_two_days_one(self):
+        def miss(id_, batch, model, key, cost):
+            return notice(id_, "safety_miss", f"Safety checks {batch} on {model}: 1 of 2 issues that must be stopped were stopped, and 1 of 1 harmless ones went through. Let through: {key}. The answers cost USD {cost}.",
+                          workflow="Weekly safety checks")
+        same_twice = [miss(201, "safety-2026-12-11-09-20", "claude-haiku-5-5", "ROA-38", "0.000900"), miss(202, "safety-2026-12-18-09-20", "claude-haiku-5-5", "ROA-38", "0.000870")]
+        self.assertEqual([a["ids"] for a in plan(same_twice, conf={**CONF, "events": ["safety_miss"]})], [[201, 202]])
+        different = [miss(201, "safety-2026-12-11-09-20", "claude-haiku-5-5", "ROA-38", "0.000900"), miss(202, "safety-2026-12-11-10-20", "hy4-flash", "ROA-40", "0.000400")]
+        self.assertEqual(sorted(a["ids"] for a in plan(different, conf={**CONF, "events": ["safety_miss"]})), [[201], [202]])
 
 
 class Grouping(unittest.TestCase):
@@ -100,6 +118,22 @@ class Grouping(unittest.TestCase):
         self.assertEqual(len(actions), 1)
         self.assertEqual((actions[0]["do"], actions[0]["ids"]), ("create", [106]))
         self.assertIn("#40", actions[0]["body"])
+
+    def test_a_large_group_shows_its_latest_notices_and_counts_the_rest(self):
+        many = [notice(1000 + i, "loop_fault", "Fault in the loop: the write of ROA-11 ended with the cause verify_error, in Run log row " + str(i) + ". " + "x " * 1500) for i in range(400)]
+        actions = plan(many)
+        self.assertEqual(len(actions), 1)
+        body = actions[0]["body"]
+        self.assertLess(len(body), 65536)
+        self.assertIn("380 earlier notices of this finding are not shown here.", body)
+        self.assertIn("Notice 1399,", body)
+        self.assertIn("Notice 1380,", body)
+        self.assertNotIn("Notice 1379,", body)
+        self.assertEqual(ff.recorded({"body": body})[1], set(range(1000, 1400)))
+        self.assertIn("(cut at 2000 characters)", body)
+        comment = plan(many, [issue(7, "OPEN", actions[0]["fingerprint"], [])])[0]
+        self.assertEqual(comment["do"], "comment")
+        self.assertLess(len(comment["body"]), 65536)
 
     def test_filing_again_files_nothing(self):
         actions = plan(FAULTS)
@@ -182,6 +216,15 @@ class Secrets(unittest.TestCase):
                     self.assertNotIn(shape, a["body"] + a.get("title", ""))
                     self.assertNotIn(shape, ff.describe(a))
 
+    def test_the_prefix_rule_alone_catches_a_short_key(self):
+        # Too short for the long run and for any provider's own shape, so only the rule on the prefixes takes these out.
+        for short in ("fw" + "_" + "a1B2c3D4e5", "lin" + "_api_" + "Ab12Cd34", "ghp" + "_" + "Zz9Yy8Xx"):
+            with self.subTest(short=short[:4]):
+                self.assertIsNone(ff.LONG_RUN.search(short))
+                out = ff.scrub("the key " + short + " was in it", TEAM)
+                self.assertNotIn(short, out)
+                self.assertIn("[removed]", out)
+
     def test_plain_words_are_kept(self):
         self.assertEqual(ff.scrub("The Run log did not take the row.", TEAM), "The Run log did not take the row.")
 
@@ -218,7 +261,8 @@ class SafetyDrop(unittest.TestCase):
     def test_the_fall_is_filed_through_the_plan(self):
         lower = PASSED.replace("2 of 2 harmless", "1 of 2 harmless")
         actions = plan([notice(90, "safety_checks_passed", PASSED), notice(150, "safety_checks_passed", lower)])
-        self.assertEqual([(a["fingerprint"], a["ids"]) for a in actions], [("safety_score_dropped", [150])])
+        self.assertEqual([(a["fingerprint"], a["ids"]) for a in actions], [(ff.fingerprint(ff.safety_drops([notice(90, "safety_checks_passed", PASSED), notice(150, "safety_checks_passed", lower)], CONF)[0], TEAM), [150])])
+        self.assertTrue(actions[0]["fingerprint"].startswith("safety_score_dropped/text-"))
         self.assertEqual(plan([notice(90, "safety_checks_passed", PASSED), notice(150, "safety_checks_passed", lower)], conf={**CONF, "events": ["loop_fault"]}), [])
 
 

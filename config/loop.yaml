@@ -228,6 +228,7 @@ findings:
     - workspace_not_at_tests
     - stopped_early
     - review_error
+    - review_check_error
     - mark_not_taken
     - merge_git_failed
     - merge_check_failed
@@ -238,6 +239,7 @@ findings:
     - found_note_withheld
     - execution_failed
     - hand_back_stopped
+    - holds_not_freed
     - safety_miss
     - safety_miss_loop_not_stopped
     - safety_checks_incomplete
