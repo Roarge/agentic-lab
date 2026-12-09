@@ -523,8 +523,37 @@
   }
  },
  "when-the-loop-fails.js": {
-  "guards": {},
-  "before": {},
-  "after": {}
+  "guards": {
+   "Any of its refs?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.any === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read its rows", 0]], [["Compose the notice", 0]]]
+   },
+   "Anything held?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the runs", 0]], [["Read the settles", 0]]]
+   },
+   "Look in the ledger?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.look === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Read the holds", 0]], [["Compose the notice", 0]]]
+   },
+   "Write the row?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.write === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Shape the row", 0]], [["Compose the notice", 0]]]
+   }
+  },
+  "before": {
+   "Plan the look": [[["Look in the ledger?", 0]]],
+   "Plan the settles": [[["Anything held?", 0]]],
+   "Read the settles": [[["Any of its refs?", 0]]],
+   "Run log row": [[["Write the row?", 0]]]
+  },
+  "after": {
+   "Compose the notice": [["Any of its refs?", 1], ["Look in the ledger?", 1], ["Write the row", 0], ["Write the row?", 1]],
+   "Read its rows": [["Any of its refs?", 0]],
+   "Read the holds": [["Look in the ledger?", 0]],
+   "Read the runs": [["Anything held?", 0]],
+   "Read the settles": [["Anything held?", 1], ["Settle the holds", 0]],
+   "Shape the row": [["Write the row?", 0]]
+  }
  }
 }
