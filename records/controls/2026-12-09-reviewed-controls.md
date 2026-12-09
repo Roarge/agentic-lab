@@ -54,7 +54,7 @@ Verdict: merge. Its five smaller points were fixed at `4117d7f` before the merge
 | Guards | That a point a writer noted reaches Linear only scanned, made inert and free of anything shaped like a key, that `Report found work` fails where it cannot do its work rather than end quietly, that a point is filed once, and that `scripts/file-findings.py` prints and files no secret and groups the notices of one fault together (D-147) |
 | Code | `workflows/src/report-found-work.js`, the found notes in `Build the record` of `workflows/src/issue-to-pull-request.js`, `scripts/file-findings.py` and `scripts/file-issues.py`, with `workflows/test/found-work.test.mjs`, `scripts/test_file_findings.py` and `scripts/test_file_issues.py` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | After the fix of the second review: `found-work.test.mjs` 150 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 35 tests, `test_file_issues.py` 9, every workflow test file but `check-workflows.test.mjs`, whose failures are the exports of `Report found work` and `Read the notices`, which are made at deploy, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
+| Builder's tests at the end | After the fix of the second review and of the security review: `found-work.test.mjs` 162 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 35 tests, `test_file_issues.py` 9, every workflow test file but `check-workflows.test.mjs`, whose failures are the exports of `Report found work` and `Read the notices`, which are made at deploy, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
 | Attacked by | Two independent reviews, each given the code and the properties to break and not the builder's account of it, the first by `claude-opus-5-5`, effort not recorded, the second with model and effort not recorded |
 | Passes | Two, at `ab7d7c8` and `29fe156`. The findings of the first were fixed at `802eb4a`, and those of the second in the commits after `29fe156` on the same pull request |
 
@@ -91,5 +91,11 @@ Verdict: merge. Both blocking points of the first review were found fixed. Its s
 | A comment said a notice that cannot be written does not stop the filing | Not blocking | Corrected |
 | `scripts/file-issues.py` created missing issues before its guard ran, though its docstring said nothing changes | Not blocking | The guard runs first. A test that a refusal comes before any create |
 | Taking out every digit merges fingerprints that differ only in a number | Not blocking | Accepted, since every notice is still quoted. Said in D-147 |
+
+### An automated security review, at `d1940c4`
+
+| Defect | Severity | Fix |
+|---|---|---|
+| `plain()` decoded `&#NNNNNNN;` and `&#xHHHHHH;` with `String.fromCodePoint`, which throws above U+10FFFF, so a description holding `&#9999999;` would stop every look until a person removed it | Not recorded | Both copies decode only code points from 1 to U+10FFFF that are not surrogates and leave any other as written. Cases for `&#9999999;`, `&#x110000;`, `&#xD800;` and `&#0;` in a found issue's description, a new issue's description and the marker itself |
 
 Not deployed. `Report found work` and `Read the notices` have no export yet.

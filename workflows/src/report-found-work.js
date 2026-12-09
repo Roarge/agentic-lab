@@ -356,11 +356,14 @@ const secretIn = (t) => SHAPES.some((re) => re.test(t)) || longRun(t);
 // Linear may write a stored description back with a backslash before punctuation, a character as an HTML entity, or a
 // number or a name as a link, so a marker is looked for in the text with each of those undone.
 const ENTITIES = { num: '#', period: '.', comma: ',', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", sol: '/', nbsp: ' ' };
+// A numbered entity is decoded only when it names a character, from 1 to U+10FFFF and not a surrogate. Any other is left as
+// written, since String.fromCodePoint throws on a number past U+10FFFF and a note that held one would stop every look.
+const point = (m, c) => (Number.isInteger(c) && c >= 1 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff) ? String.fromCodePoint(c) : m);
 const plain = (d) => String(d)
   .replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1')
   .replace(/<(https?:[^>\\s]*)>/g, '$1')
-  .replace(/&#([0-9]{1,7});/g, (m, n) => String.fromCodePoint(Number(n)))
-  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&#([0-9]{1,7});/g, (m, n) => point(m, Number(n)))
+  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => point(m, parseInt(n, 16)))
   .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
   .split('\\\\').join('')
   .replace(/[ \\t]+/g, ' ');
@@ -588,11 +591,14 @@ const lost = [];
 // Linear may write a stored description back with a backslash before punctuation, a character as an HTML entity, or a
 // number or a name as a link, so a marker is looked for in the text with each of those undone.
 const ENTITIES = { num: '#', period: '.', comma: ',', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", sol: '/', nbsp: ' ' };
+// A numbered entity is decoded only when it names a character, from 1 to U+10FFFF and not a surrogate. Any other is left as
+// written, since String.fromCodePoint throws on a number past U+10FFFF and a note that held one would stop every look.
+const point = (m, c) => (Number.isInteger(c) && c >= 1 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff) ? String.fromCodePoint(c) : m);
 const plain = (d) => String(d)
   .replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1')
   .replace(/<(https?:[^>\\s]*)>/g, '$1')
-  .replace(/&#([0-9]{1,7});/g, (m, n) => String.fromCodePoint(Number(n)))
-  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&#([0-9]{1,7});/g, (m, n) => point(m, Number(n)))
+  .replace(/&#x([0-9a-f]{1,6});/gi, (m, n) => point(m, parseInt(n, 16)))
   .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
   .split('\\\\').join('')
   .replace(/[ \\t]+/g, ' ');

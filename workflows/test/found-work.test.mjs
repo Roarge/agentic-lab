@@ -346,6 +346,21 @@ for (const marker of ['Noted with pull request &#35;5 of Owner/node, point 1&#46
 l = links([made('found-9', 'Noted with pull request \\#5 of Owner/node, point 1\\.'), made('found-10', second)]);
 ok('a marker that came back with backslashes before its punctuation counts', l.length === 2 && l[0].failed.length === 0, shown(l[0].failed));
 
+// An entity that names no character is left as written and never throws, in either node (security review of D-147).
+for (const bad of ['&#9999999;', '&#x110000;', '&#xD800;', '&#0;']) {
+  const marker1 = 'Noted with pull request #5 of Owner/node, point 1.';
+  const filing = takes(() => planFiling(linear([{ ...existing(marker1), description: 'x ' + bad + '\n\n' + marker1 }, existing(second)])));
+  ok('a found issue whose description holds ' + bad + ' does not stop Plan the filing, and is still known', filing === '' && (() => {
+    const r = planFiling(linear([{ ...existing(marker1), description: 'x ' + bad + '\n\n' + marker1 }, existing(second)]));
+    return r.none === true || (r.create.length === 0 && r.repair.length === 0);
+  })(), filing);
+  let linked = null;
+  const linking = takes(() => { linked = links([made('found-9', bad + ' ' + marker1), made('found-10', second)]); });
+  ok('a new issue whose description holds ' + bad + ' does not stop Plan the links, and its marker counts', linking === '' && linked[0].failed.length === 0, linking || shown(linked[0].failed));
+  const kept = takes(() => planFiling(linear([{ ...existing('Noted with pull request ' + bad + '5 of Owner/node, point 1.') }, existing(second)])));
+  ok('and in the marker itself ' + bad + ' is left as written rather than decoded', kept === '' && planFiling(linear([existing('Noted with pull request ' + bad + '5 of Owner/node, point 1.'), existing(second)])).create.length === 1);
+}
+
 // The end of a look fails the execution for a create or a link that Linear did not take.
 const checked = (planned, answers) => run(fw('Check the links'), { 'Plan the links': planned, ...(answers ? { 'Link the issues': answers } : {}) }, answers || planned)[0].json;
 const endLook = (c) => takes(() => run(fw('End the look'), { 'Check the links': c }, c));
