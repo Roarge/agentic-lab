@@ -2801,7 +2801,7 @@ The chart is SVG written by the script with no library. Mermaid was set aside, a
 
 ## D-142 Linear says what became of every issue the loop took
 
-*2026-12-09. GitHub issue #49. Built and tested outside n8n, not yet deployed. Built on the change of D-143, which it reads the issue of a failed execution from.*
+*2026-12-09. GitHub issue #49. Built and tested outside n8n, and deployed on 9 December 2026 (export `36e6c47`). Built on the change of D-143, which it reads the issue of a failed execution from.*
 
 **What happened.** An issue the loop took ended in one of a few states, and Linear did not tell them apart. Backlog without the ready label held an issue the gate kept for a person, one whose attempts were used up, one whose execution failed and a draft alike. A merged pull request left its issue In Review, a pull request closed without a merge left it there too, and an execution that n8n stopped left its issue In Progress with the ready label.
 
@@ -2817,7 +2817,7 @@ The chart is SVG written by the script with no library. Mermaid was set aside, a
 
 ## D-143 The workflow for a failed execution settles what it left held and writes its row
 
-*2026-12-09. GitHub issue #38. Built and tested outside n8n, not yet deployed.*
+*2026-12-09. GitHub issue #38. Built and tested outside n8n, and deployed on 9 December 2026 (export `7ef7838`).*
 
 **What happened.** An execution that n8n stops never reaches `Close the budget`, so what it held stayed held in the ledger and it left no row in the Run log (D-045). After 4 December three causes were left: an error in a node that is not a request, a read of a data table that fails, and n8n's limit of one hour. A person settled each hold by hand with `scripts/ledger.py`.
 
@@ -2833,7 +2833,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-144 A daily look lists each provider's models through an egress proxy and reports what is new or gone as a notice
 
-*2026-12-09. GitHub issue 30. Built and tested without a provider. Not yet deployed, and no list has been read.*
+*2026-12-09. GitHub issue 30. Built and tested without a provider, and deployed on 9 December 2026 (export `91d6402`).*
 
 **Context.** Issue 30 asks for a scheduled comparison of the models Anthropic and Fireworks serve with `config/models.yaml`, and for an issue when a model appears or goes. Issues here and in Linear are filed from this machine only (D-012, D-013), so the check cannot open one. It reports instead, and admission stays as D-057 and issue 45 have it. The egress proxy runs once for each run. The runner starts it, and its admin listener sits on `out` at an address only the runner knows, behind a token made for that run.
 
@@ -2855,7 +2855,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-145 The workflow asks the router in shadow mode only, and mode on is refused until it is built
 
-*2026-12-09. Piece 3 of the plan on GitHub issue 24, and the record GitHub issue 15 asks for. Settles the points D-082 and D-085 left to pieces 3 and 5 for the ask, and departs from the plan on issue 24 where said below. Built and tested with made-up rows. Not deployed: `router.mode` stays `off` until the Run log has the columns and the workflow is in n8n.*
+*2026-12-09. Piece 3 of the plan on GitHub issue 24, and the record GitHub issue 15 asks for. Settles the points D-082 and D-085 left to pieces 3 and 5 for the ask, and departs from the plan on issue 24 where said below. Built and tested with made-up rows. Deployed on 9 December 2026: the workflow with the lane Route in export `3a25589`, and `router.mode` set to `shadow` in `551da79`.*
 
 **Context.** The router answers `POST /route` in the control service from the generated table (D-082), and nothing asked it. Issue 15 asks that the route and the reason for it be recorded with each run, and piece 3 of the plan on issue 24 has the workflow ask in shadow mode, record the answer and change nothing else, so that the switch to on rests on figures. D-082 left three things for the ask: which attempt it names as the one before when that one ended at the gate or on a `budget_` cause, what the number of the attempt is then, and what happens to `person` after a person put the ready label back. D-085 left which attempt a later ask names when the one just before did not count.
 
