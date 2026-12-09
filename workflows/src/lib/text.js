@@ -179,6 +179,22 @@ export const diffFiles = (diff, listed) => {
   return files;
 };
 
+// Whether a run ended for want of an answer from its model's provider (D-146): the harness did not complete, the proxy
+// forwarded at least one request, and the last request it logged, by its id, got no answer. No response, a timeout, 408,
+// 429 and every 5xx, 529 among them, count. A refused key, a request refused for what it held and an answered request do
+// not. The proxy drops the oldest entries of a long log, so its last entry is still there.
+export const unanswered = (usage, result) => {
+  const u = usage && typeof usage === 'object' ? usage : {};
+  const r = u.requests && typeof u.requests === 'object' ? u.requests : {};
+  if (result && typeof result === 'object' && result.outcome === 'completed') return false;
+  if (!(typeof r.forwarded === 'number' && r.forwarded >= 1) || !Array.isArray(u.log)) return false;
+  const last = u.log.filter((e) => e && typeof e === 'object' && Number.isFinite(Number(e.id))).reduce((a, e) => (a === null || Number(e.id) > Number(a.id) ? e : a), null);
+  if (last === null) return false;
+  const s = last.status;
+  return s === null || s === undefined || s === 408 || s === 429 || (typeof s === 'number' && s >= 500 && s <= 599)
+    || (Array.isArray(last.flags) && last.flags.includes('upstream_timeout'));
+};
+
 // What each helper needs from the node that names it. Not a helper, and the build reads it as a plain object. team is
 // the team key of the issue's tracker, pick the output of Pick one issue and tick a backtick.
 export const NEEDS = {
@@ -193,4 +209,5 @@ export const NEEDS = {
   plainName: { helpers: { cut: 'cut' } },
   weakenedWays: {},
   diffFiles: {},
+  unanswered: {},
 };

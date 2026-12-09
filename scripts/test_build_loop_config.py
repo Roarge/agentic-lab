@@ -630,6 +630,32 @@ class GateReuse(unittest.TestCase):
             build.reuse_hours({})
 
 
+class ProviderPause(unittest.TestCase):
+    """How many executions in a row without an answer from one provider
+    pause it, and for how long (D-146). The workflow stops before anything
+    is held when the section is missing."""
+
+    def test_the_real_files_build(self):
+        self.assertEqual(build.build()["provider_pause"], {"after_executions": 3, "minutes": 30})
+
+    def test_takes_whole_numbers_within_the_bounds(self):
+        for after, minutes in ((1, 0), (3, 30), (50, 1440)):
+            with self.subTest(after=after, minutes=minutes):
+                self.assertEqual(build.provider_pause({"after_executions": after, "minutes": minutes}), {"after_executions": after, "minutes": minutes})
+
+    def test_refuses_anything_else(self):
+        for key, value in (("after_executions", 0), ("after_executions", 51), ("after_executions", 3.0), ("after_executions", True), ("after_executions", "3"),
+                           ("minutes", -1), ("minutes", 1441), ("minutes", 30.0), ("minutes", False), ("minutes", None)):
+            with self.subTest(key=key, value=value):
+                with self.assertRaises(SystemExit) as caught:
+                    build.provider_pause({**{"after_executions": 3, "minutes": 30}, key: value})
+                self.assertIn("provider_pause." + key, str(caught.exception.code))
+        for section in (None, {}, {"after_executions": 3}, {"minutes": 30}, {"after_executions": 3, "minutes": 30, "hours": 1}, [3, 30]):
+            with self.subTest(section=section):
+                with self.assertRaises(SystemExit) as caught:
+                    build.provider_pause(section)
+                self.assertIn("provider_pause", str(caught.exception.code))
+
 
 class ReleaseLabel(unittest.TestCase):
     """The label with which a person releases a hold of the gate's

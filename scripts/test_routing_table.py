@@ -132,6 +132,12 @@ class Verdict(unittest.TestCase):
         self.assertIsNone(rt.verdict(row(1, review_outcome=None)))
         self.assertIsNone(rt.verdict(row(1, verify_exit=None, review_outcome="", cause="run_failed")))
 
+    def test_a_provider_that_gave_no_answer_is_not_held_against_the_writer(self):
+        # A writer whose model's provider stopped answering made no change the loop could judge (D-146).
+        self.assertNotIn("run_no_answer", rt.WRITER_CAUSES)
+        self.assertIsNone(rt.verdict(row(1, verify_exit=None, review_outcome="", cause="run_no_answer")))
+        self.assertIsNone(rt.verdict(row(1, review_outcome="", cause="review_no_answer")))
+
 
 class WhichRunsCount(unittest.TestCase):
     SPLIT = {"ROA-1": "calibration", "ROA-2": "held_back", "ROA-3": "none"}

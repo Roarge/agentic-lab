@@ -577,7 +577,7 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
 ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
-ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
     ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
   // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
   && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())
@@ -843,5 +843,32 @@ ok('the scan of the notes asks the runner, and comes before the workspace on eve
   && notesScanNode.options.response.response.fullResponse === true && notesScanNode.options.response.response.neverError === true
   && missingEdges(F, [['Marked?', 0, 'Review handed over?'], ['Review handed over?', 1, 'Scan the earlier notes'], ['Live run?', 1, 'Scan the earlier notes'], ['Scan the earlier notes', 0, 'Create workspace']]) === ''
   && JSON.stringify(sources(F, 'Create workspace')) === JSON.stringify([['Scan the earlier notes', 0]]));
+
+// ---------------------------------------------------------------- attempts whose model's provider gave no answer (D-146)
+
+// Such an attempt says nothing of the writer or the tests, so the first 2 of them in a set of agreed tests do not count
+// against attempts.max. The third and any after it count, so that a provider that fails on one issue alone cannot give it
+// attempts without end. Each keeps its number on its row and its branch, as an attempt D-085 leaves out does.
+const unanswered = (extra = {}) => attemptRow({ cause: 'run_no_answer', verify_output: '', ...extra });
+let na = pickWith({ rows: [plannedRow(), unanswered()] });
+ok('an attempt that got no answer keeps its number and does not count', na.attempt === 2 && na.attempt_counted === 1 && na.attempts_no_answer === 1 && na.may_return === true,
+  JSON.stringify([na.attempt, na.attempt_counted, na.attempts_no_answer]));
+na = pickWith({ rows: [plannedRow(), unanswered(), unanswered(), unanswered()] });
+ok('at most 2 are left out, and the third counts', na.attempt === 4 && na.attempt_counted === 2 && na.attempts_no_answer === 2, JSON.stringify([na.attempt, na.attempt_counted, na.attempts_no_answer]));
+na = pickWith({ rows: [plannedRow(), ...checkRows(MAX - 1), unanswered(), unanswered()] });
+ok('two of them before the cap leave the last counted attempt to start', na.attempt === MAX + 2 && na.attempt_counted === MAX && na.attempts_used === false && na.may_return === false,
+  JSON.stringify([na.attempt, na.attempt_counted, na.attempts_used]));
+na = pickWith({ rows: [plannedRow(), ...checkRows(MAX - 1), unanswered(), unanswered(), unanswered()] });
+ok('and a third at the cap is one too many', na.attempts_used === true, JSON.stringify([na.attempt, na.attempt_counted]));
+ok('a replay counts none of them, as it counts nothing', pickWith({ rows: [plannedRow(), unanswered()], b: replayBase }).attempts_no_answer === 0);
+ok('a row of another tag is not one of them', pickWith({ rows: [plannedRow(), unanswered({ tests_tag: 'tests/ROA-11/v2' })] }).attempts_no_answer === 0);
+// The comment of an attempt that goes round says how many there were and that those do not count.
+const naPick = pickWith({ rows: [plannedRow(), unanswered(), attemptRow()] });
+const naRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': naPick, 'Assess the budget': { ok: true, held: [] }, 'Assess the gate': { ok: true, gate: { outcome: 'allow' } },
+  'Assess run': { ok: true, cause: '', head_sha: sha('b'), metrics: {}, findings: '{}', harness: '{}' }, 'Note the run': { started: true, run_id: 'r9' }, 'Prepare run': { ok: true, workspace_id: 'w1', base_sha: commitOf(TAG), merge: null },
+  'Assess checks': { ok: false, cause: 'check_failed', detail: 'exit 1', verify_output: 'FAIL other', verify_exit: 1, verify_ms: 1 } }, {}, { executionId: 902 })[0].json;
+const naBody = naRecord.report ? naRecord.report.variables.body : '';
+ok('the comment counts the attempt as the loop does, and says why one does not count', naRecord.returned === true && naBody.includes('It was attempt 2 of at most ' + MAX)
+  && naBody.includes('An earlier attempt, which ended because the model gave no answer, does not count.') && plain(naBody), naBody);
 
 end();

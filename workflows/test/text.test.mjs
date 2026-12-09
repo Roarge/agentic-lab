@@ -13,7 +13,7 @@ const MODULE = readFileSync(HELPERS_FILE, 'utf8');
 const emoji = String.fromCodePoint(0x1f600);
 const tick = String.fromCharCode(96);
 
-ok('the module holds the eleven helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'handed', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays', 'diffFiles']));
+ok('the module holds the twelve helpers, in this order', JSON.stringify([...helpers.keys()]) === JSON.stringify(['cut', 'ran', 'handed', 'inert', 'plainInert', 'shown', 'clean', 'keysInert', 'plainName', 'weakenedWays', 'diffFiles', 'unanswered']));
 ok('the module loads as a module, with each helper exported', await import('../src/lib/text.js').then((m) => [...helpers.keys()].every((k) => k in m)));
 ok('no helper holds a four-digit escape that n8n would turn into the character', [...helpers.values()].every((h) => changedOnTheWay(h.comment + h.body).length === 0));
 
@@ -98,6 +98,33 @@ const { WEAKENED_CHECKS } = await load('../../services/control/dist/src/decision
 ok('the words name the four ways of the control service, in its order', JSON.stringify(Object.keys(ways)) === JSON.stringify([...WEAKENED_CHECKS]), JSON.stringify(Object.keys(ways)));
 ok('each way is said in plain words with no dash or semicolon', Object.values(ways).every((w) => typeof w === 'string' && w.length > 20 && !w.includes(';') && !w.includes(String.fromCharCode(0x2014))));
 
+// ---------------------------------------------------------------- whether a run's provider stopped answering (D-146)
+
+// A run whose model's provider stopped answering: the harness did not complete, the proxy forwarded at least one request,
+// and the last request the proxy logged got no answer. No response and a timeout count, and so do 408, 429, every 5xx and
+// 529. A refused key, a request refused for what it held and a request that was answered do not.
+const unanswered = evaluate(['unanswered'], {}, 'unanswered');
+const entry = (id, status, extra = {}) => ({ id, status, outcome: status === null ? 'upstream_failed' : 'completed', flags: [], ...extra });
+const usageOf = (log, extra = {}) => ({ requests: { forwarded: log.length, in_flight: 0, upstream_failures: 0 }, log, log_entries_dropped: 0, ...extra });
+const failedRun = { outcome: 'error' };
+for (const [label, status] of [['no response', null], ['an overloaded provider, 529', 529], ['a fault on the far side, 503', 503], ['a limit on requests, 429', 429], ['a timeout, 408', 408], ['a fault, 500', 500]]) {
+  ok('unanswered: the last request got ' + label, unanswered(usageOf([entry(1, 200), entry(2, status)]), failedRun) === true);
+}
+ok('unanswered: a request whose answer stopped coming in time counts as one without an answer', unanswered(usageOf([entry(1, 200, { outcome: 'incomplete', flags: ['upstream_timeout'] })]), failedRun) === true);
+ok('unanswered: the last request by its id, whatever the order of the log', unanswered(usageOf([entry(3, 529), entry(2, 200)]), failedRun) === true
+  && unanswered(usageOf([entry(3, 200), entry(2, 529)]), failedRun) === false);
+ok('unanswered: not when the last request was answered', unanswered(usageOf([entry(1, 529), entry(2, 200)]), failedRun) === false);
+ok('unanswered: not when the harness completed, whatever the log says', unanswered(usageOf([entry(1, 529)]), { outcome: 'completed' }) === false);
+ok('unanswered: a run that ran out of turns is not completed', unanswered(usageOf([entry(1, 529)]), { outcome: 'max_turns' }) === true);
+ok('unanswered: no result from the harness is not completed', unanswered(usageOf([entry(1, null)]), null) === true && unanswered(usageOf([entry(1, null)]), undefined) === true);
+ok('unanswered: not when the proxy forwarded nothing', unanswered(usageOf([]), failedRun) === false
+  && unanswered({ requests: { forwarded: 0 }, log: [entry(1, 529)] }, failedRun) === false && unanswered({ log: [entry(1, 529)] }, failedRun) === false);
+ok('unanswered: not for a refused key or a request refused for what it held', [400, 401, 403, 404, 413, 422].every((s) => unanswered(usageOf([entry(1, s)]), failedRun) === false));
+ok('unanswered: not without a usage or a log', unanswered(null, failedRun) === false && unanswered({}, failedRun) === false && unanswered({ requests: { forwarded: 2 }, log: 'x' }, failedRun) === false);
+ok('unanswered: a log whose oldest entries were dropped still gives its last', unanswered(usageOf([entry(10001, 200), entry(10002, 529)], { log_entries_dropped: 3 }), failedRun) === true
+  && unanswered(usageOf([entry(10001, 529), entry(10002, 200)], { log_entries_dropped: 3 }), failedRun) === false);
+ok('unanswered: an entry that is not an object is passed over', unanswered(usageOf([entry(1, 529), null, 'x']), failedRun) === true);
+
 // ---------------------------------------------------------------- every node holds the module's text, and only that copy
 
 // A copy of a helper is found by its body with all white space taken out, so a copy written compactly, indented or
@@ -133,7 +160,7 @@ for (const file of sources) {
     }
   }
 }
-ok('the eight sources name the helpers 99 times between them: cut 45, ran 34, handed 5, the words for a weakened check 3, inert, plainInert, shown, clean and diffFiles 2 each, plainName and keysInert once', named === 99, String(named));
+ok('the eight sources name the helpers 103 times between them: cut 44, ran 37, handed 5, the words for a weakened check 3, inert, plainInert, shown, clean, diffFiles and unanswered 2 each, plainName and keysInert once', named === 103, String(named));
 for (const file of sources) {
   const text = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8');
   ok(file + ': holds no hand copy of a helper', [...helpers.keys()].every((name) => copiesIn(text, name, true) === 0));

@@ -132,4 +132,32 @@ const handover = run(code('Hand over the review'), { 'Pick one issue': { ...seco
 ok('a review handover does not carry the earlier output', !('earlier_failure' in handover['Pick one issue']) && !JSON.stringify(handover).includes('grunnkrets'));
 const section = RUNBOOK.slice(RUNBOOK.indexOf('## An attempt did not pass'), RUNBOOK.indexOf('## A review was handed over'));
 ok('the runbook says when two failed checks end the attempts and what to do then', section.includes('the same failure as row') && section.includes('agreed tests may be at fault'));
+// ---------------------------------------------------------------- an attempt whose provider gave no answer
+
+// An attempt whose model's provider gave no answer is not the attempt just before: the check before it is (D-146). The rows
+// below are timed apart from those above, since the minutes of the shared helper run past the hour.
+let hour = 0;
+// Their ids are past those in attempts.not_counted, so that none of them is listed by chance.
+const laterRow = (extra = {}) => attemptRow({ id: 900 + hour, started_at: '2026-12-06T' + String(10 + hour++).padStart(2, '0') + ':00:00.000Z', ...extra });
+const beforeOutage = laterRow();
+const afterOutage = pickWith([beforeOutage, laterRow({ cause: 'run_no_answer', verify_output: '' })]);
+ok('an attempt that got no answer is passed over for the one before it', afterOutage.earlier_failure === OUTPUT && afterOutage.earlier_failure_row === beforeOutage.id,
+  JSON.stringify([afterOutage.earlier_failure_row]));
+const thirdOutage = pickWith([beforeOutage, ...[1, 2, 3].map(() => laterRow({ cause: 'run_no_answer', verify_output: '' }))]);
+ok('a third such attempt counts, so it is the attempt just before, and no failure is handed on', thirdOutage.attempts_no_answer === 2 && thirdOutage.earlier_failure === '' && thirdOutage.earlier_failure_row === null,
+  JSON.stringify([thirdOutage.attempts_no_answer, thirdOutage.earlier_failure_row]));
+
+// ---------------------------------------------------------------- rows listed past the bound of D-085
+
+// Pick one issue leaves out at most 2 listed rows of a set, the earliest. The attempt just before is the latest of the rest,
+// so a listed row past the bound counts and is compared, and the comparison never reaches past it to an earlier row.
+const listedRows = [laterRow(), laterRow(), laterRow({ verify_output: OTHER })];
+const withListed = { ...config, attempts: { ...config.attempts, not_counted: listedRows.map((r) => r.id) } };
+const pastBound = pickWith(listedRows, withListed);
+ok('with 3 rows listed, 2 are left out and the third counts as the attempt just before', pastBound.attempts_not_counted === 2 && pastBound.earlier_failure_row === listedRows[2].id
+  && pastBound.earlier_failure === OTHER, JSON.stringify([pastBound.attempts_not_counted, pastBound.earlier_failure_row]));
+const twoListed = [laterRow(), laterRow({ verify_output: OTHER })];
+const leftBoth = pickWith([laterRow(), ...twoListed], { ...config, attempts: { ...config.attempts, not_counted: twoListed.map((r) => r.id) } });
+ok('with the 2 latest listed and left out, the one before them is the attempt just before', leftBoth.earlier_failure === OUTPUT && leftBoth.attempts_not_counted === 2, JSON.stringify([leftBoth.earlier_failure_row]));
+
 end();
