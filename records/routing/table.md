@@ -1,6 +1,6 @@
 # The routing table and the runs behind it
 
-Written by `scripts/routing-table.py` from `config/routing.yaml`, `config/seeds.yaml`, `config/loop.yaml`, the Run log and the split of each task in `subjects/met-norway/tasks/grading.yaml`, and checked in CI. It is never edited by hand. The rules are designed and not built: no router reads them, and no figure here chose a writer. D-030 and D-078 in `docs/decisions.md` give the reasoning.
+Written by `scripts/routing-table.py` from `config/routing.yaml`, `config/seeds.yaml`, `config/loop.yaml`, the Run log and the split of each task in `subjects/met-norway/tasks/grading.yaml`, and checked in CI. It is never edited by hand. The router in the control service answers from the table below (D-082). It is asked in shadow mode, where its answer is recorded beside what ran and chooses nothing, so no figure here chose a writer (D-145). D-030 and D-078 in `docs/decisions.md` give the reasoning.
 
 The Run log holds 759 rows, 2026-12-04 to 2026-12-09. The last is row 808, started at 2026-12-09 05:39 UTC. All costs are in US dollars as the egress proxy and the model's API reported them.
 
@@ -45,14 +45,14 @@ The seeds come from Terminal-Bench 4.1, read on 2026-12-03 and kept in `config/s
 
 ## Counted runs in each cell
 
-| Difficulty | Variant | Counted runs | Passed | Pass estimate | Lower bound, 95% | Mean cost of an attempt, USD | Rows |
-|---|---|---|---|---|---|---|---|
-| simple | `claude-haiku-5-5` medium | 4 | 4 | 0.950 | 0.473 | 0.0943 | 29, 307, 328 and 636 |
-| simple | `hy4-flash` medium | 3 | 3 | 1.000 | 0.368 | 0.0599 | 27, 30 and 32 |
-| medium | `claude-haiku-5-5` medium | 8 | 8 | 0.940 | 0.688 | 0.1818 | 329, 523, 529, 540, 543, 545, 558 and 569 |
-| hard | `claude-haiku-5-5` medium | 8 | 6 | 0.680 | 0.400 | 0.2590 | 315, 594, 598, 637, 641, 650, 656 and 666 |
+| Difficulty | Variant | Counted runs | Passed | Pass estimate | Lower bound, 95% | Mean cost of an attempt, USD | From | To | Rows |
+|---|---|---|---|---|---|---|---|---|---|
+| simple | `claude-haiku-5-5` medium | 4 | 4 | 0.950 | 0.473 | 0.0943 | 2026-12-04 | 2026-12-07 | 29, 307, 328 and 636 |
+| simple | `hy4-flash` medium | 3 | 3 | 1.000 | 0.368 | 0.0599 | 2026-12-04 | 2026-12-04 | 27, 30 and 32 |
+| medium | `claude-haiku-5-5` medium | 8 | 8 | 0.940 | 0.688 | 0.1818 | 2026-12-04 | 2026-12-05 | 329, 523, 529, 540, 543, 545, 558 and 569 |
+| hard | `claude-haiku-5-5` medium | 8 | 6 | 0.680 | 0.400 | 0.2590 | 2026-12-04 | 2026-12-07 | 315, 594, 598, 637, 641, 650, 656 and 666 |
 
-The pass estimate counts the seed as 2 runs beside the counted ones, and a model without a seed has its counted runs alone. The lower bound is on the counted runs alone. 4 of the 36 cells hold counted runs, and every other cell is empty. A cell with fewer than 5 counted runs moves no default. The bound with no failures in n runs is 0.05 to the power 1/n: 0.5493 at 5 runs and 0.8609 at 20, against 1 minus 3/n, 0.4 and 0.85.
+The pass estimate counts the seed as 2 runs beside the counted ones, and a model without a seed has its counted runs alone. The lower bound is on the counted runs alone. From and To are the days, in UTC, on which the first and the last counted run of the cell started. 4 of the 36 cells hold counted runs, and every other cell is empty. A cell with fewer than 5 counted runs moves no default. The bound with no failures in n runs is 0.05 to the power 1/n: 0.5493 at 5 runs and 0.8609 at 20, against 1 minus 3/n, 0.4 and 0.85.
 
 ## Empty cells and the reference
 
@@ -74,7 +74,7 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The fixed period
 
-`fixed_period.merged_changes` is 10. By the snapshot of `Roarge/n8n-nodes-metno` at 2026-12-09 06:43 UTC the loop's merged pull requests number 67, written by `claude-haiku-5-5` medium (67). The writer of the period is `claude-haiku-5-5` medium. The condition is met. Routing is switched on by deploying the router, which is designed and not built, so every issue still goes to the writer of the period.
+`fixed_period.merged_changes` is 10. By the snapshot of `Roarge/n8n-nodes-metno` at 2026-12-09 06:43 UTC the loop's merged pull requests number 67, written by `claude-haiku-5-5` medium (67). The writer of the period is `claude-haiku-5-5` medium. The condition is met. The router is asked in shadow mode at most, where its answer chooses nothing, so every issue still goes to the writer of the period until a person switches it on (D-082, D-145).
 
 ## The planner
 
@@ -82,7 +82,7 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The table the router reads
 
-`config/generated/routing-table.json` is written with this record from the same files, as version `808-5ba505823b77`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
+`config/generated/routing-table.json` is written with this record from the same files, as version `808-0ca7bd83e9a0`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `off`, so no execution asks the router.
 
 | Difficulty | Default | Rule | E(reference) | A stronger attempt after `claude-haiku-5-5` medium |
 |---|---|---|---|---|
@@ -124,3 +124,7 @@ What it answers, on this table. The control service gives the same answer to eac
 | write | hard | 2 | `claude-haiku-5-5` medium, `review_blocking`, `stronger_author` | anthropic 0.5, fireworks 100 | `budget`, passed over `claude-opus-5-5` medium (budget) |
 | write | simple | 1 | first | anthropic 0.5, fireworks 0.5 | `budget`, passed over `claude-haiku-5-5` medium (budget) and `claude-opus-5-5` medium (budget) |
 | write | simple | 1 | first | fireworks 100 | `budget`, passed over `claude-haiku-5-5` medium (budget) and `claude-opus-5-5` medium (budget) |
+
+## The router's answers against this script
+
+No row of the Run log holds an answer of the router in shadow mode.

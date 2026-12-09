@@ -71,10 +71,11 @@ without_router:
 # The router in the control service answers which variant a live run uses,
 # from config/generated/routing-table.json (D-082). Off: no execution asks
 # it. Shadow: an execution asks and records the answer, and the run goes on
-# as when off. On: the answer is applied. Shadow to on is a person's decision,
-# in a pull request with the shadow figures attached. Back to shadow or off
-# needs only a configuration push. In quotes, since YAML 1.1 reads a bare off
-# as false.
+# as when off. On: the answer is applied, which the workflow does not do yet,
+# so scripts/build-loop-config.py refuses it (D-145). Shadow to on is a
+# person's decision, in a pull request with the shadow figures attached. Back
+# to shadow or off needs only a configuration push. In quotes, since YAML 1.1
+# reads a bare off as false.
 router:
   mode: "off"
 

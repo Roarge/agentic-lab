@@ -475,6 +475,81 @@ class Upkeep(unittest.TestCase):
         self.assertIn("| people | 0 | 0 | 0 |", "\n".join(out))
 
 
+def routed(id, key, stage, rule, route=("", ""), ask=None, **fields):
+    """A live row with the router's answer in shadow mode (D-145). route is the variant the router named, and model and
+    effort in fields what ran."""
+    a = ask or {"source": "loop", "mode": "shadow", "stage": stage, "difficulty": "simple", "attempt": 1, "earlier": None, "pull_request_writer": None}
+    base = dict(id=id, issue_key=key, stage=stage, effort="medium", route_mode="shadow", route_rule=rule, route_model=route[0], route_effort=route[1],
+                route_cost_cap_usd=1.0 if route[0] else None, route_difficulty="simple", route_ask=__import__("json").dumps(a),
+                route_passed_over="[]", route_table="808-0123456789ab", route_detail="")
+    base.update(fields)
+    return row(**base)
+
+
+class WhatTheRouterSaid(unittest.TestCase):
+    """The router's answers in shadow mode beside what ran, and how near switching it on is (D-145)."""
+
+    LATER = {"source": "loop", "mode": "shadow", "stage": "write", "difficulty": "simple", "attempt": 2,
+             "earlier": {"model": "claude-haiku-5-5", "effort": "medium", "cause": "pull_request", "review_next_attempt": ""}, "pull_request_writer": None}
+    OPUS = ("claude-opus-5-5", "high")
+    HAIKU = ("claude-haiku-5-5", "medium")
+
+    def log(self):
+        return [
+            row(id=1, issue_key="ROA-50", stage="plan", outcome="planned", model="claude-opus-5-5", effort="high"),
+            routed(10, "ROA-51", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high"),
+            routed(11, "ROA-51", "write", "no_choice", self.HAIKU, cost_usd=0.4, run_id="r11", verify_exit=0, review_outcome="pass", review_cost_usd=0.1, pr_number=8),
+            routed(12, "ROA-52", "write", "default", ("kimi-k3", "high"), cost_usd=0.3, run_id="r12", verify_exit=1, outcome="failed", cause="check_failed"),
+            routed(13, "ROA-53", "write", "error", route_detail="status 503: the loop is stopped", cost_usd=0.2, run_id="r13"),
+            routed(14, "ROA-51", "write", "person", ask=self.LATER, cost_usd=0.2, run_id="r14"),
+            routed(15, "ROA-54", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high"),
+            routed(16, "ROA-54", "write", "error", route_detail="no answer from the control service"),
+        ]
+
+    def section(self, log):
+        out = []
+        results.router_said(out, log)
+        return "\n".join(out)
+
+    def test_the_asks_are_counted_by_stage_and_rule_with_the_errors_named(self):
+        text = self.section(self.log())
+        self.assertIn("## What the router said", text)
+        self.assertIn("| plan | 2 |", text)
+        self.assertIn("| write | 5 |", text)
+        self.assertIn("row 13 (status 503: the loop is stopped)", text)
+        self.assertIn("row 16 (no answer from the control service)", text)
+
+    def test_agreement_and_each_disagreement_with_what_ran(self):
+        text = self.section(self.log())
+        self.assertIn("Of the 4 answers that named a variant, 3 named the variant that ran.", text)
+        self.assertIn("| 12 | ROA-52 | write | 1 | `kimi-k3` high | `default` | `claude-haiku-5-5` medium | fail |", text)
+
+    def test_a_person_after_a_label_put_back_is_a_person_who_had_already_decided(self):
+        text = self.section(self.log())
+        self.assertIn("a person had already decided", text)
+        self.assertIn("row 14", text)
+
+    def test_the_issues_that_count_towards_switching_on_are_named(self):
+        text = self.section(self.log())
+        # ROA-51 was planned under shadow, every ask was answered and a write was asked. ROA-54's write ask was an error,
+        # ROA-50 was planned before, and ROA-52 and ROA-53 have no plan under shadow.
+        self.assertIn("1 of the 10 planned issues", text)
+        self.assertIn("ROA-51", text.split("planned issues", 1)[1].split("\n", 1)[0])
+
+    def test_rows_without_an_ask_say_the_router_was_not_asked(self):
+        text = self.section(self.log())
+        self.assertIn("1 live row of the stages plan, write and update was written without an ask", text)
+        empty = self.section([row(id=1, stage="write")])
+        self.assertIn("No row of the Run log holds an answer of the router.", empty)
+        self.assertIn("the router was not asked", empty)
+
+    def test_the_old_sentences_that_the_router_is_not_built_are_gone(self):
+        page = results.build()
+        self.assertNotIn("what the router said about it are not recorded", page)
+        self.assertNotIn("because the router is not built (D-052)", page)
+        self.assertIn("## What the router said", page)
+
+
 class Attempts(unittest.TestCase):
     def write(self, id, attempt, cost, verify_exit, **fields):
         fields = {"tests_tag": "tests/ROA-11/v1", "base_sha": "9fc82fc", "run_id": f"run-{id}" if cost is not None else "", **fields}

@@ -743,9 +743,9 @@ def build(routing, seeds, loop, log, split, snapshots, findings=(), the_table=No
     out = [
         "# The routing table and the runs behind it", "",
         "Written by `scripts/routing-table.py` from `config/routing.yaml`, `config/seeds.yaml`, `config/loop.yaml`, the Run log and the "
-        "split of each task in `subjects/met-norway/tasks/grading.yaml`, and checked in CI. It is never edited by hand. The rules are "
-        "designed and not built: no router reads them, and no figure here chose a writer. D-030 and D-078 in `docs/decisions.md` give "
-        "the reasoning.", "",
+        "split of each task in `subjects/met-norway/tasks/grading.yaml`, and checked in CI. It is never edited by hand. The router in "
+        "the control service answers from the table below (D-082). It is asked in shadow mode, where its answer is recorded beside what "
+        "ran and chooses nothing, so no figure here chose a writer (D-145). D-030 and D-078 in `docs/decisions.md` give the reasoning.", "",
         f"The Run log holds {len(log)} rows, {results.span(log)}. The last is row {last['id']}, started at {results.minute(last['started_at'])} UTC. "
         "All costs are in US dollars as the egress proxy and the model's API reported them.", "",
     ]
@@ -823,14 +823,16 @@ def build(routing, seeds, loop, log, split, snapshots, findings=(), the_table=No
                 continue
             passes = sum(1 for run in mine if run["passed"])
             seed = seed_pass(routing, seeds, v[0], d)
+            days = sorted(results.day(run["row"]["started_at"]) for run in mine)
             rows.append([d, name(v), len(mine), passes, rate(estimate(seed, s["weight_runs"], passes, len(mine))),
                          rate(lower_bound(passes, len(mine), conf)), results.usd(statistics.mean(run["cost"] for run in mine)),
-                         results.row_list([run["row"]["id"] for run in mine])])
+                         days[0], days[-1], results.row_list([run["row"]["id"] for run in mine])])
     filled = len(rows)
     out += results.table(["Difficulty", "Variant", "Counted runs", "Passed", "Pass estimate",
-                          f"Lower bound, {conf:.0%}", "Mean cost of an attempt, USD", "Rows"], rows) + [""]
+                          f"Lower bound, {conf:.0%}", "Mean cost of an attempt, USD", "From", "To", "Rows"], rows) + [""]
     out += [f"The pass estimate counts the seed as {s['weight_runs']} runs beside the counted ones, and a model without a seed has its counted "
-            f"runs alone. The lower bound is on the counted runs alone. "
+            f"runs alone. The lower bound is on the counted runs alone. From and To are the days, in UTC, on which the first and the last "
+            f"counted run of the cell started. "
             f"{filled} of the {len(DIFFICULTIES) * len(variants)} cells hold counted runs, and every other cell is empty. A cell with fewer "
             f"than {minimum} counted runs moves no default. The bound with no failures in n runs is {1 - conf:.2f} to the power 1/n: "
             f"{lower_bound(5, 5, conf):.4f} at 5 runs and {lower_bound(20, 20, conf):.4f} at 20, against 1 minus 3/n, 0.4 and 0.85.", ""]
@@ -865,6 +867,7 @@ def build(routing, seeds, loop, log, split, snapshots, findings=(), the_table=No
             + f", and no second planner's. {name(key(routing['planner']['reference']))} stays the planner.", ""]
     if the_table is not None:
         out += router_section(the_table, loop)
+        out += shadow_section(the_table, log)
     return "\n".join(out).rstrip("\n") + "\n"
 
 
@@ -880,7 +883,10 @@ def router_section(t, loop):
     out = ["## The table the router reads", "",
            f"`config/generated/routing-table.json` is written with this record from the same files, as version `{t['version']}`: the last row "
            f"it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). "
-           f"`router.mode` in `config/loop.yaml` is `{mode}`" + (", so no execution asks the router." if mode == "off" else "."), ""]
+           f"`router.mode` in `config/loop.yaml` is `{mode}`"
+           + {"off": ", so no execution asks the router.",
+              "shadow": ", so each live plan, write and update asks it once, before anything is held, and its answer is written to the Run log "
+                        "row and changes nothing that runs (D-145)."}.get(mode, "."), ""]
     rows = []
     for d in DIFFICULTIES:
         x = t["difficulties"][d]
@@ -907,6 +913,74 @@ def router_section(t, loop):
         rows.append([a["stage"], a["difficulty"] or "none", a["attempt"], earlier or "first", room, said(e["answer"])])
     out += ["What it answers, on this table. The control service gives the same answer to each of these asks, or it does not start.", ""]
     out += results.table(["Stage", "Difficulty", "Attempt", "Before it", "Can hold, USD", "Answer"], rows) + [""]
+    return out
+
+
+def shadow_answers(t, log):
+    """The router's answers in shadow mode (D-145), each held against route() here on the same table. An answer is compared only
+    when it came from this table and passed nothing over for budget, since what a provider could hold at the time is not kept.
+    Both are given plenty of headroom here, so the rule, the variant and its cap are compared."""
+    plenty = {p: 1e9 for p in {v["provider"] for v in t["variants"] if v["provider"]} | {t["planner"]["provider"]}}
+    out = {"agreed": [], "disagreed": [], "earlier": [], "budget": [], "unreadable": []}
+    for r in sorted(log, key=lambda r: r["id"]):
+        if r.get("route_mode") != "shadow" or r.get("route_rule") in (None, "", "error"):
+            continue
+        if r.get("route_table") != t["version"]:
+            out["earlier"].append(r)
+            continue
+        try:
+            ask = json.loads(r.get("route_ask") or "")
+            passed = json.loads(r.get("route_passed_over") or "[]")
+            if r["route_rule"] == "budget" or any(isinstance(p, dict) and p.get("why") == "budget" for p in passed):
+                out["budget"].append(r)
+                continue
+            mine = route(t, ask, plenty)
+        except (ValueError, TypeError, KeyError):
+            out["unreadable"].append(r)
+            continue
+        theirs = (r["route_rule"], r.get("route_model") or None, r.get("route_effort") or None, r.get("route_cost_cap_usd"))
+        if (mine["rule"], mine["model"], mine["effort"], mine["cost_cap_usd"]) == theirs:
+            out["agreed"].append(r)
+        else:
+            out["disagreed"].append((r, mine))
+    return out
+
+
+def recorded(r):
+    if not r.get("route_model"):
+        return f"`{r['route_rule']}`"
+    return f"{name((r['route_model'], r['route_effort']))} by `{r['route_rule']}`"
+
+
+def shadow_section(t, log):
+    out = ["## The router's answers against this script", ""]
+    found = shadow_answers(t, log)
+    asked = [r for r in log if r.get("route_mode") == "shadow"]
+    if not asked:
+        return out + ["No row of the Run log holds an answer of the router in shadow mode.", ""]
+    errors = [r for r in asked if r.get("route_rule") == "error"]
+    compared = len(found["agreed"]) + len(found["disagreed"])
+    text = [f"The Run log holds {results.count(len(asked), 'ask', 'asks')} to the router in shadow mode, {results.span(asked)}."]
+    if errors:
+        text.append(f"{len(errors)} got no answer that was a route, which the results page lists.")
+    text.append(f"Of the answers from this table, version `{t['version']}`, {compared} {'was' if compared == 1 else 'were'} put to `route()` here with "
+                f"plenty of headroom, and {len(found['agreed'])} gave the same rule, variant and cap.")
+    out += [" ".join(text), ""]
+    if found["disagreed"]:
+        out += ["Answers this script gives otherwise: " + and_list(f"row {r['id']}, {recorded(r)} where this script gives {said(mine)}"
+                                                                  for r, mine in found["disagreed"]) + ".", ""]
+    if found["budget"]:
+        out += [f"Passed a variant over for budget, which depends on what each provider could hold at the time, and not compared: "
+                f"row{'s' if len(found['budget']) > 1 else ''} {results.row_list([r['id'] for r in found['budget']])}.", ""]
+    if found["earlier"]:
+        versions = sorted({r.get("route_table") or "none" for r in found["earlier"]})
+        out += [f"From an earlier table, {and_list(f'`{v}`' for v in versions)}, which is not kept, so this script cannot answer for "
+                f"{'them' if len(found['earlier']) > 1 else 'it'}: row{'s' if len(found['earlier']) > 1 else ''} "
+                f"{results.row_list([r['id'] for r in found['earlier']])}. The control service bakes its table into its image, and the image "
+                "is built again only when a refresh of the records changes a default, a link, a cap or an admission (D-145).", ""]
+    if found["unreadable"]:
+        out += [f"With an ask this script refuses or cannot read: row{'s' if len(found['unreadable']) > 1 else ''} "
+                f"{results.row_list([r['id'] for r in found['unreadable']])}.", ""]
     return out
 
 
@@ -990,8 +1064,8 @@ def fixed_period(routing, log, snapshots, writer):
                 + and_list(f"{name(v)} ({n})" for v, n in sorted(writers.items()))
                 + f". The writer of the period is {name(writer)}. "
                 + ("The condition is met" if len(merged) >= need else "The condition is not met")
-                + ". Routing is switched on by deploying the router, which is designed and not built, so every issue still goes to the "
-                "writer of the period.", ""]
+                + ". The router is asked in shadow mode at most, where its answer chooses nothing, so every issue still goes to the "
+                "writer of the period until a person switches it on (D-082, D-145).", ""]
     return out
 
 

@@ -4,8 +4,11 @@
 # writes from this file and the Run log, and which CI checks. D-030 gives the
 # reasoning behind each rule and D-078 what was settled before the merge.
 #
-# Designed and not built. No router reads this file yet, and every issue goes
-# to the writer of the fixed period (fixed_period below) until one does.
+# The router in the control service answers from the table that
+# scripts/routing-table.py writes from this file (D-082). The workflow asks it
+# in shadow mode at most, where the answer is recorded and chooses nothing
+# (D-145), so every issue goes to the writer of the fixed period
+# (fixed_period below) until router.mode in config/loop.yaml is on.
 #
 # Nothing here is a result. The table these rules work on is counted from the
 # Run log, from the rows that meet all four of these and no others:
@@ -201,9 +204,10 @@ override:
 # writer named before the period began (D-055), which is without_router in
 # config/loop.yaml. The period lasts until this many changes written in it
 # have been merged, counted as D-058 counts merged changes. Since D-072 it
-# takes held-back issues too. What switches routing on is deploying the
-# router, which is designed and not built. Whether the count is met is in the
-# record.
+# takes held-back issues too. What switches routing on is router.mode on in
+# config/loop.yaml, which a person merges once shadow mode has answered every
+# ask on at least ten planned issues (D-082, D-145). Whether the count is met
+# is in the record.
 fixed_period:
   merged_changes: 10
   writer: { model: claude-haiku-5-5, effort: medium }
@@ -221,9 +225,9 @@ fixed_period:
 # are not made yet and do not enter a pass. Two planners are
 # compared on cost only when neither is worse than the other on those five
 # figures, over at least rule.minimum_runs sets each. rule.minimum_runs is the
-# number D-076 reads. Designed and not built: no second planner has planned an
-# issue, and planning stays on the reference below, which is planner in
-# config/loop.yaml.
+# number D-076 reads. No second planner has planned an issue, so the router
+# answers a planning with the reference below by planner_reference (D-082),
+# and planning stays on it, which is planner in config/loop.yaml.
 planner:
   reference: { model: claude-opus-5-5, effort: high }
   includes: [planner]

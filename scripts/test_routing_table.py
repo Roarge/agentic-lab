@@ -576,9 +576,110 @@ class Route(unittest.TestCase):
         made = synthetic(ref_runs=2, ref_passes=2)
         self.assertIn("default", {e["answer"]["rule"] for e in made["examples"]["answers"]})
 
+    def test_the_asks_the_workflow_makes_are_asks_the_router_takes(self):
+        # The asks the cases of workflows/test/router-shadow.test.mjs compose from made-up rows (D-145).
+        made = json.loads((HERE.parent / "workflows" / "test" / "fixtures" / "route-asks.json").read_text())["asks"]
+        self.assertGreaterEqual(len(made), 10)
+        for t in (self.T, frozen_table()):
+            for case in made:
+                with self.subTest(case=case["name"]):
+                    rt.check_ask(t, case["ask"])
+                    answer = rt.route(t, case["ask"], PLENTY)
+                    self.assertIn(answer["rule"], rt.RULES)
+        rule = {c["name"]: rt.route(self.T, c["ask"], PLENTY)["rule"] for c in made}
+        self.assertEqual(rule["plan"], "planner_reference")
+        self.assertEqual(rule["update"], "pull_request_writer")
+        self.assertIn(rule["first write"], ("default", "no_choice"))
+        # A person put the ready label back after an attempt the loop did not send round, so a person had already decided.
+        self.assertEqual(rule["after a pull request, the label put back"], "person")
+        self.assertEqual(rule["after a weakened check"], "person")
+        self.assertEqual(rule["after the gate and the budget"], "same_variant")
+
     def test_the_generated_table_on_disk_is_the_one_that_would_be_written(self):
         on_disk = json.loads(rt.GENERATED.read_text())
         self.assertEqual(on_disk, rt.generated())
+
+
+def shadow_row(i, ask_, answer, **kw):
+    """A live row with the router's answer in shadow mode, as Build the record writes it (D-145)."""
+    r = row(i, route_mode="shadow", route_rule=answer["rule"], route_model=answer["model"] or "", route_effort=answer["effort"] or "",
+            route_cost_cap_usd=answer["cost_cap_usd"], route_difficulty=ask_["difficulty"] or "", route_ask=json.dumps(ask_),
+            route_passed_over=json.dumps(answer["passed_over"]), route_table=answer["table"], route_detail="")
+    r.update(kw)
+    return r
+
+
+class ShadowAnswers(unittest.TestCase):
+    """The router's answers in shadow mode, held against route() on the same table (D-145)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.T = real_table()
+
+    def test_an_answer_route_would_give_agrees_and_a_made_up_one_does_not(self):
+        first = ask(difficulty="hard")
+        right = rt.route(self.T, first, PLENTY)
+        wrong = dict(right, model="kimi-k3", effort="high", rule="default")
+        log = [shadow_row(700, first, right), shadow_row(701, first, wrong)]
+        found = rt.shadow_answers(self.T, log)
+        self.assertEqual([r["id"] for r in found["agreed"]], [700])
+        self.assertEqual([r["id"] for r, _ in found["disagreed"]], [701])
+        text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("row 701", text)
+        self.assertIn("`kimi-k3` high by `default`", text)
+
+    def test_an_earlier_table_a_budget_and_an_error_are_kept_apart(self):
+        first = ask(difficulty="simple")
+        right = rt.route(self.T, first, PLENTY)
+        budget = dict(right, rule="budget", model=None, effort=None, provider=None, cost_cap_usd=None,
+                      passed_over=[{"model": right["model"], "effort": right["effort"], "why": "budget"}])
+        log = [shadow_row(710, first, dict(right, table="1-0123456789ab")), shadow_row(711, first, budget),
+               shadow_row(712, first, right, route_rule="error", route_model="", route_effort="", route_table="", route_detail="status 503: the loop is stopped"),
+               row(713)]
+        found = rt.shadow_answers(self.T, log)
+        self.assertEqual([r["id"] for r in found["earlier"]], [710])
+        self.assertEqual([r["id"] for r in found["budget"]], [711])
+        self.assertEqual(found["agreed"] + found["disagreed"], [])
+        text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("`1-0123456789ab`", text)
+        self.assertIn("row 711", text)
+
+    def test_with_no_answer_the_section_says_so(self):
+        self.assertIn("No row of the Run log holds an answer of the router in shadow mode.", "\n".join(rt.shadow_section(self.T, [row(1)])))
+
+
+class Record(unittest.TestCase):
+    """What records/routing/table.md says of the router and of each cell."""
+
+    @classmethod
+    def setUpClass(cls):
+        routing, _, loop, seeds = rt.load()
+        log = rt.results.run_log()
+        sources = rt.yaml.safe_load((rt.results.RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
+        snapshots = [json.loads((rt.results.RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources]
+        cls.log = log
+        cls.page = rt.build(routing, seeds, loop, log, rt.split_of_each_issue(), snapshots, rt.results.load_findings(log), rt.generated())
+
+    def test_each_counted_cell_gives_the_first_and_the_last_day_of_its_runs(self):
+        section = self.page.split("## Counted runs in each cell", 1)[1].split("\n## ", 1)[0]
+        lines = [l for l in section.splitlines() if l.startswith("| ")]
+        head = [c.strip() for c in lines[0].strip("|").split("|")]
+        self.assertIn("From", head)
+        self.assertIn("To", head)
+        by_id = {r["id"]: r for r in self.log}
+        for line in lines[1:]:
+            cells = dict(zip(head, (c.strip() for c in line.strip("|").split("|"))))
+            ids = []
+            for part in cells["Rows"].replace(" and ", ", ").split(", "):
+                a, _, b = part.partition(" to ")
+                ids += list(range(int(a), int(b) + 1)) if b else [int(a)]
+            days = sorted(rt.results.day(by_id[i]["started_at"]) for i in ids if i in by_id)
+            self.assertEqual((cells["From"], cells["To"]), (days[0], days[-1]), line)
+
+    def test_the_record_no_longer_says_the_router_is_not_built(self):
+        self.assertNotIn("designed and not built: no router reads them", self.page)
+        self.assertNotIn("deploying the router, which is designed and not built", self.page)
+        self.assertIn("## The router's answers against this script", self.page)
 
 
 if __name__ == "__main__":

@@ -214,9 +214,9 @@ def pull_requests(out, sources, snapshots, log):
         out += [f"A pull request by a person that changes only the paths the repository's own guard refuses in a pull request, listed in "
                 f"`records/pull-requests/sources.yaml`, keeps the checks in order and is no work an issue could ask for. It is in the table and "
                 f"left out of every figure for people: pull request{'s' if len(kept_out) > 1 else ''} {', '.join(map(str, kept_out))}.", ""]
-    out += ["Two things asked of this table are not in it. The review level chosen for an issue and what the router said about it are not "
-            "recorded, because neither the review levels (D-051) nor the router's push-back (D-052) is built. Until they are, every "
-            "pull request waits for a person, and no router has an opinion to overrule.", ""]
+    out += ["The review level chosen for an issue is not in this table, because the review levels (D-051) are not built, so every pull "
+            "request waits for a person. What the router said of each attempt is in the section on the router: it is asked in shadow mode, "
+            "where its answer chooses nothing, and its push-back (D-052) is not built, so no person has overruled it (D-145).", ""]
     ours = [d for p, d in everything if p["by_loop"]]
     theirs = [d for p, d in everything if not p["by_loop"]]
     for who, decisions in (("the loop", ours), ("people", theirs)):
@@ -242,7 +242,8 @@ def reverted(out, sources, snapshots):
             patched += t
         rows.append([who, len(mine), back, patched])
     out += table(["Merged by", "Merged changes", "Reverted", "Patched"], rows)
-    out += ["", "Changes merged on an overrule of the router are not given apart, because the router is not built (D-052). A change that went on "
+    out += ["", "Changes merged on an overrule of the router are not given apart, because the router chooses nothing in shadow mode and its "
+            "push-back is not built, so there is no overrule to count (D-052, D-145). A change that went on "
             "because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.", ""]
 
 
@@ -773,6 +774,113 @@ def stage_costs(out, log):
             f"The {len(probes)} probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.", ""]
 
 
+# The stages that ask the router, the causes after which the loop sends an issue round by itself (so that a later attempt after
+# any other was asked for by a person who put the ready label back), and the planned issues that shadow mode is to answer every
+# ask on before the router is switched on (D-082, D-145).
+ROUTE_STAGES = ("plan", "write", "update")
+SENT_ROUND = frozenset({"check_failed", "check_timed_out", "review_blocking"})
+SWITCH_ON_ISSUES = 10
+RULE_ORDER = ("default", "no_choice", "same_variant", "stronger_variant", "reference_last", "pull_request_writer", "person",
+              "planner_reference", "budget", "error")
+
+
+def routing_table_module():
+    """scripts/routing-table.py, loaded here when the page needs its verdict on a run. It loads this module itself, so it is not
+    imported at the top."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("routing_table_for_results", Path(__file__).resolve().parent / "routing-table.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def route_ask(r):
+    try:
+        a = json.loads(r.get("route_ask") or "")
+    except ValueError:
+        return None
+    return a if isinstance(a, dict) else None
+
+
+def ready_issues(rows):
+    """The issues that count towards switching the router on (D-145): planned under shadow mode, every ask about them answered
+    with a route, and at least one write asked about."""
+    out = []
+    for key in sorted({r["issue_key"] for r in rows}, key=lambda k: int(k.split("-")[-1]) if k.split("-")[-1].isdigit() else 0):
+        mine = [r for r in rows if r["issue_key"] == key]
+        planned = any(r["stage"] == "plan" and r["outcome"] == "planned" for r in mine)
+        if planned and all(r["route_rule"] != "error" for r in mine) and any(r["stage"] == "write" for r in mine):
+            out.append(key)
+    return out
+
+
+def router_said(out, log):
+    out += ["## What the router said", ""]
+    live = [r for r in log if r["source"] == "loop" and r["stage"] in ROUTE_STAGES]
+    rows = [r for r in live if r.get("route_mode")]
+    unasked = len(live) - len(rows)
+    if not rows:
+        out += ["No row of the Run log holds an answer of the router. With `router.mode` at `shadow` in `config/loop.yaml`, each live plan, "
+                "write and update asks it once, before anything is held, and its answer is written beside what ran and chooses nothing "
+                f"(D-145). For the {count(len(live), 'live row', 'live rows')} of those stages the router was not asked.", ""]
+        return
+    out += [f"The router was asked {count(len(rows), 'time', 'times')} in shadow mode, {span(rows)}, and its answer chose nothing: every "
+            "attempt ran on the variant the loop gives it with the router off. "
+            + (f"{count(unasked, 'live row', 'live rows')} of the stages plan, write and update {'was' if unasked == 1 else 'were'} written without an ask: "
+               "the router was not asked for them." if unasked else "Every live row of the stages plan, write and update holds an ask.")
+            + " An execution that stopped in an error writes its row in `When the loop fails` with no route (D-143), so an ask it made "
+            "is not in the Run log.", ""]
+    rules = [w for w in RULE_ORDER if any(r["route_rule"] == w for r in rows)]
+    table_rows = []
+    for stage in ROUTE_STAGES:
+        mine = [r for r in rows if r["stage"] == stage]
+        if mine:
+            table_rows.append([stage, len(mine)] + [sum(1 for r in mine if r["route_rule"] == w) for w in rules])
+    out += table(["Stage", "Asks"] + [f"`{w}`" for w in rules], table_rows) + [""]
+    errors = [r for r in rows if r["route_rule"] == "error"]
+    if errors:
+        out += ["No answer that was a route: " + ", ".join(f"row {r['id']} ({r.get('route_detail') or 'no detail'})" for r in errors) + ". "
+                "The attempt went on as with the router off.", ""]
+    named = [r for r in rows if r.get("route_model")]
+    agree = [r for r in named if (r["route_model"], r.get("route_effort")) == (r["model"], r.get("effort"))]
+    held = [r for r in named if r["route_rule"] in ("no_choice", "planner_reference", "pull_request_writer")]
+    out += [f"Of the {count(len(named), 'answer', 'answers')} that named a variant, {len(agree)} named the variant that ran. "
+            f"{len(held)} of them followed `no_choice`, `planner_reference` or `pull_request_writer`, which keep the writer of the fixed "
+            "period, the planner in use and the variant that wrote the pull request, so they name what ran for as long as no default "
+            "has moved.", ""]
+    other = [r for r in named if r not in agree]
+    if other:
+        verdict = routing_table_module().verdict
+        word = {True: "pass", False: "fail", None: "no verdict"}
+        out += table(["Row", "Issue", "Stage", "Attempt", "The router's variant", "Rule", "What ran", "Verdict", "Spend, USD"],
+                     [[r["id"], r["issue_key"], r["stage"], r.get("attempt") or 1, f"`{r['route_model']}` {r.get('route_effort')}", f"`{r['route_rule']}`",
+                       f"`{r['model']}` {r.get('effort')}", word[verdict(r)] if r["stage"] == "write" else (r.get("outcome") or "none"),
+                       usd(own_cost([r]))] for r in other]) + [""]
+    people = [r for r in rows if r["route_rule"] == "person"]
+    if people:
+        def before(r):
+            a = route_ask(r)
+            e = a.get("earlier") if a else None
+            return e.get("cause") if isinstance(e, dict) else None
+        decided = [r for r in people if before(r) not in SENT_ROUND]
+        would = [r for r in people if before(r) in SENT_ROUND]
+        parts = []
+        if decided:
+            parts.append(f"a person had already decided, by putting the ready label back after an attempt the loop does not send round: "
+                         + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in decided))
+        if would:
+            parts.append("the router would have sent the issue to a person: " + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in would))
+        out += ["Answered `person`, which names no variant: " + "; ".join(parts) + ".", ""]
+    budget = [r for r in rows if r["route_rule"] == "budget"]
+    if budget:
+        out += [f"Answered `budget`, since no variant on the way could be held: row{'s' if len(budget) > 1 else ''} {row_list([r['id'] for r in budget])}.", ""]
+    ready = ready_issues(rows)
+    out += [f"The router is switched on once shadow mode has answered every ask on at least {SWITCH_ON_ISSUES} planned issues (D-082), by a pull "
+            "request with these figures, merged by a person. An issue counts when it was planned under shadow mode, every ask about it "
+            "got an answer that was a route, and a write of it was asked about (D-145). "
+            f"{len(ready)} of the {SWITCH_ON_ISSUES} planned issues: " + (", ".join(ready) if ready else "none yet") + ".", ""]
+
+
 def held_ordinary(rows, ordinary):
     """The asks about ordinary issues that the gate answered, and how many of them it held. An ask that reused an earlier
     allow counts as an allow. One that went on on a person's release of a hold is left out, since a person decided it."""
@@ -1204,6 +1312,7 @@ def build():
     attempts(out, log, findings)
     agreed_tests(out, log, snapshots, findings)
     stage_costs(out, log)
+    router_said(out, log)
     passes, misses, in_use, ordinary, most = gate_passes(out, log)
     releases(out, log, snapshots)
     use(out, sources, snapshots, log)
