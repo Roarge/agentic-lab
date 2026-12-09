@@ -54,7 +54,7 @@ const BANDS = [
       rows: [
         ['Plan the spend', 'Reserve the budget', 'Assess the budget', 'Budget held?'],
         ['Month spent?', 'Read the month notices', 'Describe the month', 'New this month?', 'Told already?'],
-        [null, null, null, 'Write the month notice', 'Free the holds', 'Settle the freed holds']
+        [null, null, null, 'Write the month notice', 'Free the holds', 'Settle the freed holds', 'Check the freed holds', 'Write the freed holds notice']
       ]
     },
     {
@@ -1559,6 +1559,13 @@ const leftUnanswered = earlier.filter((r) => r.cause === 'run_no_answer' && !lis
 const noAnswer = leftUnanswered.length;
 // Every row this attempt leaves out of the count, by id.
 const leftOut = new Set(leftListed.concat(leftUnanswered).map((r) => Number(r.id)));
+// An execution whose model gave no answer sends the issue back to Todo with its label only while fewer than MOST_NO_ANSWER
+// earlier executions of this stage did so for the issue, for a write at these agreed tests and for an update at this tag.
+// Later ones end as a failure of the stage ends, so that a request that can never be answered, such as a prompt over a
+// limit of the provider, cannot bring the same issue back for ever (D-146). A planning has no tests to count against.
+const noAnswerRows = replay ? [] : (stage === 'write' ? earlier.filter((r) => r.cause === 'run_no_answer')
+  : planned.filter((r) => r.source === 'loop' && r.stage === stage && r.issue_key === issue.key && r.cause === 'run_no_answer' && (stage !== 'update' || r.tests_tag === testsTag)));
+const noAnswerBack = !replay && noAnswerRows.length < MOST_NO_ANSWER;
 const counted = attempt - notCounted - noAnswer;
 // A write of a live run whose check fails, or whose change a review fails, goes round again while its attempts are under the cap.
 const mayReturn = stage === 'write' && !replay && testsTag !== '' && counted < most;
@@ -1576,7 +1583,6 @@ const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.ca
 // The branches those reviews left without a pull request. One with a draft, as at the cap, is not among them.
 const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
-// The attempt just before is the latest that got an answer from its model's provider. One that did not checked nothing (D-146).
 // What the writer is told of the last check comes from the latest attempt that got an answer, since one that did not
 // checked nothing (D-146).
 const lastRow = latestOf(earlier.filter((r) => r.cause !== 'run_no_answer'));
@@ -1763,6 +1769,8 @@ return [{ json: {
   attempts_not_counted: notCounted,
   // How many earlier attempts at these tests ended without an answer from the model and do not count (D-146).
   attempts_no_answer: noAnswer,
+  // Whether an end for want of an answer sends the issue back to Todo, or ends as a failure of the stage (D-146).
+  no_answer_back: noAnswerBack,
   // The number this attempt counts as against the cap. It is the number an ask to the router carries, so that the last
   // counted attempt is the one that goes to the reference (D-082, D-085).
   attempt_counted: counted,
@@ -1886,54 +1894,65 @@ if (pick.attempts_used !== true && pick.tests_not_agreed !== true) {
   }
 }
 const providers = [...new Set(asks.filter((p) => p !== ''))].sort();
-// The rows of the last day, newest first, whatever the read gave.
-const timeOf = (r) => Date.parse(String(r.finished_at || r.started_at || ''));
+// The rows of the last day, newest first, whatever the read gave. A time after now, which no row should have, counts as now,
+// so that a wrong clock cannot pause a provider past the minutes.
+const timeOf = (r) => Math.min(Date.parse(String(r.finished_at || r.started_at || '')), now);
 const rows = (ran('Read the recent rows') ? $('Read the recent rows').all().map((i) => i.json || {}) : [])
   .filter((r) => Number.isSafeInteger(Number(r.id)) && Number(r.id) > 0 && Number.isFinite(timeOf(r)) && now - timeOf(r) < DAY)
   .sort((a, b) => Number(b.id) - Number(a.id));
 const named = (v, p) => String(v || '').split(',').map((x) => x.trim()).includes(p);
-// The newest run of tries without an answer from p that reached the count, from the newest row on: the rows of the run,
-// newest first, and whether a row in which p answered came after it.
+// The newest run of tries without an answer from p, newest first: the rows that name it as away, from the newest row that
+// asked it back to the first in which it answered.
 const runOf = (p) => {
-  let streak = [];
-  let answeredAfter = false;
+  const streak = [];
   for (const r of rows) {
     if (named(r.provider_away, p)) { streak.push(r); continue; }
-    if (!named(r.providers_answered, p)) continue;
-    if (streak.length >= pp.after_executions) break;
-    answeredAfter = true;
-    streak = [];
+    if (named(r.providers_answered, p)) break;
   }
-  return streak.length >= pp.after_executions ? { streak, answeredAfter } : null;
+  return streak;
 };
+// Whether the newest row that asked p is one in which it answered.
+const answersNow = (p) => {
+  const r = rows.find((x) => named(x.provider_away, p) || named(x.providers_answered, p));
+  return r !== undefined && !named(r.provider_away, p) ? r : null;
+};
+// The notices of pauses and of their ends. A pause is open while the latest notice of the provider is one of a pause, and
+// no other notice of a pause is written for it until a notice says it is back, however long the outage lasts.
 const told = (ran('Read the provider notices') ? $('Read the provider notices').all().map((i) => i.json || {}) : [])
-  .filter((n) => typeof n.text === 'string' && (n.event === 'provider_paused' || n.event === 'provider_back'));
-const toldOf = (event, key) => told.some((n) => n.event === event && n.text.includes(key));
+  .filter((n) => typeof n.text === 'string' && (n.event === 'provider_paused' || n.event === 'provider_back'))
+  .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0));
+const ofProvider = (n, p) => new RegExp('(^|[^a-z0-9_.-])provider ' + p + '([^a-z0-9_.-]|$)', 'i').test(n.text);
+const openPause = (p) => {
+  const mine = told.filter((n) => ofProvider(n, p));
+  return mine.length > 0 && mine[mine.length - 1].event === 'provider_paused' ? mine[mine.length - 1] : null;
+};
 const at = new Date(now).toISOString();
 const noticeOf = (event, text) => ({ at, event, text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false });
-const hhmm = (t) => new Date(t).toISOString().slice(11, 16);
+const when = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const notices = [];
 let paused = null;
 // A replay always asks and is never paused, and it writes no notice. Its rows count all the same.
 if (pick.replay !== true) {
   for (const p of providers) {
-    const found = runOf(p);
-    if (!found) continue;
-    const firstRow = found.streak[found.streak.length - 1];
-    const lastRow = found.streak[0];
-    const key = p + ' since row ' + Number(firstRow.id) + '.';
-    if (found.answeredAfter) {
-      if (!toldOf('provider_back', key)) notices.push(noticeOf('provider_back', 'The provider ' + p + ' answers again after ' + found.streak.length
-        + ' executions in a row that ended for want of an answer from it, with no answer from ' + key + ' The loop takes work that needs it as before.'));
+    if (!new RegExp('^[a-z0-9][a-z0-9_.-]{0,40}$').test(p)) continue;
+    const open = openPause(p);
+    const back = answersNow(p);
+    if (back !== null) {
+      if (open !== null) notices.push(noticeOf('provider_back', 'The provider ' + p + ' answers again, in row ' + Number(back.id) + ', after the pause told of at '
+        + when(Date.parse(String(open.at || '')) || now) + '. The loop takes work that needs it as before.'));
       continue;
     }
+    const streak = runOf(p);
+    if (streak.length < pp.after_executions) continue;
+    const lastRow = streak[0];
+    const firstRow = streak[streak.length - 1];
     const until = timeOf(lastRow) + pp.minutes * 60000;
     if (pp.minutes === 0 || now >= until) continue;
     if (paused === null) paused = { provider: p, until: new Date(until).toISOString() };
-    if (!toldOf('provider_paused', key)) notices.push(noticeOf('provider_paused', found.streak.length + ' executions in a row ended for want of an answer from the provider '
-      + p + ', the last at ' + hhmm(timeOf(lastRow)) + ' UTC, with no answer from ' + key + ' Since ' + pp.after_executions + ' executions in a row pause it, the loop takes no work that needs '
-      + p + ' until ' + hhmm(until) + ' UTC, ' + pp.minutes + ' minutes after the last of them, and writes no row while it waits. A try after that which gets no answer either pauses it again,'
-      + ' and no second notice is written for the same run of tries. To end the pause early, set provider_pause.minutes to 0 in config/loop.yaml, build the configuration and push it.'));
+    if (open === null) notices.push(noticeOf('provider_paused', streak.length + ' executions in a row ended for want of an answer from the provider ' + p + ', from row '
+      + Number(firstRow.id) + ' to row ' + Number(lastRow.id) + ', the last at ' + when(timeOf(lastRow)) + '. Since ' + pp.after_executions + ' executions in a row pause it, the loop takes no work that needs '
+      + p + ' until ' + when(until) + ', ' + pp.minutes + ' minutes after the last of them, and writes no row while it waits. A try after that which gets no answer either pauses it again,'
+      + ' and no further notice is written until the provider answers. To end the pause early, set provider_pause.minutes to 0 in config/loop.yaml, build the configuration and push it.'));
   }
 }
 return [{ json: { paused: paused !== null, provider: paused ? paused.provider : '', until: paused ? paused.until : '', providers, notices } }];`
@@ -2541,6 +2560,49 @@ const settleTheFreedHolds = node({
       specifyBody: 'json',
       jsonBody: expr('{{ JSON.stringify({ ref: $json.ref, provider: $json.provider, usd: $json.usd, model: $json.model, issue_key: $json.issue_key, source: $json.source }) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+
+// A hold that could not be closed at nothing is told of, since the execution writes no row from which a person would see it.
+const checkTheFreedHolds = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the freed holds', position: at('Check the freed holds'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const freed = $('Free the holds').all().map((i) => i.json);
+const answers = $input.all().map((i) => i.json);
+const open = [];
+freed.forEach((h, i) => {
+  const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
+  const b = a.body && typeof a.body === 'object' ? a.body : {};
+  if (!(a.statusCode === 200 && b.settled === true && b.ref === h.ref)) open.push(h.ref + ' at ' + h.provider + ' (' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode : 'no answer') + ')');
+});
+if (open.length === 0) return [];
+const pick = $('Pick one issue').first().json;
+const text = 'The ' + pick.stage + ' of ' + pick.issue.key + ' was refused by a month' + String.fromCharCode(39) + 's line already told of and ended without a row, and '
+  + (open.length === 1 ? 'one hold it made' : open.length + ' holds it made') + ' could not be closed at nothing: ' + cut(open.join(', '), 600)
+  + '. Settle each at USD 0 with scripts/ledger.py, after scripts/ledger.py open has shown it still held.';
+return [{ json: { at: new Date().toISOString(), event: 'holds_not_freed', text, workflow: 'Issue to pull request', execution_id: String($execution.id), sent: false, seen: false } }];`
+    }
+  }
+});
+
+const writeTheFreedHoldsNotice = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Write the freed holds notice', position: at('Write the freed holds notice'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'FtO2rbB6bUeqEulD', cachedResultName: 'Notices' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
     }
   }
 });
@@ -3616,12 +3678,17 @@ let detail = '';
 // A run whose model's provider stopped answering says nothing of the writer, and its change, if any, is not checked (D-146).
 // Its row names the provider, which Build the record takes from Pick one issue, so nothing here names one.
 const log = Array.isArray(usage.log) ? usage.log.filter((e) => e && typeof e === 'object') : [];
-const noAnswer = note.started === true && run !== null && unanswered(usage, result);
+// Only a run that ended for want of an answer counts. A run the runner failed, one that ran out of its own time, memory or
+// disk, and one that reached its cap all name a fault of their own, whatever their last request got.
+const ownStop = run === null || run.status !== 'done' || (typeof run.cause === 'string' && run.cause !== '')
+  || !!(usage.cap && (usage.cap.cost_cap_reached === true || usage.cap.request_cap_reached === true))
+  || !!(run.exit && (run.exit.timed_out === true || run.exit.oom_killed === true || run.exit.stopped === true || !!run.exit.cause));
+const noAnswer = note.started === true && !ownStop && unanswered(usage, result);
 const answered = log.some((e) => e.status === 200);
 if (!note.started) { cause = 'run_not_started'; detail = 'status ' + note.start_status + ' ' + (note.start_code ? note.start_code + ' ' : '') + note.start_error; }
 else if (!run) { cause = 'run_lost'; detail = 'status ' + res.statusCode; }
 // A run the runner ended before its proxy was armed names why, in a word from its own list.
-else if (run.status !== 'done' && !noAnswer) { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
+else if (run.status !== 'done') { cause = 'run_failed'; detail = cut((typeof run.cause === 'string' && new RegExp('^[a-z_]{1,40}$').test(run.cause) ? run.cause + ' ' : '') + String(run.error || ''), 300); }
 else if (findings.concat(summaryFindings).some((f) => f.rule === 'identity_term')) { cause = 'identity_leak'; }
 // A letter outside the accepted alphabets is not proof of anything, so it has a cause of its own.
 else if (findings.length + summaryFindings.length > 0 && findings.concat(summaryFindings).every((f) => f.rule === 'unusual_letter')) { cause = 'letters_not_allowed'; }
@@ -3629,7 +3696,7 @@ else if (findings.length + summaryFindings.length > 0) { cause = 'change_not_all
 else if (noAnswer) {
   cause = 'run_no_answer';
   const last = log.reduce((a, e) => (a === null || Number(e.id) > Number(a.id) ? e : a), null);
-  detail = 'the last of ' + (usage.requests && usage.requests.forwarded) + ' requests got ' + (last && typeof last.status === 'number' ? 'status ' + last.status : 'no response') + (run.status !== 'done' ? ', and the run ended as ' + cut(String(run.status), 20) : '');
+  detail = 'the last of ' + (usage.requests && usage.requests.forwarded) + ' requests got ' + (last && typeof last.status === 'number' ? 'status ' + last.status : 'no response');
 }
 else if (run.no_change || !run.applied || !run.head_sha) { cause = 'no_change'; }
 const rules = {};
@@ -5516,7 +5583,11 @@ if (compose.wanted) {
     if (!run) { cause = 'review_error'; detail = 'the review run could not be followed: status ' + (got ? got.statusCode : 'none'); }
     else if (run.status !== 'done' && Object.prototype.hasOwnProperty.call(BEFORE, code)) { cause = BEFORE[code]; detail = cut(code + ' ' + JSON.stringify((Array.isArray(run.findings) ? run.findings : []).slice(0, 20)), 600); }
     // A reviewer whose provider stopped answering gave no verdict, and the change goes to a person as after a failed review run.
-    else if (unanswered(usage, result)) { cause = 'review_no_answer'; review.no_answer = true; detail = 'the last request of the review run got no answer' + (run.status !== 'done' ? ', and the run ended as ' + cut(String(run.status), 20) : ''); }
+    // Only a review run that ended for want of an answer counts, and never one that failed, ran out of its own time, memory
+    // or disk, or reached its cap.
+    else if (run.status === 'done' && !capped && !(typeof run.cause === 'string' && run.cause !== '')
+      && !(run.exit && (run.exit.timed_out === true || run.exit.oom_killed === true || run.exit.stopped === true || !!run.exit.cause))
+      && unanswered(usage, result)) { cause = 'review_no_answer'; review.no_answer = true; detail = 'the last request of the review run got no answer'; }
     else if (run.status !== 'done') { cause = 'review_error'; detail = cut((new RegExp('^[a-z_]{1,40}$').test(code) ? code + ' ' : '') + String(run.error || 'the review run failed'), 300); }
     // A run that ran out of turns, of its cost cap or of time gave no verdict that can be trusted to be finished.
     else if (result.outcome === 'max_turns' || capped || (run.exit && run.exit.timed_out === true)) { cause = 'review_cut_short'; }
@@ -6357,7 +6428,7 @@ if (handing) {
     query: 'mutation Back($id: String!, $state: String!) { issueUpdate(id: $id, input: { stateId: $state }) { success } }',
     variables: { id: pick.issue.id, state: config.linear.states['Todo'] },
   };
-} else if (cause === 'run_no_answer' && !replay) {
+} else if (cause === 'run_no_answer' && !replay && pick.no_answer_back === true) {
   // The model's provider gave no answer, which says nothing of the issue (D-146). The issue goes back to Todo with its label,
   // and nothing is said, so the next execution takes it again once the provider answers. Its row is written first, since it
   // is what the pause of the provider and the count of attempts read.
@@ -6834,7 +6905,7 @@ if (typeof id !== 'number' || !Number.isFinite(id)) {
     : pick.stage === 'update' ? ' Nothing of the update was said in Linear, and the issue was left as it was.'
     : (record.returned === true ? ' Nothing was said in Linear about this attempt, which would have sent the issue round, and the issue is still In Progress with the ready label.'
       : (record.cause === 'review_weakened_check' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose review found that a file of the change weakens a check, and the issue is still In Progress with the ready label.'
-      : record.cause === 'run_no_answer' && pick.replay !== true ? ' Nothing was said in Linear about this attempt, whose model gave no answer, and the issue is still In Progress with the ready label. Move it back to Todo by hand.'
+      : record.cause === 'run_no_answer' && pick.replay !== true && pick.no_answer_back === true ? ' Nothing was said in Linear about this attempt, whose model gave no answer, and the issue is still In Progress with the ready label. Move it back to Todo by hand.'
       : (res === null ? ' Nothing was said in Linear about this attempt.' : (took ? ' Linear was told before the row.' : ' Linear was asked before the row and did not confirm all of the report.'))));
   // What a person needs to put things right, first, since the notice of a failed execution keeps 300 characters of it and
   // takes out any run of 32 letters and digits, a whole commit id among them.
@@ -7398,7 +7469,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(assessTheBudget)
   .to(budgetHeld.onTrue(askTheGate).onFalse(monthSpent
     .onTrue(readTheMonthNotices.to(describeTheMonth).to(newThisMonth.onTrue(writeTheMonthNotice.to(buildTheRecord))
-      .onFalse(toldAlready.onTrue(freeTheHolds.to(settleTheFreedHolds)).onFalse(buildTheRecord))))
+      .onFalse(toldAlready.onTrue(freeTheHolds.to(settleTheFreedHolds).to(checkTheFreedHolds).to(writeTheFreedHoldsNotice)).onFalse(buildTheRecord))))
     .onFalse(buildTheRecord)))
   .add(askTheGate.onTrue(gateLane).onFalse(liveRun))
   .add(classifierLane)

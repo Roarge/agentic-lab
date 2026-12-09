@@ -167,7 +167,8 @@ for (const [label, ranNodes] of [
   ok('no quiet end for ' + label, q.none === true && q.quiet === false, JSON.stringify(q));
 }
 ok('a month told of goes quiet or to the record, and a new one is written first', same(targets(F, 'New this month?', 1), ['Told already?']) && same(targets(F, 'Told already?', 0), ['Free the holds'])
-  && same(targets(F, 'Told already?', 1), ['Build the record']) && same(targets(F, 'Free the holds', 0), ['Settle the freed holds']) && same(targets(F, 'Settle the freed holds', 0), [])
+  && same(targets(F, 'Told already?', 1), ['Build the record']) && same(targets(F, 'Free the holds', 0), ['Settle the freed holds']) && same(targets(F, 'Settle the freed holds', 0), ['Check the freed holds'])
+  && same(targets(F, 'Check the freed holds', 0), ['Write the freed holds notice']) && same(targets(F, 'Write the freed holds notice', 0), [])
   && same(targets(F, 'New this month?', 0), ['Write the month notice']) && same(targets(F, 'Write the month notice', 0), ['Build the record']), JSON.stringify([targets(F, 'Told already?', 0), targets(F, 'Told already?', 1)]));
 ok('the quiet end is decided on the notice', conditionOf(F, 'Told already?') === '$json.quiet === true');
 const freed = run(code('Free the holds'), { 'Assess the budget': mainRefused({ held: [holds[0]] }) }, {}).map((i) => i.json);
@@ -177,6 +178,21 @@ ok('nothing held, nothing to close', run(code('Free the holds'), { 'Assess the b
 const freeing = graphOf(F).node('Settle the freed holds');
 ok('the holds are settled at the ledger as every other, and a failure stops nothing', freeing.parameters.url === graphOf(F).node('Settle the budget').parameters.url
   && freeing.parameters.jsonBody === graphOf(F).node('Settle the budget').parameters.jsonBody && freeing.onError === 'continueRegularOutput');
+// A hold that could not be closed at nothing leaves a notice with its ref, since the quiet end writes no row.
+const twoFreed = [{ ...holds[0], usd: 0 }, { ...holds[1], usd: 0 }];
+const checkFreed = (answers) => run(code('Check the freed holds'), { 'Free the holds': twoFreed, 'Pick one issue': pickWrite('hy4-flash') }, answers, { executionId: 4400 }).map((i) => i.json);
+const settledOf = (h) => ({ statusCode: 200, body: { settled: true, ref: h.ref, spent_usd: 0 } });
+ok('holds that were closed leave nothing to say', checkFreed([settledOf(twoFreed[0]), settledOf(twoFreed[1])]).length === 0);
+let notFreed = checkFreed([settledOf(twoFreed[0]), { statusCode: 503, body: {} }]);
+ok('a hold that could not be closed leaves one notice that names its ref and how to settle it', notFreed.length === 1 && notFreed[0].event === 'holds_not_freed'
+  && notFreed[0].text.includes(twoFreed[1].ref) && !notFreed[0].text.includes(twoFreed[0].ref) && notFreed[0].text.includes('status 503') && notFreed[0].text.includes('scripts/ledger.py')
+  && notFreed[0].execution_id === '4400' && notFreed[0].workflow === 'Issue to pull request' && notFreed[0].sent === false && notFreed[0].seen === false, JSON.stringify(notFreed));
+notFreed = checkFreed([{ error: 'timeout' }, { statusCode: 200, body: { settled: true, ref: 'another' } }]);
+ok('and so do a close with no answer and one the ledger gave for another ref', notFreed.length === 1 && notFreed[0].text.includes(twoFreed[0].ref) && notFreed[0].text.includes(twoFreed[1].ref)
+  && notFreed[0].text.includes('no answer'), JSON.stringify(notFreed));
+const freedWrite = graphOf(F).node('Write the freed holds notice');
+ok('the notice goes to the table of notices, and a write that fails stops nothing', freedWrite.parameters.operation === 'insert' && freedWrite.parameters.dataTableId.cachedResultName === 'Notices'
+  && freedWrite.onError === 'continueRegularOutput');
 
 // ---- a probe holds its cap first, starts under that hold and settles it
 const probeCode = codeNodes('probe-a-writer.js');

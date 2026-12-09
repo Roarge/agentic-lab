@@ -871,4 +871,24 @@ const naBody = naRecord.report ? naRecord.report.variables.body : '';
 ok('the comment counts the attempt as the loop does, and says why one does not count', naRecord.returned === true && naBody.includes('It was attempt 2 of at most ' + MAX)
   && naBody.includes('An earlier attempt, which ended because the model gave no answer, does not count.') && plain(naBody), naBody);
 
+
+// Back to Todo for want of an answer goes at most twice for an issue and a stage, at a set of agreed tests for a write and at
+// a tag for an update. The third ends as a failure of the stage ends, so a request that can never be answered cannot bring
+// the issue back for ever. A planning counts its own rows of the issue, since it has no tests yet.
+const PULL = { number: 7, head_ref: 'issue/ROA-11-read-the-forecast', head_sha: sha('2'), url: 'https://github.com/x/pull/7', draft: false };
+let rowId = 900;
+const stageRow = (stage, extra = {}) => ({ id: rowId++, source: 'loop', stage, outcome: 'failed', cause: 'run_no_answer', issue_key: 'ROA-11', tests_tag: stage === 'plan' ? '' : TAG,
+  run_id: 'r' + rowId, started_at: '2026-12-05T0' + (rowId % 10) + ':00:00.000Z', ...extra });
+const backs = (make) => [0, 1, 2].map((n) => make(n).no_answer_back);
+const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+ok('a planning goes back for the 1st and 2nd time without an answer, and not the 3rd', same(backs((n) => pickWith({ rows: Array.from({ length: n }, () => stageRow('plan')), tags: tagsOf() })), [true, true, false]),
+  JSON.stringify(backs((n) => pickWith({ rows: Array.from({ length: n }, () => stageRow('plan')), tags: tagsOf() }))));
+ok('an update the same, at its tag', same(backs((n) => pickWith({ rows: [plannedRow(), ...Array.from({ length: n }, () => stageRow('update'))], pull: PULL })), [true, true, false]));
+ok('a write the same, at its agreed tests', same(backs((n) => pickWith({ rows: [plannedRow(), ...Array.from({ length: n }, () => unanswered())] })), [true, true, false]));
+ok('rows of another stage, of another issue or of another tag do not count', pickWith({ rows: [stageRow('write'), stageRow('update'), stageRow('plan', { issue_key: 'ROA-12' }), stageRow('plan', { issue_key: 'ROA-12' })], tags: tagsOf() }).no_answer_back === true
+  && pickWith({ rows: [plannedRow(), stageRow('update', { tests_tag: 'tests/ROA-11/v2' }), stageRow('update', { tests_tag: 'tests/ROA-11/v2' }), stageRow('plan'), stageRow('plan')], pull: PULL }).no_answer_back === true);
+ok('rows of another cause do not count', pickWith({ rows: [stageRow('plan', { cause: 'run_failed' }), stageRow('plan', { cause: 'gate_unavailable' })], tags: tagsOf() }).no_answer_back === true);
+ok('a row listed as not counted still counts towards the bound', pickWith({ rows: [plannedRow(), unanswered({ id: 563 }), unanswered()], cfg: { ...config, attempts: { ...config.attempts, not_counted: [563] } } }).no_answer_back === false);
+ok('a replay never goes back', pickWith({ rows: [plannedRow()], b: replayBase }).no_answer_back === false);
+
 end();
