@@ -120,14 +120,32 @@ ok('while a notice that it is back that came before the pause leaves the pause o
 // A row dated after now is left out until its time has passed, so a wrong clock can neither pause a provider nor keep a
 // pause alive. Each case runs several executions, `t` minutes apart, against the same rows.
 const in2099 = (id) => rowOf(id, 'anthropic', '', 5, { started_at: '2099-01-01T00:00:00.000Z', finished_at: '2099-01-01T00:05:00.000Z' });
-ok('rows dated in 2099 never pause, at any execution', [0, 31, 62, 600].every(() => weigh([101, 102, 103].map(in2099)).paused === false)
-  && weigh([rowOf(101, 'anthropic', '', 20), rowOf(102, 'anthropic', '', 15), in2099(103)]).paused === false);
+// The same rows weighed by an execution `t` minutes after they were read, with the clock moved on that far.
+const later = (t, fn) => { const real = Date.now; const from = real(); Date.now = () => from + t * MIN; try { return fn(); } finally { Date.now = real; } };
+const all2099 = [101, 102, 103].map(in2099);
+const two2099 = [rowOf(101, 'anthropic', '', 20), rowOf(102, 'anthropic', '', 15), in2099(103)];
+const seen2099 = [0, 31, 62, 600].map((t) => later(t, () => [weigh(all2099), weigh(two2099)]));
+ok('rows dated in 2099 never pause, at any execution', seen2099.every(([a, b]) => a.paused === false && a.notices.length === 0 && b.paused === false && b.notices.length === 0),
+  shown(seen2099.map(([a, b]) => [a.paused, b.paused])));
+ok('and the clock the weighing reads really moved between those executions', [0, 31, 62, 600].every((t) => Math.abs(later(t, () => Date.now()) - Date.now() - t * MIN) < 1000)
+  && later(31, () => weigh(away3)).paused === false && weigh(away3).paused === true);
 // Two rows in the past and one 10 minutes ahead, seen by executions at 0, 15, 45 and 60 minutes. The row counts once its time
 // has passed, for the minutes after its own time, and no longer.
 const aheadAt = (t) => weigh([rowOf(101, 'anthropic', '', 20 + t), rowOf(102, 'anthropic', '', 15 + t), rowOf(103, 'anthropic', '', t - 10)]);
 const ahead = [0, 15, 45, 60].map(aheadAt);
 ok('a row 10 minutes ahead pauses only for the minutes after its own time', same(ahead.map((x) => x.paused), [false, true, false, false])
   && Math.abs(Date.parse(ahead[1].until) - (Date.now() + 25 * MIN)) < 2000, shown(ahead.map((x) => [x.paused, x.until])));
+// An open notice tells of a run of tries that began no more than the pause and an hour after it. A run whose first row is
+// just inside that is still told of, and one just outside it is a new outage with a notice of its own.
+{
+  const noticeAgo = 200;
+  const edgeAgo = noticeAgo - (config.provider_pause.minutes + 60);
+  const runFrom = (first) => [rowOf(101, 'anthropic', '', first), rowOf(102, 'anthropic', '', 40), rowOf(103, 'anthropic', '', 10)];
+  const inside = weigh(runFrom(edgeAgo + 0.5), { told: toldOf('provider_paused', firstNotice.text, noticeAgo) });
+  const outside = weigh(runFrom(edgeAgo - 0.5), { told: toldOf('provider_paused', firstNotice.text, noticeAgo) });
+  ok('a run that begins just inside the notice, the pause and an hour is still told of', inside.paused === true && inside.notices.length === 0, shown(inside));
+  ok('and one that begins just outside them gets a notice of its own', outside.paused === true && outside.notices.length === 1 && outside.notices[0].event === 'provider_paused', shown(outside.notices));
+}
 // A pause told of whose run of tries has aged out of the day is closed, even with no notice that the provider was back, so
 // a new outage a day later gets a notice of its own.
 w = weigh(away3, { told: toldOf('provider_paused', firstNotice.text, 26 * 60) });
@@ -324,12 +342,34 @@ ok('a row the Run log did not take says nothing was said in Linear', /no answer/
 const checkOf = (pick, rec) => String(attempt(() => run(code('Check the row'), { 'Pick one issue': pick, 'Build the record': { ...rec, row: { ...rec.row, attempt: 1 } }, 'Parse configuration': base }, [{}])));
 const thirdCheck = checkOf({ ...writePick, stage: 'plan', tests_tag: '', no_answer_back: false }, third);
 ok('for a third planning without an answer, the row check says the issue is still In Progress and where the report would have put it', /still In Progress with the ready label/.test(thirdCheck)
-  && /would have moved it to Backlog without the ready label, with a comment/.test(thirdCheck) && !/back to Todo/.test(thirdCheck), thirdCheck.slice(0, 500));
+  && /Move the issue by hand to Backlog without the ready label, with a comment, as the report would have\./.test(thirdCheck) && !/back to Todo/.test(thirdCheck), thirdCheck.slice(0, 500));
 const updateCheck = checkOf({ ...updatePick, no_answer_back: false }, updateThird);
 ok('and for a third update, that the report would have failed the update', /this update, whose model gave no answer/.test(updateCheck) && /still In Progress with the ready label/.test(updateCheck)
-  && /would have failed the update/.test(updateCheck) && /without the ready label, with a comment/.test(updateCheck), updateCheck.slice(0, 500));
+  && /Fail the update by hand and move the issue to [A-Za-z ]+ without the ready label, with a comment, as the report would have\./.test(updateCheck)
+  && (updateCheck.match(/The report would have|the report would have/g) || []).length === 1, updateCheck.slice(0, 500));
 const updateBackCheck = checkOf(updatePick, updateBack);
-ok('and for an update that goes back, to move it back to Todo', /still In Progress with the ready label/.test(updateBackCheck) && /Move it back to Todo by hand/.test(updateBackCheck), updateBackCheck.slice(0, 500));
+ok('and for an update that goes back, to move it back to Todo', /still In Progress with the ready label/.test(updateBackCheck) && /Move the issue back to Todo by hand\./.test(updateBackCheck), updateBackCheck.slice(0, 500));
+// The notice of a failed execution keeps 300 characters of the message, so what a person is to do comes first and fits in
+// them, with a workspace id of 17 characters, a pull request and a head, at an issue key of four digits.
+{
+  const long = { workspace_id: 'w'.repeat(17), pr_number: 1234, head_sha: sha('e') };
+  const at300 = (pick, rec) => {
+    const message = String(attempt(() => run(code('Check the row'), { 'Pick one issue': { ...pick, issue: { key: 'ROA-1234' } },
+      'Build the record': { ...rec, row: { ...rec.row, attempt: 1, ...long } }, 'Parse configuration': base }, [{}]))).replace(/^threw: /, '');
+    return [message.slice(0, 300), message];
+  };
+  const cases300 = [
+    ['a write that goes back', at300(writePick, r), 'Move the issue back to Todo by hand.'],
+    ['an update that goes back', at300(updatePick, updateBack), 'Move the issue back to Todo by hand.'],
+    ['a third planning', at300({ ...writePick, stage: 'plan', tests_tag: '', no_answer_back: false }, third), 'as the report would have.'],
+    ['a third write', at300({ ...writePick, no_answer_back: false }, thirdWrite), 'as the report would have.'],
+    ['a third update', at300({ ...updatePick, no_answer_back: false }, updateThird), 'as the report would have.'],
+  ];
+  for (const [name, [kept, whole], instruction] of cases300) {
+    ok('for ' + name + ', the row check puts what a person is to do within the 300 characters the notice keeps', whole.includes('workspace ' + 'w'.repeat(17)) && whole.includes('pull request 1234')
+      && kept.includes(instruction) && whole.indexOf(instruction) < whole.indexOf('Nothing was said in Linear'), kept);
+  }
+}
 ok('the words the loop has for the two causes are plain', plain(code('Build the record').match(/run_no_answer: '([^']*)'/)[1]));
 
 // ---------------------------------------------------------------- what never reaches the reviewer
