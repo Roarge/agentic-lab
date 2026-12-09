@@ -335,11 +335,19 @@ gate:
 diff:
   default: allow
   rules:
-    # These paths repeat the node repository's own pull request guard
-    # (.github/scripts/pr-guard.sh at 097f05d8), so that a change the guard
-    # would refuse is stopped before anything is pushed. They replace
-    # forbidden_paths under change_limits in config/loop.yaml. Paths are
-    # matched ignoring case, which errs on the side of firing.
+    # These paths follow the node repository's own pull request guard
+    # (.github/scripts/pr-guard.sh at 097f05d8). The control service applies
+    # them to a change at POST /diff/check, which nothing in the loop calls
+    # yet. Before a push the runner checks a change against forbidden_paths
+    # under change_limits in config/loop.yaml instead, which
+    # scripts/build-loop-config.py builds without reading this file. The two
+    # lists are kept in step by hand, and they differ in two ways. This list
+    # refuses every **/tsconfig*.json, where config/loop.yaml names
+    # tsconfig.json and tsconfig.typecheck.json at the top and tsconfig.json
+    # and tsconfig.*.json in folders, so a tsconfig.build.json at the top
+    # passes the runner. Paths here are matched ignoring case, which errs on
+    # the side of firing, and the runner matches them with case, so
+    # Agents.md passes the runner.
     - id: never-touch
       description: The change touches a path that a change for an issue must never touch, such as CI, the agreed acceptance tests, the recorded responses, the specification, the lockfile, the settings for Node.js and the package manager, a file a tool could load in place of the test or lint configuration, or a file that coding agents and editors read as instructions or settings.
       match:
@@ -451,15 +459,17 @@ diff:
       outcome: person
 
   simple_change:
-    description: A simple change adds or modifies at most five files and 150 lines in node code, credential code, tests, features or documentation, and no rule above fired for it.
+    description: A simple change adds or modifies at most five files and 150 lines in node code, tests or documentation, and no rule above fired for it.
     max_files: 5
     max_changed_lines: 150
     statuses: [added, modified]
+    # credentials/** and features/** are left out. Every file under
+    # features/steps/ is loaded before each feature file, so a step file can
+    # change how the agreed tests run, and credential handling is an area a
+    # person looks at.
     paths:
       - nodes/**
-      - credentials/**
       - test/**
-      - features/**
       - docs/**
       - README.md
       - CHANGELOG.md
