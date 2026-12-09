@@ -78,27 +78,54 @@ describe('cost on hostile text', () => {
   it('stays linear on long runs that a backtracking pattern would choke on', () => {
     const set = compilePhrases(Array.from({ length: 300 }, (_, i) => `a a a a a a a w${String(i)}`));
     const near = { first: set, then: compilePhrases(['a']), within: 8, anyOrder: true };
-    const run = (n: number): number => {
+    // Each function is timed on its own between a text and one four times as
+    // long, and not against a limit in milliseconds. A limit of 3 seconds on
+    // all of them together failed once, after 4,968 ms, while other builds ran
+    // on the same machine, and a loaded machine slows both lengths alike.
+    // Linear work grows about four times and quadratic work sixteen times. A
+    // total let a quadratic fault in one function hide behind the others: a
+    // slice of the words at every fourth position in containsPhrase made it
+    // 11.6 times slower in a review, and the total passed 2 of 3 runs. Each length keeps its
+    // fastest of three rounds, so a round that another process interrupted
+    // does not count, and tokenise, the quickest, is run eight times a round so
+    // that its time is long enough to compare.
+    const timed: [string, (n: number) => () => void][] = [
+      ['tokenise', (n) => {
+        const text = 'a '.repeat(n);
+        return () => {
+          for (let k = 0; k < 8; k++) tokenise(text);
+        };
+      }],
+      ['containsPhrase', (n) => {
+        const w = tokenise('a '.repeat(n)).words;
+        return () => containsPhrase(w, set);
+      }],
+      ['nearMatch', (n) => {
+        const t = tokenise('a '.repeat(n));
+        return () => nearMatch(t, near);
+      }],
+    ];
+    const took = (f: () => void): number => {
       const started = performance.now();
-      const t = tokenise('a '.repeat(n));
-      containsPhrase(t.words, set);
-      nearMatch(t, near);
-      urlHosts(':// '.repeat(n / 2) + 'https://'.repeat(n / 5));
+      f();
       return performance.now() - started;
     };
-    // The cost is compared between a text and one four times as long, and not
-    // with a limit in milliseconds. A limit of 3 seconds failed once, after
-    // 4,968 ms, while other builds ran on the same machine, and a loaded
-    // machine slows both lengths alike. Linear work grows about four times,
-    // quadratic work sixteen times. Each length keeps its fastest of three
-    // rounds, so a round that another process interrupted does not count.
-    let short = Infinity;
-    let long = Infinity;
-    for (let round = 0; round < 3; round++) {
-      short = Math.min(short, run(12_500));
-      long = Math.min(long, run(50_000));
+    for (const [name, make] of timed) {
+      const shortRun = make(12_500);
+      const longRun = make(50_000);
+      let short = Infinity;
+      let long = Infinity;
+      for (let round = 0; round < 3; round++) {
+        short = Math.min(short, took(shortRun));
+        long = Math.min(long, took(longRun));
+      }
+      assert.ok(long < 8 * short, `${name}: ${String(Math.round(short))} ms, then ${String(Math.round(long))} ms at four times the length`);
     }
-    assert.ok(long < 9 * short, `${String(Math.round(short))} ms, then ${String(Math.round(long))} ms at four times the length`);
+    // urlHosts caps the characters it reads at MAX_SCANNED, so its cost is
+    // flat at both lengths and says nothing in a ratio. It is held to a limit
+    // a loaded machine keeps, which a backtracking pattern would fail, since
+    // such a pattern does not end on this text.
+    assert.ok(took(() => urlHosts(':// '.repeat(25_000) + 'https://'.repeat(10_000))) < 30_000);
   });
 });
 
