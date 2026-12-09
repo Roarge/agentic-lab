@@ -2052,7 +2052,8 @@ const askTheRouterQ = ifElse({
 
 // The ask, made of the stage, the difficulty the planning gave, the attempt as it counts against attempts.max, the attempt
 // before it and the variant that opened a pull request. It names no issue, branch or text, and Pick one issue is read and
-// not changed. An ask that cannot be made from the rows is not made, and the reason is recorded as the router's error.
+// not changed. When no ask can be composed from the rows, the ask is null and the reason is given as the detail, which
+// Weigh the route records as the router's error.
 const composeTheRouteAsk = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -2143,6 +2144,8 @@ return [{ json: { ask, detail: cut(detail, 300) } }];`
 });
 
 // No credential: the control service is reached inside the Docker network. Whatever the answer, or none, the execution goes on.
+// When no ask could be composed, the node still sends null, the control service refuses it, and Weigh the route records the
+// detail Compose the route ask gave, not the refusal.
 const askTheRouter = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
