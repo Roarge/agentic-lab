@@ -43,7 +43,7 @@ const readTheLastLists = node({
     parameters: {
       resource: 'row',
       operation: 'get',
-      dataTableId: { __rl: true, mode: 'id', value: 'set-when-created', cachedResultName: 'Model lists' },
+      dataTableId: { __rl: true, mode: 'id', value: 'BbCIYp9w0zusYoRq', cachedResultName: 'Model lists' },
       returnAll: true
     }
   }
@@ -253,7 +253,7 @@ const keepTheLists = node({
     parameters: {
       resource: 'row',
       operation: 'upsert',
-      dataTableId: { __rl: true, mode: 'id', value: 'set-when-created', cachedResultName: 'Model lists' },
+      dataTableId: { __rl: true, mode: 'id', value: 'BbCIYp9w0zusYoRq', cachedResultName: 'Model lists' },
       matchType: 'allConditions',
       filters: { conditions: [{ keyName: 'provider', condition: 'eq', keyValue: expr('{{ $json.provider }}') }] },
       columns: {

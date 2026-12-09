@@ -13,7 +13,7 @@ const takes = (f) => { try { f(); return true; } catch (e) { return e.message; }
 // ---------------------------------------------------------------- the exports as they stand
 
 const today = check();
-ok('every export agrees with its source today, and all six sources are compared', today.problems.length === 0 && today.compared === 6, today.problems.slice(0, 5).join(' | '));
+ok('every export agrees with its source today, and all seven sources are compared', today.problems.length === 0 && today.compared === 7, today.problems.slice(0, 5).join(' | '));
 
 // ---------------------------------------------------------------- the rules of an export (scripts/export-workflow.py)
 
