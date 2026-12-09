@@ -802,6 +802,23 @@ def route_ask(r):
     return a if isinstance(a, dict) else None
 
 
+def one_row_per_attempt(rows):
+    """The rows of the Run log with each ask to the router once. Build the record copies the route columns of a handover row
+    into the row of the takeover that took it up (D-092, D-145), so the two hold one ask. run_log() has already left out a
+    handover row that a later row took up, and this does the same for rows given whole: the takeover's row stands for the
+    attempt, since it holds how the attempt ended. Leaving out the takeover's row instead would drop the ask of every
+    attempt that was taken up from the page, since run_log() gives no handover row for it."""
+    taken = set()
+    for r in rows:
+        try:
+            of = int(r.get("review_of") or 0)
+        except (TypeError, ValueError):
+            of = 0
+        if of > 0:
+            taken.add(of)
+    return [r for r in rows if r.get("id") not in taken]
+
+
 def ready_issues(rows):
     """The issues that count towards switching the router on (D-145): planned under shadow mode, every ask about them answered
     with a route, and at least one write asked about."""
@@ -816,7 +833,7 @@ def ready_issues(rows):
 
 def router_said(out, log):
     out += ["## What the router said", ""]
-    live = [r for r in log if r["source"] == "loop" and r["stage"] in ROUTE_STAGES]
+    live = [r for r in one_row_per_attempt(log) if r["source"] == "loop" and r["stage"] in ROUTE_STAGES]
     rows = [r for r in live if r.get("route_mode")]
     unasked = len(live) - len(rows)
     if not rows:
@@ -864,13 +881,13 @@ def router_said(out, log):
             return e.get("cause") if isinstance(e, dict) else None
         decided = [r for r in people if before(r) not in SENT_ROUND]
         would = [r for r in people if before(r) in SENT_ROUND]
-        parts = []
+        text = [f"{count(len(people), 'answer was', 'answers were')} `person`, which names no variant."]
         if decided:
-            parts.append(f"a person had already decided, by putting the ready label back after an attempt the loop does not send round: "
-                         + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in decided))
+            text.append("In " + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in decided) + ", a person had already decided, by putting "
+                        "the ready label back after an attempt the loop does not send round.")
         if would:
-            parts.append("the router would have sent the issue to a person: " + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in would))
-        out += ["Answered `person`, which names no variant: " + "; ".join(parts) + ".", ""]
+            text.append("In " + ", ".join(f"row {r['id']} (after `{before(r)}`)" for r in would) + ", the router would have sent the issue to a person.")
+        out += [" ".join(text), ""]
     budget = [r for r in rows if r["route_rule"] == "budget"]
     if budget:
         out += [f"Answered `budget`, since no variant on the way could be held: row{'s' if len(budget) > 1 else ''} {row_list([r['id'] for r in budget])}.", ""]

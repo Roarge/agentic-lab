@@ -33,6 +33,7 @@ import re
 import math
 import re
 import statistics
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -916,17 +917,49 @@ def router_section(t, loop):
     return out
 
 
-def shadow_answers(t, log):
-    """The router's answers in shadow mode (D-145), each held against route() here on the same table. An answer is compared only
-    when it came from this table and passed nothing over for budget, since what a provider could hold at the time is not kept.
-    Both are given plenty of headroom here, so the rule, the variant and its cap are compared."""
-    plenty = {p: 1e9 for p in {v["provider"] for v in t["variants"] if v["provider"]} | {t["planner"]["provider"]}}
-    out = {"agreed": [], "disagreed": [], "earlier": [], "budget": [], "unreadable": []}
-    for r in sorted(log, key=lambda r: r["id"]):
-        if r.get("route_mode") != "shadow" or r.get("route_rule") in (None, "", "error"):
+def tables_in_history(versions):
+    """The tables of the given versions, as committed in config/generated/routing-table.json, found by reading the file at
+    each commit that changed it, newest first, until every version is found. A version that was never committed, or a clone
+    without the history, gives nothing for it."""
+    want, found = set(versions), {}
+    if not want:
+        return found
+    path = GENERATED.relative_to(ROOT).as_posix()
+    try:
+        commits = subprocess.run(["git", "-C", str(ROOT), "log", "--format=%H", "--", path], capture_output=True, text=True, check=True).stdout.split()
+    except (OSError, subprocess.CalledProcessError):
+        return found
+    for commit in commits:
+        if want <= found.keys():
+            break
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:{path}"], capture_output=True, text=True)
+        if shown.returncode != 0:
             continue
-        if r.get("route_table") != t["version"]:
-            out["earlier"].append(r)
+        try:
+            table = json.loads(shown.stdout)
+        except ValueError:
+            continue
+        version = table.get("version") if isinstance(table, dict) else None
+        if version in want and version not in found:
+            found[version] = table
+    return found
+
+
+def shadow_answers(t, log):
+    """The router's answers in shadow mode (D-145), each held against route() here on the table that gave it: this one, or an
+    earlier one as it was committed, found by its version in the history of config/generated/routing-table.json. An answer
+    whose table is not found there is listed apart, and so is one that passed a variant over for budget, since what a
+    provider could hold at the time is not kept. Both are given plenty of headroom here, so the rule, the variant and its
+    cap are compared. A takeover's row and the handover row it took up hold one ask, which is counted once."""
+    out = {"agreed": [], "disagreed": [], "earlier": [], "not_found": [], "budget": [], "unreadable": []}
+    rows = [r for r in sorted(results.one_row_per_attempt(log), key=lambda r: r["id"])
+            if r.get("route_mode") == "shadow" and r.get("route_rule") not in (None, "", "error")]
+    older = {r.get("route_table") for r in rows if r.get("route_table") != t["version"]}
+    tables = {**tables_in_history(older - {None, ""}), t["version"]: t}
+    for r in rows:
+        table = tables.get(r.get("route_table"))
+        if table is None:
+            out["not_found"].append(r)
             continue
         try:
             ask = json.loads(r.get("route_ask") or "")
@@ -934,10 +967,13 @@ def shadow_answers(t, log):
             if r["route_rule"] == "budget" or any(isinstance(p, dict) and p.get("why") == "budget" for p in passed):
                 out["budget"].append(r)
                 continue
-            mine = route(t, ask, plenty)
-        except (ValueError, TypeError, KeyError):
+            plenty = {p: 1e9 for p in {v["provider"] for v in table["variants"] if v["provider"]} | {table["planner"]["provider"]}}
+            mine = route(table, ask, plenty)
+        except (ValueError, TypeError, KeyError, AttributeError):
             out["unreadable"].append(r)
             continue
+        if table is not t:
+            out["earlier"].append(r)
         theirs = (r["route_rule"], r.get("route_model") or None, r.get("route_effort") or None, r.get("route_cost_cap_usd"))
         if (mine["rule"], mine["model"], mine["effort"], mine["cost_cap_usd"]) == theirs:
             out["agreed"].append(r)
@@ -955,31 +991,38 @@ def recorded(r):
 def shadow_section(t, log):
     out = ["## The router's answers against this script", ""]
     found = shadow_answers(t, log)
-    asked = [r for r in log if r.get("route_mode") == "shadow"]
+    asked = [r for r in results.one_row_per_attempt(log) if r.get("route_mode") == "shadow"]
     if not asked:
         return out + ["No row of the Run log holds an answer of the router in shadow mode.", ""]
     errors = [r for r in asked if r.get("route_rule") == "error"]
     compared = len(found["agreed"]) + len(found["disagreed"])
-    text = [f"The Run log holds {results.count(len(asked), 'ask', 'asks')} to the router in shadow mode, {results.span(asked)}."]
+    plural = lambda rows: "s" if len(rows) > 1 else ""
+    text = [f"The Run log holds {results.count(len(asked), 'ask', 'asks')} to the router in shadow mode, {results.span(asked)}. A takeover's "
+            "row carries the answer of the handover row it took up, and the two count as one ask."]
     if errors:
         text.append(f"{len(errors)} got no answer that was a route, which the results page lists.")
-    text.append(f"Of the answers from this table, version `{t['version']}`, {compared} {'was' if compared == 1 else 'were'} put to `route()` here with "
-                f"plenty of headroom, and {len(found['agreed'])} gave the same rule, variant and cap.")
+    text.append(f"{compared} {'answer was' if compared == 1 else 'answers were'} put to `route()` here with plenty of headroom, each on the "
+                f"table that gave it, and {len(found['agreed'])} gave the same rule, variant and cap.")
+    if found["earlier"]:
+        versions = sorted({r["route_table"] for r in found["earlier"]})
+        text.append(f"The table now is version `{t['version']}`. Row{plural(found['earlier'])} {results.row_list([r['id'] for r in found['earlier']])} "
+                    f"came from an earlier table, {and_list(f'`{v}`' for v in versions)}, which was read as it was committed in "
+                    "`config/generated/routing-table.json`.")
     out += [" ".join(text), ""]
     if found["disagreed"]:
         out += ["Answers this script gives otherwise: " + and_list(f"row {r['id']}, {recorded(r)} where this script gives {said(mine)}"
                                                                   for r, mine in found["disagreed"]) + ".", ""]
     if found["budget"]:
         out += [f"Passed a variant over for budget, which depends on what each provider could hold at the time, and not compared: "
-                f"row{'s' if len(found['budget']) > 1 else ''} {results.row_list([r['id'] for r in found['budget']])}.", ""]
-    if found["earlier"]:
-        versions = sorted({r.get("route_table") or "none" for r in found["earlier"]})
-        out += [f"From an earlier table, {and_list(f'`{v}`' for v in versions)}, which is not kept, so this script cannot answer for "
-                f"{'them' if len(found['earlier']) > 1 else 'it'}: row{'s' if len(found['earlier']) > 1 else ''} "
-                f"{results.row_list([r['id'] for r in found['earlier']])}. The control service bakes its table into its image, and the image "
-                "is built again only when a refresh of the records changes a default, a link, a cap or an admission (D-145).", ""]
+                f"row{plural(found['budget'])} {results.row_list([r['id'] for r in found['budget']])}.", ""]
+    if found["not_found"]:
+        versions = sorted({r.get("route_table") or "none" for r in found["not_found"]})
+        out += [f"From a table whose version, {and_list(f'`{v}`' for v in versions)}, no commit of `config/generated/routing-table.json` "
+                f"holds, so this script cannot answer for {'them' if len(found['not_found']) > 1 else 'it'}: row{plural(found['not_found'])} "
+                f"{results.row_list([r['id'] for r in found['not_found']])}. The control service bakes its table into its image, which may be "
+                "built from a table that was never committed, and the history is missing from a shallow clone.", ""]
     if found["unreadable"]:
-        out += [f"With an ask this script refuses or cannot read: row{'s' if len(found['unreadable']) > 1 else ''} "
+        out += [f"With an ask this script refuses or cannot read: row{plural(found['unreadable'])} "
                 f"{results.row_list([r['id'] for r in found['unreadable']])}.", ""]
     return out
 

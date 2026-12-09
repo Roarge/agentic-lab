@@ -526,8 +526,31 @@ class WhatTheRouterSaid(unittest.TestCase):
 
     def test_a_person_after_a_label_put_back_is_a_person_who_had_already_decided(self):
         text = self.section(self.log())
-        self.assertIn("a person had already decided", text)
-        self.assertIn("row 14", text)
+        self.assertIn("1 answer was `person`, which names no variant. In row 14 (after `pull_request`), a person had already decided", text)
+
+    def test_the_answers_of_person_are_told_without_a_semicolon(self):
+        sent = dict(self.LATER, earlier=dict(self.LATER["earlier"], cause="check_failed"))
+        log = self.log() + [routed(17, "ROA-51", "write", "person", ask=sent, cost_usd=0.2, run_id="r17")]
+        text = self.section(log)
+        self.assertIn("2 answers were `person`", text)
+        self.assertIn("In row 17 (after `check_failed`), the router would have sent the issue to a person.", text)
+        self.assertNotIn(";", text)
+
+    def test_a_takeover_and_the_handover_it_took_up_are_one_ask(self):
+        # Build the record copies the handover row's route into the takeover's row (D-145), so the two hold one ask.
+        plan = routed(20, "ROA-60", "plan", "planner_reference", self.OPUS, outcome="planned", model="claude-opus-5-5", effort="high")
+        handover = routed(21, "ROA-60", "write", "no_choice", self.HAIKU, outcome="reviewing", run_id="r21", cost_usd=0.4)
+        takeover = routed(22, "ROA-60", "write", "no_choice", self.HAIKU, outcome="pull_request", run_id="r21", review_of=21,
+                          verify_exit=0, review_outcome="pass", review_cost_usd=0.1, pr_number=9)
+        whole = self.section([plan, handover, takeover])
+        self.assertIn("The router was asked 2 times", whole)
+        self.assertIn("| plan | 1 |", whole)
+        self.assertIn("| write | 1 |", whole)
+        self.assertIn("Of the 2 answers that named a variant, 2 named the variant that ran.", whole)
+        self.assertIn("Every live row of the stages plan, write and update holds an ask.", whole)
+        self.assertIn("1 of the 10 planned issues: ROA-60.", whole)
+        # run_log() leaves the handover row out once a later row took it up, and the takeover's row then stands for the ask.
+        self.assertEqual(self.section([plan, takeover]), whole)
 
     def test_the_issues_that_count_towards_switching_on_are_named(self):
         text = self.section(self.log())
