@@ -308,7 +308,9 @@ ok('the router\'s answer reaches Weigh the route alone, as its input, and no nod
   && same(targets(F, 'Ask the router', 0), ['Weigh the route']) && same(targets(F, 'Ask the router', 1), []), shown(naming(/["'\\`]Ask the router["'\\`]/)));
 ok('only Weigh the route and Build the record name a route column', same(naming(/route_(mode|rule|model|effort|cost_cap_usd|difficulty|ask|passed_over|table|detail)/), ['Build the record', 'Weigh the route']),
   shown(naming(/route_[a-z]/)));
-ok('only Compose the route ask and the guard read router.mode', same(naming(/\.router\b/), ['Ask the router?', 'Compose the route ask']), shown(naming(/\.router\b/)));
+// Pick one issue reads the mode too, to give a planner the sentence on a hold in shadow mode (D-151). What it gives a write is
+// the same under off and shadow, which a case below holds, and router-push-back.test.mjs holds what it gives a plan.
+ok('only Compose the route ask, the guard and Pick one issue read router.mode', same(naming(/\.router\b/), ['Ask the router?', 'Compose the route ask', 'Pick one issue']), shown(naming(/\.router\b/)));
 ok('the handover keeps no route, so a takeover cannot hand one to its reviewer', !/route/i.test(code('Hand over the review')));
 ok('Plan the spend reads no input, so what reaches it changes nothing', !/\$input|\$json/.test(code('Plan the spend')));
 // A later attempt whose check output is empty, so that no note with a marker chosen at random is made.

@@ -1724,6 +1724,17 @@ if (withMerge) workspaceBody.merge = { author: mc.author, append_only: mc.append
 const policy = stage === 'plan'
   ? { ...config.change_limits, allowed_paths: ['test/acceptance/' + issue.key + '/**'], forbidden_paths: config.change_limits.forbidden_paths.filter((p) => p !== 'test/acceptance/**') }
   : config.change_limits;
+// A planner is told that it may add a hold to its plan when the issue should not go ahead as written, with a kind and a
+// reason, and that it still hands over its tests and plan as usual (D-052, D-151). It is told so in shadow mode, where
+// Build the record keeps the hold on the planned row, and with mode on, and never with the router off. The sentence says
+// nothing of what follows a hold, since in shadow mode nothing does. A stored configuration from before the sentence stops a
+// planning run here, before anything is held, so that no plan is made in shadow mode without it.
+const routerMode = config.router && typeof config.router.mode === 'string' ? config.router.mode : 'off';
+const holdTold = stage === 'plan' && !replay && ['shadow', 'on'].includes(routerMode);
+if (holdTold && (typeof config.prompts.planner_hold !== 'string' || config.prompts.planner_hold.trim() === '')) {
+  throw new Error('the stored configuration has no prompts.planner_hold, which a planning run in shadow mode needs: push the configuration');
+}
+const plannerSystem = holdTold ? config.prompts.planner_system + '\\n' + config.prompts.planner_hold : config.prompts.planner_system;
 const runBody = {
   role: stage === 'plan' ? 'planner' : 'writer',
   upstream: model.upstream,
@@ -1733,7 +1744,7 @@ const runBody = {
   caps,
   allowed_betas: run.allowed_betas,
   drop_system_blocks: run.drop_system_blocks,
-  system_prompt: stage === 'plan' ? config.prompts.planner_system : (update ? config.prompts.writer_settle_system : config.prompts.writer_system),
+  system_prompt: stage === 'plan' ? plannerSystem : (update ? config.prompts.writer_settle_system : config.prompts.writer_system),
   prompt,
   git_author: author,
   effort,
@@ -6252,6 +6263,19 @@ if (alike) detail = (detail ? detail + ', ' : '') + 'the same failure as row ' +
 const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes && !alike;
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
   : (cause ? 'failed' : handing ? 'review_due' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
+// The planner's hold (D-052, D-151): on a planned row in shadow mode, the kind and the planner's reason from the plan the
+// control service took, the reason without the characters that hide or turn text. The tests were agreed and tagged as for any
+// plan, and the outcome, the cause and the report are those of any plan, so the hold moves nothing. It goes into the row and
+// nowhere else. Moving a held issue to Backlog, the comment that says why and the label Go ahead come with mode on (D-145).
+const HOLD_KINDS = ['needs_answer', 'too_complex'];
+const hold = (() => {
+  if (outcome !== 'planned' || route.route_mode !== 'shadow' || !planCheck || !planCheck.ok) return null;
+  let p = null;
+  try { p = JSON.parse(planCheck.plan); } catch (e) { p = null; }
+  const h = p && typeof p === 'object' ? p.hold : null;
+  if (!h || typeof h !== 'object' || !HOLD_KINDS.includes(h.kind) || typeof h.reason !== 'string') return null;
+  return { kind: h.kind, reason: cut(clean(h.reason).trim(), 300) };
+})();
 
 const tick = String.fromCharCode(96);
 const reasons = {
@@ -6813,6 +6837,9 @@ const row = {
   provider_away: providerAway,
   providers_answered: providersAnswered,
   ...route,
+  // The planner's hold in shadow mode, its kind and reason, or empty (D-151).
+  route_hold: hold ? hold.kind : '',
+  route_hold_reason: hold ? hold.reason : '',
   config_sha: base.config_sha,
   workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),

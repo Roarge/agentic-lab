@@ -6,6 +6,7 @@ and the merge section not in one the runner refuses.
   python -m unittest discover -s scripts -p 'test_*.py'
 """
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -586,6 +587,35 @@ class AnswerTries(unittest.TestCase):
                         build.again_prompt(prompts)
                     self.assertIn(file, str(caught.exception.code))
         build.again_prompt({"planner_again": good, "reviewer_again": good})
+
+
+class PlannerHold(unittest.TestCase):
+    """The sentence that tells the planner it may add a hold to its plan (D-052, D-151). The workflow adds it to the planner's
+    brief in shadow mode, so it has to name exactly the kinds the plan schema takes, and the limit of the reason."""
+
+    SCHEMA = json.loads((HERE.parent / "schemas" / "plan.schema.json").read_text())
+
+    def test_the_real_files_build(self):
+        prompt = build.build()["prompts"]["planner_hold"]
+        kinds = self.SCHEMA["properties"]["hold"]["properties"]["kind"]["enum"]
+        self.assertEqual(kinds, ["needs_answer", "too_complex"])
+        for kind in kinds:
+            self.assertIn(f"`{kind}`", prompt)
+        self.assertIn("`hold`", prompt)
+        self.assertIn(str(self.SCHEMA["$defs"]["reason"]["maxLength"]), prompt)
+        build.hold_prompt({"planner_hold": prompt})
+
+    def test_refuses_a_sentence_that_misses_a_kind_names_another_or_lacks_the_limit(self):
+        good = "Add `hold` with `needs_answer` or `too_complex` and a reason of at most 300 characters.\n"
+        build.hold_prompt({"planner_hold": good})
+        for text in (good.replace("`too_complex`", "`too_big`"), good.replace("`needs_answer` or ", ""), good.replace("300", "200"),
+                     good.replace("`hold`", "a hold"), good + "Or `not_now`.\n", ""):
+            with self.subTest(text=text):
+                with self.assertRaises(SystemExit) as caught:
+                    build.hold_prompt({"planner_hold": text})
+                self.assertIn("prompts/planner.hold.md", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            build.hold_prompt({})
 
 
 class ReviewerRun(unittest.TestCase):
