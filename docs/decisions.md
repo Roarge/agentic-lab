@@ -2596,4 +2596,4 @@ Points were set aside where the requirements, a decision file or an issue leave 
 - Get Many, Get Examples, the trigger and the other products keep their minimums, and a stored CAP file is still served whatever its `Expires` (R-CA-10).
 - Graded simple, as the change is one value in one branch. h01 and h03 own the requirements it verifies and are dependencies, so the backlog check needs no new exception.
 
-**Applied.** The backlog check and the policy's test of the backlog expect 65 tasks, and the router's table is built again from the changed grading file (D-082). The issue is not yet filed in Linear.
+**Applied.** The backlog check and the policy's test of the backlog expect 65 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-98 and put in Todo with the ready label.
