@@ -1531,6 +1531,10 @@ const reviewedRows = earlier.filter((r) => r.cause === 'review_blocking' || r.ca
 const left = [...new Set(reviewedRows.filter((r) => !(Number(r.pr_number) > 0)).map((r) => r.branch).filter((b) => typeof b === 'string' && b !== ''))];
 const reviewedRow = latestOf(reviewedRows);
 const lastRow = latestOf(earlier);
+// The output of the attempt just before this one, when its check failed, it counts against the cap and its output was kept.
+// Build the record ends the attempts at these tests when this attempt's check fails the same way (D-138).
+const lastFailed = lastRow !== null && lastRow.cause === 'check_failed' && !listed.includes(Number(lastRow.id))
+  && typeof lastRow.verify_output === 'string' && lastRow.verify_output.trim() !== '' ? lastRow : null;
 const criteria = [...issue.text.matchAll(/^###\\s+([0-9]{1,3})\\.\\s/gm)].map((m) => m[1]);
 // An issue without numbered criteria cannot be planned. It is put to the gate first all the same, and then ends with a record of its own.
 const noCriteria = stage === 'plan' && criteria.length === 0;
@@ -1710,6 +1714,9 @@ return [{ json: {
   // counted attempt is the one that goes to the reference (D-082, D-085).
   attempt_counted: counted,
   may_return: mayReturn,
+  // What the check of the attempt just before printed, and its row, when that check failed (D-138).
+  earlier_failure: lastFailed ? lastFailed.verify_output : '',
+  earlier_failure_row: lastFailed ? Number(lastFailed.id) : null,
   // The branches that reviews which failed earlier attempts left on GitHub without a pull request.
   left_branches: left,
   branch,
@@ -4205,7 +4212,7 @@ const handOverTheReview = node({
       language: 'javaScript',
       jsCode: `// text.js: ran
 const pick = { ...$('Pick one issue').first().json };
-for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress']) delete pick[k];
+for (const k of ['prompts', 'earlier_notes', 'notes_scan', 'mark_in_progress', 'earlier_failure']) delete pick[k];
 pick.run_body = { ...pick.run_body };
 for (const k of ['system_prompt', 'prompt', 'identity_terms', 'policy']) delete pick.run_body[k];
 const handover = { 'Pick one issue': pick };
@@ -5578,7 +5585,28 @@ if (!cause && update && !(merge && merge.outcome === 'up_to_date') && !(updatePu
 // its attempts are under the cap: the issue keeps its label and goes back to Todo, and a later execution takes it like any
 // other. Nothing else that ends an attempt is something a further attempt could mend.
 const returning = ['check_failed', 'check_timed_out', 'review_blocking'];
-const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes;
+// Two attempts in a row whose checks fail the same agreed tests the same way end the attempts at those tests, whatever the
+// cap leaves, since a third would most likely fail the same way and the agreed tests may be at fault (D-138). The outputs are
+// compared without the times of day and the durations a run prints, white space at the ends of lines and blank lines. A row
+// keeps the last 4,000 characters from the start of a line, so two outputs cut at that bound may start some lines apart: the
+// shorter, of at least 10 lines, is then the end of the longer. The row keeps its cause, which the router and the records
+// read as the writer's, and its detail names the row that failed the same way.
+const failureLines = (t) => String(t).split('\\n').map((l) => l.replace(/\\b\\d{1,2}:\\d{2}:\\d{2}(?:\\.\\d+)?\\b/g, '#')
+  .replace(/\\b\\d+(?:\\.\\d+)?\\s?(?:ms|s)\\b/g, '#').replace(/\\s+/g, ' ').trim()).filter((l) => l !== '');
+const failedAlike = (before, now) => {
+  const a = failureLines(before);
+  const b = failureLines(now);
+  if (a.length === 0 || b.length === 0) return false;
+  if (a.join('\\n') === b.join('\\n')) return true;
+  const cutBoth = String(before).length >= 3500 && String(now).length >= 3500;
+  const [short, longer] = a.length <= b.length ? [a, b] : [b, a];
+  return cutBoth && short.length >= 10 && longer.slice(longer.length - short.length).join('\\n') === short.join('\\n');
+};
+const earlierFailure = typeof pick.earlier_failure === 'string' ? pick.earlier_failure : '';
+const alike = !replay && pick.stage === 'write' && cause === 'check_failed' && earlierFailure !== '' && checks !== null
+  && typeof checks.verify_output === 'string' && failedAlike(earlierFailure, checks.verify_output);
+if (alike) detail = (detail ? detail + ', ' : '') + 'the same failure as row ' + pick.earlier_failure_row + ', so the attempts at these tests end';
+const returned = pick.may_return === true && !replay && returning.includes(cause) && !prRes && !alike;
 const outcome = gated && !gateAway && (gateOnly || gateStopped) ? 'gate_' + gated.gate.outcome
   : (cause ? 'failed' : handing ? 'review_due' : (planned ? 'planned' : (update ? (merge.outcome === 'up_to_date' ? 'up_to_date' : 'updated') : (replay ? 'verified' : 'pull_request'))));
 
@@ -5688,6 +5716,10 @@ const notCounted = Number.isInteger(pick.attempts_not_counted) && pick.attempts_
 const notCountedSaid = notCounted === 0 ? ''
   : ' ' + (notCounted === 1 ? 'An earlier attempt, which' : notCounted + ' earlier attempts, which') + ' a fault in the repository' + String.fromCharCode(39) + 's test set-up stopped, '
     + (notCounted === 1 ? 'does' : 'do') + ' not count.';
+// What the comment says when two failed checks in a row ended the attempts (D-138).
+const alikeSaid = !alike ? '' : ' It failed the same tests in the same way as the attempt before it, so the loop makes no further attempt at this issue against'
+  + ' these tests on its own. The agreed tests may be at fault, and a person can see whether they or the change are. For another attempt, a person puts the'
+  + ' ready label back or has new tests agreed.';
 const countSaid = !replay && pick.stage === 'write' && Number.isInteger(pick.attempts_max) && made >= 1 && (made > 1 || returning.includes(cause))
   ? ' ' + made + (made === 1 ? ' attempt has' : ' attempts have') + ' been made at this issue against these tests, and the loop makes at most ' + pick.attempts_max + '.' + notCountedSaid : '';
 // The branches that reviews of earlier attempts against these tests failed are named in every comment with which a writer's
@@ -5839,7 +5871,7 @@ if (handing) {
         : (cause === 'push_not_known' ? 'An attempt at this issue ended with no pull request: ' + reasons[cause]
           : 'An attempt at this issue ended without a pull request: ' + (failedWhy(cause) || 'it did not finish'))) + '.'
         + ((cause === 'merge_conflict' || refusedMerge(cause)) && concerned.length > 0 ? ' The files concerned: ' + files(concerned) + '.' : '')
-        + countSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
+        + countSaid + alikeSaid + keptSaid + ' The issue is back in the backlog and is no longer marked as ready.',
     },
   };
   // A tag that is not agreed is said once. A later attempt only takes the label off and moves the issue, so that a Linear
