@@ -597,14 +597,16 @@ const theReport = (answer) => takes(() => run(code('Check the report'), { 'Pick 
 ok('a report of an update that Linear took ends the execution as usual', theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: { success: true }, issueUpdate: { success: true } } }) === true && theReport(undefined) === true);
 ok('one Linear did not take ends it in an error after the workspace is removed, so a notice says so', theReport({ errors: [{ message: 'x' }] }) !== true && theReport({}) !== true
   && theReport({ data: { commentCreate: { success: true }, issueRemoveLabel: null, issueUpdate: { success: true } } }) !== true
-  && runsThrough(F, 'Remove workspace', 'Check the report', ['Fault in the loop?', 1], 'From a replay set?'));
+  && runsThrough(F, 'Remove workspace', 'Give back the slot', 'Check the report', ['Fault in the loop?', 1], 'From a replay set?'));
 
 // ---------------------------------------------------------------- taking an issue
 
 const readyIssue = (n, extra = {}) => ({ id: 'uuid-' + n, identifier: 'ROA-' + n, number: n, title: 'Issue ' + n, description: '### 1. It works', url: 'https://linear.app/x/ROA-' + n, updatedAt: '2026-12-01T00:00:00Z', labels: { nodes: [] }, inverseRelations: { nodes: [] }, ...extra });
 const ready = (nodes, busy = []) => ({ data: { ready: { nodes }, busy: { nodes: busy } } });
 const lookOf = (over = {}) => ({ known: true, at_limit: false, pull_requests: [{ key: 'ROA-30', number: 7, url: 'https://github.com/' + repo + '/pull/7', head_ref: 'issue/ROA-30-old-title', head_sha: HEAD, draft: false, default_sha: MAIN }], ...over });
-const chooseIssue = (answer, lookValue = lookOf(), b = base) => run(code('Choose the issue'), { 'Parse configuration': b, ...(lookValue ? { 'Choose a hand-back': lookValue } : {}) }, answer).map((i) => i.json);
+// Every run slot is free, so the choice is the one the open pull requests make (D-152).
+const chooseIssue = (answer, lookValue = lookOf(), b = base) => run(code('Choose the issue'), { 'Parse configuration': b, 'Find ready issues': answer, ...(lookValue ? { 'Choose a hand-back': lookValue } : {}) },
+  { statusCode: 200, body: { limit: 1, lease_minutes: 70, state: 'ok', held: [] } }).map((i) => i.json);
 let chosen = chooseIssue(ready([readyIssue(25), readyIssue(30)]));
 ok('an issue whose pull request waits to be brought up to date goes first', chosen.length === 1 && chosen[0].issue.key === 'ROA-30' && chosen[0].pull_request.number === 7);
 chosen = chooseIssue(ready([readyIssue(25)]));
@@ -693,7 +695,7 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   && !filtersOf('Read the planned tests').some(([key]) => key === 'outcome') && graphOf(F).node('Read the planned tests').executeOnce === true
   && runsThrough(F, 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue'));
 ok('a tag without its row ends the attempt before anything is held or the gate is asked',
-  missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+  missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Ask for a slot'], ['Slot held?', 0, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
     ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
   // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
   && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())

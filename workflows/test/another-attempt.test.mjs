@@ -390,7 +390,8 @@ ok('every execution asks the stop switch before it looks for work', edge(F, 'Rea
   && JSON.stringify(sources(F, 'Look at open pull requests?')) === JSON.stringify([['Loop stopped?', 1]]), JSON.stringify(sources(F, 'Look at open pull requests?')));
 const linearAnswer = (busy) => ({ data: { busy: { nodes: busy }, ready: { nodes: [{ id: 'uuid-ROA-11', identifier: 'ROA-11', number: 11, title: 'Read the forecast', description: 'x', url: 'https://linear.app/x/ROA-11',
   updatedAt: '2026-12-04T09:40:00.000Z', labels: { nodes: [{ name: 'Feature' }] }, inverseRelations: { nodes: [] } }] } } });
-const chosen = (busy) => run(code('Choose the issue'), { 'Parse configuration': base, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] } }, linearAnswer(busy));
+// Every run slot is free, so the choice is the one the issue's state makes (D-152).
+const chosen = (busy) => run(code('Choose the issue'), { 'Parse configuration': base, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] }, 'Find ready issues': linearAnswer(busy) }, { statusCode: 200, body: { limit: 1, lease_minutes: 70, state: 'ok', held: [] } });
 ok('an issue that went round is taken again like any ready issue', chosen([]).length === 1 && chosen([])[0].json.issue.key === 'ROA-11');
 const busy = chosen([{ id: 'uuid-ROA-12', identifier: 'ROA-12', number: 12, title: 'Busy', description: 'x', url: 'https://linear.app/x/ROA-12', team: { id: 't' }, labels: { nodes: [] } }]);
 ok('and an issue of the loop in progress is passed on only to be taken up as a review handed over, never a ready issue beside it', busy.length === 1 && busy[0].json.resume === true && busy[0].json.issue.key === 'ROA-12');
@@ -421,7 +422,9 @@ for (const [what, now] of [['title', { ...judged, title: 'Read the forecast, and
 ok('a refused takeover reads Linear, asks only for what is needed, then writes the row and reads it back, and goes nowhere else', missingEdges(F, [['Take over a review?', 0, 'Takeover refused?'],
   ['Takeover refused?', 0, 'Read the refused issue'], ['Read the refused issue', 0, 'Plan the send-back'], ['Plan the send-back', 0, 'Anything to send back?'], ['Anything to send back?', 0, 'Send the changed issue back'],
   ['Anything to send back?', 1, 'Check the send-back'], ['Send the changed issue back', 0, 'Check the send-back'], ['Check the send-back', 0, 'End the handover'], ['End the handover', 0, 'Read the ended handover'],
-  ['Read the ended handover', 0, 'Check the ended handover'], ['Takeover refused?', 1, 'Mark the review taken']]) === '' && targets(F, 'Check the ended handover', 0).length === 0
+  ['Read the ended handover', 0, 'Check the ended handover'], ['Takeover refused?', 1, 'Mark the review taken']]) === ''
+  // The end of a send-back gives back the run slot and goes nowhere else (D-152).
+  && JSON.stringify(targets(F, 'Check the ended handover', 0)) === JSON.stringify(['Give back the slot quietly'])
   && JSON.stringify(sources(F, 'Mark the review taken')) === JSON.stringify([['Takeover refused?', 1]]));
 const refusedPick = resumedWith({ ...judged, text: 'Something else.' }, dueRow())[0].json;
 const BACKLOG = config.linear.states['Backlog'];
@@ -450,8 +453,8 @@ c = checkWith({ ...refusedPick, takeover: { ...refusedPick.takeover, send_back: 
 ok('a send-back with nothing left to ask for is done', c.outcome === 'review_refused_changed_issue');
 const endWith = (p, result, row) => () => run(code('Check the ended handover'), { 'Pick one issue': p, 'Check the send-back': result }, row);
 const doneResult = { outcome: 'review_refused_changed_issue', tries: 1, send_back: JSON.stringify({ tries: 1, commented: true }) };
-ok('a row that took the try ends quietly, a retry included', endWith(refusedPick, doneResult, { id: refusedPick.takeover.row_id, outcome: doneResult.outcome, send_back: doneResult.send_back })().length === 0
-  && endWith(refusedPick, { ...doneResult, outcome: 'review_due' }, { id: refusedPick.takeover.row_id, outcome: 'review_due', send_back: doneResult.send_back })().length === 0);
+ok('a row that took the try ends quietly, a retry included, with one item for the release of the run slot', endWith(refusedPick, doneResult, { id: refusedPick.takeover.row_id, outcome: doneResult.outcome, send_back: doneResult.send_back })().length === 1
+  && endWith(refusedPick, { ...doneResult, outcome: 'review_due' }, { id: refusedPick.takeover.row_id, outcome: 'review_due', send_back: doneResult.send_back })().length === 1);
 ok('a row that did not take it, or one that ends as stuck, stops the execution once for a person',
   /did not take the try 1 of the send-back/.test(String(takes(endWith(refusedPick, doneResult, { id: refusedPick.takeover.row_id, outcome: 'review_due', send_back: '' }))))
   && /did not finish in 3 tries/.test(String(takes(endWith(refusedPick, { outcome: 'review_refused_stuck', tries: 3, send_back: '{"tries":3,"commented":true}' }, { id: refusedPick.takeover.row_id, outcome: 'review_refused_stuck', send_back: '{"tries":3,"commented":true}' })))));
@@ -461,9 +464,9 @@ const markColumns = graphOf(F).node('Mark the review taken').parameters.columns.
 ok('the mark names the execution that took the row', markColumns.outcome === 'reviewing' && markColumns.taken_by === '={{ String($execution.id) }}', JSON.stringify(markColumns));
 const takenPick = taken[0].json;
 const takenRow = (by) => ({ id: takenPick.takeover.row_id, outcome: 'reviewing', taken_by: by });
-ok('and only the execution the row names goes on', run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow('600'), { executionId: 600 }).length === 1
-  && run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow('600'), { executionId: 601 }).length === 0
-  && run(code('Check the takeover'), { 'Pick one issue': takenPick }, takenRow(''), { executionId: 601 }).length === 0);
+// The one whose mark did not stand goes on only to give back its run slot (D-152).
+const takenUp = (row, executionId) => run(code('Check the takeover'), { 'Pick one issue': takenPick }, row, { executionId })[0].json.taken_up;
+ok('and only the execution the row names goes on', takenUp(takenRow('600'), 600) === true && takenUp(takenRow('600'), 601) === false && takenUp(takenRow(''), 601) === false);
 // The configuration and the workflow the review runs under must be those that checked the change.
 for (const [label, extra] of [['another configuration', { config_sha: 'f'.repeat(64) }], ['no configuration', { config_sha: '' }]]) {
   const t = resumedWith(judged, dueRow(undefined, extra))[0].json;
@@ -577,7 +580,7 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
 ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
-ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Read the recent rows'], ['Provider paused?', 1, 'Ask for a slot'], ['Slot held?', 0, 'Go on with the issue'], ['Go on with the issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
     ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
   // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
   && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())

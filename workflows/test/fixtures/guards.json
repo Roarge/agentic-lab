@@ -81,7 +81,7 @@
     "outputs": [[["Note the fault", 0]], [["From a replay set?", 0]]]
    },
    "From a replay set?": {
-    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Parse configuration\").first().json.replay !== null && $(\"Parse configuration\").first().json.replay.set === true && !String($(\"Build the record\").first().json.cause).startsWith(\"budget_\") }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Parse configuration\").first().json.replay !== null && $(\"Parse configuration\").first().json.replay.set === true && !String($(\"Build the record\").first().json.cause).startsWith(\"budget_\") && ![\"no_run_slot\", \"slot_unavailable\"].includes($(\"Build the record\").first().json.cause) }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Replay result", 0]]]
    },
    "From the stop form?": {
@@ -166,7 +166,7 @@
    },
    "Provider paused?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Weigh the providers\").first().json.paused === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[], [["Go on with the issue", 0]]]
+    "outputs": [[], [["Ask for a slot", 0]]]
    },
    "Publish the change?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.replay }}", "operator": {"type": "boolean", "operation": "false", "singleValue": true}}], "combinator": "and"},
@@ -183,6 +183,10 @@
    "Release possible?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.release_possible === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Read the release", 0]], [["Anthropic classifier?", 0]]]
+   },
+   "Replay without a slot?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.replay === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Build the record", 0]], [["Give back the slot quietly", 0]]]
    },
    "Report after the row?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ ((!!$(\"Pick one issue\").first().json.takeover && $(\"Build the record\").first().json.report !== null) || $(\"Pick one issue\").first().json.stage === \"update\" || $(\"Build the record\").first().json.returned === true || $(\"Build the record\").first().json.cause === \"review_weakened_check\" || $(\"Build the record\").first().json.cause === \"run_no_answer\") && $(\"Pick one issue\").first().json.replay === false && $(\"Build the record\").first().json.report !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -220,6 +224,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.started === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Wait for the reviewer", 0]], [["Assess the review", 0]]]
    },
+   "Review taken up?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.taken_up === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Agreed and under the cap?", 0]], [["Give back the slot quietly", 0]]]
+   },
    "Review the update?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.settled === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Review in an execution of its own?", 0]], [["Push the update", 0]]]
@@ -248,6 +256,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Anthropic model?", 0]], [["Month spent?", 0]]]
    },
+   "Slot held?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.ok === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Go on with the issue", 0]], [["Replay without a slot?", 0]]]
+   },
    "Start the review?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.wanted === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Start the reviewer", 0]], [["Assess the review", 0]]]
@@ -259,6 +271,10 @@
    "Stopped unnoticed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.stopped !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Note the stopped hand-back", 0]], [["Find ready issues", 0]]]
+   },
+   "Take a slot?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.need === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Take a run slot", 0]], [["Assess the slot", 0]]]
    },
    "Take over a review?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ !!$json.takeover }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -298,12 +314,14 @@
    }
   },
   "before": {
+   "Ask for a slot": [[["Take a slot?", 0]]],
    "Assess checks": [[["Checks passed?", 0]]],
    "Assess run": [[["Run usable?", 0]]],
    "Assess the budget": [[["Budget held?", 0]]],
    "Assess the gate": [[["Gate away in a live run?", 0]]],
    "Assess the review": [[["An update?", 0]]],
    "Assess the settling budget": [[["Settling budget held?", 0]]],
+   "Assess the slot": [[["Slot held?", 0]]],
    "Assess the tests": [[["Tests fit?", 0]]],
    "Assess the update": [[["Update verified?", 0]]],
    "Check push": [[["Pushed?", 0]]],
@@ -314,7 +332,7 @@
    "Check the report": [[["Fault in the loop?", 0]]],
    "Check the row": [[["Report after the row?", 0]]],
    "Check the settling": [[["Settled?", 0]]],
-   "Check the takeover": [[["Agreed and under the cap?", 0]]],
+   "Check the takeover": [[["Review taken up?", 0]]],
    "Check the update push": [[["Update pushed?", 0]]],
    "Choose a hand-back": [[["Hand back?", 0]]],
    "Close the budget": [[["Anything to settle?", 0]]],
@@ -342,9 +360,10 @@
    "Write the provider notice": [[["Provider paused?", 0]]]
   },
   "after": {
-   "Agreed and under the cap?": [["Check the takeover", 0], ["Take over a review?", 1]],
+   "Agreed and under the cap?": [["Review taken up?", 0], ["Take over a review?", 1]],
    "Anthropic classifier?": [["Release possible?", 1], ["Reuse possible?", 1], ["Take the release?", 1]],
    "Anthropic model?": [["Recheck the tests?", 1], ["Settling budget held?", 0], ["Tests for a plan?", 1]],
+   "Ask for a slot": [["Provider paused?", 1]],
    "Ask the classifier with the Anthropic key": [["Anthropic classifier?", 0]],
    "Ask the classifier with the Fireworks key": [["Anthropic classifier?", 1]],
    "Ask the gate?": [["Budget held?", 0]],
@@ -352,8 +371,9 @@
    "Assess run": [["Run finished?", 0]],
    "Assess the gate": [["Combine the gate", 0], ["Reuse the answer?", 0], ["Take the release?", 0]],
    "Assess the review": [["Review started?", 1], ["Scan the verdict", 0], ["Start the review?", 1]],
+   "Assess the slot": [["Take a run slot", 0], ["Take a slot?", 1]],
    "Bring up to date?": [["Workspace ready?", 0]],
-   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Tests fit?", 1], ["Told already?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
+   "Build the record": [["Agreed and under the cap?", 1], ["CI of an update?", 0], ["Check the tag", 0], ["Checks passed?", 1], ["Close the pull request", 0], ["Count the tries", 0], ["Go on?", 1], ["Hand over the review", 0], ["Head moved?", 1], ["In conflict?", 1], ["Made a draft?", 0], ["Marked?", 1], ["Month spent?", 1], ["Open a pull request?", 1], ["Plan valid?", 1], ["Pushed?", 1], ["Replay without a slot?", 0], ["Review passed?", 1], ["Run usable?", 1], ["Settled?", 1], ["Tests fit?", 1], ["Told already?", 1], ["Update pushed?", 1], ["Update verified?", 1], ["Workspace ready?", 1], ["Write the month notice", 0]],
    "CI of an update?": [["CI finished?", 0]],
    "Check the rules": [["Reuse possible?", 0]],
    "Check the send-back": [["Anything to send back?", 1], ["Send the changed issue back", 0]],
@@ -369,7 +389,8 @@
    "From a replay set?": [["Fault in the loop?", 1], ["Write the fault notice", 0]],
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
-   "Go on with the issue": [["Provider paused?", 1]],
+   "Give back the slot quietly": [["Check the ended handover", 0], ["Replay without a slot?", 1], ["Review taken up?", 1]],
+   "Go on with the issue": [["Slot held?", 0]],
    "Go on?": [["Gate away in a live run?", 1]],
    "Hand back the issue": [["Move asked?", 0]],
    "Hand over the review": [["Review in an execution of its own?", 0]],
@@ -407,6 +428,7 @@
    "Release possible?": [["Reuse the answer?", 1]],
    "Remove workspace": [["Report after the row", 0], ["Report after the row?", 1]],
    "Replay result": [["From a replay set?", 0]],
+   "Replay without a slot?": [["Slot held?", 1]],
    "Report after the row": [["Report after the row?", 0]],
    "Report on the issue": [["Report to Linear?", 0]],
    "Report to Linear?": [["Row first?", 1]],
@@ -427,6 +449,7 @@
    "Stop asked?": [["From the stop form?", 0]],
    "Stopped unnoticed?": [["Hand back?", 1]],
    "Tag the tests": [["Tests for a plan?", 0]],
+   "Take a run slot": [["Take a slot?", 0]],
    "Takeover refused?": [["Take over a review?", 0]],
    "Tests for a plan?": [["Tests fit?", 0]],
    "Told already?": [["New this month?", 1]],
@@ -697,6 +720,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Read the runs", 0]], [["Read the settles", 0]]]
    },
+   "Give back the slot?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Plan the look\").first().json.look === true && $(\"Plan the look\").first().json.execution.startsWith(\"e\") }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Give back the run slot", 0]]]
+   },
    "Look in the ledger?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.look === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Read the holds", 0]], [["Compose the notice", 0]]]
@@ -720,11 +747,13 @@
    "Plan the mark": [[["Mark it?", 0]]],
    "Plan the settles": [[["Anything held?", 0]]],
    "Read the settles": [[["Any of its refs?", 0]]],
-   "Run log row": [[["Write the row?", 0]]]
+   "Run log row": [[["Write the row?", 0]]],
+   "Write the notice": [[["Give back the slot?", 0]]]
   },
   "after": {
    "Ask about the issue": [["Write the row", 0], ["Write the row?", 1]],
    "Compose the notice": [["Any of its refs?", 1], ["Look in the ledger?", 1], ["Mark it?", 1], ["Mark the issue", 0], ["Mark the issue?", 1]],
+   "Give back the run slot": [["Give back the slot?", 0]],
    "Mark the issue": [["Mark it?", 0]],
    "Read its rows": [["Any of its refs?", 0]],
    "Read the holds": [["Look in the ledger?", 0]],

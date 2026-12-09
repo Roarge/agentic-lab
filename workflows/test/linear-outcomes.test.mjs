@@ -29,7 +29,8 @@ const found = [{ id: 'lb-held', name: NAMES.held, team: { id: TEAM } }, { id: 'l
   { id: 'lb-other-team', name: NAMES.failed, team: { id: 'another' } }];
 const answer = (labels, outcome = found) => ({ data: { busy: { nodes: [] }, outcome: { nodes: outcome }, ready: { nodes: [{ id: 'uuid-ROA-11', identifier: 'ROA-11', number: 11, title: 'Read the forecast',
   description: 'x', url: 'https://linear.app/x/ROA-11', updatedAt: '2026-12-04T09:40:00.000Z', labels: { nodes: labels }, inverseRelations: { nodes: [] } }] } } });
-const choose = (labels, outcome, b = base) => run(code('Choose the issue'), { 'Parse configuration': b, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] } }, answer(labels, outcome))[0].json;
+const choose = (labels, outcome, b = base) => run(code('Choose the issue'), { 'Parse configuration': b, 'Choose a hand-back': { known: true, at_limit: false, pull_requests: [] }, 'Find ready issues': answer(labels, outcome) },
+  { statusCode: 200, body: { limit: 1, lease_minutes: 70, state: 'ok', held: [] } })[0].json;
 
 let c = choose([{ id: 'lb-feature', name: 'Feature' }, { id: 'lb-failed', name: NAMES.failed }, { id: 'lb-held', name: NAMES.held }]);
 ok('an outcome label is left out of the issue\'s labels, so the gate reads the issue as before', JSON.stringify(c.issue.labels) === JSON.stringify(['Feature']), JSON.stringify(c.issue.labels));

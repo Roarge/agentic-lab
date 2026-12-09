@@ -90,7 +90,7 @@ const takePick = run(code('Pick one issue'), takeRan, tags)[0].json;
 ok('a later execution takes the row up, without the gate', takePick.ask_gate === false && takePick.takeover && takePick.takeover.row_id === 629 && takePick.takeover.refused === '',
   JSON.stringify(takePick.takeover && [takePick.takeover.row_id, takePick.takeover.refused]));
 const markRan = { ...takeRan, 'Pick one issue': takePick, 'Check the takeover': takePick, 'Assess the budget': { ok: true, held: [], lost: [] } };
-ok('the takeover reaches the mark without the gate', runsThrough(F, 'Check the takeover', ['Agreed and under the cap?', 0], ['Ask the router?', 1], 'Plan the spend', 'Reserve the budget', 'Assess the budget',
+ok('the takeover reaches the mark without the gate', runsThrough(F, 'Check the takeover', ['Review taken up?', 0], ['Agreed and under the cap?', 0], ['Ask the router?', 1], 'Plan the spend', 'Reserve the budget', 'Assess the budget',
   ['Budget held?', 0], ['Ask the gate?', 1], ['Live run?', 0], 'Mark in progress', 'Check the mark', ['Marked?', 0], ['Review handed over?', 0], 'Get the change for review'));
 
 // The defect of rows 630 and 632. `Assess the gate` did not run, so the body is the mark that Pick one issue gives.
