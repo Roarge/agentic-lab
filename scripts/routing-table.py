@@ -52,6 +52,9 @@ MODELS = ROOT / "config" / "models.yaml"
 LOOP = ROOT / "config" / "loop.yaml"
 RECORD = ROOT / "records" / "routing" / "table.md"
 GENERATED = ROOT / "config" / "generated" / "routing-table.json"
+# The commits of the generated table read for an earlier version, newest first, and how long one call to git may take.
+HISTORY_COMMITS = 500
+GIT_TIMEOUT_SECONDS = 30
 
 DIFFICULTIES = ("simple", "medium", "hard")
 # In order: a higher effort of the same model is above a lower one (D-082).
@@ -919,20 +922,26 @@ def router_section(t, loop):
 
 def tables_in_history(versions):
     """The tables of the given versions, as committed in config/generated/routing-table.json, found by reading the file at
-    each commit that changed it, newest first, until every version is found. A version that was never committed, or a clone
-    without the history, gives nothing for it."""
+    each commit that changed it, newest first, until every version is found. Only the HISTORY_COMMITS latest such commits are
+    read, and each call to git may take GIT_TIMEOUT_SECONDS. A version that was never committed, one older than those commits,
+    one not reached before a call ran out of time, or a clone without the history, gives nothing for it."""
     want, found = set(versions), {}
     if not want:
         return found
     path = GENERATED.relative_to(ROOT).as_posix()
     try:
-        commits = subprocess.run(["git", "-C", str(ROOT), "log", "--format=%H", "--", path], capture_output=True, text=True, check=True).stdout.split()
-    except (OSError, subprocess.CalledProcessError):
+        commits = subprocess.run(["git", "-C", str(ROOT), "log", "-n", str(HISTORY_COMMITS), "--format=%H", "--", path],
+                                 capture_output=True, text=True, check=True, timeout=GIT_TIMEOUT_SECONDS).stdout.split()
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return found
     for commit in commits:
         if want <= found.keys():
             break
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:{path}"], capture_output=True, text=True)
+        try:
+            shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{commit}:{path}"], capture_output=True, text=True,
+                                   timeout=GIT_TIMEOUT_SECONDS)
+        except (OSError, subprocess.TimeoutExpired):
+            break
         if shown.returncode != 0:
             continue
         try:
@@ -1005,9 +1014,10 @@ def shadow_section(t, log):
                 f"table that gave it, and {len(found['agreed'])} gave the same rule, variant and cap.")
     if found["earlier"]:
         versions = sorted({r["route_table"] for r in found["earlier"]})
+        many = len(versions) > 1
         text.append(f"The table now is version `{t['version']}`. Row{plural(found['earlier'])} {results.row_list([r['id'] for r in found['earlier']])} "
-                    f"came from an earlier table, {and_list(f'`{v}`' for v in versions)}, which was read as it was committed in "
-                    "`config/generated/routing-table.json`.")
+                    f"came from {'earlier tables' if many else 'an earlier table'}, {and_list(f'`{v}`' for v in versions)}, "
+                    f"which {'were read as they were' if many else 'was read as it was'} committed in `config/generated/routing-table.json`.")
     out += [" ".join(text), ""]
     if found["disagreed"]:
         out += ["Answers this script gives otherwise: " + and_list(f"row {r['id']}, {recorded(r)} where this script gives {said(mine)}"
@@ -1017,10 +1027,13 @@ def shadow_section(t, log):
                 f"row{plural(found['budget'])} {results.row_list([r['id'] for r in found['budget']])}.", ""]
     if found["not_found"]:
         versions = sorted({r.get("route_table") or "none" for r in found["not_found"]})
-        out += [f"From a table whose version, {and_list(f'`{v}`' for v in versions)}, no commit of `config/generated/routing-table.json` "
-                f"holds, so this script cannot answer for {'them' if len(found['not_found']) > 1 else 'it'}: row{plural(found['not_found'])} "
+        many = len(versions) > 1
+        out += [f"From {'tables whose versions' if many else 'a table whose version'}, {and_list(f'`{v}`' for v in versions)}, "
+                f"no commit of `config/generated/routing-table.json` holds, so this script cannot answer for "
+                f"{'them' if len(found['not_found']) > 1 else 'it'}: row{plural(found['not_found'])} "
                 f"{results.row_list([r['id'] for r in found['not_found']])}. The control service bakes its table into its image, which may be "
-                "built from a table that was never committed, and the history is missing from a shallow clone.", ""]
+                "built from a table that was never committed, and the history is missing from a shallow clone. This script reads only the "
+                f"{HISTORY_COMMITS} latest commits that changed the file, and an answer from a table older than those is listed here as not found.", ""]
     if found["unreadable"]:
         out += [f"With an ask this script refuses or cannot read: row{plural(found['unreadable'])} "
                 f"{results.row_list([r['id'] for r in found['unreadable']])}.", ""]
