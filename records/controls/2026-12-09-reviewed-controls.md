@@ -54,9 +54,9 @@ Verdict: merge. Its five smaller points were fixed at `4117d7f` before the merge
 | Guards | That a point a writer noted reaches Linear only scanned, made inert and free of anything shaped like a key, that `Report found work` fails where it cannot do its work rather than end quietly, that a point is filed once, and that `scripts/file-findings.py` prints and files no secret and groups the notices of one fault together (D-147) |
 | Code | `workflows/src/report-found-work.js`, the found notes in `Build the record` of `workflows/src/issue-to-pull-request.js`, `scripts/file-findings.py` and `scripts/file-issues.py`, with `workflows/test/found-work.test.mjs`, `scripts/test_file_findings.py` and `scripts/test_file_issues.py` |
 | Built by | `claude-opus-5-5`, effort not recorded |
-| Builder's tests at the end | After the fix of the second review and of the security review: `found-work.test.mjs` 162 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 35 tests, `test_file_issues.py` 9, every workflow test file but `check-workflows.test.mjs`, whose failures are the exports of `Report found work` and `Read the notices`, which are made at deploy, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
-| Attacked by | Two independent reviews, each given the code and the properties to break and not the builder's account of it, the first by `claude-opus-5-5`, effort not recorded, the second with model and effort not recorded |
-| Passes | Two, at `ab7d7c8` and `29fe156`. The findings of the first were fixed at `802eb4a`, and those of the second in the commits after `29fe156` on the same pull request |
+| Builder's tests at the end | After the fix of the last review: `found-work.test.mjs` 168 cases, `loop-fault.test.mjs` 34, `test_file_findings.py` 35 tests, `test_file_issues.py` 12, every workflow test file but `check-workflows.test.mjs`, whose failures are the exports of `Report found work` and `Read the notices`, which are made at deploy, every Python module, the policy tests 318, the lint and the type check, all run locally one at a time |
+| Attacked by | Three independent reviews, each given the code and the properties to break and not the builder's account of it, the first by `claude-opus-5-5`, effort not recorded, the second and third with model and effort not recorded, and an automated security review |
+| Passes | Four, at `ab7d7c8`, `29fe156`, `d1940c4` and `085dcb8`, the last with the verdict merge. The findings of the first were fixed at `802eb4a`, of the second at `d1940c4`, of the security review at `085dcb8` and of the last in the commit after it, all in the same pull request |
 
 ### The first review, at `ab7d7c8`
 
@@ -97,5 +97,15 @@ Verdict: merge. Both blocking points of the first review were found fixed. Its s
 | Defect | Severity | Fix |
 |---|---|---|
 | `plain()` decoded `&#NNNNNNN;` and `&#xHHHHHH;` with `String.fromCodePoint`, which throws above U+10FFFF, so a description holding `&#9999999;` would stop every look until a person removed it | Not recorded | Both copies decode only code points from 1 to U+10FFFF that are not surrogates and leave any other as written. Cases for `&#9999999;`, `&#x110000;`, `&#xD800;` and `&#0;` in a found issue's description, a new issue's description and the marker itself |
+
+### The third review, at `085dcb8`
+
+Verdict: merge. Its three points were fixed in the commit after `085dcb8`.
+
+| Defect | Severity | Fix |
+|---|---|---|
+| A note reading `Noted with pull request #\5 of Owner/node, point 1.` passed `inert()`, and `plain()` took out the backslash, so the quoted note counted as pull request 5's marker. That point was never filed and its links went to the other issue | Not recorded | A marker counts only as the last line of a description that is not empty, which the template writes and a quoted note never is, in both nodes and in the guard of `scripts/file-issues.py`. A case files both notes |
+| The guard of `scripts/file-issues.py` rendered the tokens of a body before new issues existed, so a body naming a new issue raised `KeyError` at every run | Not recorded | The guard reads only the last line of the original, without its tokens. A case with an existing issue whose body names a new one |
+| When `Write the lost notice` failed, the point was filed again at every look | Not recorded | A found issue with the note's title and its pull request attached also counts as filed, and the query asks for found issues by the marker's words or by the found label, with their titles. A case of three looks with the notice never written gives one issue |
 
 Not deployed. `Report found work` and `Read the notices` have no export yet.

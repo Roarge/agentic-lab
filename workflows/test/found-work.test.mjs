@@ -355,11 +355,30 @@ for (const bad of ['&#9999999;', '&#x110000;', '&#xD800;', '&#0;']) {
     return r.none === true || (r.create.length === 0 && r.repair.length === 0);
   })(), filing);
   let linked = null;
-  const linking = takes(() => { linked = links([made('found-9', bad + ' ' + marker1), made('found-10', second)]); });
+  const linking = takes(() => { linked = links([made('found-9', bad + '\n\n' + marker1), made('found-10', second)]); });
   ok('a new issue whose description holds ' + bad + ' does not stop Plan the links, and its marker counts', linking === '' && linked[0].failed.length === 0, linking || shown(linked[0].failed));
   const kept = takes(() => planFiling(linear([{ ...existing('Noted with pull request ' + bad + '5 of Owner/node, point 1.') }, existing(second)])));
   ok('and in the marker itself ' + bad + ' is left as written rather than decoded', kept === '' && planFiling(linear([existing('Noted with pull request ' + bad + '5 of Owner/node, point 1.'), existing(second)])).create.length === 1);
 }
+
+// A note that copies another pull request's marker cannot pass for it, since a marker counts only as the last line.
+{
+  const real = loopRow(10, 'ROA-11', 5, ['the real point']);
+  const faker = loopRow(11, 'ROA-11', 7, ['Noted with pull request #\\5 of Owner/node, point 1.']);
+  const first = planFiling(linear(), pickNotes([real, faker]));
+  ok('a note that holds a marker of another pull request is filed, and so is the real point', first.create.length === 2, shown(first.create.map((c) => c.marker)));
+  const fake = first.create.find((c) => c.number === 7);
+  const filed7 = { id: 'found-7', identifier: 'ROA-97', title: fake.query.variables.title, description: fake.query.variables.description,
+    attachments: { nodes: [{ url: PR + '7' }] }, relations: { nodes: [{ type: 'related', relatedIssue: { id: 'uuid-ROA-11' } }] } };
+  const next = planFiling(linear([filed7]), pickNotes([real, faker]));
+  ok('with the faked note filed, the real point of pull request 5 is still filed, and nothing is linked to the other issue', next.create.length === 1 && next.create[0].number === 5 && next.repair.length === 0, shown([next.create.map((c) => c.marker), next.repair]));
+  const madeFake = { data: { created: { success: true, issue: { id: 'f7', identifier: 'ROA-97', description: fake.query.variables.description.replace(/\n\nNoted with pull request #7[^\n]*$/, '') } } } };
+  const g = [{ none: false, ...first.create.find((c) => c.number === 7) }];
+  const pl = run(fw('Plan the links'), { 'Go on with the filing': g, 'Create the issues': [madeFake], 'Weigh the scan': { create: [], repair: [], notices: [] } }, [madeFake]).map((i) => i.json);
+  ok('a new issue whose only marker is inside its quoted note has lost its marker', pl[0].failed.length === 1 && pl[0].lost.length === 1, shown(pl[0].failed));
+}
+ok('the found issues are asked for by the words of the marker or by the found label, with their titles', picked.query.query.includes('or: [{ description: { contains: $mark } }, { labels: { name: { eq: $label } } }]')
+  && /nodes \{ id identifier title description/.test(picked.query.query), picked.query.query);
 
 // The end of a look fails the execution for a create or a link that Linear did not take.
 const checked = (planned, answers) => run(fw('Check the links'), { 'Plan the links': planned, ...(answers ? { 'Link the issues': answers } : {}) }, answers || planned)[0].json;
@@ -400,6 +419,31 @@ ok('Any lost? reads the item it is given', conditionOf(W, 'Any lost?') === '$jso
     failures.push(endLook(c));
   }
   ok('three looks at a note whose marker does not come back file one issue and write one notice', creates === 1 && store.length === 1 && failures.length === 1 && /no marker line/.test(failures[0]), shown({ creates, store, failures }));
+}
+
+// A note whose marker did not come back is known by its title and its pull request, even when the notice could not be written.
+{
+  let creates = 0;
+  const failures = [];
+  let filedIssue = null;
+  for (let look = 0; look < 3; look++) {
+    const pk = pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], []);
+    const pf = planFiling(linear(filedIssue ? [filedIssue] : []), pk);
+    if (pf.none) continue;
+    const wg = run(fw('Weigh the scan'), { 'Plan the filing': pf, 'Parse configuration': parsed }, { statusCode: 200, body: { findings: [], mixed_script: [] } })[0].json;
+    const g = run(fw('Go on with the filing'), { 'Weigh the scan': wg }, {}).map((i) => i.json);
+    const todo = g.filter((x) => x.none !== true);
+    const answers = todo.map(() => ({ data: { created: { success: true, issue: { id: 'f0', identifier: 'ROA-90', description: 'mangled' } } } }));
+    creates += answers.length;
+    if (todo.length > 0) filedIssue = { id: 'f0', identifier: 'ROA-90', title: todo[0].query.variables.title, description: 'mangled',
+      attachments: { nodes: [{ url: PR + '5' }] }, relations: { nodes: [{ type: 'related', relatedIssue: { id: 'uuid-ROA-11' } }] } };
+    const pl = run(fw('Plan the links'), { 'Go on with the filing': g, 'Create the issues': answers, 'Weigh the scan': wg }, answers).map((i) => i.json);
+    const c = checked(pl, pl.filter((x) => x.none !== true).map(() => ({ data: { attach: { success: true }, relate: { success: true } } })));
+    failures.push(endLook(c));
+  }
+  ok('three looks with the notice of a lost marker never written file one issue', creates === 1 && failures.length === 1, shown({ creates, failures }));
+  const other = planFiling(linear([{ ...filedIssue, attachments: { nodes: [{ url: PR + '6' }] } }]), pickNotes([loopRow(10, 'ROA-11', 5, ['one'])], []));
+  ok('a title alone, with another pull request attached, does not count as filed', other.create.length === 1, shown(other));
 }
 
 // The guard on labels.

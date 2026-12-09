@@ -120,12 +120,15 @@ def text_for(issue, keys):
 
 def lost_marker(current, wanted):
     """The marker line of a found issue that the wanted description would
-    drop, or None. The line has to stay the last one."""
-    have = FOUND_MARKER.findall(norm(current))
-    if not have:
+    drop, or None. A marker counts only as the last line that is not empty,
+    where Report found work writes it and a quoted note never is, and it has
+    to stay the last line. Only that line of the wanted text is read, so a
+    token in the rest of it may name an issue not created yet."""
+    lines = norm(current).splitlines()
+    if not lines or not FOUND_MARKER.fullmatch(lines[-1]):
         return None
-    lines = norm(wanted).splitlines()
-    return None if lines and lines[-1] == have[-1] else have[-1]
+    wanted_lines = norm(wanted).splitlines()
+    return None if wanted_lines and wanted_lines[-1] == lines[-1] else lines[-1]
 
 
 def norm(s):
@@ -166,7 +169,7 @@ def main():
             if i not in keys:
                 continue
             current = call("read", {"id": keys[i]["uuid"]})["issue"]["description"] or ""
-            lost = lost_marker(current, text_for(issues[i], keys))
+            lost = lost_marker(current, issues[i]["body"])
             if lost:
                 sys.exit(f"{keys[i]['key']} was filed by Report found work: end its original with the line \"{lost}\", so that the point is not filed again. Nothing was created or set.")
         for i in order:

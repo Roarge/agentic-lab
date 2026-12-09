@@ -249,8 +249,8 @@ const MOST_ISSUES = 250;
 if (numbers.length > MOST_ISSUES) throw new Error('the notes of the last seven days were found in ' + numbers.length + ' issues, more than the ' + MOST_ISSUES + ' one look can ask Linear for, so no found note was filed');
 const since = new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString();
 const query = 'query Found($team: ID!, $mark: String!, $label: String!, $numbers: [Float!])'
-  + ' { found: issues(first: ' + MOST_ISSUES + ', filter: { team: { id: { eq: $team } }, createdAt: { gte: "' + since + '" }, description: { contains: $mark } })'
-  + ' { pageInfo { hasNextPage } nodes { id identifier description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
+  + ' { found: issues(first: ' + MOST_ISSUES + ', filter: { team: { id: { eq: $team } }, createdAt: { gte: "' + since + '" }, or: [{ description: { contains: $mark } }, { labels: { name: { eq: $label } } }] })'
+  + ' { pageInfo { hasNextPage } nodes { id identifier title description attachments(first: 50) { nodes { url } } relations(first: 50) { nodes { type relatedIssue { id } } } } }'
   + ' label: issueLabels(first: 50, filter: { name: { eq: $label } }) { nodes { id name team { id } } }'
   + ' source: issues(first: ' + MOST_ISSUES + ', filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { pageInfo { hasNextPage } nodes { id identifier } } }';
 return [{ json: { none: false, why: '', notes, query: { query, variables: { team: config.linear.team_id, mark: SOUGHT, label: config.findings.found_label, numbers } } } }];`
@@ -367,6 +367,9 @@ const plain = (d) => String(d)
   .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
   .split('\\\\').join('')
   .replace(/[ \\t]+/g, ' ');
+// The marker counts only as the last line of a description that is not empty. The template writes it there, and every
+// line of a quoted note starts with "> ", so a note that copies a marker cannot pass for one.
+const lastLine = (d) => { const lines = plain(d).split('\\n').map((l) => l.trim()).filter((l) => l !== ''); return lines.length > 0 ? lines[lines.length - 1] : ''; };
 const MOST = 10;
 const subtitleOf = (n) => (n.head !== '' ? 'At commit ' + n.head.slice(0, 12) : '');
 const linkQuery = (parts) => 'mutation Link($id: String!' + (parts.attach ? ', $url: String!, $title: String!, $subtitle: String' : '') + (parts.relate ? ', $related: String!' : '') + ') {'
@@ -378,7 +381,12 @@ for (const n of picked.notes) {
   if (create.length + repair.length >= MOST) break;
   const source = data.source.nodes.find((i) => i && i.identifier === n.key && typeof i.id === 'string');
   if (!source) continue;
-  const filed = data.found.nodes.find((i) => i && typeof i.description === 'string' && plain(i.description).includes(n.marker));
+  // An issue is this note's when its last line is the note's marker, or when it has the note's title and its pull request
+  // attached. The second needs no notice, so a note whose marker did not come back is not filed again even when the
+  // notice that says so could not be written.
+  const titled = 'Found while working on ' + n.key + ' (' + n.k + ' of ' + n.n + ')';
+  const filed = data.found.nodes.find((i) => i && typeof i.description === 'string' && lastLine(i.description) === n.marker)
+    || data.found.nodes.find((i) => i && i.title === titled && i.attachments && Array.isArray(i.attachments.nodes) && i.attachments.nodes.some((a) => a && a.url === n.url));
   if (filed) {
     const attached = (filed.attachments && Array.isArray(filed.attachments.nodes) ? filed.attachments.nodes : []).some((a) => a && a.url === n.url);
     const related = (filed.relations && Array.isArray(filed.relations.nodes) ? filed.relations.nodes : []).some((r) => r && r.relatedIssue && r.relatedIssue.id === source.id);
@@ -395,7 +403,7 @@ for (const n of picked.notes) {
   }
   pick = { issue: { key: n.key } };
   const quoted = inert(n.text).split('\\n').map((l) => '> ' + l.replace(/^(\\s*)#/, '$1\\\\#')).join('\\n');
-  const title = 'Found while working on ' + n.key + ' (' + n.k + ' of ' + n.n + ')';
+  const title = titled;
   const description = 'While working on ' + n.key + ', the author of a change for it noted the point below, outside what that issue asks.'
     + ' The note is quoted as it was written, except that hidden characters are taken out, angle brackets become spaces, links, mentions and the keys of other issues are broken so that they do not link, and a long note is cut where it says so.'
     + '\\n\\n' + quoted + '\\n\\n' + n.marker;
@@ -602,6 +610,9 @@ const plain = (d) => String(d)
   .replace(/&([a-z]+);/g, (m, n) => (ENTITIES[n] !== undefined ? ENTITIES[n] : m))
   .split('\\\\').join('')
   .replace(/[ \\t]+/g, ' ');
+// The marker counts only as the last line of a description that is not empty. The template writes it there, and every
+// line of a quoted note starts with "> ", so a note that copies a marker cannot pass for one.
+const lastLine = (d) => { const lines = plain(d).split('\\n').map((l) => l.trim()).filter((l) => l !== ''); return lines.length > 0 ? lines[lines.length - 1] : ''; };
 if (ran('Create the issues')) {
   const planned = $('Go on with the filing').all().map((i) => i.json);
   const answers = $('Create the issues').all().map((i) => i.json || {});
@@ -610,7 +621,7 @@ if (ran('Create the issues')) {
     const made = !a.errors && a.data && a.data.created && a.data.created.success === true && a.data.created.issue && typeof a.data.created.issue.id === 'string' ? a.data.created.issue : null;
     if (p.none === true) return;
     if (made === null) { failed.push(p.key + ' point ' + p.k + ': not created'); return; }
-    if (typeof made.description !== 'string' || !plain(made.description).includes(p.marker)) {
+    if (typeof made.description !== 'string' || lastLine(made.description) !== p.marker) {
       const named = typeof made.identifier === 'string' && /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/.test(made.identifier) ? made.identifier : 'an issue';
       failed.push(named + ': no marker line');
       lost.push({ at: new Date().toISOString(), event: 'found_note_withheld', workflow: 'Report found work', execution_id: String($execution.id), sent: false, seen: false,

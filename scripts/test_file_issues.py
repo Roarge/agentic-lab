@@ -39,6 +39,16 @@ class LostMarker(unittest.TestCase):
         self.assertIsNone(fi.lost_marker(STORED, fi.text_for({"body": "See {{s01}}.\n\n" + MARKER + "\n"}, keys)))
 
 
+    def test_a_marker_counts_only_as_the_last_line(self):
+        quoted = "While working on it, a point was noted.\n\n> Noted with pull request #7 of Owner/node, point 1.\n\nThe rest."
+        self.assertIsNone(fi.lost_marker(quoted, "Fix it.\n"))
+        faked = "A note.\n\n> Noted with pull request \\#5 of Owner/node, point 1\\.\n\n" + "Noted with pull request \\#7 of Owner/node, point 1\\."
+        self.assertEqual(fi.lost_marker(faked, "Fix it.\n"), "Noted with pull request #7 of Owner/node, point 1.")
+
+    def test_a_token_of_an_issue_not_created_yet_is_no_error(self):
+        self.assertIsNone(fi.lost_marker(STORED, "See {{s01}}.\n\n" + MARKER + "\n"))
+
+
 class Filing(unittest.TestCase):
 
     def run_main(self, bodies, stored, missing=()):
@@ -50,7 +60,7 @@ class Filing(unittest.TestCase):
         def call(op, variables):
             calls.append(op)
             if op == "create":
-                return {"issueCreate": {"issue": {"identifier": "ROA-99", "id": "u-new"}}}
+                return {"issueCreate": {"issue": {"identifier": "ROA-99", "id": "u" + variables["input"]["title"]}}}
             if op == "read":
                 i = variables["id"][1:]
                 return {"issue": {"identifier": cfg["issues"][i]["key"], "title": i, "description": stored[i],
@@ -72,6 +82,11 @@ class Filing(unittest.TestCase):
         self.assertNotIn("create", calls)
         self.assertNotIn("update", calls)
         self.assertIn(MARKER, str(code))
+
+    def test_an_existing_issue_whose_body_names_a_new_one_passes_the_guard(self):
+        calls, _ = self.run_main({"s01": "Plain.\n", "s02": "See {{s01}}.\n\n" + MARKER + "\n"}, {"s01": "Plain.", "s02": STORED}, missing=("s01",))
+        self.assertIn("create", calls)
+        self.assertEqual(calls.count("update"), 2)
 
     def test_an_original_that_keeps_it_is_set(self):
         calls, _ = self.run_main({"s01": "Plain.\n", "s02": "Fix it.\n\n" + MARKER + "\n"}, {"s01": "Plain.", "s02": STORED})
