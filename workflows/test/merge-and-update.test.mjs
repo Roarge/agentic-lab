@@ -292,7 +292,8 @@ for (const [label, written] of [['an error', { error: 'the table could not be wr
 const handBackWiring = missingEdges(F, [['Hand back?', 0, 'Note the hand-back'], ['Note the hand-back', 0, 'Write the hand-back'], ['Write the hand-back', 0, 'Check the hand-back row'],
   ['Check the hand-back row', 0, 'Move asked?'], ['Move asked?', 0, 'Hand back the issue'], ['Hand back the issue', 0, 'Read the move'], ['Move asked?', 1, 'Read the move'],
   ['Hand back?', 1, 'Stopped unnoticed?'], ['Read the move', 0, 'Comment now?'], ['Comment now?', 0, 'Comment on the hand-back'], ['Comment on the hand-back', 0, 'Note what Linear did'],
-  ['Comment now?', 1, 'Note what Linear did'], ['Write what Linear did', 0, 'Check what was written'], ['Check what was written', 0, 'Find ready issues']]);
+  ['Comment now?', 1, 'Note what Linear did'], ['Write what Linear did', 0, 'Check what was written'], ['Check what was written', 0, 'Give back the claim'],
+  ['Give back the claim', 0, 'Find ready issues']]);
 ok('the row is written and checked before Linear is asked, the move goes first, the comment only after it, and the answers go into a second row before an issue is taken',
   handBackWiring === '' && JSON.stringify(sources(F, 'Hand back the issue')) === JSON.stringify([['Move asked?', 0]])
   && JSON.stringify(sources(F, 'Comment on the hand-back')) === JSON.stringify([['Comment now?', 0]]), handBackWiring);
@@ -520,7 +521,7 @@ ok('the notices of stopped hand-backs are read once, after the earlier updates, 
   && readsNotices.executeOnce === true && readsNotices.onError === 'continueRegularOutput' && readsNotices.alwaysOutputData === true
   && runsThrough(F, 'Read earlier updates', 'Read the stop notices', 'Choose a hand-back'));
 ok('a stop to notice goes through the nodes of the notice of a third try, and its row before an issue is taken',
-  missingEdges(F, [['Hand back?', 1, 'Stopped unnoticed?'], ['Stopped unnoticed?', 0, 'Note the stopped hand-back'], ['Stopped unnoticed?', 1, 'Find ready issues']]) === ''
+  missingEdges(F, [['Hand back?', 1, 'Stopped unnoticed?'], ['Stopped unnoticed?', 0, 'Note the stopped hand-back'], ['Stopped unnoticed?', 1, 'Give back the claim']]) === ''
   && conditionText(F, 'Stopped unnoticed?') === '$json.stopped !== null');
 
 // ---- the row of an update comes before its report

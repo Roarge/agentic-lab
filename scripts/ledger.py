@@ -108,13 +108,17 @@ def main():
         if status != 200:
             sys.exit(f"status {status}: {json.dumps(body)}")
         held = body.get("held", [])
-        print(f"{len(held)} of {body['limit']} run slots held, a lease lasts {body['lease_minutes']} minutes, file {body['state']}")
+        # The claim of a hand-back holds no slot (D-154), so it is named apart and not counted as one.
+        slots = [lease for lease in held if lease.get("slot") is not False]
+        claims = len(held) - len(slots)
+        also = f", and {claims} claim(s) of a hand-back without a slot" if claims else ""
+        print(f"{len(slots)} of {body['limit']} run slots held{also}, a lease lasts {body['lease_minutes']} minutes, file {body['state']}")
         if body["state"] == "unreadable":
             print("no slot is given until a person has looked at slots.json in the control service's data directory, as the runbook says")
         elif body["state"] == "unwritable":
             print("no slot is given until the control service restarts, since its file of slots could not be written")
         for lease in held:
-            claim = " claimed" if lease["claimed"] else ""
+            claim = (" claimed" if lease["claimed"] else "") + (" no slot" if lease.get("slot") is False else "")
             print(f"{lease['since']}  until {lease['expires_at']}  {lease['holder']}  {lease['issue_key']}{claim}  {lease['stage']} {lease['source']}")
         return
     if len(args) == 2 and args[0] == "release-slot":

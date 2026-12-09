@@ -86,7 +86,7 @@ for (const [label, answer] of [
   ok('slots that cannot be read take nothing: ' + label, same(choose(linearAnswer(ready3), answer), []), shown(choose(linearAnswer(ready3), answer)));
 }
 const parsed = attempt(() => run(code('Parse configuration'), {}, [{ value: JSON.stringify(config) }])[0].json);
-ok('the issues In Progress are read more than the 16 slots there can be, so that one no slot claims is among them', String(parsed.find_ready && parsed.find_ready.query).includes(' busy: issues(first: 20, '),
+ok('the issues In Progress are read more than the 16 slots and 16 claims of a hand-back there can be, so that one nothing claims is among them', String(parsed.find_ready && parsed.find_ready.query).includes(' busy: issues(first: 40, '),
   String(parsed.find_ready && parsed.find_ready.query).slice(0, 300));
 ok('a replay takes its named issue whatever the slots say, and the take decides', keyOf(choose({ data: { issue: issueNode('ROA-11', 11) } }, { statusCode: 503 }, replayOf('write'))) === 'ROA-11'
   && keyOf(choose({ data: { issue: issueNode('ROA-11', 11) } }, slotsAnswer([lease('ROA-11')], 1), replayOf('write'))) === 'ROA-11');
@@ -236,9 +236,14 @@ const NEVER_EMPTY = {
   'Plan the settling spend': 'it always holds the settling run',
   'Close the budget': 'it gives { none: true } when there is nothing to close',
   'Check the row': 'it passes on what Write run log gave, an insert that always gives an item',
+  'Check the notice': 'it passes on the one row of Note what Linear did, or the one row the look made for a stop',
 };
-const emptyEnds = [...afterTake].filter((n) => !RELEASES.includes(n)).flatMap((n) => {
+// The claim of a hand-back is a take too (D-154), so the same holds between it and the release of the claim.
+const CLAIM_RELEASES = ['Give back the claim', 'Give back the claim quietly'];
+const afterClaim = reach(['Claim the hand-back'], (n) => CLAIM_RELEASES.includes(n));
+const emptyEndsOf = (span, releases) => [...span].filter((n) => !releases.includes(n)).flatMap((n) => {
   const x = g.node(n);
+  if (!x) return [n + ': no such node'];
   if (x.type === 'n8n-nodes-base.dataTable') return x.parameters.operation === 'insert' || x.alwaysOutputData === true ? [] : [n + ': a ' + x.parameters.operation + ' that may give no item'];
   if (x.type !== 'n8n-nodes-base.code') return [];
   const top = String(x.parameters.jsCode).split('\n').filter((l) => /^(if \(.*\) )?return\b/.test(l));
@@ -246,7 +251,11 @@ const emptyEnds = [...afterTake].filter((n) => !RELEASES.includes(n)).flatMap((n
   if (top.some((l) => /^return\b(?!\s*\[)/.test(l)) && !NEVER_EMPTY[n]) return [n + ': returns a list it builds, which may be empty'];
   return [];
 });
+const emptyEnds = emptyEndsOf(afterTake, RELEASES);
 ok('no node between a take and its release can end the execution by giving no item', emptyEnds.length === 0, shown(emptyEnds));
+const claimEmptyEnds = emptyEndsOf(afterClaim, CLAIM_RELEASES);
+ok('nor between the claim of a hand-back and its release, which spans every node of the hand-back', has(F, 'Claim the hand-back') && afterClaim.has('Write what Linear did')
+  && afterClaim.has('Write the hand-back notice') && claimEmptyEnds.length === 0, shown([afterClaim.size, claimEmptyEnds]));
 const close = attempt(() => run(code('Close the budget'), { 'Build the record': { row: {} } }, [{}]).map((i) => i.json));
 ok('Close the budget gives an item when there is nothing to close', Array.isArray(close) && close.length === 1 && close[0].none === true, shown(close));
 const spendConfig = { models: { 'claude-haiku-5-5': { provider: 'anthropic', prices: { input: 1, output: 5 } }, 'claude-opus-5-5': { provider: 'anthropic', prices: { input: 5, output: 25 } },
