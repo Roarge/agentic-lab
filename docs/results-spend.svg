@@ -1,0 +1,489 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="1530" viewBox="0 0 760 1530" role="img" aria-labelledby="t d">
+<title id="t">Live spend on each issue, by stage, USD</title>
+<desc id="d">One bar for each of the 69 issues with live spend in the Run log, 2026-12-04 to 2026-12-09, the dearest first. Each bar is split into the gate, planning, writing, bringing a pull request up to date and review. USD 123.9730 in all.</desc>
+<style>svg{font-family:system-ui,-apple-system,'Segoe UI',sans-serif}.bg{fill:#ffffff}.ink{fill:#191919}.soft{fill:#666666}.grid{stroke:#e5e5e5;stroke-width:1}.base{stroke:#999999;stroke-width:1}.s0{fill:#257de0}.s1{fill:#f47230}.s2{fill:#00b894}.s3{fill:#f2a600}.s4{fill:#ee7fac}@media (prefers-color-scheme:dark){.bg{fill:#191919}.ink{fill:#efefef}.soft{fill:#9c9c9c}.grid{stroke:#333333}.base{stroke:#666666}.s0{fill:#338ced}.s1{fill:#e76624}.s2{fill:#00a888}.s3{fill:#d28e05}.s4{fill:#e24d8b}}</style>
+<rect class="bg" width="760" height="1530"/>
+<text class="ink" x="16" y="28" font-size="15" font-weight="600">Live spend on each issue, by stage, USD</text>
+<text class="soft" x="16" y="48" font-size="12">69 issues, 2026-12-04 to 2026-12-09, USD 123.97 in all. From the Run log in records/, written by npm run results.</text>
+<rect class="s0" x="16" y="62" width="10" height="10" rx="2"/><text class="ink" x="30" y="71" font-size="12">Gate</text>
+<rect class="s1" x="74" y="62" width="10" height="10" rx="2"/><text class="ink" x="88" y="71" font-size="12">Planning</text>
+<rect class="s2" x="159" y="62" width="10" height="10" rx="2"/><text class="ink" x="173" y="71" font-size="12">Writing</text>
+<rect class="s3" x="237" y="62" width="10" height="10" rx="2"/><text class="ink" x="251" y="71" font-size="12">Bringing up to date</text>
+<rect class="s4" x="394" y="62" width="10" height="10" rx="2"/><text class="ink" x="408" y="71" font-size="12">Review</text>
+<line class="grid" x1="78" y1="86" x2="78" y2="1472"/>
+<text class="soft" x="78" y="1488" font-size="11" text-anchor="middle">0</text>
+<line class="grid" x1="203.2" y1="86" x2="203.2" y2="1472"/>
+<text class="soft" x="203.2" y="1488" font-size="11" text-anchor="middle">2</text>
+<line class="grid" x1="328.4" y1="86" x2="328.4" y2="1472"/>
+<text class="soft" x="328.4" y="1488" font-size="11" text-anchor="middle">4</text>
+<line class="grid" x1="453.6" y1="86" x2="453.6" y2="1472"/>
+<text class="soft" x="453.6" y="1488" font-size="11" text-anchor="middle">6</text>
+<line class="grid" x1="578.8" y1="86" x2="578.8" y2="1472"/>
+<text class="soft" x="578.8" y="1488" font-size="11" text-anchor="middle">8</text>
+<line class="grid" x1="704" y1="86" x2="704" y2="1472"/>
+<text class="soft" x="704" y="1488" font-size="11" text-anchor="middle">10</text>
+<g><title>ROA-28: USD 9.6441. Gate 0.0011, Planning 8.1435, Writing 0.4454, Review 1.0540.</title>
+<text class="ink" x="70" y="102" font-size="11" text-anchor="end">ROA-28</text>
+<rect class="s1" x="78" y="92" width="507.8" height="12"/>
+<rect class="s2" x="587.8" y="92" width="25.9" height="12"/>
+<path class="s4" d="M615.7 92h62a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-62z"/>
+<text class="soft" x="687.7" y="102" font-size="11">9.64</text>
+</g>
+<g><title>ROA-35: USD 6.0977. Gate 0.0028, Planning 4.0676, Writing 0.4136, Review 1.6137.</title>
+<text class="ink" x="70" y="122" font-size="11" text-anchor="end">ROA-35</text>
+<rect class="s1" x="78" y="112" width="252.6" height="12"/>
+<rect class="s2" x="332.6" y="112" width="23.9" height="12"/>
+<path class="s4" d="M358.5 112h97a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-97z"/>
+<text class="soft" x="465.7" y="122" font-size="11">6.10</text>
+</g>
+<g><title>ROA-27: USD 5.2506. Gate 0.0074, Planning 3.0082, Writing 0.2275, Bringing up to date 0.0164, Review 1.9912.</title>
+<text class="ink" x="70" y="142" font-size="11" text-anchor="end">ROA-27</text>
+<rect class="s1" x="78" y="132" width="186.3" height="12"/>
+<rect class="s2" x="266.3" y="132" width="12.2" height="12"/>
+<rect class="s3" x="280.5" y="132" width="1" height="12"/>
+<path class="s4" d="M281.6 132h120.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-120.7z"/>
+<text class="soft" x="412.7" y="142" font-size="11">5.25</text>
+</g>
+<g><title>ROA-30: USD 4.5502. Gate 0.0017, Planning 2.8941, Writing 1.3721, Bringing up to date 0.0066, Review 0.2757.</title>
+<text class="ink" x="70" y="162" font-size="11" text-anchor="end">ROA-30</text>
+<rect class="s1" x="78" y="152" width="179.2" height="12"/>
+<rect class="s2" x="259.2" y="152" width="83.9" height="12"/>
+<path class="s4" d="M345.1 152h13.3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-13.3z"/>
+<text class="soft" x="368.8" y="162" font-size="11">4.55</text>
+</g>
+<g><title>ROA-32: USD 3.9500. Gate 0.0023, Planning 3.1046, Writing 0.4655, Review 0.3775.</title>
+<text class="ink" x="70" y="182" font-size="11" text-anchor="end">ROA-32</text>
+<rect class="s1" x="78" y="172" width="192.4" height="12"/>
+<rect class="s2" x="272.4" y="172" width="27.1" height="12"/>
+<path class="s4" d="M301.5 172h19.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-19.6z"/>
+<text class="soft" x="331.3" y="182" font-size="11">3.95</text>
+</g>
+<g><title>ROA-33: USD 3.6526. Gate 0.0009, Planning 3.0492, Writing 0.2732, Review 0.3293.</title>
+<text class="ink" x="70" y="202" font-size="11" text-anchor="end">ROA-33</text>
+<rect class="s1" x="78" y="192" width="188.9" height="12"/>
+<rect class="s2" x="268.9" y="192" width="15.1" height="12"/>
+<path class="s4" d="M286 192h16.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-16.6z"/>
+<text class="soft" x="312.7" y="202" font-size="11">3.65</text>
+</g>
+<g><title>ROA-75: USD 3.5599. Gate 0.0012, Planning 3.3031, Writing 0.0982, Review 0.1575.</title>
+<text class="ink" x="70" y="222" font-size="11" text-anchor="end">ROA-75</text>
+<rect class="s1" x="78" y="212" width="204.8" height="12"/>
+<rect class="s2" x="284.8" y="212" width="4.1" height="12"/>
+<path class="s4" d="M290.9 212h5.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.9z"/>
+<text class="soft" x="306.8" y="222" font-size="11">3.56</text>
+</g>
+<g><title>ROA-85: USD 3.5067. Gate 0.0025, Planning 2.9754, Writing 0.0344, Review 0.4944.</title>
+<text class="ink" x="70" y="242" font-size="11" text-anchor="end">ROA-85</text>
+<rect class="s1" x="78" y="232" width="184.3" height="12"/>
+<rect class="s2" x="264.3" y="232" width="1" height="12"/>
+<path class="s4" d="M266.4 232h26.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-26.9z"/>
+<text class="soft" x="303.5" y="242" font-size="11">3.51</text>
+</g>
+<g><title>ROA-14: USD 3.3928. Gate 0.0040, Planning 3.0184, Writing 0.0472, Bringing up to date 0.0205, Review 0.3027.</title>
+<text class="ink" x="70" y="262" font-size="11" text-anchor="end">ROA-14</text>
+<rect class="s1" x="78" y="252" width="187" height="12"/>
+<rect class="s2" x="267" y="252" width="1" height="12"/>
+<rect class="s3" x="269.9" y="252" width="1" height="12"/>
+<path class="s4" d="M271.2 252h14.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-14.9z"/>
+<text class="soft" x="296.4" y="262" font-size="11">3.39</text>
+</g>
+<g><title>ROA-20: USD 2.7097. Gate 0.0014, Planning 1.5706, Writing 0.9326, Review 0.2051.</title>
+<text class="ink" x="70" y="282" font-size="11" text-anchor="end">ROA-20</text>
+<rect class="s1" x="78" y="272" width="96.3" height="12"/>
+<rect class="s2" x="176.3" y="272" width="56.4" height="12"/>
+<path class="s4" d="M234.7 272h8.8a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-8.8z"/>
+<text class="soft" x="253.6" y="282" font-size="11">2.71</text>
+</g>
+<g><title>ROA-11: USD 2.4399. Gate 0.0046, Planning 2.1686, Writing 0.1920, Review 0.0747.</title>
+<text class="ink" x="70" y="302" font-size="11" text-anchor="end">ROA-11</text>
+<rect class="s1" x="78" y="292" width="133.8" height="12"/>
+<rect class="s2" x="213.8" y="292" width="10" height="12"/>
+<path class="s4" d="M225.8 292h0.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.7z"/>
+<text class="soft" x="236.7" y="302" font-size="11">2.44</text>
+</g>
+<g><title>ROA-81: USD 2.3471. Gate 0.0022, Planning 1.2967, Writing 0.0742, Review 0.9740.</title>
+<text class="ink" x="70" y="322" font-size="11" text-anchor="end">ROA-81</text>
+<rect class="s1" x="78" y="312" width="79.2" height="12"/>
+<rect class="s2" x="159.2" y="312" width="2.6" height="12"/>
+<path class="s4" d="M163.8 312h57a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-57z"/>
+<text class="soft" x="230.9" y="322" font-size="11">2.35</text>
+</g>
+<g><title>ROA-22: USD 2.3046. Gate 0.0016, Planning 2.1248, Writing 0.0856, Review 0.0926.</title>
+<text class="ink" x="70" y="342" font-size="11" text-anchor="end">ROA-22</text>
+<rect class="s1" x="78" y="332" width="131" height="12"/>
+<rect class="s2" x="211" y="332" width="3.4" height="12"/>
+<path class="s4" d="M216.4 332h1.8a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-1.8z"/>
+<text class="soft" x="228.3" y="342" font-size="11">2.30</text>
+</g>
+<g><title>ROA-83: USD 2.2037. Gate 0.0016, Planning 1.9508, Writing 0.0641, Review 0.1872.</title>
+<text class="ink" x="70" y="362" font-size="11" text-anchor="end">ROA-83</text>
+<rect class="s1" x="78" y="352" width="120.1" height="12"/>
+<rect class="s2" x="200.1" y="352" width="2" height="12"/>
+<path class="s4" d="M204.1 352h7.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-7.7z"/>
+<text class="soft" x="222" y="362" font-size="11">2.20</text>
+</g>
+<g><title>ROA-97: USD 2.1330. Gate 0.0008, Planning 1.2866, Writing 0.0688, Review 0.7767.</title>
+<text class="ink" x="70" y="382" font-size="11" text-anchor="end">ROA-97</text>
+<rect class="s1" x="78" y="372" width="78.5" height="12"/>
+<rect class="s2" x="158.5" y="372" width="2.3" height="12"/>
+<path class="s4" d="M162.8 372h44.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-44.6z"/>
+<text class="soft" x="217.5" y="382" font-size="11">2.13</text>
+</g>
+<g><title>ROA-84: USD 2.0543. Gate 0.0009, Planning 1.4951, Writing 0.0382, Review 0.5202.</title>
+<text class="ink" x="70" y="402" font-size="11" text-anchor="end">ROA-84</text>
+<rect class="s1" x="78" y="392" width="91.6" height="12"/>
+<rect class="s2" x="171.6" y="392" width="1" height="12"/>
+<path class="s4" d="M174 392h28.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-28.6z"/>
+<text class="soft" x="212.6" y="402" font-size="11">2.05</text>
+</g>
+<g><title>ROA-18: USD 2.0489. Gate 0.0009, Planning 1.7500, Writing 0.1917, Review 0.1064.</title>
+<text class="ink" x="70" y="422" font-size="11" text-anchor="end">ROA-18</text>
+<rect class="s1" x="78" y="412" width="107.5" height="12"/>
+<rect class="s2" x="187.5" y="412" width="10" height="12"/>
+<path class="s4" d="M199.5 412h2.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-2.7z"/>
+<text class="soft" x="212.3" y="422" font-size="11">2.05</text>
+</g>
+<g><title>ROA-34: USD 2.0283. Gate 0.0024, Planning 1.5415, Writing 0.0577, Review 0.4267.</title>
+<text class="ink" x="70" y="442" font-size="11" text-anchor="end">ROA-34</text>
+<rect class="s1" x="78" y="432" width="94.5" height="12"/>
+<rect class="s2" x="174.5" y="432" width="1.6" height="12"/>
+<path class="s4" d="M178.1 432h22.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-22.7z"/>
+<text class="soft" x="211" y="442" font-size="11">2.03</text>
+</g>
+<g><title>ROA-21: USD 1.9796. Gate 0.0009, Planning 1.8353, Writing 0.0420, Review 0.1014.</title>
+<text class="ink" x="70" y="462" font-size="11" text-anchor="end">ROA-21</text>
+<rect class="s1" x="78" y="452" width="112.9" height="12"/>
+<rect class="s2" x="192.9" y="452" width="1" height="12"/>
+<path class="s4" d="M195.5 452h2.3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-2.3z"/>
+<text class="soft" x="207.9" y="462" font-size="11">1.98</text>
+</g>
+<g><title>ROA-8: USD 1.9018. Gate 0.0013, Planning 1.7739, Writing 0.0439, Review 0.0827.</title>
+<text class="ink" x="70" y="482" font-size="11" text-anchor="end">ROA-8</text>
+<rect class="s1" x="78" y="472" width="109" height="12"/>
+<rect class="s2" x="189" y="472" width="1" height="12"/>
+<path class="s4" d="M191.8 472h1.2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-1.2z"/>
+<text class="soft" x="203.1" y="482" font-size="11">1.90</text>
+</g>
+<g><title>ROA-77: USD 1.8980. Gate 0.0006, Planning 1.7398, Writing 0.0117, Review 0.1458.</title>
+<text class="ink" x="70" y="502" font-size="11" text-anchor="end">ROA-77</text>
+<rect class="s1" x="78" y="492" width="106.9" height="12"/>
+<path class="s4" d="M186.9 492h5.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.1z"/>
+<text class="soft" x="202.8" y="502" font-size="11">1.90</text>
+</g>
+<g><title>ROA-23: USD 1.8283. Gate 0.0008, Planning 1.6474, Writing 0.0979, Review 0.0822.</title>
+<text class="ink" x="70" y="522" font-size="11" text-anchor="end">ROA-23</text>
+<rect class="s1" x="78" y="512" width="101.1" height="12"/>
+<rect class="s2" x="181.1" y="512" width="4.1" height="12"/>
+<path class="s4" d="M187.3 512h1.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-1.1z"/>
+<text class="soft" x="198.5" y="522" font-size="11">1.83</text>
+</g>
+<g><title>ROA-26: USD 1.8173. Gate 0.0008, Planning 1.5732, Writing 0.1295, Review 0.1138.</title>
+<text class="ink" x="70" y="542" font-size="11" text-anchor="end">ROA-26</text>
+<rect class="s1" x="78" y="532" width="96.5" height="12"/>
+<rect class="s2" x="176.5" y="532" width="6.1" height="12"/>
+<path class="s4" d="M184.6 532h3.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-3.1z"/>
+<text class="soft" x="197.8" y="542" font-size="11">1.82</text>
+</g>
+<g><title>ROA-7: USD 1.7683. Gate 0.0031, Planning 1.6515, Writing 0.0374, Review 0.0764.</title>
+<text class="ink" x="70" y="562" font-size="11" text-anchor="end">ROA-7</text>
+<rect class="s1" x="78" y="552" width="101.4" height="12"/>
+<rect class="s2" x="181.4" y="552" width="1" height="12"/>
+<path class="s4" d="M183.7 552h0.8a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.8z"/>
+<text class="soft" x="194.7" y="562" font-size="11">1.77</text>
+</g>
+<g><title>ROA-29: USD 1.7576. Gate 0.0008, Planning 1.4201, Writing 0.2175, Review 0.1192.</title>
+<text class="ink" x="70" y="582" font-size="11" text-anchor="end">ROA-29</text>
+<rect class="s1" x="78" y="572" width="86.9" height="12"/>
+<rect class="s2" x="166.9" y="572" width="11.6" height="12"/>
+<path class="s4" d="M180.5 572h3.5a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-3.5z"/>
+<text class="soft" x="194" y="582" font-size="11">1.76</text>
+</g>
+<g><title>ROA-89: USD 1.7318. Gate 0.0028, Planning 1.3390, Writing 0.0219, Review 0.3682.</title>
+<text class="ink" x="70" y="602" font-size="11" text-anchor="end">ROA-89</text>
+<rect class="s1" x="78" y="592" width="81.8" height="12"/>
+<rect class="s2" x="161.8" y="592" width="1" height="12"/>
+<path class="s4" d="M163.2 592h19a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-19z"/>
+<text class="soft" x="192.4" y="602" font-size="11">1.73</text>
+</g>
+<g><title>ROA-78: USD 1.6798. Gate 0.0008, Planning 1.3488, Writing 0.0143, Review 0.3159.</title>
+<text class="ink" x="70" y="622" font-size="11" text-anchor="end">ROA-78</text>
+<rect class="s1" x="78" y="612" width="82.4" height="12"/>
+<path class="s4" d="M162.4 612h15.8a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-15.8z"/>
+<text class="soft" x="189.2" y="622" font-size="11">1.68</text>
+</g>
+<g><title>ROA-25: USD 1.6041. Gate 0.0012, Planning 1.4702, Writing 0.0372, Review 0.0955.</title>
+<text class="ink" x="70" y="642" font-size="11" text-anchor="end">ROA-25</text>
+<rect class="s1" x="78" y="632" width="90" height="12"/>
+<rect class="s2" x="170" y="632" width="1" height="12"/>
+<path class="s4" d="M172.4 632h2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-2z"/>
+<text class="soft" x="184.4" y="642" font-size="11">1.60</text>
+</g>
+<g><title>ROA-24: USD 1.5340. Gate 0.0007, Planning 1.4280, Writing 0.0335, Review 0.0719.</title>
+<text class="ink" x="70" y="662" font-size="11" text-anchor="end">ROA-24</text>
+<rect class="s1" x="78" y="652" width="87.4" height="12"/>
+<rect class="s2" x="167.4" y="652" width="1" height="12"/>
+<path class="s4" d="M169.5 652h0.5a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.5z"/>
+<text class="soft" x="180" y="662" font-size="11">1.53</text>
+</g>
+<g><title>ROA-68: USD 1.5275. Gate 0.0006, Planning 1.2973, Writing 0.0300, Bringing up to date 0.0101, Review 0.1896.</title>
+<text class="ink" x="70" y="682" font-size="11" text-anchor="end">ROA-68</text>
+<rect class="s1" x="78" y="672" width="79.2" height="12"/>
+<rect class="s2" x="159.2" y="672" width="1" height="12"/>
+<path class="s4" d="M161.1 672h7.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-7.9z"/>
+<text class="soft" x="179.6" y="682" font-size="11">1.53</text>
+</g>
+<g><title>ROA-36: USD 1.4987. Gate 0.0006, Planning 0.9835, Writing 0.0314, Review 0.4832.</title>
+<text class="ink" x="70" y="702" font-size="11" text-anchor="end">ROA-36</text>
+<rect class="s1" x="78" y="692" width="59.6" height="12"/>
+<rect class="s2" x="139.6" y="692" width="1" height="12"/>
+<path class="s4" d="M141.5 692h26.2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-26.2z"/>
+<text class="soft" x="177.8" y="702" font-size="11">1.50</text>
+</g>
+<g><title>ROA-71: USD 1.4818. Gate 0.0006, Planning 1.3431, Writing 0.0440, Review 0.0941.</title>
+<text class="ink" x="70" y="722" font-size="11" text-anchor="end">ROA-71</text>
+<rect class="s1" x="78" y="712" width="82.1" height="12"/>
+<rect class="s2" x="162.1" y="712" width="1" height="12"/>
+<path class="s4" d="M164.8 712h1.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-1.9z"/>
+<text class="soft" x="176.8" y="722" font-size="11">1.48</text>
+</g>
+<g><title>ROA-101: USD 1.4780. Gate 0.0008, Planning 1.2055, Writing 0.0180, Review 0.2538.</title>
+<text class="ink" x="70" y="742" font-size="11" text-anchor="end">ROA-101</text>
+<rect class="s1" x="78" y="732" width="73.5" height="12"/>
+<rect class="s2" x="153.5" y="732" width="1" height="12"/>
+<path class="s4" d="M154.6 732h11.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-11.9z"/>
+<text class="soft" x="176.5" y="742" font-size="11">1.48</text>
+</g>
+<g><title>ROA-102: USD 1.3929. Gate 0.0007, Planning 1.1645, Writing 0.0166, Review 0.2111.</title>
+<text class="ink" x="70" y="762" font-size="11" text-anchor="end">ROA-102</text>
+<rect class="s1" x="78" y="752" width="70.9" height="12"/>
+<rect class="s2" x="150.9" y="752" width="1" height="12"/>
+<path class="s4" d="M151.9 752h9.2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-9.2z"/>
+<text class="soft" x="171.2" y="762" font-size="11">1.39</text>
+</g>
+<g><title>ROA-79: USD 1.3892. Gate 0.0009, Planning 1.1099, Writing 0.0247, Review 0.2538.</title>
+<text class="ink" x="70" y="782" font-size="11" text-anchor="end">ROA-79</text>
+<rect class="s1" x="78" y="772" width="67.5" height="12"/>
+<rect class="s2" x="147.5" y="772" width="1" height="12"/>
+<path class="s4" d="M149 772h11.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-11.9z"/>
+<text class="soft" x="171" y="782" font-size="11">1.39</text>
+</g>
+<g><title>ROA-93: USD 1.3546. Gate 0.0010, Planning 1.0437, Writing 0.0215, Review 0.2884.</title>
+<text class="ink" x="70" y="802" font-size="11" text-anchor="end">ROA-93</text>
+<rect class="s1" x="78" y="792" width="63.3" height="12"/>
+<rect class="s2" x="143.3" y="792" width="1" height="12"/>
+<path class="s4" d="M144.7 792h14.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-14.1z"/>
+<text class="soft" x="168.8" y="802" font-size="11">1.35</text>
+</g>
+<g><title>ROA-12: USD 1.3312. Gate 0.0008, Planning 1.2177, Writing 0.0372, Review 0.0756.</title>
+<text class="ink" x="70" y="822" font-size="11" text-anchor="end">ROA-12</text>
+<rect class="s1" x="78" y="812" width="74.2" height="12"/>
+<rect class="s2" x="154.2" y="812" width="1" height="12"/>
+<path class="s4" d="M156.6 812h0.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.7z"/>
+<text class="soft" x="167.3" y="822" font-size="11">1.33</text>
+</g>
+<g><title>ROA-31: USD 1.3213. Gate 0.0006, Planning 1.2125, Writing 0.0408, Review 0.0674.</title>
+<text class="ink" x="70" y="842" font-size="11" text-anchor="end">ROA-31</text>
+<rect class="s1" x="78" y="832" width="73.9" height="12"/>
+<rect class="s2" x="153.9" y="832" width="1" height="12"/>
+<path class="s4" d="M156.5 832h0.2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.2z"/>
+<text class="soft" x="166.7" y="842" font-size="11">1.32</text>
+</g>
+<g><title>ROA-91: USD 1.2846. Gate 0.0009, Planning 1.0657, Writing 0.0252, Review 0.1928.</title>
+<text class="ink" x="70" y="862" font-size="11" text-anchor="end">ROA-91</text>
+<rect class="s1" x="78" y="852" width="64.7" height="12"/>
+<rect class="s2" x="144.7" y="852" width="1" height="12"/>
+<path class="s4" d="M146.3 852h8.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-8.1z"/>
+<text class="soft" x="164.4" y="862" font-size="11">1.28</text>
+</g>
+<g><title>ROA-13: USD 1.2788. Gate 0.0006, Planning 1.1603, Writing 0.0429, Review 0.0750.</title>
+<text class="ink" x="70" y="882" font-size="11" text-anchor="end">ROA-13</text>
+<rect class="s1" x="78" y="872" width="70.6" height="12"/>
+<rect class="s2" x="150.6" y="872" width="1" height="12"/>
+<path class="s4" d="M153.3 872h0.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-0.7z"/>
+<text class="soft" x="164.1" y="882" font-size="11">1.28</text>
+</g>
+<g><title>ROA-67: USD 1.2719. Gate 0.0005, Planning 1.2080, Writing 0.0167, Review 0.0468.</title>
+<text class="ink" x="70" y="902" font-size="11" text-anchor="end">ROA-67</text>
+<rect class="s1" x="78" y="892" width="73.6" height="12"/>
+<rect class="s2" x="153.6" y="892" width="1" height="12"/>
+<rect class="s4" x="154.7" y="892" width="2.9" height="12"/>
+<text class="soft" x="163.6" y="902" font-size="11">1.27</text>
+</g>
+<g><title>ROA-72: USD 1.2592. Gate 0.0006, Planning 1.2049, Writing 0.0162, Review 0.0376.</title>
+<text class="ink" x="70" y="922" font-size="11" text-anchor="end">ROA-72</text>
+<rect class="s1" x="78" y="912" width="73.4" height="12"/>
+<rect class="s2" x="153.4" y="912" width="1" height="12"/>
+<rect class="s4" x="154.4" y="912" width="2.4" height="12"/>
+<text class="soft" x="162.8" y="922" font-size="11">1.26</text>
+</g>
+<g><title>ROA-94: USD 1.2444. Gate 0.0006, Planning 1.0897, Writing 0.0140, Review 0.1401.</title>
+<text class="ink" x="70" y="942" font-size="11" text-anchor="end">ROA-94</text>
+<rect class="s1" x="78" y="932" width="66.2" height="12"/>
+<path class="s4" d="M146.2 932h4.8a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-4.8z"/>
+<text class="soft" x="161.9" y="942" font-size="11">1.24</text>
+</g>
+<g><title>ROA-80: USD 1.2354. Gate 0.0007, Planning 1.0199, Writing 0.0151, Review 0.1996.</title>
+<text class="ink" x="70" y="962" font-size="11" text-anchor="end">ROA-80</text>
+<rect class="s1" x="78" y="952" width="61.8" height="12"/>
+<path class="s4" d="M141.8 952h8.5a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-8.5z"/>
+<text class="soft" x="161.3" y="962" font-size="11">1.24</text>
+</g>
+<g><title>ROA-82: USD 1.1508. Gate 0.0007, Planning 0.9324, Writing 0.0152, Review 0.2025.</title>
+<text class="ink" x="70" y="982" font-size="11" text-anchor="end">ROA-82</text>
+<rect class="s1" x="78" y="972" width="56.4" height="12"/>
+<path class="s4" d="M136.4 972h8.7a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-8.7z"/>
+<text class="soft" x="156" y="982" font-size="11">1.15</text>
+</g>
+<g><title>ROA-74: USD 1.1328. Gate 0.0006, Planning 1.0623, Writing 0.0223, Review 0.0476.</title>
+<text class="ink" x="70" y="1002" font-size="11" text-anchor="end">ROA-74</text>
+<rect class="s1" x="78" y="992" width="64.5" height="12"/>
+<rect class="s2" x="144.5" y="992" width="1" height="12"/>
+<rect class="s4" x="145.9" y="992" width="3" height="12"/>
+<text class="soft" x="154.9" y="1002" font-size="11">1.13</text>
+</g>
+<g><title>ROA-16: USD 1.0742. Gate 0.0016, Planning 0.8494, Writing 0.0690, Review 0.1541.</title>
+<text class="ink" x="70" y="1022" font-size="11" text-anchor="end">ROA-16</text>
+<rect class="s1" x="78" y="1012" width="51.2" height="12"/>
+<rect class="s2" x="131.2" y="1012" width="2.3" height="12"/>
+<path class="s4" d="M135.5 1012h5.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.6z"/>
+<text class="soft" x="151.2" y="1022" font-size="11">1.07</text>
+</g>
+<g><title>ROA-87: USD 1.0661. Gate 0.0008, Planning 0.9303, Writing 0.0086, Review 0.1265.</title>
+<text class="ink" x="70" y="1042" font-size="11" text-anchor="end">ROA-87</text>
+<rect class="s1" x="78" y="1032" width="56.2" height="12"/>
+<path class="s4" d="M136.2 1032h3.9a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-3.9z"/>
+<text class="soft" x="150.7" y="1042" font-size="11">1.07</text>
+</g>
+<g><title>ROA-90: USD 1.0549. Gate 0.0013, Planning 0.9020, Writing 0.0140, Review 0.1375.</title>
+<text class="ink" x="70" y="1062" font-size="11" text-anchor="end">ROA-90</text>
+<rect class="s1" x="78" y="1052" width="54.5" height="12"/>
+<path class="s4" d="M134.5 1052h4.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-4.6z"/>
+<text class="soft" x="150" y="1062" font-size="11">1.05</text>
+</g>
+<g><title>ROA-98: USD 1.0500. Gate 0.0006, Planning 0.8839, Writing 0.0121, Review 0.1534.</title>
+<text class="ink" x="70" y="1082" font-size="11" text-anchor="end">ROA-98</text>
+<rect class="s1" x="78" y="1072" width="53.3" height="12"/>
+<path class="s4" d="M133.3 1072h5.6a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.6z"/>
+<text class="soft" x="149.7" y="1082" font-size="11">1.05</text>
+</g>
+<g><title>ROA-92: USD 1.0491. Gate 0.0006, Planning 0.8898, Writing 0.0089, Review 0.1497.</title>
+<text class="ink" x="70" y="1102" font-size="11" text-anchor="end">ROA-92</text>
+<rect class="s1" x="78" y="1092" width="53.7" height="12"/>
+<path class="s4" d="M133.7 1092h5.4a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.4z"/>
+<text class="soft" x="149.7" y="1102" font-size="11">1.05</text>
+</g>
+<g><title>ROA-96: USD 1.0388. Gate 0.0009, Planning 0.9147, Writing 0.0117, Review 0.1114.</title>
+<text class="ink" x="70" y="1122" font-size="11" text-anchor="end">ROA-96</text>
+<rect class="s1" x="78" y="1112" width="55.3" height="12"/>
+<path class="s4" d="M135.3 1112h3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-3z"/>
+<text class="soft" x="149" y="1122" font-size="11">1.04</text>
+</g>
+<g><title>ROA-69: USD 1.0313. Gate 0.0007, Planning 0.9675, Writing 0.0162, Review 0.0469.</title>
+<text class="ink" x="70" y="1142" font-size="11" text-anchor="end">ROA-69</text>
+<rect class="s1" x="78" y="1132" width="58.6" height="12"/>
+<rect class="s2" x="138.6" y="1132" width="1" height="12"/>
+<rect class="s4" x="139.6" y="1132" width="2.9" height="12"/>
+<text class="soft" x="148.6" y="1142" font-size="11">1.03</text>
+</g>
+<g><title>ROA-76: USD 1.0208. Gate 0.0005, Planning 0.8569, Writing 0.0173, Review 0.1460.</title>
+<text class="ink" x="70" y="1162" font-size="11" text-anchor="end">ROA-76</text>
+<rect class="s1" x="78" y="1152" width="51.6" height="12"/>
+<rect class="s2" x="131.6" y="1152" width="1" height="12"/>
+<path class="s4" d="M132.7 1152h5.1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.1z"/>
+<text class="soft" x="147.9" y="1162" font-size="11">1.02</text>
+</g>
+<g><title>ROA-86: USD 0.9895. Gate 0.0009, Planning 0.7585, Writing 0.0176, Review 0.2126.</title>
+<text class="ink" x="70" y="1182" font-size="11" text-anchor="end">ROA-86</text>
+<rect class="s1" x="78" y="1172" width="45.5" height="12"/>
+<rect class="s2" x="125.5" y="1172" width="1" height="12"/>
+<path class="s4" d="M126.6 1172h9.3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-9.3z"/>
+<text class="soft" x="145.9" y="1182" font-size="11">0.99</text>
+</g>
+<g><title>ROA-70: USD 0.9780. Gate 0.0008, Planning 0.9036, Writing 0.0147, Review 0.0588.</title>
+<text class="ink" x="70" y="1202" font-size="11" text-anchor="end">ROA-70</text>
+<rect class="s1" x="78" y="1192" width="54.6" height="12"/>
+<rect class="s4" x="134.6" y="1192" width="3.7" height="12"/>
+<text class="soft" x="145.2" y="1202" font-size="11">0.98</text>
+</g>
+<g><title>ROA-19: USD 0.9684. Gate 0.0008, Planning 0.8563, Writing 0.0322, Review 0.0791.</title>
+<text class="ink" x="70" y="1222" font-size="11" text-anchor="end">ROA-19</text>
+<rect class="s1" x="78" y="1212" width="51.6" height="12"/>
+<rect class="s2" x="131.6" y="1212" width="1" height="12"/>
+<path class="s4" d="M133.6 1212h1a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-1z"/>
+<text class="soft" x="144.6" y="1222" font-size="11">0.97</text>
+</g>
+<g><title>ROA-88: USD 0.9004. Gate 0.0006, Planning 0.7325, Writing 0.0183, Review 0.1490.</title>
+<text class="ink" x="70" y="1242" font-size="11" text-anchor="end">ROA-88</text>
+<rect class="s1" x="78" y="1232" width="43.9" height="12"/>
+<rect class="s2" x="123.9" y="1232" width="1" height="12"/>
+<path class="s4" d="M125 1232h5.3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-5.3z"/>
+<text class="soft" x="140.4" y="1242" font-size="11">0.90</text>
+</g>
+<g><title>ROA-15: USD 0.8671. Gate 0.0005, Planning 0.7900, Writing 0.0212, Review 0.0554.</title>
+<text class="ink" x="70" y="1262" font-size="11" text-anchor="end">ROA-15</text>
+<rect class="s1" x="78" y="1252" width="47.5" height="12"/>
+<rect class="s2" x="127.5" y="1252" width="1" height="12"/>
+<rect class="s4" x="128.8" y="1252" width="3.5" height="12"/>
+<text class="soft" x="138.3" y="1262" font-size="11">0.87</text>
+</g>
+<g><title>ROA-99: USD 0.8554. Gate 0.0009, Planning 0.6432, Writing 0.0171, Review 0.1942.</title>
+<text class="ink" x="70" y="1282" font-size="11" text-anchor="end">ROA-99</text>
+<rect class="s1" x="78" y="1272" width="38.3" height="12"/>
+<rect class="s2" x="118.3" y="1272" width="1" height="12"/>
+<path class="s4" d="M119.3 1272h8.2a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-8.2z"/>
+<text class="soft" x="137.5" y="1282" font-size="11">0.86</text>
+</g>
+<g><title>ROA-73: USD 0.8129. Gate 0.0005, Planning 0.7522, Writing 0.0223, Review 0.0379.</title>
+<text class="ink" x="70" y="1302" font-size="11" text-anchor="end">ROA-73</text>
+<rect class="s1" x="78" y="1292" width="45.1" height="12"/>
+<rect class="s2" x="125.1" y="1292" width="1" height="12"/>
+<rect class="s4" x="126.5" y="1292" width="2.4" height="12"/>
+<text class="soft" x="134.9" y="1302" font-size="11">0.81</text>
+</g>
+<g><title>ROA-9: USD 0.6962. Planning 0.6787, Writing 0.0175.</title>
+<text class="ink" x="70" y="1322" font-size="11" text-anchor="end">ROA-9</text>
+<rect class="s1" x="78" y="1312" width="40.5" height="12"/>
+<rect class="s2" x="120.5" y="1312" width="1.1" height="12"/>
+<text class="soft" x="127.6" y="1322" font-size="11">0.70</text>
+</g>
+<g><title>ROA-100: USD 0.6562. Gate 0.0006, Planning 0.5366, Writing 0.0074, Review 0.1116.</title>
+<text class="ink" x="70" y="1342" font-size="11" text-anchor="end">ROA-100</text>
+<rect class="s1" x="78" y="1332" width="31.6" height="12"/>
+<path class="s4" d="M111.6 1332h3a4 4 0 0 1 4 4v4a4 4 0 0 1 -4 4h-3z"/>
+<text class="soft" x="125.1" y="1342" font-size="11">0.66</text>
+</g>
+<g><title>ROA-6: USD 0.6403. Gate 0.0008, Planning 0.5697, Writing 0.0159, Review 0.0539.</title>
+<text class="ink" x="70" y="1362" font-size="11" text-anchor="end">ROA-6</text>
+<rect class="s1" x="78" y="1352" width="33.7" height="12"/>
+<rect class="s4" x="113.7" y="1352" width="3.4" height="12"/>
+<text class="soft" x="124.1" y="1362" font-size="11">0.64</text>
+</g>
+<g><title>ROA-10: USD 0.6107. Gate 0.0014, Planning 0.5442, Writing 0.0171, Review 0.0480.</title>
+<text class="ink" x="70" y="1382" font-size="11" text-anchor="end">ROA-10</text>
+<rect class="s1" x="78" y="1372" width="32.1" height="12"/>
+<rect class="s2" x="112.1" y="1372" width="1" height="12"/>
+<rect class="s4" x="113.1" y="1372" width="3" height="12"/>
+<text class="soft" x="122.2" y="1382" font-size="11">0.61</text>
+</g>
+<g><title>ROA-17: USD 0.5458. Planning 0.4929, Writing 0.0116, Review 0.0413.</title>
+<text class="ink" x="70" y="1402" font-size="11" text-anchor="end">ROA-17</text>
+<rect class="s1" x="78" y="1392" width="28.9" height="12"/>
+<rect class="s4" x="108.9" y="1392" width="2.6" height="12"/>
+<text class="soft" x="118.2" y="1402" font-size="11">0.55</text>
+</g>
+<g><title>ROA-5: USD 0.0563. Writing 0.0563.</title>
+<text class="ink" x="70" y="1422" font-size="11" text-anchor="end">ROA-5</text>
+<rect class="s2" x="78" y="1412" width="3.5" height="12"/>
+<text class="soft" x="87.5" y="1422" font-size="11">0.06</text>
+</g>
+<g><title>ROA-37: USD 0.0020. Gate 0.0020.</title>
+<text class="ink" x="70" y="1442" font-size="11" text-anchor="end">ROA-37</text>
+<text class="soft" x="84.1" y="1442" font-size="11">0.0020</text>
+</g>
+<g><title>ROA-95: USD 0.0011. Gate 0.0011.</title>
+<text class="ink" x="70" y="1462" font-size="11" text-anchor="end">ROA-95</text>
+<text class="soft" x="84.1" y="1462" font-size="11">0.0011</text>
+</g>
+<line class="base" x1="78" y1="86" x2="78" y2="1472"/>
+<text class="soft" x="16" y="1512" font-size="11">Parts under one pixel wide, USD 0.2757 in all, are not drawn. Each bar names all its parts in its tooltip when the file is opened on its own.</text>
+</svg>

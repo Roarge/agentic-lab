@@ -7,7 +7,8 @@ of ordinary issues the gate held, the requests for each gate case and the planne
 issues, the pull requests that are upkeep of the checks, the numbering of
 attempts, the cost of what failed, the spend by provider, and the figures on agreed
 tests by planner with the schema of the findings behind them (D-076), as the
-results page gives them.
+results page gives them, and the page's one chart of live spend by issue and
+stage (D-141).
 
   python -m unittest discover -s scripts -p 'test_*.py'
 """
@@ -751,3 +752,69 @@ class AgreedTestsByPlanner(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SpendChart(unittest.TestCase):
+    """The chart of live spend on each issue, by stage, that npm run results writes beside the page (D-141)."""
+
+    def test_each_bar_is_its_issue_s_own_cost_split_by_stage_and_replays_are_left_out(self):
+        log = LOG + [row(id=8, issue_key="ROA-31", stage="plan", cost_usd=0.5), row(id=9, source="replay", issue_key="ROA-30", cost_usd=9.0)]
+        bars = dict(results.spend_by_issue(log))
+        self.assertEqual(set(bars), {"ROA-30", "ROA-31"})
+        self.assertAlmostEqual(sum(bars["ROA-30"]), results.own_cost(LOG))
+        gate, plan, write, update, review = bars["ROA-30"]
+        self.assertAlmostEqual(gate, 0.004)
+        self.assertAlmostEqual(plan, 1.2)
+        self.assertAlmostEqual(write, 0.4)
+        self.assertAlmostEqual(update, 0.25)
+        self.assertAlmostEqual(review, 0.19)
+
+    def test_the_dearest_issue_comes_first_and_an_issue_without_spend_has_no_bar(self):
+        log = [row(id=1, issue_key="ROA-9", stage="plan", cost_usd=0.5), row(id=2, issue_key="ROA-10", stage="plan", cost_usd=0.5),
+               row(id=3, issue_key="ROA-11", stage="plan", cost_usd=2.0), row(id=4, issue_key="ROA-12", stage="write")]
+        self.assertEqual([k for k, _ in results.spend_by_issue(log)], ["ROA-11", "ROA-10", "ROA-9"])
+
+    def test_the_chart_names_every_issue_and_stage_and_draws_no_part_under_a_pixel(self):
+        svg = results.chart(LOG + [row(id=8, issue_key="ROA-31", stage="plan", cost_usd=0.5)])
+        self.assertTrue(svg.startswith("<svg xmlns=\"http://www.w3.org/2000/svg\""))
+        self.assertTrue(svg.endswith("</svg>\n"))
+        for name in ("Gate", "Planning", "Writing", "Bringing up to date", "Review", "ROA-30", "ROA-31"):
+            self.assertIn(f">{name}</text>", svg)
+        self.assertIn("<title>ROA-30: USD 2.0440. Gate 0.0040, Planning 1.2000, Writing 0.4000, Bringing up to date 0.2500, Review 0.1900.</title>", svg)
+        self.assertNotIn("not drawn", svg)
+        # USD 0.001 of a bar of USD 4 is under a pixel, so the gate is named in the tooltip and the note and not drawn.
+        svg = results.chart([row(id=1, stage="plan", gate_cost_usd=0.001, cost_usd=4.0)])
+        self.assertIn("<title>ROA-30: USD 4.0010. Gate 0.0010, Planning 4.0000.</title>", svg)
+        self.assertNotIn('class="s0" x=', svg.split("<g>", 1)[1])
+        self.assertIn("Parts under one pixel wide, USD 0.0010 in all, are not drawn.", svg)
+
+    def test_a_dark_surface_has_its_own_colours(self):
+        svg = results.chart(LOG)
+        light, dark = svg.split("@media (prefers-color-scheme:dark)")
+        for i, (a, b) in enumerate(zip(results.LIGHT, results.DARK)):
+            self.assertIn(f".s{i}{{fill:{a}}}", light)
+            self.assertIn(f".s{i}{{fill:{b}}}", dark)
+
+    def test_with_no_live_spend_the_chart_says_so_and_the_page_does_not_link_it(self):
+        log = [row(id=1, source="replay", cost_usd=0.3), row(id=2, stage="write")]
+        svg = results.chart(log)
+        self.assertIn("nothing to chart", svg)
+        self.assertNotIn("<g>", svg)
+        out = []
+        results.cost_per_merged(out, [], log)
+        self.assertFalse(any(results.CHART.name in line for line in out))
+
+    def test_the_page_links_the_chart_when_there_is_spend(self):
+        out = []
+        everything = results.pull_requests([], SOURCES, snapshot(), LOG)
+        results.cost_per_merged(out, everything, LOG)
+        self.assertIn(f"![Live spend on each issue, by stage]({results.CHART.name})", out)
+
+    def test_the_axis_steps_by_one_two_or_five(self):
+        self.assertEqual(results.axis_step(4.55), 1)
+        self.assertEqual(results.axis_step(9.0), 2)
+        self.assertEqual(results.axis_step(0.3), 0.05)
+        self.assertEqual(results.axis_step(25.0), 5)
+
+    def test_the_chart_for_the_records_on_disk_is_the_chart_on_disk(self):
+        self.assertEqual(results.chart(results.run_log()), results.CHART.read_text())

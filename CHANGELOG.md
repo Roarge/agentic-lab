@@ -4,6 +4,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-09
 
+### Added
+
+- `npm run results` writes the page's one chart, `docs/results-spend.svg`, from the Run log beside `docs/results.md`: each live issue's spend as a bar split into the gate, planning, writing, bringing up to date and review. The page links it under the cost per merged change, and `scripts/results.py --check` fails on a chart the records do not give (D-141, GitHub issue 25).
+
 ### Changed
 
 - The README links to the node's repository, `Roarge/n8n-nodes-metno`, in its first paragraph and describes the loop as it was built and run, from the results page written to Run log row 808 and the pull requests at 06:43 UTC on 9 December 2026, which its second paragraph names once. It covers the open pull requests look, the planner's checks of its tests before the tag (D-099, D-100, D-108), the reviewer as an agent run in an execution of its own with the cost of each kind of review (D-092), the skills (D-087), the models of each stage, the router built and switched off (D-082), the gate's holds and the seven releases by a person (D-079, D-109), the 36 follow-up issues outside the graded thirty and how they rest on the requirements (D-071, D-133), the nine sets of agreed tests no attempt passed and what each changed (D-102, D-108, D-113, D-114, D-116), the seven closed pull requests and why, the review's eight failed changes, the local checks while GitHub Actions ran no jobs (D-101), the identity check (D-134), the totals of cost by stage and the eight workflows. Remarks tied to row 608 or to a given hour are gone, and the two first-person subsections are unchanged.

@@ -83,7 +83,7 @@ jobs:
         run: python scripts/check-backlog.py
       - name: The drawings of the canvas are what the exports give
         run: python scripts/draw-canvas.py --check
-      - name: The results page is what the records give
+      - name: The results page and its chart are what the records give
         run: python scripts/results.py --check
       - name: The routing rules hold, and their numbers are what the records give
         run: python scripts/routing-table.py --check

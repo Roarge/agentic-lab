@@ -115,6 +115,10 @@ Changes merged on an overrule of the router are not given apart, because the rou
 
 Live work so far: 257 rows of the Run log on 69 issues (ROA-10, ROA-100, ROA-101, ROA-102, ROA-11, ROA-12, ROA-13, ROA-14, ROA-15, ROA-16, ROA-17, ROA-18, ROA-19, ROA-20, ROA-21, ROA-22, ROA-23, ROA-24, ROA-25, ROA-26, ROA-27, ROA-28, ROA-29, ROA-30, ROA-31, ROA-32, ROA-33, ROA-34, ROA-35, ROA-36, ROA-37, ROA-5, ROA-6, ROA-67, ROA-68, ROA-69, ROA-7, ROA-70, ROA-71, ROA-72, ROA-73, ROA-74, ROA-75, ROA-76, ROA-77, ROA-78, ROA-79, ROA-8, ROA-80, ROA-81, ROA-82, ROA-83, ROA-84, ROA-85, ROA-86, ROA-87, ROA-88, ROA-89, ROA-9, ROA-90, ROA-91, ROA-92, ROA-93, ROA-94, ROA-95, ROA-96, ROA-97, ROA-98, ROA-99), 2026-12-04 to 2026-12-09, USD 123.9730 in all: USD 0.0838 on the gate, USD 100.7494 on planning, USD 6.6272 on writing, USD 0.0536 on bringing pull requests up to date, USD 16.4590 on review. By provider, as `config/models.yaml` places each model: USD 123.9730 on `anthropic`.
 
+![Live spend on each issue, by stage](results-spend.svg)
+
+The chart gives the same spend for each issue, split by stage and drawn from the same rows by `npm run results`. The table of pull requests above gives the total of each issue that opened one.
+
 67 changes merged. A merged change's own issue cost USD 1.8503 on average (lowest 0.0563, highest 9.6441). Everything spent on live work divided by the merged changes is USD 1.8503 each, and that is the figure a team pays.
 
 Of the 235 live rows that record an attempt, 221 went through the gate, 118 of them on an allow reused from an earlier row, which asked no model. 22 more rows record a hand-back, which asks no model. 66 of the 69 issues were planned with agreed tests, and 76 of the 121 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
