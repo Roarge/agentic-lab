@@ -7,8 +7,12 @@ import copy
 import importlib.util
 import json
 import math
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("routing_table", HERE / "routing-table.py")
@@ -576,9 +580,221 @@ class Route(unittest.TestCase):
         made = synthetic(ref_runs=2, ref_passes=2)
         self.assertIn("default", {e["answer"]["rule"] for e in made["examples"]["answers"]})
 
+    def test_the_asks_the_workflow_makes_are_asks_the_router_takes(self):
+        # The asks the cases of workflows/test/router-shadow.test.mjs compose from made-up rows (D-145).
+        made = json.loads((HERE.parent / "workflows" / "test" / "fixtures" / "route-asks.json").read_text())["asks"]
+        self.assertGreaterEqual(len(made), 10)
+        for t in (self.T, frozen_table()):
+            for case in made:
+                with self.subTest(case=case["name"]):
+                    rt.check_ask(t, case["ask"])
+                    answer = rt.route(t, case["ask"], PLENTY)
+                    self.assertIn(answer["rule"], rt.RULES)
+        rule = {c["name"]: rt.route(self.T, c["ask"], PLENTY)["rule"] for c in made}
+        self.assertEqual(rule["plan"], "planner_reference")
+        self.assertEqual(rule["update"], "pull_request_writer")
+        self.assertIn(rule["first write"], ("default", "no_choice"))
+        # A person put the ready label back after an attempt the loop did not send round, so a person had already decided.
+        self.assertEqual(rule["after a pull request, the label put back"], "person")
+        self.assertEqual(rule["after a weakened check"], "person")
+        self.assertEqual(rule["after the gate and the budget"], "same_variant")
+
     def test_the_generated_table_on_disk_is_the_one_that_would_be_written(self):
         on_disk = json.loads(rt.GENERATED.read_text())
         self.assertEqual(on_disk, rt.generated())
+
+
+def shadow_row(i, ask_, answer, **kw):
+    """A live row with the router's answer in shadow mode, as Build the record writes it (D-145)."""
+    r = row(i, route_mode="shadow", route_rule=answer["rule"], route_model=answer["model"] or "", route_effort=answer["effort"] or "",
+            route_cost_cap_usd=answer["cost_cap_usd"], route_difficulty=ask_["difficulty"] or "", route_ask=json.dumps(ask_),
+            route_passed_over=json.dumps(answer["passed_over"]), route_table=answer["table"], route_detail="")
+    r.update(kw)
+    return r
+
+
+class ShadowAnswers(unittest.TestCase):
+    """The router's answers in shadow mode, held against route() on the same table (D-145)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.T = real_table()
+
+    def test_an_answer_route_would_give_agrees_and_a_made_up_one_does_not(self):
+        first = ask(difficulty="hard")
+        right = rt.route(self.T, first, PLENTY)
+        wrong = dict(right, model="kimi-k3", effort="high", rule="default")
+        log = [shadow_row(700, first, right), shadow_row(701, first, wrong)]
+        found = rt.shadow_answers(self.T, log)
+        self.assertEqual([r["id"] for r in found["agreed"]], [700])
+        self.assertEqual([r["id"] for r, _ in found["disagreed"]], [701])
+        text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("row 701", text)
+        self.assertIn("`kimi-k3` high by `default`", text)
+
+    def test_a_table_not_in_the_history_a_budget_and_an_error_are_kept_apart(self):
+        first = ask(difficulty="simple")
+        right = rt.route(self.T, first, PLENTY)
+        budget = dict(right, rule="budget", model=None, effort=None, provider=None, cost_cap_usd=None,
+                      passed_over=[{"model": right["model"], "effort": right["effort"], "why": "budget"}])
+        log = [shadow_row(710, first, dict(right, table="1-0123456789ab")), shadow_row(711, first, budget),
+               shadow_row(712, first, right, route_rule="error", route_model="", route_effort="", route_table="", route_detail="status 503: the loop is stopped"),
+               row(713)]
+        with mock.patch.object(rt, "tables_in_history", lambda versions: {}):
+            found = rt.shadow_answers(self.T, log)
+            text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertEqual([r["id"] for r in found["not_found"]], [710])
+        self.assertEqual(found["earlier"], [])
+        self.assertEqual([r["id"] for r in found["budget"]], [711])
+        self.assertEqual(found["agreed"] + found["disagreed"], [])
+        self.assertIn("`1-0123456789ab`, no commit of `config/generated/routing-table.json` holds", text)
+        self.assertIn("row 711", text)
+
+    def test_an_answer_from_an_earlier_table_is_put_to_that_table(self):
+        # Two versions: the earlier gave the first write a cap of 0.5, the table now gives 1.0. The answer of the earlier
+        # table agrees with that table and would disagree with this one, and one of a third version is not found.
+        first = ask(difficulty="simple")
+        old = copy.deepcopy(self.T)
+        old["version"] = "1-0123456789ab"
+        for v in old["variants"]:
+            v["cost_cap_usd"] = 0.5
+        then = rt.route(old, first, PLENTY)
+        self.assertNotEqual(then["cost_cap_usd"], rt.route(self.T, first, PLENTY)["cost_cap_usd"])
+        wrong = dict(then, cost_cap_usd=0.25)
+        log = [shadow_row(720, first, then), shadow_row(721, first, wrong), shadow_row(722, first, dict(then, table="2-0123456789ab"))]
+        asked = []
+
+        def lookup(versions):
+            asked.append(set(versions))
+            return {"1-0123456789ab": old} if "1-0123456789ab" in versions else {}
+
+        with mock.patch.object(rt, "tables_in_history", lookup):
+            found = rt.shadow_answers(self.T, log)
+            text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertEqual(asked[0], {"1-0123456789ab", "2-0123456789ab"})
+        self.assertEqual([r["id"] for r in found["agreed"]], [720])
+        self.assertEqual([r["id"] for r, _ in found["disagreed"]], [721])
+        self.assertEqual([r["id"] for r in found["earlier"]], [720, 721])
+        self.assertEqual([r["id"] for r in found["not_found"]], [722])
+        self.assertIn("came from an earlier table, `1-0123456789ab`", text)
+        self.assertIn("`2-0123456789ab`, no commit of", text)
+
+    def test_more_than_one_version_is_named_in_the_plural(self):
+        first = ask(difficulty="simple")
+        tables = {}
+        for n in (1, 2):
+            old = copy.deepcopy(self.T)
+            old["version"] = f"{n}-0123456789ab"
+            tables[old["version"]] = old
+        right = rt.route(self.T, first, PLENTY)
+        log = [shadow_row(740, first, dict(right, table="1-0123456789ab")), shadow_row(741, first, dict(right, table="2-0123456789ab")),
+               shadow_row(742, first, dict(right, table="3-0123456789ab")), shadow_row(743, first, dict(right, table="4-0123456789ab"))]
+        with mock.patch.object(rt, "tables_in_history", lambda versions: {v: tables[v] for v in versions if v in tables}):
+            text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("came from earlier tables, `1-0123456789ab` and `2-0123456789ab`, which were read as they were committed", text)
+        self.assertIn("From tables whose versions, `3-0123456789ab` and `4-0123456789ab`, no commit of", text)
+        self.assertIn(f"only the {rt.HISTORY_COMMITS} latest commits", text)
+
+    def test_a_takeover_and_the_handover_it_took_up_are_one_ask(self):
+        # Build the record copies the handover row's route into the takeover's row (D-145).
+        planning = ask(stage="plan", difficulty=None)
+        first = ask(difficulty="simple")
+        log = [shadow_row(730, planning, rt.route(self.T, planning, PLENTY), stage="plan", outcome="planned"),
+               shadow_row(731, first, rt.route(self.T, first, PLENTY), outcome="reviewing"),
+               shadow_row(732, first, rt.route(self.T, first, PLENTY), review_of=731)]
+        found = rt.shadow_answers(self.T, log)
+        self.assertEqual([r["id"] for r in found["agreed"]], [730, 732])
+        text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("holds 2 asks to the router", text)
+        self.assertIn("2 answers were put to `route()`", text)
+
+    def test_with_no_answer_the_section_says_so(self):
+        self.assertIn("No row of the Run log holds an answer of the router in shadow mode.", "\n".join(rt.shadow_section(self.T, [row(1)])))
+
+
+class TablesInHistory(unittest.TestCase):
+    """The lookup of an earlier table by its version, on a made-up history of two versions."""
+
+    def test_each_committed_version_is_found_and_another_is_not(self):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
+               "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git = lambda *a: subprocess.run(["git", *a], cwd=root, env=env, check=True, capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            path = root / "config" / "generated" / "routing-table.json"
+            path.parent.mkdir(parents=True)
+            for n in (1, 2):
+                path.write_text(json.dumps({"version": f"{n}-0123456789ab", "n": n}))
+                git("add", "-A")
+                git("commit", "-q", "-m", f"Table {n}")
+            path.write_text(json.dumps({"version": "3-0123456789ab", "n": 3}))
+            with mock.patch.object(rt, "ROOT", root), mock.patch.object(rt, "GENERATED", path):
+                found = rt.tables_in_history({"1-0123456789ab", "2-0123456789ab", "3-0123456789ab"})
+                self.assertEqual(rt.tables_in_history(set()), {})
+        self.assertEqual({v: t["n"] for v, t in found.items()}, {"1-0123456789ab": 1, "2-0123456789ab": 2})
+
+    def test_only_the_latest_commits_are_read(self):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
+               "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git = lambda *a: subprocess.run(["git", *a], cwd=root, env=env, check=True, capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            path = root / "config" / "generated" / "routing-table.json"
+            path.parent.mkdir(parents=True)
+            for n in (1, 2):
+                path.write_text(json.dumps({"version": f"{n}-0123456789ab", "n": n}))
+                git("add", "-A")
+                git("commit", "-q", "-m", f"Table {n}")
+            with mock.patch.object(rt, "ROOT", root), mock.patch.object(rt, "GENERATED", path), mock.patch.object(rt, "HISTORY_COMMITS", 1):
+                found = rt.tables_in_history({"1-0123456789ab", "2-0123456789ab"})
+        self.assertEqual(sorted(found), ["2-0123456789ab"])
+
+    def test_a_git_call_that_runs_out_of_time_finds_nothing_more(self):
+        def slow(*a, **k):
+            raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+        with mock.patch.object(rt.subprocess, "run", slow):
+            self.assertEqual(rt.tables_in_history({"1-0123456789ab"}), {})
+
+    def test_outside_a_repository_nothing_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(rt, "ROOT", Path(d)), mock.patch.object(rt, "GENERATED", Path(d) / "config" / "generated" / "routing-table.json"):
+                self.assertEqual(rt.tables_in_history({"1-0123456789ab"}), {})
+
+
+class Record(unittest.TestCase):
+    """What records/routing/table.md says of the router and of each cell."""
+
+    @classmethod
+    def setUpClass(cls):
+        routing, _, loop, seeds = rt.load()
+        log = rt.results.run_log()
+        sources = rt.yaml.safe_load((rt.results.RECORDS / "pull-requests" / "sources.yaml").read_text())["repositories"]
+        snapshots = [json.loads((rt.results.RECORDS / "pull-requests" / (s["repository"].replace("/", "-") + ".json")).read_text()) for s in sources]
+        cls.log = log
+        cls.page = rt.build(routing, seeds, loop, log, rt.split_of_each_issue(), snapshots, rt.results.load_findings(log), rt.generated())
+
+    def test_each_counted_cell_gives_the_first_and_the_last_day_of_its_runs(self):
+        section = self.page.split("## Counted runs in each cell", 1)[1].split("\n## ", 1)[0]
+        lines = [l for l in section.splitlines() if l.startswith("| ")]
+        head = [c.strip() for c in lines[0].strip("|").split("|")]
+        self.assertIn("From", head)
+        self.assertIn("To", head)
+        by_id = {r["id"]: r for r in self.log}
+        for line in lines[1:]:
+            cells = dict(zip(head, (c.strip() for c in line.strip("|").split("|"))))
+            ids = []
+            for part in cells["Rows"].replace(" and ", ", ").split(", "):
+                a, _, b = part.partition(" to ")
+                ids += list(range(int(a), int(b) + 1)) if b else [int(a)]
+            days = sorted(rt.results.day(by_id[i]["started_at"]) for i in ids if i in by_id)
+            self.assertEqual((cells["From"], cells["To"]), (days[0], days[-1]), line)
+
+    def test_the_record_no_longer_says_the_router_is_not_built(self):
+        self.assertNotIn("designed and not built: no router reads them", self.page)
+        self.assertNotIn("deploying the router, which is designed and not built", self.page)
+        self.assertIn("## The router's answers against this script", self.page)
 
 
 if __name__ == "__main__":

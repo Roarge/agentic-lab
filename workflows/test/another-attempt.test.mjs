@@ -577,8 +577,10 @@ ok('an output kept by an earlier version is cleaned again before it is quoted', 
 const usedRows = [plannedRow(), attemptRow(), attemptRow({ cause: 'review_blocking', branch: 'issue/ROA-11-read-the-forecast' }), attemptRow({ branch: 'issue/ROA-11-read-the-forecast-2' }), ...checkRows(MAX - 3)];
 const used = pickWith({ rows: usedRows });
 ok('with attempts.max attempts counted, the issue is not started again', used.attempts_used === true && used.attempt === MAX + 1 && used.may_return === false, JSON.stringify([used.attempts_used, used.attempt]));
-ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
-  && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
+ok('and ends before the budget, the gate and a writer', missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+    ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
+  // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
+  && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())
   && conditionText(F, 'Agreed and under the cap?') === '$json.tests_not_agreed !== true && $json.attempts_used !== true');
 ok('the attempts under the cap, a replay, a planning and an update are not held back', [first, second, third, last].every((x) => x.attempts_used === false)
   && pickWith({ rows: usedRows, b: replayBase }).attempts_used === false && pickWith({ tags: tagsOf() }).attempts_used === false

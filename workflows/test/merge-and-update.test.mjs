@@ -693,8 +693,10 @@ ok('the rows of the issue are read from the Run log before its tags, once, the p
   && !filtersOf('Read the planned tests').some(([key]) => key === 'outcome') && graphOf(F).node('Read the planned tests').executeOnce === true
   && runsThrough(F, 'Choose the issue', 'Read the planned tests', 'Find the tests tag', 'Pick one issue'));
 ok('a tag without its row ends the attempt before anything is held or the gate is asked',
-  missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Plan the spend'], ['Agreed and under the cap?', 1, 'Build the record']]) === ''
-  && JSON.stringify(sources(F, 'Plan the spend')) === JSON.stringify([['Agreed and under the cap?', 0]])
+  missingEdges(F, [['Pick one issue', 0, 'Take over a review?'], ['Take over a review?', 1, 'Agreed and under the cap?'], ['Agreed and under the cap?', 0, 'Ask the router?'], ['Agreed and under the cap?', 1, 'Build the record'],
+    ['Ask the router?', 1, 'Plan the spend'], ['Weigh the route', 0, 'Plan the spend']]) === ''
+  // The router is asked on the way to the budget in shadow mode, and holds nothing (D-145).
+  && JSON.stringify(sources(F, 'Plan the spend').map((x) => JSON.stringify(x)).sort()) === JSON.stringify([['Ask the router?', 1], ['Weigh the route', 0]].map((x) => JSON.stringify(x)).sort())
   && (conditionText(F, 'Agreed and under the cap?') || '').includes('$json.tests_not_agreed !== true'));
 const unagreed = pickWith({ tags: tagsOf('tests/ROA-30/v1'), planned: [] });
 const notAgreedRecord = run(code('Build the record'), { 'Parse configuration': base, 'Pick one issue': unagreed }, {}, { executionId: 1 })[0].json;

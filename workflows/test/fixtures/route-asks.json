@@ -1,0 +1,226 @@
+{
+ "note": "Written by workflows/test/router-shadow.test.mjs with ROUTE_ASKS=write. scripts/test_routing_table.py puts each ask to check_ask() and route().",
+ "asks": [
+  {
+   "name": "plan",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "plan",
+    "difficulty": null,
+    "attempt": 1,
+    "earlier": null,
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "first write",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 1,
+    "earlier": null,
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "later write",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 3,
+    "earlier": {
+     "model": "kimi-k3",
+     "effort": "high",
+     "cause": "review_blocking",
+     "review_next_attempt": "stronger_author"
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "after the gate and the budget",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 2,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "after a run the budget ended",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 3,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "attempt 4 with one not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 3,
+    "earlier": {
+     "model": "claude-sonnet-5-5",
+     "effort": "medium",
+     "cause": "review_blocking",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "attempt 5 with one not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 4,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "high",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "attempt 6 with one not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 5,
+    "earlier": {
+     "model": "kimi-k3",
+     "effort": "medium",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "three listed as not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 2,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "high",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "first counted after one not counted",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 1,
+    "earlier": null,
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "after a pull request, the label put back",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 2,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "pull_request",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "after a weakened check",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 2,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "review_weakened_check",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "past a handover nobody took up",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "write",
+    "difficulty": "hard",
+    "attempt": 3,
+    "earlier": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium",
+     "cause": "check_failed",
+     "review_next_attempt": ""
+    },
+    "pull_request_writer": null
+   }
+  },
+  {
+   "name": "update",
+   "ask": {
+    "source": "loop",
+    "mode": "shadow",
+    "stage": "update",
+    "difficulty": "simple",
+    "attempt": 1,
+    "earlier": null,
+    "pull_request_writer": {
+     "model": "claude-haiku-5-5",
+     "effort": "medium"
+    }
+   }
+  }
+ ]
+}

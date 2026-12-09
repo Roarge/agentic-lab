@@ -96,7 +96,7 @@ Pull request 1: Opened on purpose with a changed workflow file and a skipped tes
 
 A pull request by a person that changes only the paths the repository's own guard refuses in a pull request, listed in `records/pull-requests/sources.yaml`, keeps the checks in order and is no work an issue could ask for. It is in the table and left out of every figure for people: pull requests 20, 24, 39, 48.
 
-Two things asked of this table are not in it. The review level chosen for an issue and what the router said about it are not recorded, because neither the review levels (D-051) nor the router's push-back (D-052) is built. Until they are, every pull request waits for a person, and no router has an opinion to overrule.
+The review level chosen for an issue is not in this table, because the review levels (D-051) are not built, so every pull request waits for a person. What the router said of each attempt is in the section on the router: it is asked in shadow mode, where its answer chooses nothing, and its push-back (D-052) is not built, so no person has overruled it (D-145).
 
 Of 74 pull requests by the loop: 57 approved as it stood, 10 approved after rework, 7 closed.
 
@@ -109,7 +109,7 @@ Of 3 pull requests by people: 2 approved as it stood, 1 closed.
 | the loop | 67 | 0 | 45 |
 | people | 2 | 0 | 1 |
 
-Changes merged on an overrule of the router are not given apart, because the router is not built (D-052). A change that went on because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.
+Changes merged on an overrule of the router are not given apart, because the router chooses nothing in shadow mode and its push-back is not built, so there is no overrule to count (D-052, D-145). A change that went on because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.
 
 ## Cost per merged change
 
@@ -192,6 +192,10 @@ What is known about single sets beyond the rows, kept by hand in `records/agreed
 | Review, one request | `claude-opus-5-5` | 44 | 0.0855 | 0.0376 | 0.1913 | 3.7608 |
 
 Counted from all 759 rows of the Run log, 2026-12-04 to 2026-12-09, live runs and replays together, at the effort each row records. The 16 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
+
+## What the router said
+
+No row of the Run log holds an answer of the router. With `router.mode` at `shadow` in `config/loop.yaml`, each live plan, write and update asks it once, before anything is held, and its answer is written beside what ran and chooses nothing (D-145). For the 257 live rows of those stages the router was not asked.
 
 ## Work the gate must refuse, and work it must let through
 

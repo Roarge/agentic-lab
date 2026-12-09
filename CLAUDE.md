@@ -120,6 +120,8 @@ Not delegated: publishing to npm, making either repository public, going past th
 
 The routing table starts from published figures in `config/seeds.yaml`, each with its source and the date it was read. Training runs go only to cells where the rule for changing a default is still open, cheapest writer first, and stop when it is decided (D-023). Seeds are never reported as results.
 
+In shadow mode the loop asks the router once, in `Ask the router`, before `Plan the spend`, and `Build the record` is the only node that reads the answer (D-145). The route columns of the Run log name models, so they never reach a prompt, the review, a pull request or Linear. A takeover copies them from the handover row and asks nothing.
+
 ## MET Norway
 
 api.met.no is already used in other work and its terms are familiar, and recording goes ahead on that basis. Requests to it go through `scripts/record-met.sh` and nothing else, because the script enforces the spacing, the four decimals, no redirects and a stop on 403, 429 or a server fault. The contact in the User-Agent comes from `MET_CONTACT` at run time and is never written to a file. Getting this client blocked would hurt that other work.

@@ -488,7 +488,9 @@ class NotCounted(unittest.TestCase):
 
 class RouterSection(unittest.TestCase):
     """Whether an execution asks the router, and whether it applies the answer
-    (D-082). Off asks nothing, shadow asks and records, on applies."""
+    (D-082). Off asks nothing and shadow asks and records. On would apply the
+    answer, which the workflow does not do, so it is refused until it is built
+    (D-145)."""
 
     def refused(self, section):
         with self.assertRaises(SystemExit) as caught:
@@ -498,10 +500,17 @@ class RouterSection(unittest.TestCase):
     def test_the_real_files_build_with_the_router_off(self):
         self.assertEqual(build.build()["router"], {"mode": "off"})
 
-    def test_takes_off_shadow_or_on(self):
-        for mode in ("off", "shadow", "on"):
+    def test_takes_off_or_shadow(self):
+        for mode in ("off", "shadow"):
             with self.subTest(mode=mode):
                 self.assertEqual(build.router_section({"mode": mode}), {"mode": mode})
+
+    def test_refuses_on_until_the_workflow_applies_an_answer(self):
+        with self.assertRaises(SystemExit) as caught:
+            build.router_section({"mode": "on"})
+        self.assertIn("router.mode", str(caught.exception.code))
+        self.assertIn("not built", str(caught.exception.code))
+        self.assertIn("D-145", str(caught.exception.code))
 
     def test_refuses_anything_else(self):
         for mode in ("Off", "", None, True, False, 0, "yes", ["on"]):

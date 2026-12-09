@@ -36,6 +36,11 @@ const BANDS = [
   ],
   [
     {
+      title: 'Route',
+      text: 'In shadow mode a live plan, write or update asks the router in the control service, once and before anything is held, which variant the routing rules name for it. The answer is written to the Run log row and read for nothing else: the model, the effort, the cap, the hold, the gate, the prompts, the branch and what Linear is told stay as they are with the router off, and no route reaches a planner, a writer or the reviewer. An ask the router cannot answer, or an answer that is not a route, is recorded as an error and the attempt goes on. A replay and the execution that takes a review over do not ask. Mode on is not built, and a live plan, write or update under it stops here.',
+      rows: [['Ask the router?', 'Compose the route ask', 'Ask the router', 'Weigh the route']]
+    },
+    {
       title: 'Budget',
       text: 'Holds the most this issue can cost in the ledger before any model is asked, the run under a hold of its own. Nothing starts without the hold, and no budget is raised here. An update holds only the gate\'s request here, and a conflict is held for in its own lane. A month that is spent is told of once.',
       rows: [
@@ -67,7 +72,7 @@ const BANDS = [
     },
     {
       title: 'Plan',
-      text: 'A planner\'s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. Choosing the model by a routing rule is not built yet.',
+      text: 'A planner\'s output is validated, its tests are checked and then frozen under a tag that no writer can move. A plan that does not validate goes no further. The router chooses no model: in shadow mode its answer is only recorded, in the lane Route.',
       rows: [
         ['Validate the plan', 'Get the tests', 'Check the plan', 'Plan valid?', 'Tag the tests', 'Check the tag'],
         ['Recheck the tests?', 'Check the tests', 'Assess the tests', 'Tests fit?', 'Tests for a plan?']
@@ -1783,6 +1788,200 @@ const mayStart = ifElse({
         conditions: [{ leftValue: expr('{{ $json.tests_not_agreed !== true && $json.attempts_used !== true }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
         combinator: 'and'
       }
+    }
+  }
+});
+
+// The router in shadow mode (D-082, D-145). A live plan, write or update asks the control service which variant the routing
+// rules name for it, once, before Plan the spend, so that the headroom the router reads is the ledger's before this execution
+// holds anything and an ask that fails costs nothing. The answer goes into the Run log row through Build the record and is
+// read by nothing else. A replay and a takeover do not ask: a replay names its own model, and a takeover's row carries the
+// answer of the row it took up. With the mode off this guard still runs and is false, and Build the record still writes the
+// ten route columns, empty, or for a takeover copied from the handover row, so the Run log needs the columns before this
+// workflow is in n8n. Mode on reaches Compose the route ask, which stops a live plan, write or update. A replay or a takeover
+// under mode on goes on as with off.
+const askTheRouterQ = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Ask the router?', position: at('Ask the router?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ ["shadow", "on"].includes((($("Parse configuration").first().json.config || {}).router || {}).mode) && $("Pick one issue").first().json.replay === false && !$("Pick one issue").first().json.takeover && ["plan", "write", "update"].includes($("Pick one issue").first().json.stage) }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+// The ask, made of the stage, the difficulty the planning gave, the attempt as it counts against attempts.max, the attempt
+// before it and the variant that opened a pull request. It names no issue, branch or text, and Pick one issue is read and
+// not changed. When no ask can be composed from the rows, the ask is null and the reason is given as the detail, which
+// Weigh the route records as the router's error.
+const composeTheRouteAsk = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose the route ask', position: at('Compose the route ask'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const config = $('Parse configuration').first().json.config;
+const pick = $('Pick one issue').first().json;
+// Only shadow mode is built. Under mode on the answer would be applied, which this workflow does not do, so the execution
+// stops here, before anything is held (D-145).
+const mode = config.router && typeof config.router.mode === 'string' ? config.router.mode : 'off';
+if (mode !== 'shadow') throw new Error('router.mode ' + cut(mode, 20) + ' is not built in this workflow, so nothing is held or started');
+const rows = $('Read the planned tests').all().map((i) => i.json || {});
+const key = pick.issue.key;
+const order = (a, b) => String(a.started_at || '').localeCompare(String(b.started_at || '')) || (Number(a.id) || 0) - (Number(b.id) || 0);
+const latest = (list) => list.slice().sort(order).pop() || null;
+const MODEL = new RegExp('^[a-z0-9][a-z0-9.-]{0,63}$');
+const CAUSE = new RegExp('^[a-z][a-z_]{0,39}$');
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const WORDS = ['', 'same_author', 'stronger_author'];
+const DIFFICULTIES = ['simple', 'medium', 'hard'];
+const variantOf = (r) => (r && typeof r.model === 'string' && MODEL.test(r.model) && EFFORTS.includes(r.effort) ? { model: r.model, effort: r.effort } : null);
+// The difficulty the planner gave a set of agreed tests, from the row of the live planning of this issue that made the tag
+// at that commit, and none when there is no such row or its plan gives none of the three.
+const difficultyOf = (tag, commit) => {
+  if (typeof tag !== 'string' || tag === '' || typeof commit !== 'string' || commit === '') return null;
+  const row = latest(rows.filter((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === key && r.tests_tag === tag && r.head_sha === commit));
+  if (!row) return null;
+  let plan = null;
+  try { plan = JSON.parse(String(row.plan || '')); } catch (e) { plan = null; }
+  return plan && typeof plan === 'object' && DIFFICULTIES.includes(plan.difficulty) ? plan.difficulty : null;
+};
+let detail = '';
+let difficulty = null;
+let attempt = 1;
+let earlier = null;
+let writer = null;
+if (pick.stage === 'write') {
+  difficulty = difficultyOf(pick.tests_tag, pick.tests_sha);
+  // The number the attempt counts as against attempts.max (D-085).
+  attempt = pick.attempt_counted;
+  // The earlier attempts at these tests, chosen as Pick one issue chooses them: live writes of the issue against this tag at
+  // the commit it points at, in which a run was started, without a handover that a later row took up or a row whose tests the
+  // default branch broke. When they are not as many as Pick one issue counted, no ask is made.
+  const takenUp = new Set(rows.map((r) => Number(r.review_of)).filter((n) => Number.isSafeInteger(n) && n > 0));
+  const made = rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === key && r.tests_tag === pick.tests_tag && pick.tests_sha !== ''
+    && r.base_sha === pick.tests_sha && typeof r.run_id === 'string' && r.run_id !== '' && r.run_id !== 'none' && !takenUp.has(Number(r.id)) && r.cause !== 'tests_broken_by_default');
+  if (made.length + 1 !== pick.attempt) detail = 'the earlier attempts are not those Pick one issue counted';
+  else if (attempt > 1) {
+    // The attempt before is the latest that counts against the cap (D-085), and never one that ended at the gate or the budget,
+    // which says nothing of the writer (D-082). The rows that do not count are those Pick one issue leaves out: the earliest
+    // listed in attempts.not_counted, as many as it left out, so that a row listed past its limit counts here as it does
+    // there. A handover whose review no later row took up, still review_due or reviewing, is passed over too: Pick one issue
+    // counts it, but its change was never reviewed, so it says nothing of how the writer did. A row with no cause is named by
+    // its outcome, such as a pull request after which a person put the ready label back, and the router answers that a
+    // person decides.
+    const listed = Array.isArray((config.attempts || {}).not_counted) ? config.attempts.not_counted : [];
+    const leftOut = new Set(made.filter((r) => listed.includes(Number(r.id))).sort(order).filter((r, i) => i < (Number(pick.attempts_not_counted) || 0)).map((r) => Number(r.id)));
+    const unreviewed = (r) => !r.cause && (r.outcome === 'review_due' || r.outcome === 'reviewing');
+    const last = latest(made.filter((r) => !leftOut.has(Number(r.id)) && !unreviewed(r) && !String(r.cause || '').startsWith('gate_') && !String(r.cause || '').startsWith('budget_')));
+    const v = variantOf(last);
+    const cause = last ? String(last.cause || last.outcome || '') : '';
+    const word = last && last.review_next_attempt !== null && last.review_next_attempt !== undefined ? String(last.review_next_attempt) : '';
+    if (!last) detail = 'no earlier attempt counts and ended in a way the router can be told of, so the attempt before this one cannot be named';
+    else if (!v || !CAUSE.test(cause) || !WORDS.includes(word)) detail = 'the row ' + cut(String(last.id), 20) + ' of the attempt before names no model, effort, cause or word the router takes';
+    else earlier = { model: v.model, effort: v.effort, cause, review_next_attempt: word };
+  }
+} else if (pick.stage === 'update') {
+  // The variant that wrote the pull request is that of the live write that opened it, from the branch it was opened from, and
+  // the difficulty is that of the set of agreed tests the write worked against.
+  const pull = pick.pull_request || {};
+  const opening = latest(rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.issue_key === key && Number(r.pr_number) > 0
+    && Number(r.pr_number) === Number(pull.number) && r.branch === pull.head_ref));
+  writer = variantOf(opening);
+  if (!opening) detail = 'the Run log holds no row of the write that opened the pull request';
+  else if (!writer) detail = 'the row ' + cut(String(opening.id), 20) + ' that opened the pull request names no model and effort the router takes';
+  else difficulty = difficultyOf(opening.tests_tag, opening.base_sha);
+}
+const ask = detail === '' ? { source: 'loop', mode: 'shadow', stage: pick.stage, difficulty, attempt, earlier, pull_request_writer: writer } : null;
+return [{ json: { ask, detail: cut(detail, 300) } }];`
+    }
+  }
+});
+
+// No credential: the control service is reached inside the Docker network. Whatever the answer, or none, the execution goes on.
+// When no ask could be composed, the node still sends null, the control service refuses it, and Weigh the route records the
+// detail Compose the route ask gave, not the refusal.
+const askTheRouter = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Ask the router', position: at('Ask the router'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.control }}/route'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Compose the route ask").first().json.ask) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 10000 }
+    }
+  }
+});
+
+// The answer is taken only when it has the form of schemas/route.schema.json and names a configured model. Anything else is
+// recorded as the rule error with a detail the workflow writes. Nothing here has an ok or a cause, so the route never ends
+// or changes the attempt.
+const weighTheRoute = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the route', position: at('Weigh the route'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+const config = $('Parse configuration').first().json.config;
+const composed = $('Compose the route ask').first().json;
+const ask = composed.ask && typeof composed.ask === 'object' ? composed.ask : null;
+const res = $input.first().json || {};
+const body = res.body;
+const RULES = ['default', 'no_choice', 'same_variant', 'stronger_variant', 'reference_last', 'pull_request_writer', 'person', 'planner_reference', 'budget'];
+const WHYS = ['held_out', 'candidate', 'not_configured', 'budget'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const KEYS = ['rule', 'model', 'effort', 'provider', 'cost_cap_usd', 'passed_over', 'table'];
+const MODEL = new RegExp('^[a-z0-9][a-z0-9.-]{0,63}$');
+const PROVIDER = new RegExp('^[a-z][a-z0-9_-]{0,31}$');
+const VERSION = new RegExp('^[0-9]{1,16}-[0-9a-f]{12}$');
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const exactly = (o, keys) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.keys(o).length === keys.length && keys.every((k) => own(o, k));
+const isRoute = (b) => {
+  if (!exactly(b, KEYS) || !RULES.includes(b.rule) || typeof b.table !== 'string' || !VERSION.test(b.table)) return false;
+  // A variant passed over may be one the configuration lacks, which is what the reason not_configured says.
+  if (!Array.isArray(b.passed_over) || b.passed_over.length > 66 || !b.passed_over.every((p) => exactly(p, ['model', 'effort', 'why'])
+    && typeof p.model === 'string' && MODEL.test(p.model) && EFFORTS.includes(p.effort) && WHYS.includes(p.why))) return false;
+  if (b.rule === 'person' || b.rule === 'budget') return b.model === null && b.effort === null && b.provider === null && b.cost_cap_usd === null;
+  return typeof b.model === 'string' && own(config.models, b.model) && EFFORTS.includes(b.effort) && typeof b.provider === 'string' && PROVIDER.test(b.provider)
+    && typeof b.cost_cap_usd === 'number' && Number.isFinite(b.cost_cap_usd) && b.cost_cap_usd > 0 && b.cost_cap_usd <= 100000;
+};
+// The control service's own text of an error, on one line, and only when it is text.
+const plain = (t) => String(t).replace(/[\\u0000-\\u001f\\u007f-\\u009f]+/g, ' ').replace(/\\s+/g, ' ').trim();
+let detail = '';
+if (!ask) detail = composed.detail || 'no ask was made';
+else if (typeof res.statusCode !== 'number') detail = 'no answer from the control service';
+else if (res.statusCode !== 200) detail = 'status ' + res.statusCode + (body && typeof body === 'object' && typeof body.error === 'string' ? ': ' + plain(body.error) : '');
+else if (!isRoute(body)) detail = 'status 200, and the answer is not a route';
+const b = detail === '' ? body : null;
+return [{ json: {
+  route_mode: 'shadow',
+  route_rule: b ? b.rule : 'error',
+  route_model: b && b.model !== null ? b.model : '',
+  route_effort: b && b.effort !== null ? b.effort : '',
+  route_cost_cap_usd: b ? b.cost_cap_usd : null,
+  route_difficulty: ask && typeof ask.difficulty === 'string' ? ask.difficulty : '',
+  route_ask: ask ? JSON.stringify(ask) : '',
+  route_passed_over: b ? JSON.stringify(b.passed_over.map((p) => ({ model: p.model, effort: p.effort, why: p.why }))) : '',
+  route_table: b ? b.table : '',
+  route_detail: cut(detail, 300),
+} }];`
     }
   }
 });
@@ -5543,6 +5742,15 @@ const testsCheck = first('Assess the tests');
 const merge = prep && prep.merge ? prep.merge : null;
 // This execution ends by handing the review of its change over to one of its own, which takes the attempt up from the row.
 const handing = ran('Hand over the review') ? $('Hand over the review').first().json.handover : null;
+// What the router answered in shadow mode (D-145): Weigh the route's columns, or in an execution that took a review over, the
+// columns of the row it took up, which its own execution asked for. They go into the row and nowhere else. No cause, outcome
+// or report reads them.
+const ROUTE_COLUMNS = ['route_mode', 'route_rule', 'route_model', 'route_effort', 'route_cost_cap_usd', 'route_difficulty', 'route_ask', 'route_passed_over', 'route_table', 'route_detail'];
+const routedHere = ran('Weigh the route') ? $('Weigh the route').first().json : null;
+const routedThere = pick.takeover && ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}).find((r) => Number(r.id) === pick.takeover.row_id) : null;
+const routed = routedHere || routedThere || {};
+const route = Object.fromEntries(ROUTE_COLUMNS.map((k) => [k, k === 'route_cost_cap_usd' ? (typeof routed[k] === 'number' && Number.isFinite(routed[k]) ? routed[k] : null)
+  : (typeof routed[k] === 'string' ? routed[k] : '')]));
 
 let cause = '';
 let detail = '';
@@ -6085,6 +6293,7 @@ const row = {
   review_of: pick.takeover ? pick.takeover.row_id : null,
   // What an execution that hands its review over keeps for the one that takes it up.
   handover: handing ? JSON.stringify(handing) : '',
+  ...route,
   config_sha: base.config_sha,
   workflow_sha: WORKFLOW_SHA,
   execution_id: String($execution.id),
@@ -6695,7 +6904,8 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .to(findTheTestsTag)
   .to(pickOneIssue)
   .to(takeOver)
-  .add(mayStart.onTrue(planTheSpend).onFalse(buildTheRecord))
+  .add(mayStart.onTrue(askTheRouterQ).onFalse(buildTheRecord))
+  .add(askTheRouterQ.onTrue(composeTheRouteAsk.to(askTheRouter).to(weighTheRoute).to(planTheSpend)).onFalse(planTheSpend))
   .add(planTheSpend)
   .to(reserveTheBudget)
   .to(assessTheBudget)
