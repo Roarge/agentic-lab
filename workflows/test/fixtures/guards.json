@@ -1,4 +1,19 @@
 {
+ "check-for-new-models.js": {
+  "guards": {
+   "Anything to say?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.notices.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Notices to write", 0]], [["Lists to keep", 0]]]
+   }
+  },
+  "before": {
+   "Compare the lists": [[["Anything to say?", 0]]]
+  },
+  "after": {
+   "Lists to keep": [["Anything to say?", 1], ["Write the notices", 0]],
+   "Notices to write": [["Anything to say?", 0]]
+  }
+ },
  "issue-to-pull-request.js": {
   "guards": {
    "Agreed and under the cap?": {

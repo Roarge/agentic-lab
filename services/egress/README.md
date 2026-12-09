@@ -34,6 +34,7 @@ The Anthropic SDKs do not retry the first two and do retry the third.
 | `GET /usage` | Token totals per price set and in all, exact cost, refusals by reason and by field name, unmetered, incomplete and client-closed responses, whether a cap was reached and by how much it was overshot, and one entry per forwarded request |
 | `POST /disarm` | Forgets the key, cuts requests in flight and refuses everything from then on |
 | `GET /healthz` | `{"status":"ok","state":...}` |
+| `POST /models` | One shot, on a proxy that was never armed, and the proxy cannot be armed after it. Reads the provider's list of models (D-144). See below |
 
 Environment: `ADMIN_TOKEN` (per run, at least 32 characters), `ADMIN_BIND` (one IP address), `ALLOWED_UPSTREAM_HOSTS` (comma list, matched against the host and port of the upstream URL), `WRITER_BIND` (optional, one IP address), `WRITER_PORT`, `ADMIN_PORT`.
 
@@ -64,6 +65,10 @@ Environment: `ADMIN_TOKEN` (per run, at least 32 characters), `ADMIN_BIND` (one 
 ```
 
 `auth_header` is `x-api-key` (Anthropic) or `bearer` (Fireworks, with `https://api.fireworks.ai/inference` as the upstream). Prices are USD per million tokens with at most six decimals. `long_prompt` is optional. When a request's prompt (uncached input, cache reads and cache writes together) is over `threshold_tokens`, the whole request, output included, is priced from it. That is the rule the Anthropic pricing page gives for Claude Haiku 5.5. `caps.cost_usd`, `caps.requests` and `caps.max_in_flight` (1 to 16) are required. So is `allowed_betas`, a list of up to 64 lower-case beta names, which may be empty. `allowed_paths`, `upstream_timeout_ms` (idle time on the upstream socket, default 600000) `max_request_bytes` (default 16 MiB), `max_structural_tokens` (1000 to 20000000, default 250000) and `drop_system_blocks` (up to 16 texts of 1 to 500 characters) are optional. Unknown fields are refused.
+
+## List of models
+
+`POST /models` takes `{"format": "anthropic" | "fireworks", "upstream": "https://api.anthropic.com", "key": "..."}`. The upstream is an origin from `ALLOWED_UPSTREAM_HOSTS` with no path, and the auth header follows from the format: `x-api-key` for Anthropic and `bearer` for Fireworks. The path and query of each page are fixed in `src/list.ts`: `GET /v1/models?limit=1000`, then `after_id`, for Anthropic, and `GET /v1/accounts/fireworks/models?pageSize=200&filter=supports_serverless%3Dtrue`, then `pageToken`, for Fireworks. At most 20 pages of 8 MiB each, 20 seconds each, and 5,000 ids. The answer is 200 `{format, ids, pages, dropped}`, the ids sorted and without repeats, with any value that is not in the form of a model id dropped and counted. A failure is 502 `{format, error, status?}`, where `error` is `provider_status`, `unreachable`, `timeout`, `too_large`, `unreadable`, `too_many_pages`, `too_many_models` or `stopped`, and `status` is the provider's for `provider_status`. Nothing the provider wrote is passed on. The key is forgotten when the list is read, and disarm stops a list being read. The writer listener stays unarmed throughout and answers 503.
 
 ## Metering
 

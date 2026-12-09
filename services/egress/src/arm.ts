@@ -68,13 +68,13 @@ const LONG_PROMPT_FIELDS = new Set<string>([...PRICE_FIELDS, 'threshold_tokens']
 const CAP_FIELDS = new Set(['cost_usd', 'requests', 'max_in_flight']);
 const MAX_IN_FLIGHT = 16;
 
-const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,199}$/;
 const API_PATH = /^\/v1(\/[a-z0-9_]+)+$/;
 // Beta names in use look like interleaved-thinking-2025-05-14.
 export const BETA_NAME = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const MAX_BETAS = 64;
 const PATH_SEGMENT = /^[A-Za-z0-9._~-]+$/;
-const VISIBLE_ASCII = /^[\x21-\x7e]+$/;
+export const VISIBLE_ASCII = /^[\x21-\x7e]+$/;
 const MAX_PRICE_USD = 1_000_000;
 const MAX_MODELS = 64;
 
@@ -92,7 +92,7 @@ function boundedInteger(value: unknown, min: number, max: number): number | unde
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
-function parseUpstream(value: unknown, options: ArmOptions, errors: string[]): Upstream | undefined {
+export function parseUpstream(value: unknown, options: ArmOptions, errors: string[]): Upstream | undefined {
   if (typeof value !== 'string' || value.length > 2048 || !VISIBLE_ASCII.test(value) || value.includes('\\')) {
     errors.push('upstream must be an absolute URL without spaces or backslashes');
     return undefined;

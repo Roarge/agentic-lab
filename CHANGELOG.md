@@ -6,6 +6,7 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ### Added
 
+- A daily look at the models each provider serves, the workflow `Check for new models` (D-144, GitHub issue 30). When a list is a week old it asks the runner's new route `POST /model-lists` for the lists of Anthropic and Fireworks, compares each with `config/models.yaml` and with the list it kept in the new data table `Model lists`, and writes the notice `models_new`, `models_gone`, `models_first_list` or `models_not_listed`. The runner starts an egress proxy for each list and never arms it, and the proxy's new admin route `POST /models` puts the key on fixed requests to the provider and answers with the model ids alone. The writer listener's allow list is unchanged. The runbook says what to do on each notice.
 - `npm run results` writes the page's one chart, `docs/results-spend.svg`, from the Run log beside `docs/results.md`: each live issue's spend as a bar split into the gate, planning, writing, bringing up to date and review. The page links it under the cost per merged change, and `scripts/results.py --check` fails on a chart the records do not give (D-141, GitHub issue 25).
 
 ### Changed

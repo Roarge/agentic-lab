@@ -153,6 +153,17 @@ export class ModelTable {
     return ModelTable.parse(json, upstreamProviders);
   }
 
+  /**
+   * The one upstream host the table gives a provider's models, or undefined
+   * when it gives none or more than one. The list of models of a provider is
+   * read from that host (D-144).
+   */
+  hostOfProvider(provider: string): string | undefined {
+    const hosts = new Set<string>();
+    for (const model of this.#byApiModel.values()) if (model.provider === provider) hosts.add(model.host);
+    return hosts.size === 1 ? [...hosts][0] : undefined;
+  }
+
   /** The model a run request names in `model`, when the table has it at the request's upstream host. */
   modelFor(req: Pick<RunRequest, 'model' | 'upstream_host'>): TableModel | undefined {
     const model = this.#byApiModel.get(req.model);
