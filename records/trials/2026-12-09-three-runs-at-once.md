@@ -1,21 +1,21 @@
 # Three runs at once, 9 December 2026
 
-The trial of 4 December (`records/trials/2026-12-04-two-runs-at-once.md`) started two replays together before the review became a run of its own (D-092). Since then an execution that writes a change holds two runs in the runner, the writer's and the reviewer's, each under a reservation of its own. This trial repeated two at once and added three, with the runner set to two, three and one run at a time (D-061).
+The trial of 4 December (`records/trials/2026-12-04-two-runs-at-once.md`) started two replays together before the review became a run of its own (D-092). Since then a replay that writes a change holds two runs in the runner in one execution, the writer's and the reviewer's, each under a reservation of its own. A live write hands its review to a later execution. This trial repeated two at once and added three, with the runner set to two, three and one run at a time (D-061).
 
 Every replay was of ROA-17 on `hy4-flash` at medium effort, from its agreed tests `tests/ROA-17/v1`, with the review on `claude-opus-5-5` at high effort as configured. A replay pushes nothing and opens no pull request. The rows are 811 to 823 of the Run log in n8n.
 
 ## Before the trial
 
-Two attempts earlier the same day ended before any model was asked, and cost nothing.
+Four executions earlier the same day, two started together and two started one at a time, ended before any model was asked and cost nothing.
 
 | | Row | Execution | Started (UTC) | Issue | Cause | Held USD | Settled USD |
 |---|---|---|---|---|---|---|---|
 | First attempt | 811 | 9349 | 18:18:05 | ROA-5 | `workspace_not_at_tests` | 2 | 0 |
 | First attempt | 812 | 9348 | 18:18:05 | ROA-5 | `workspace_not_at_tests` | 2 | 0 |
-| Probe | 813 | 9351 | 18:20:15 | ROA-17 | `run_not_started` | 2 | 0 |
-| Probe | 814 | 9354 | 18:24:03 | ROA-9 | `run_not_started` | 2 | 0 |
+| Earlier probe | 813 | 9351 | 18:20:15 | ROA-17 | `run_not_started` | 2 | 0 |
+| Earlier probe | 814 | 9354 | 18:24:03 | ROA-9 | `run_not_started` | 2 | 0 |
 
-ROA-5 has no agreed tests tag, so both of its rows say that the workspace starts at `cf1f591f9493` and that the agreed tests are at no commit. Rows 813 and 814 carry the runner's answer `status 409 reservation_other_provider`: the writer on `hy4-flash` was started under the reservation held for the review at Anthropic. That was the fault D-149 mends, and the fix was published in `Issue to pull request` before the trial went on. The four rows carry the workflow stamp `d884e8baf1eff089`, and every row after them carries `db9b56bfe7ac0a74`. Each of the four attempts wrote a `loop_fault` notice, numbers 13 to 16 in `Notices`.
+ROA-5 has no agreed tests tag, so both of its rows say that the workspace starts at `cf1f591f9493` and that the agreed tests are at no commit. Rows 813 and 814 carry the runner's answer `status 409 reservation_other_provider`: the start of the writer on `hy4-flash` named the reservation held for the review at Anthropic, and the runner refused it. That was the fault D-149 mends, and the fix was published in `Issue to pull request` before the trial went on. The four rows carry the workflow stamp `d884e8baf1eff089`, and every row after them carries `db9b56bfe7ac0a74`. Each of the four executions wrote a `loop_fault` notice, numbers 13 to 16 in `Notices`.
 
 ## What was run
 
@@ -35,11 +35,11 @@ ROA-5 has no agreed tests tag, so both of its rows say that the workspace starts
 
 Started and finished are the execution's times in n8n. Writer seconds is `agent_seconds`, and review seconds is `review_seconds`, which counts from `Compose the review` to the verdict and so takes in any wait in the runner's queue. Every check of a change on a clean copy ended with exit 0, in 15.3 to 18.5 seconds.
 
-The nine replays cost USD 0.906525027 together, USD 0.054053627 on Fireworks and USD 0.8524714 on Anthropic. The eight of the three rounds cost USD 0.78368653. The four attempts before them cost nothing.
+The nine replays cost USD 0.906525027 together, USD 0.054053627 on Fireworks and USD 0.8524714 on Anthropic. The eight of the three rounds cost USD 0.78368653. The four executions before them cost nothing.
 
 ## What held
 
-The reservations. `scripts/ledger.py open` was read twenty seconds into each round and every forty seconds after that. Each execution held two reservations of USD 1: one at Fireworks under a ref ending in `-run`, for the writer, and one at Anthropic under a ref ending in `-review`. In each round all of them were made within 0.4 seconds of each other, and the count stayed the same at every reading until the first execution of the round settled. In round 3 the six were still held at the reading 295 seconds in.
+The reservations. `scripts/ledger.py open` was read 23 or 24 seconds after the watch of each round began, four or five seconds before the round's first execution started, and every 40 to 47 seconds after that. Each execution held two reservations of USD 1: one at Fireworks under a ref ending in `-run`, for the writer, and one at Anthropic under a ref ending in `-review`. In each round all of them were made within 0.4 seconds of each other, and the count stayed the same at every reading until the first execution of the round settled. In round 3 the six were still held at the reading 295 seconds after the watch began, at 19:05:46.
 
 | | Reservations at once | Held USD at once |
 |---|---|---|
@@ -59,15 +59,15 @@ The ledger. Its totals were read with `scripts/ledger.py show` before the probe 
 | Round 2 | 0.2602584 | 0.2602584 | 0.019663094 | 0.019663094 |
 | Round 3 | 0.2958892 | 0.2958892 | 0.017912424 | 0.017912424 |
 
-The runner's queue. `GET /healthz` was asked every eight seconds through `docker compose exec`, and the runner's containers were listed at the same moments. With a limit of two and of three, `queued_runs` stayed at 0 throughout. Two writers and two proxies ran side by side for about 70 seconds in round 1, and three of each for about 70 seconds in round 2. With a limit of one, round 3 queued: `queued_runs` reached 2, and at those moments `active_runs` read 3 while the containers of one run only were up, so `active_runs` counts the runs that wait as well. The three writers ran one after another, from 19:01:07 to 19:02:39 (row 821), 19:02:46 to 19:03:56 (row 823) and 19:04:04 to 19:05:20 (row 822).
+The runner's queue. `GET /healthz` was asked every eight seconds through `docker compose exec`, and the runner's containers were listed at the same moments. With a limit of two and of three, `queued_runs` stayed at 0 throughout. Two writers and two proxies ran side by side for about 70 seconds in round 1, and three of each for about 70 seconds in round 2. With a limit of one, round 3 queued: `queued_runs` reached 2, and at those moments `active_runs` read 3 while the containers of one run only were up, so `active_runs` counts the runs that wait as well. The three writers were seen one after another, from 19:01:07 to 19:02:39 (row 821), 19:02:46 to 19:03:56 (row 823) and 19:04:04 to 19:05:20 (row 822).
 
-How the reviewers queued. In rounds 1 and 2 each reviewer started as soon as its execution asked, since a slot was free, and every review took 19 to 21 seconds. In round 3 the review of row 821 joined the queue after its check at about 19:03, behind the writer of row 822, which had been waiting since the start. That review ran at 19:05:29 and its row gives 155 seconds. The review of row 823 waited behind the same writer and the review of row 821, and gives 97 seconds. The review of row 822 came last, waited behind the review of row 823 for one reading, and gives 22.
+How the reviewers queued. In rounds 1 and 2 each reviewer started as soon as its execution asked, since a slot was free, and every review took 19 to 21 seconds. In round 3 the review of row 821 joined the queue after its check at about 19:03, behind the writer of row 822, which had been waiting since the start. That review was first seen running at 19:05:29 and its row gives 155 seconds. The review of row 823 waited behind the same writer and the review of row 821, and gives 97 seconds. The review of row 822 came last, waited behind the review of row 823 for one reading, and gives 22.
 
 The verify slot. A check runs in a container named after its workspace. At none of the eight-second readings were two of them up at once, in any round. In round 2 the three writers' containers were last seen at 18:57:15, 18:57:31 and 18:57:38, and the three checks were seen one after another from 18:57:46, 18:58:02 and 18:58:17.
 
 Separate workspaces and proxies. Each of the nine rows has a workspace of its own, and each writer's and reviewer's run had an agent container and a proxy named after its own run id: 18 runs, 18 agents and 18 proxies. Every row gives `requests_unmetered` as 0.
 
-Time against n8n's hour. The workflow gives an execution 3,600 seconds. Round 1 took 2 minutes 42 seconds from the first start to the last finish, round 2 took 3 minutes 3 seconds and round 3 took 5 minutes 19 seconds. The longest execution, 9383 in round 3, took 318.5 seconds. Three replays side by side took 136 seconds less than three behind a limit of one. The writers were no slower side by side (78, 94 and 100 seconds in round 2 against 102, 76 and 74 in round 3), on three runs of each kind, which is too few to say more.
+Time against n8n's hour. The workflow gives an execution 3,600 seconds. Round 1 took 2 minutes 42 seconds from the first start to the last finish, round 2 took 3 minutes 3 seconds and round 3 took 5 minutes 19 seconds. The longest execution, 9383 in round 3, took 318.5 seconds. Three replays side by side took 136 seconds less than three behind a limit of one. The writers took 78, 94 and 100 seconds side by side in round 2 and 102, 76 and 74 one after another in round 3. The two ranges overlap, and three runs of each kind are too few to say whether running side by side slows a writer.
 
 Providers. No row from 811 to 823 names a provider in `provider_away`, and every row from 815 on names `anthropic,fireworks` in `providers_answered`. The trial wrote no notice.
 
