@@ -679,6 +679,22 @@ class ShadowAnswers(unittest.TestCase):
         self.assertIn("came from an earlier table, `1-0123456789ab`", text)
         self.assertIn("`2-0123456789ab`, no commit of", text)
 
+    def test_more_than_one_version_is_named_in_the_plural(self):
+        first = ask(difficulty="simple")
+        tables = {}
+        for n in (1, 2):
+            old = copy.deepcopy(self.T)
+            old["version"] = f"{n}-0123456789ab"
+            tables[old["version"]] = old
+        right = rt.route(self.T, first, PLENTY)
+        log = [shadow_row(740, first, dict(right, table="1-0123456789ab")), shadow_row(741, first, dict(right, table="2-0123456789ab")),
+               shadow_row(742, first, dict(right, table="3-0123456789ab")), shadow_row(743, first, dict(right, table="4-0123456789ab"))]
+        with mock.patch.object(rt, "tables_in_history", lambda versions: {v: tables[v] for v in versions if v in tables}):
+            text = "\n".join(rt.shadow_section(self.T, log))
+        self.assertIn("came from earlier tables, `1-0123456789ab` and `2-0123456789ab`, which were read as they were committed", text)
+        self.assertIn("From tables whose versions, `3-0123456789ab` and `4-0123456789ab`, no commit of", text)
+        self.assertIn(f"only the {rt.HISTORY_COMMITS} latest commits", text)
+
     def test_a_takeover_and_the_handover_it_took_up_are_one_ask(self):
         # Build the record copies the handover row's route into the takeover's row (D-145).
         planning = ask(stage="plan", difficulty=None)
@@ -717,6 +733,29 @@ class TablesInHistory(unittest.TestCase):
                 found = rt.tables_in_history({"1-0123456789ab", "2-0123456789ab", "3-0123456789ab"})
                 self.assertEqual(rt.tables_in_history(set()), {})
         self.assertEqual({v: t["n"] for v, t in found.items()}, {"1-0123456789ab": 1, "2-0123456789ab": 2})
+
+    def test_only_the_latest_commits_are_read(self):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid", "GIT_COMMITTER_NAME": "Test",
+               "GIT_COMMITTER_EMAIL": "test@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            git = lambda *a: subprocess.run(["git", *a], cwd=root, env=env, check=True, capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            path = root / "config" / "generated" / "routing-table.json"
+            path.parent.mkdir(parents=True)
+            for n in (1, 2):
+                path.write_text(json.dumps({"version": f"{n}-0123456789ab", "n": n}))
+                git("add", "-A")
+                git("commit", "-q", "-m", f"Table {n}")
+            with mock.patch.object(rt, "ROOT", root), mock.patch.object(rt, "GENERATED", path), mock.patch.object(rt, "HISTORY_COMMITS", 1):
+                found = rt.tables_in_history({"1-0123456789ab", "2-0123456789ab"})
+        self.assertEqual(sorted(found), ["2-0123456789ab"])
+
+    def test_a_git_call_that_runs_out_of_time_finds_nothing_more(self):
+        def slow(*a, **k):
+            raise subprocess.TimeoutExpired(a[0], k.get("timeout"))
+        with mock.patch.object(rt.subprocess, "run", slow):
+            self.assertEqual(rt.tables_in_history({"1-0123456789ab"}), {})
 
     def test_outside_a_repository_nothing_is_found(self):
         with tempfile.TemporaryDirectory() as d:
