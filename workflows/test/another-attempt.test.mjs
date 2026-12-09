@@ -323,7 +323,7 @@ const laterPicks = histories.map((rows) => pickWith({ rows: [plannedRow(), ...ro
 ok('whatever the earlier attempts left, the next workspace is made from the agreed tests and no branch of theirs', laterPicks.every((p) => JSON.stringify(p.workspace_body) === JSON.stringify(first.workspace_body)
   && p.tests_sha === commitOf(TAG) && !histories.flat().some((r) => r.branch === p.workspace_body.ref)), JSON.stringify(laterPicks.map((p) => p.workspace_body.ref)));
 const MAIN = sha('b');
-const prepOf = (p) => run(code('Prepare run'), { 'Pick one issue': p, 'Plan the spend': [{ kind: 'run', ref: 'e1-run' }] }, { statusCode: 201, body: { workspace_id: 'w1', base_sha: commitOf(TAG), deps: { status: 'ready' },
+const prepOf = (p) => run(code('Prepare run'), { 'Pick one issue': p, 'Plan the spend': [{ kind: 'run', ref: 'e1-run', parts: [{ what: 'run' }] }] }, { statusCode: 201, body: { workspace_id: 'w1', base_sha: commitOf(TAG), deps: { status: 'ready' },
   merge: { outcome: 'merged', default_branch: 'main', default_sha: MAIN, head_sha: sha('4'), conflicts: [], appended: [], marker_size: 7 } } })[0].json;
 ok('and its limits, protected paths and dependency rules are those of a first attempt, applied from where its writer started', laterPicks.every((p) => JSON.stringify(p.run_body.policy) === JSON.stringify(config.change_limits)
   && prepOf(p).review_base === sha('4') && prepOf(p).start_body.policy === p.run_body.policy) && prepOf(first).review_base === sha('4'));
@@ -717,7 +717,7 @@ ok('and what is quoted to the next writer is held to the same bound, from the st
 
 // The count rests on base_sha being the tag's commit, so a write whose workspace gives no start commit, or another one,
 // does not start, and ends as a failure with nothing spent on a run.
-const writeHolds = [{ kind: 'run', ref: 'e1-run', provider: 'anthropic', usd: 1 }];
+const writeHolds = [{ kind: 'run', ref: 'e1-run', provider: 'anthropic', usd: 1, parts: [{ what: 'run' }] }];
 const madeAt = (b) => ({ statusCode: 201, body: { workspace_id: 'w1', deps: { status: 'ready' }, ...(b === undefined ? {} : { base_sha: b }),
   merge: { outcome: 'merged', default_branch: first.default_branch, default_sha: sha('d'), head_sha: sha('e'), conflicts: [], appended: [] } } });
 const prepareAt = (p, b) => run(code('Prepare run'), { 'Pick one issue': p, 'Plan the spend': writeHolds }, madeAt(b))[0].json;
