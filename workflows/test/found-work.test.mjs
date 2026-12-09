@@ -162,7 +162,9 @@ for (const name of ['Find the found issues', 'Create the issues', 'Link the issu
 const noticeWrite = graphOf(W).node('Write the withheld notice');
 ok('a withheld note is written to Notices, and a write that fails does not stop the filing', noticeWrite.parameters.dataTableId.cachedResultName === 'Notices' && noticeWrite.parameters.operation === 'insert'
   && noticeWrite.onError === 'continueRegularOutput' && noticeWrite.alwaysOutputData === true);
-ok('Report found work names When the loop fails as its failure workflow, by its settings', graphOf(W).settings && graphOf(W).settings.executionOrder === 'v1');
+// Its failure workflow, When the loop fails, is set in n8n after an import, since that setting is not in the exports.
+ok('Report found work runs in the order v1', graphOf(W).settings && graphOf(W).settings.executionOrder === 'v1');
+ok('every node of Report found work has a place in a lane', graphOf(W).nodes.filter((n) => !n.type.endsWith('stickyNote')).every((n) => Array.isArray(n.position)) && graphOf(W).nodes.filter((n) => n.type.endsWith('stickyNote')).length === 2);
 
 // Which notes.
 const PR = 'https://github.com/Owner/node/pull/';
@@ -196,7 +198,7 @@ ok('a note without its issue is filed', pl.none === false && pl.create.length ==
 const create = pl.create[0];
 ok('in the team, in the backlog, with exactly the found label, a label of the team before one of the workspace', create.query.variables.team === 'team-1' && create.query.variables.state === config.linear.states['Backlog']
   && create.query.variables.label === 'lb-found' && create.query.query.includes('labelIds: [$label]') && (create.query.query.match(/labelIds/g) || []).length === 1, shown(create.query));
-ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier \} \} \}$/.test(create.query.query), create.query.query);
+ok('the create asks for nothing but the issue', /^mutation Found\(\$team: String!, \$state: String!, \$label: String!, \$title: String!, \$description: String!\) \{ created: issueCreate\(input: \{ teamId: \$team, stateId: \$state, labelIds: \[\$label\], title: \$title, description: \$description \}\) \{ success issue \{ id identifier \} \} \}$/.test(create.query.query), create.query.query);
 ok('its title names the issue it was found in and which point it is', create.query.variables.title === 'Found while working on ROA-11 (1 of 2)', create.query.variables.title);
 const desc = create.query.variables.description;
 ok('its description says what it is, quotes the note made inert and ends with the marker', desc.startsWith('While working on ROA-11, the author of a change for it noted the point below')
@@ -249,7 +251,7 @@ ok('a finding that names no note withholds every note', w.create.length === 0 &&
 const goOn = run(fw('Go on with the filing'), { 'Weigh the scan': weigh({ statusCode: 200, body: { findings: [], mixed_script: [] } }) }, {}).map((i) => i.json);
 ok('the filing goes on with one item for each issue to create', goOn.length === 2 && goOn[0].query.variables.title.endsWith('(1 of 2)'));
 const links = (answers) => run(fw('Plan the links'), { 'Go on with the filing': goOn, 'Create the issues': answers, 'Weigh the scan': { create: [], repair: [], notices: [] } }, answers).map((i) => i.json);
-let l = links([{ data: { issueCreate: { success: true, issue: { id: 'found-9', identifier: 'ROA-90' } } } }, { errors: [{ message: 'no' }] }]);
+let l = links([{ data: { created: { success: true, issue: { id: 'found-9', identifier: 'ROA-90' } } } }, { errors: [{ message: 'no' }] }]);
 ok('a created issue gets the pull request attached with its head, and a related link to the issue it was found in', l.length === 1 && l[0].query.variables.id === 'found-9'
   && l[0].query.variables.url === PR + '5' && l[0].query.variables.subtitle.includes(sha('d').slice(0, 12)) && l[0].query.variables.related === 'uuid-ROA-11'
   && l[0].query.query.includes('attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle })')

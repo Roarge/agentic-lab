@@ -16,19 +16,72 @@
 // done while the loop is stopped.
 //
 // Nothing in the loop reads found_notes. This workflow is the only reader.
-import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
+import { workflow, newCredential, node, trigger, ifElse, expr, sticky } from '@n8n/workflow-sdk';
+
+// The canvas, drawn as in the loop's own workflow: a lane for each part, as a sticky note with the part's nodes inside
+// it in rows from left to right. A node without a place here stops the file from loading.
+const BANDS = [
+  [
+    {
+      title: 'Which notes',
+      text: 'Every five minutes, unless the loop is stopped. Reads the loop\'s rows of the last seven days and takes the notes of each row that opened a pull request in the configured repository. A note the scan once found something in is never taken again.',
+      rows: [['Every five minutes', 'Read configuration', 'Parse configuration', 'Read the stop switch', 'Loop stopped?', 'Read the recent rows', 'Read the withheld notices', 'Pick the notes', 'Any notes?']]
+    }
+  ],
+  [
+    {
+      title: 'Filed in Linear',
+      text: 'Finds what was filed before by its marker line and the found label by its name. A note without an issue is scanned as it would be filed, and filed in the backlog with the found label alone, the pull request attached and a related link to its issue. A flagged note, or one the scan gave no answer on, is withheld with a notice. A found issue that lacks a link gets it.',
+      rows: [
+        ['Find the found issues', 'Plan the filing', 'Anything to file?', 'Scan the notes', 'Weigh the scan', 'Any withheld?', 'Note the withheld', 'Write the withheld notice'],
+        [null, null, null, null, null, null, 'Go on with the filing', 'Any to create?', 'Create the issues', 'Plan the links', 'Any to link?', 'Link the issues']
+      ]
+    }
+  ]
+];
+// Steps between nodes, the room round them inside a lane, the room for the lane's text, and the room between lanes.
+const STEP_X = 224;
+const STEP_Y = 192;
+const EDGE = 80;
+const HEAD = 240;
+const FOOT = 176;
+const BETWEEN = 64;
+const NARROWEST = 560;
+const PLACES = new Map();
+const FRAMES = [];
+BANDS.reduce((top, band) => {
+  const height = HEAD + (Math.max(...band.map((lane) => lane.rows.length)) - 1) * STEP_Y + FOOT;
+  band.reduce((left, lane) => {
+    const width = Math.max(NARROWEST, (Math.max(...lane.rows.map((row) => row.length)) - 1) * STEP_X + 96 + 2 * EDGE);
+    FRAMES.push({ title: lane.title, text: lane.text, position: [left, top], width, height });
+    lane.rows.forEach((row, r) => row.forEach((name, c) => {
+      if (name === null) return;
+      if (PLACES.has(name)) throw new Error('two places on the canvas for ' + name);
+      PLACES.set(name, [left + EDGE + c * STEP_X, top + HEAD + r * STEP_Y]);
+    }));
+    return left + width + BETWEEN;
+  }, 0);
+  return top + height + BETWEEN;
+}, 0);
+const at = (name) => {
+  if (!PLACES.has(name)) throw new Error('no place on the canvas for ' + name);
+  return PLACES.get(name);
+};
+const notes = FRAMES.map((frame) => sticky('## ' + frame.title + '\n\n' + frame.text, [], {
+  name: 'Note: ' + frame.title, position: frame.position, width: frame.width, height: frame.height, color: 7
+}));
 
 const everyFiveMinutes = trigger({
   type: 'n8n-nodes-base.scheduleTrigger',
   version: 1.3,
-  config: { name: 'Every five minutes', parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
+  config: { name: 'Every five minutes', position: at('Every five minutes'), parameters: { rule: { interval: [{ field: 'minutes', minutesInterval: 5 }] } } }
 });
 
 const readConfiguration = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read configuration',
+    name: 'Read configuration', position: at('Read configuration'),
     parameters: {
       resource: 'row',
       operation: 'get',
@@ -45,7 +98,7 @@ const parseConfiguration = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Parse configuration',
+    name: 'Parse configuration', position: at('Parse configuration'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -75,7 +128,7 @@ const readTheStopSwitch = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Read the stop switch',
+    name: 'Read the stop switch', position: at('Read the stop switch'),
     onError: 'continueRegularOutput',
     parameters: {
       method: 'GET',
@@ -88,7 +141,7 @@ const readTheStopSwitch = node({
 const loopStopped = ifElse({
   version: 2.2,
   config: {
-    name: 'Loop stopped?',
+    name: 'Loop stopped?', position: at('Loop stopped?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -105,7 +158,7 @@ const readTheRecentRows = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the recent rows',
+    name: 'Read the recent rows', position: at('Read the recent rows'),
     alwaysOutputData: true,
     executeOnce: true,
     onError: 'continueRegularOutput',
@@ -129,7 +182,7 @@ const readTheWithheldNotices = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Read the withheld notices',
+    name: 'Read the withheld notices', position: at('Read the withheld notices'),
     alwaysOutputData: true,
     executeOnce: true,
     onError: 'continueRegularOutput',
@@ -148,7 +201,7 @@ const pickTheNotes = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Pick the notes',
+    name: 'Pick the notes', position: at('Pick the notes'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -200,7 +253,7 @@ return [{ json: { none: false, why: '', notes, query: { query, variables: { team
 const anyNotes = ifElse({
   version: 2.2,
   config: {
-    name: 'Any notes?',
+    name: 'Any notes?', position: at('Any notes?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -215,7 +268,7 @@ const findTheFoundIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Find the found issues',
+    name: 'Find the found issues', position: at('Find the found issues'),
     credentials: { linearApi: newCredential('Linear account') },
     onError: 'continueRegularOutput',
     parameters: {
@@ -236,7 +289,7 @@ const planTheFiling = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Plan the filing',
+    name: 'Plan the filing', position: at('Plan the filing'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -288,7 +341,7 @@ for (const n of picked.notes) {
     + ' The note is quoted as it was written, with links, mentions and the keys of other issues broken so that they do not link.'
     + '\\n\\n' + quoted + '\\n\\n' + n.marker;
   create.push({ key: n.key, number: n.number, k: n.k, n: n.n, marker: n.marker, url: n.url, head: n.head, source_id: source.id, told: n.told === true, scan_name: 'n' + create.length,
-    query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier } } }',
+    query: { query: 'mutation Found($team: String!, $state: String!, $label: String!, $title: String!, $description: String!) { created: issueCreate(input: { teamId: $team, stateId: $state, labelIds: [$label], title: $title, description: $description }) { success issue { id identifier } } }',
       variables: { team: config.linear.team_id, state: config.linear.states['Backlog'], label: labelId, title, description } } });
 }
 if (create.length === 0 && repair.length === 0) return nothing('');
@@ -301,7 +354,7 @@ return [{ json: { none: false, why: '', create, repair, scan: { terms: config.id
 const anythingToFile = ifElse({
   version: 2.2,
   config: {
-    name: 'Anything to file?',
+    name: 'Anything to file?', position: at('Anything to file?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -318,7 +371,7 @@ const scanTheNotes = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Scan the notes',
+    name: 'Scan the notes', position: at('Scan the notes'),
     executeOnce: true,
     onError: 'continueRegularOutput',
     parameters: {
@@ -337,7 +390,7 @@ const weighTheScan = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Weigh the scan',
+    name: 'Weigh the scan', position: at('Weigh the scan'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -368,7 +421,7 @@ return [{ json: { create, repair: plan.repair, notices } }];`
 const anyWithheld = ifElse({
   version: 2.2,
   config: {
-    name: 'Any withheld?',
+    name: 'Any withheld?', position: at('Any withheld?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -383,7 +436,7 @@ const noteTheWithheld = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Note the withheld',
+    name: 'Note the withheld', position: at('Note the withheld'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -397,7 +450,7 @@ const writeTheWithheldNotice = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
   config: {
-    name: 'Write the withheld notice',
+    name: 'Write the withheld notice', position: at('Write the withheld notice'),
     alwaysOutputData: true,
     onError: 'continueRegularOutput',
     parameters: {
@@ -413,7 +466,7 @@ const goOnWithTheFiling = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Go on with the filing',
+    name: 'Go on with the filing', position: at('Go on with the filing'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -428,7 +481,7 @@ return create.map((c) => ({ json: { none: false, ...c } }));`
 const anyToCreate = ifElse({
   version: 2.2,
   config: {
-    name: 'Any to create?',
+    name: 'Any to create?', position: at('Any to create?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -443,7 +496,7 @@ const createTheIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Create the issues',
+    name: 'Create the issues', position: at('Create the issues'),
     credentials: { linearApi: newCredential('Linear account') },
     onError: 'continueRegularOutput',
     parameters: {
@@ -464,7 +517,7 @@ const planTheLinks = node({
   type: 'n8n-nodes-base.code',
   version: 2,
   config: {
-    name: 'Plan the links',
+    name: 'Plan the links', position: at('Plan the links'),
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
@@ -478,7 +531,7 @@ if (ran('Create the issues')) {
   const answers = $('Create the issues').all().map((i) => i.json || {});
   planned.forEach((p, i) => {
     const a = answers[i] && typeof answers[i] === 'object' ? answers[i] : {};
-    const made = !a.errors && a.data && a.data.issueCreate && a.data.issueCreate.success === true && a.data.issueCreate.issue && typeof a.data.issueCreate.issue.id === 'string' ? a.data.issueCreate.issue : null;
+    const made = !a.errors && a.data && a.data.created && a.data.created.success === true && a.data.created.issue && typeof a.data.created.issue.id === 'string' ? a.data.created.issue : null;
     if (p.none === true || made === null) return;
     out.push({ none: false, key: p.key, k: p.k, query: {
       query: 'mutation Link($id: String!, $url: String!, $title: String!, $subtitle: String, $related: String!) { attach: attachmentCreate(input: { issueId: $id, url: $url, title: $title, subtitle: $subtitle }) { success } relate: issueRelationCreate(input: { issueId: $id, relatedIssueId: $related, type: related }) { success } }',
@@ -495,7 +548,7 @@ return out.map((json) => ({ json }));`
 const anyToLink = ifElse({
   version: 2.2,
   config: {
-    name: 'Any to link?',
+    name: 'Any to link?', position: at('Any to link?'),
     parameters: {
       conditions: {
         options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
@@ -510,7 +563,7 @@ const linkTheIssues = node({
   type: 'n8n-nodes-base.httpRequest',
   version: 4.5,
   config: {
-    name: 'Link the issues',
+    name: 'Link the issues', position: at('Link the issues'),
     credentials: { linearApi: newCredential('Linear account') },
     onError: 'continueRegularOutput',
     parameters: {
@@ -530,7 +583,7 @@ const linkTheIssues = node({
 const links = planTheLinks.to(anyToLink.onTrue(linkTheIssues));
 const filing = goOnWithTheFiling.to(anyToCreate.onTrue(createTheIssues.to(links)).onFalse(links));
 
-export default workflow('report-found-work', 'Report found work', { executionOrder: 'v1' })
+const flow = workflow('report-found-work', 'Report found work', { executionOrder: 'v1' })
   .add(everyFiveMinutes)
   .to(readConfiguration)
   .to(parseConfiguration)
@@ -543,3 +596,5 @@ export default workflow('report-found-work', 'Report found work', { executionOrd
       .to(anythingToFile.onTrue(scanTheNotes
         .to(weighTheScan)
         .to(anyWithheld.onTrue(noteTheWithheld.to(writeTheWithheldNotice).to(filing)).onFalse(filing))))))));
+
+export default notes.reduce((all, note) => all.add(note), flow);
