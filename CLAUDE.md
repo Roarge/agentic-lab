@@ -36,7 +36,7 @@ The generated file reaches n8n through `scripts/push-loop-config.py`, which need
 
 One identity makes every commit, issue and pull request here, with no co-author line and no generated-by footer. CI enforces this.
 
-Merge locally and push. A merge made with GitHub's merge button by the repository's own account is accepted too (D-088): it has GitHub as committer and the root commit's address as author, and `scripts/check-identity.sh` lets exactly that shape through. Any other commit with GitHub as committer fails CI.
+Merge locally and push. A commit made on GitHub by the repository's own account, with the merge button or the web editor, is accepted too (D-088, D-134): it has GitHub as committer and the root commit's address as author, and `scripts/check-identity.sh` lets exactly that shape through. Any other commit with GitHub as committer fails CI.
 
 Changes to `policy/` and to the routing rules in `config/routing.yaml` are opened as pull requests and merged by hand, never by an agent. The same holds for a repository's own policy file, `.github/agent-policy.yaml` (D-049). Everything else you may merge once CI is green.
 

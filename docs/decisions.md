@@ -2688,3 +2688,13 @@ Points were set aside where the requirements or a decision file leave them open,
 - Graded simple, as the change is three checks of one kind. m03, m06, m09 and h09 own the requirements it verifies and are among its dependencies, so the backlog check needs no new exception.
 
 **Applied.** The backlog check and the policy's test of the backlog expect 69 tasks, and the router's table is built again from the changed grading file (D-082). Filed on 9 December as ROA-102 and put in Todo with the ready label.
+
+## D-134 A commit made in GitHub's web editor by the repository's own account passes the identity check
+
+*2026-12-09.*
+
+**What happened.** Commit `27d4e50`, "Update README.md", was made in GitHub's web editor on 8 December. GitHub wrote the account's display name and the root commit's address as its author and its own web-flow identity as its committer, the shape D-088 lets through for a merge. It has one parent, so `scripts/check-identity.sh` failed main on it.
+
+**Decision.** The address is the root commit's, so the commit is the repository's one account, as with the merges of D-088, and the check was too strict. It now accepts any commit whose author address is the root commit's and whose committer is `GitHub` with GitHub's noreply address, whatever the author's display name and the number of parents. This narrows D-088, which kept such a commit failing when it was not a merge. A commit by another address, a commit with any other committer, and a co-author, sign-off or generated-by line still fail. The history was not rewritten, as main is not force-pushed.
+
+**Applied.** `scripts/test_check_identity.py` holds a web-editor commit by the same account, which passes, and one by another address and one with a co-author line, which fail. The check passes for the 606 commits on main.
