@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Write docs/results.md from the files under records/.
 
-  scripts/results.py           write the page
-  scripts/results.py --check   fail when the page on disk is not what would be written
+  scripts/results.py           write the page and its chart
+  scripts/results.py --check   fail when the page or the chart on disk is not what would be written
 
-The page is never edited by hand. It reads:
+The page and its chart, docs/results-spend.svg, are never edited by hand. They read:
 
   records/run-log/rows.jsonl            the Run log, as scripts/replay-set.py log printed it
   records/pull-requests/sources.yaml    the repositories counted, their protected paths, and notes on single pull requests
@@ -21,6 +21,7 @@ pull requests behind it. A measure with nothing to count says so and gives
 no figure. What each measure means is in D-058.
 """
 import datetime
+import html
 import json
 import re
 import statistics
@@ -33,6 +34,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 RECORDS = ROOT / "records"
 PAGE = ROOT / "docs" / "results.md"
+# The one chart of the page, written beside it by the same command and never drawn by hand (D-141).
+CHART = ROOT / "docs" / "results-spend.svg"
 TASKS = ROOT / "subjects" / "met-norway" / "tasks"
 DAYS = 14
 STOPS = {"person", "refuse"}
@@ -243,6 +246,120 @@ def reverted(out, sources, snapshots):
             "because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.", ""]
 
 
+# The stages of the chart, in the order the loop runs them, with what each takes from a row of a live run. Together they
+# are own_cost, so an issue's bar is as long as its cost in the table of pull requests.
+STAGES = (
+    ("Gate", lambda r: num(r["gate_cost_usd"])),
+    ("Planning", lambda r: num(r["cost_usd"]) if r["stage"] == "plan" else 0),
+    ("Writing", lambda r: num(r["cost_usd"]) if r["stage"] == "write" else 0),
+    ("Bringing up to date", lambda r: num(r["cost_usd"]) if r["stage"] == "update" else 0),
+    ("Review", lambda r: num(r["review_cost_usd"])),
+)
+# The first five slots of the categorical palette, in a fixed order, for a light and a dark surface. Each set passes
+# the checks for colour blindness between neighbours, and the light one leans on the legend's words and the totals.
+LIGHT = ("#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac")
+DARK = ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b")
+
+
+def spend_by_issue(log):
+    """Each live issue with spend, as (key, [cost of each stage in STAGES]), the dearest first and keys in order on a tie."""
+    by = defaultdict(lambda: [0.0] * len(STAGES))
+    for r in log:
+        if r["source"] != "loop":
+            continue
+        for i, (_, part) in enumerate(STAGES):
+            by[r["issue_key"]][i] += part(r)
+    rows = [(k, v) for k, v in by.items() if sum(v) > 0]
+    return sorted(rows, key=lambda kv: (-round(sum(kv[1]), 6), kv[0]))
+
+
+def axis_step(top):
+    """A step of 1, 2 or 5 times a power of ten that puts at most six steps under the top value."""
+    step = 10.0 ** (len(str(int(top))) - 1) / 100 if top >= 1 else 0.001
+    while True:
+        for f in (1, 2, 5):
+            if top / (step * f) <= 6:
+                return step * f
+        step *= 10
+
+
+def px(x):
+    """A coordinate with one decimal, written the same way on every machine."""
+    text = f"{x:.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
+def chart(log):
+    """The page's one chart as SVG: live spend on each issue as one bar, split by stage (D-141)."""
+    rows = spend_by_issue(log)
+    live = [r for r in log if r["source"] == "loop"]
+    width, left, right, top_space, bar, pitch = 760, 78, 56, 92, 12, 20
+    height = top_space + max(1, len(rows)) * pitch + 58
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="t d">',
+           '<title id="t">Live spend on each issue, by stage, USD</title>']
+    styles = ["svg{font-family:system-ui,-apple-system,'Segoe UI',sans-serif}", ".bg{fill:#ffffff}", ".ink{fill:#191919}", ".soft{fill:#666666}",
+              ".grid{stroke:#e5e5e5;stroke-width:1}", ".base{stroke:#999999;stroke-width:1}"]
+    styles += [f".s{i}{{fill:{c}}}" for i, c in enumerate(LIGHT)]
+    dark = [".bg{fill:#191919}", ".ink{fill:#efefef}", ".soft{fill:#9c9c9c}", ".grid{stroke:#333333}", ".base{stroke:#666666}"]
+    dark += [f".s{i}{{fill:{c}}}" for i, c in enumerate(DARK)]
+    if not rows:
+        out += ['<desc id="d">The live rows of the Run log record no spend, so there is nothing to chart.</desc>',
+                "<style>" + "".join(styles) + "@media (prefers-color-scheme:dark){" + "".join(dark) + "}</style>",
+                f'<rect class="bg" width="{width}" height="{height}"/>',
+                '<text class="ink" x="16" y="28" font-size="15" font-weight="600">Live spend on each issue, by stage</text>',
+                '<text class="soft" x="16" y="52" font-size="12">The live rows of the Run log record no spend, so there is nothing to chart.</text>',
+                "</svg>"]
+        return "\n".join(out) + "\n"
+    totals = [sum(v) for _, v in rows]
+    step = axis_step(max(totals))
+    ticks = int(-(-max(totals) // step))
+    scale = (width - left - right) / (ticks * step)
+    total = sum(totals)
+    out += [f'<desc id="d">One bar for each of the {len(rows)} issues with live spend in the Run log, {span(live)}, the dearest first. '
+            f"Each bar is split into the gate, planning, writing, bringing a pull request up to date and review. USD {usd(total)} in all.</desc>",
+            "<style>" + "".join(styles) + "@media (prefers-color-scheme:dark){" + "".join(dark) + "}</style>",
+            f'<rect class="bg" width="{width}" height="{height}"/>',
+            '<text class="ink" x="16" y="28" font-size="15" font-weight="600">Live spend on each issue, by stage, USD</text>',
+            f'<text class="soft" x="16" y="48" font-size="12">{len(rows)} issues, {span(live)}, USD {usd(total, 2)} in all. '
+            "From the Run log in records/, written by npm run results.</text>"]
+    x = 16
+    for i, (name, _) in enumerate(STAGES):
+        out.append(f'<rect class="s{i}" x="{x}" y="62" width="10" height="10" rx="2"/>'
+                   f'<text class="ink" x="{x + 14}" y="71" font-size="12">{html.escape(name)}</text>')
+        x += 14 + round(6.6 * len(name)) + 18
+    bottom = top_space + len(rows) * pitch
+    for t in range(ticks + 1):
+        gx = px(left + t * step * scale)
+        out.append(f'<line class="grid" x1="{gx}" y1="{top_space - 6}" x2="{gx}" y2="{bottom}"/>')
+        out.append(f'<text class="soft" x="{gx}" y="{bottom + 16}" font-size="11" text-anchor="middle">{t * step:g}</text>')
+    thin = 0.0
+    for n, ((key, parts), whole) in enumerate(zip(rows, totals)):
+        y = top_space + n * pitch
+        tip = f"{key}: USD {usd(whole)}. " + ", ".join(f"{name} {usd(v)}" for (name, _), v in zip(STAGES, parts) if v) + "."
+        out.append(f"<g><title>{html.escape(tip)}</title>")
+        out.append(f'<text class="ink" x="{left - 8}" y="{y + bar - 2}" font-size="11" text-anchor="end">{html.escape(key)}</text>')
+        drawn = [(i, v * scale) for i, v in enumerate(parts) if v * scale >= 1]
+        thin += sum(v for v in parts if 0 < v * scale < 1)
+        x = left
+        for j, (i, w) in enumerate(drawn):
+            last = j == len(drawn) - 1
+            # A gap of two pixels in the surface's colour between segments, and rounded corners at the bar's end only.
+            w_drawn = w if last else max(1, w - 2)
+            if last and w_drawn > 4:
+                r = 4
+                out.append(f'<path class="s{i}" d="M{px(x)} {y}h{px(w_drawn - r)}a{r} {r} 0 0 1 {r} {r}v{bar - 2 * r}a{r} {r} 0 0 1 -{r} {r}h-{px(w_drawn - r)}z"/>')
+            else:
+                out.append(f'<rect class="s{i}" x="{px(x)}" y="{y}" width="{px(w_drawn)}" height="{bar}"/>')
+            x += w
+        out.append(f'<text class="soft" x="{px(left + whole * scale + 6)}" y="{y + bar - 2}" font-size="11">{usd(whole, 2 if whole >= 0.01 else 4)}</text>')
+        out.append("</g>")
+    out.append(f'<line class="base" x1="{left}" y1="{top_space - 6}" x2="{left}" y2="{bottom}"/>')
+    if thin:
+        out.append(f'<text class="soft" x="16" y="{bottom + 40}" font-size="11">Parts under one pixel wide, USD {usd(thin)} in all, are not drawn. Each bar names all its parts in its tooltip when the file is opened on its own.</text>')
+    out.append("</svg>")
+    return "\n".join(out) + "\n"
+
+
 def cost_per_merged(out, everything, log):
     out += ["## Cost per merged change", ""]
     live = [r for r in log if r["source"] == "loop"]
@@ -267,6 +384,10 @@ def cost_per_merged(out, everything, log):
     out += [f"Live work so far: {count(len(live), 'row', 'rows')} of the Run log on {count(len(issues), 'issue', 'issues')} "
             f"({', '.join(issues)}), {span(live)}, USD {usd(total)} in all: {spent}."
             + (f" By provider, as `config/models.yaml` places each model: {providers_text}." if by else ""), ""]
+    if total:
+        out += [f"![Live spend on each issue, by stage]({CHART.name})", "",
+                f"The chart gives the same spend for each issue, split by stage and drawn from the same rows by `npm run results`. "
+                "The table of pull requests above gives the total of each issue that opened one.", ""]
     if not merged:
         opened = [p for p, _ in everything if p["by_loop"]]
         out += [f"No change by the loop has been merged, so there is no cost per merged change to give. The same spend divided by the "
@@ -1093,15 +1214,20 @@ def build():
 
 def main():
     page = build()
+    drawing = chart(run_log())
     if sys.argv[1:] == ["--check"]:
         if not PAGE.exists() or PAGE.read_text() != page:
             sys.exit("docs/results.md is not what scripts/results.py would write. Run npm run results.")
-        print("docs/results.md is up to date")
+        if not CHART.exists() or CHART.read_text() != drawing:
+            sys.exit(f"docs/{CHART.name} is not what scripts/results.py would write. Run npm run results.")
+        print(f"docs/results.md and docs/{CHART.name} are up to date")
         return
     if sys.argv[1:]:
         sys.exit(__doc__)
     PAGE.write_text(page)
+    CHART.write_text(drawing)
     print(f"{PAGE.relative_to(ROOT)}: {len(page.splitlines())} lines")
+    print(f"{CHART.relative_to(ROOT)}: {len(drawing.splitlines())} lines")
 
 
 if __name__ == "__main__":
