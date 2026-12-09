@@ -2884,7 +2884,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-146 A provider that gives no answer is paused for a while, and a month already told of ends quietly
 
-*2026-12-09. GitHub issue 50, after D-061 designed the pause and D-045 and D-046 bounded what an outage costs. Built and tested with made-up rows. Not deployed: the Run log needs the columns `provider_away` and `providers_answered` before the workflow is in n8n. The trial of several runs at once that the same issue names is not run here. Its procedure is in the runbook.*
+*2026-12-09. GitHub issue 50, after D-061 designed the pause and D-045 and D-046 bounded what an outage costs. Built and tested with made-up rows, and deployed on 9 December 2026 (export `81639ca`). The trial of several runs at once that the same issue names is not run here. Its procedure is in the runbook.*
 
 **Context.** Only the gate noticed a provider that gave no answer, and it counts such tries for each issue (D-046). A planner or writer whose provider stopped answering ended as `no_change` or `check_failed`, which `scripts/routing-table.py` holds against the writer, used an attempt and could send the issue to Backlog. Every such try was settled at its whole cap when the proxy counted an upstream failure (D-045), about USD 1 for a writer. The month's notice was written only for the hold before the gate, so a month's line that refused the settling hold of an update said nothing, and each later refusal before the gate wrote a row every five minutes.
 
@@ -2919,7 +2919,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-147 What a writer found outside its issue is filed in Linear, and a fault of the loop is filed here
 
-*2026-12-09. GitHub issue 26, after D-012 and D-013 kept every credential for this repository out of n8n and D-069 and D-138 built the way round for a failed attempt. Built and tested with made-up rows. Not deployed: the Run log needs the column `found_notes`, Linear the label `Found in other work` and this repository the label `finding` before anything is published, and `findings.from_notice` is set at deploy. Corrected on 9 December 2026 after three independent reviews and an automated security review, as the last section says. D-051's return of a person's review to the writer stays with GitHub issue 62, and the states in Linear were built by D-142.*
+*2026-12-09. GitHub issue 26, after D-012 and D-013 kept every credential for this repository out of n8n and D-069 and D-138 built the way round for a failed attempt. Built and tested with made-up rows. Deployed on 9 December 2026: the workflows in export `205451e`, and `findings.from_notice` set to 12 in `417599a`. Corrected on 9 December 2026 after three independent reviews and an automated security review, as the last section says. D-051's return of a person's review to the writer stays with GitHub issue 62, and the states in Linear were built by D-142.*
 
 **Context.** Issue 26 asked for the return path from the Run log in three parts. A failed attempt already goes round with its history (D-069), and two failures alike end the attempts (D-138). Work a writer came across outside its issue reached only the pull request's notes, where nobody would file it, because the writer prompt told it to mention a fault elsewhere and not to fix it. A fault of the loop itself was a cause in a row of the Run log that a session had to notice, and `scripts/file-issues.sh`, named in the plan for findings about the loop, was never written. A drop in the gate's figures was visible only by reading two notices of the weekly checks side by side.
 
@@ -3005,7 +3005,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-150 A run that its wall clock cut off with no commit and no answer counts as one without an answer
 
-*2026-12-09. GitHub issue 167, a known limit that D-146 left open. Built and tested with made-up runs. Not deployed: the workflow is updated, published and exported with the next deploy of `Issue to pull request`.*
+*2026-12-09. GitHub issue 167, a known limit that D-146 left open. Built and tested with made-up runs, and deployed on 9 December 2026 (export `ebc0b83`).*
 
 **Context.** D-146 counts a planner, writer or update as giving no answer when its last request in the egress proxy's log was refused or timed out, but only for a run that ended early. A run that ran out of its own time was judged on what it made. A provider that hangs rather than refusing is cut off by that time first: the runner arms the proxy with `upstream_timeout_ms` at 90,000, the bundled harness retries a request, each try waiting up to 90 seconds at the proxy, which issue 167 puts at about 16.5 minutes before backoff, and the wall clock is 1080 seconds for a write and 1200 for a planning. Such a run ended as `no_change`, used an attempt, named no provider in `provider_away` and so never counted towards a pause.
 
@@ -3028,7 +3028,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-151 The planner may add a hold to its plan in shadow mode, and the planned row records it
 
-*2026-12-09. Piece 4 of the plan on GitHub issue 24, in part, and part of GitHub issue 48. Builds the first point of D-052 as far as shadow mode reaches and leaves the rest for piece 5. Built and tested with made-up rows. Not deployed: the Run log needs the columns `route_hold` and `route_hold_reason`, the control and runner images are built again, and the configuration is pushed before the workflow is updated.*
+*2026-12-09. Piece 4 of the plan on GitHub issue 24, in part, and part of GitHub issue 48. Builds the first point of D-052 as far as shadow mode reaches and leaves the rest for piece 5. Built and tested with made-up rows, and deployed on 9 December 2026 (export `8dddf6a`).*
 
 **Context.** D-052 lets the planning and routing stage push back before any code is written, when an issue cannot be planned soundly without a person's answer or is too complex for a model alone, and lets a person overrule it with the label `Go ahead`, logged in the overrule columns of D-079. The plan on issue 24 puts this in piece 4. The planner adds `hold` to its plan with a kind, `needs_answer` or `too_complex`, and a reason of at most 300 characters. The plan is checked and its tests committed and tagged as now, so the plan is paid for once. With the router on, the issue then goes to Backlog without the ready label, with a comment that gives the kind in fixed words and the reason after the treatment every model text gets, and in shadow the hold is recorded and nothing more. D-145 refuses mode on until the code that applies an answer is built, because code that is never run in n8n would be deployed untried. Under mode on every live plan stops in `Compose the route ask` before anything is held, so a move to Backlog, a comment and a reading of `Go ahead` built now could never run.
 
@@ -3057,7 +3057,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 
 ## D-152 An execution takes a run slot in the control service before it holds anything
 
-*2026-12-09. GitHub issue 174, after D-061 and the trials of 4 and 9 December. The eleven points below were decided as the design of issue 174 recommended. The control service and its scripts were built first. The workflow and the workflow for a failed execution take and give back slots since the second change, under "Workflow part" below, and the trial follows. The limit stays at 1 until then.*
+*2026-12-09. GitHub issue 174, after D-061 and the trials of 4 and 9 December. The eleven points below were decided as the design of issue 174 recommended. The control service and its scripts were built first. The workflow and the workflow for a failed execution take and give back slots since the second change, under "Workflow part" below, deployed on 9 December 2026 (export `7993838`). The trial that followed is `records/trials/2026-12-09-run-slots.md`, and the limit stays at 1.*
 
 **Context.** Both trials (`records/trials/2026-12-04-two-runs-at-once.md` and `records/trials/2026-12-09-three-runs-at-once.md`) showed that a run waiting in the runner's queue already holds its worst case in the ledger. On 9 December three executions held USD 6 for about five minutes to spend USD 0.31. With several executions at once, the month's line would refuse reservations long before the money was spent. D-061 put the limit before the reservation. Two live executions that start in the same second could also both find no issue in progress and take the same one, which `Mark in progress` does not prevent, since Linear takes both marks (D-079 says so).
 
@@ -3073,7 +3073,7 @@ The row has the cause `execution_stopped`, the outcome `failed` and no stage, so
 8. **An issue In Progress that nobody holds.** One that no slot claims and whose latest row is not `review_due` was left by an execution that stopped, and it still keeps new work from starting, as today, so that a person looks first.
 9. **A column in the Run log.** `run_slot`, as `taken 2/2`, `none` or `refused 2/2`, so that the record of the trial and later rows say how many slots were held.
 10. **The file.** Written whole and renamed into place, as the stop switch is. A file that cannot be read gives no slot and is left as it was found until a person has looked, and a write that fails during a take gives no slot until a restart. A release the file did not take is answered with `written: false`, and the lease holds again after a restart until it runs out. Kept only in memory, the slots would be lost at every build of the control image while executions run, and more would be let in.
-11. **The limit after this change.** It stays at 1 until the trial of the workflow part has its record. Raising it to 2 is then a decision of its own.
+11. **The limit after this change.** It stays at 1 until the trial of the workflow part has its record. Raising it to 2 is then a decision of its own. The record is `records/trials/2026-12-09-run-slots.md`, and the limit is still 1 in `compose.yaml`.
 
 The two side effects the design found are GitHub issues 181 and 182: two executions can hand back the same pull request, and the limit on open pull requests can be passed by executions that run at once.
 
@@ -3091,13 +3091,13 @@ Deploy, with no review due at the time, which is no latest Run log row `review_d
 
 ## D-153 What the workflow part of the run slots settles that D-152 left open
 
-*2026-12-09. GitHub issue 174, with the workflow part of D-152.*
+*2026-12-09. GitHub issue 174, with the workflow part of D-152, and deployed with it on 9 December 2026 (export `7993838`).*
 
 **Context.** D-152 says who takes a slot and when it is given back. Building it raised four points the design does not settle.
 
 **Decision.**
 
-1. **The issues In Progress that are read.** `Find ready issues` reads 20 issues In Progress, where it read 5, and `Choose the issue` resumes the first that no slot claims. With up to 16 slots, five could all be claimed and hide one that a stopped execution left, which D-152's point 8 keeps in front of new work. With the limit at 1 nothing changes.
+1. **The issues In Progress that are read.** `Find ready issues` reads 20 issues In Progress (raised to 40 by D-154, point 9), where it read 5, and `Choose the issue` resumes the first that no slot claims. With up to 16 slots, five could all be claimed and hide one that a stopped execution left, which D-152's point 8 keeps in front of new work. With the limit at 1 nothing changes.
 2. **A live execution that finds no slot gives it back.** It ends at `Give back the slot quietly` like the other quiet ends after a take. A take whose answer was lost may still have taken a slot, and a release by holder of a slot nobody holds is answered and changes nothing. A release that gets no answer is left to the lease.
 3. **`run_slot` without a count.** A take refused with `no_slot` or `issue_claimed` writes `refused` with the slots held and the limit, as `refused 1/1`. An answer that cannot be read has no count, so the column says `refused` alone, and `none` is kept for an execution that passes the lane and needs no slot.
 4. **What `replay-set.py` reads.** The script matches a row of the set without an outcome to the latest replay row of the Run log with the same issue, model and stage since the row was added, and reads its cause. It does not rely on the fields of n8n's test runs, which are not documented for this.
@@ -3106,7 +3106,7 @@ Deploy, with no review due at the time, which is no latest Run log row `review_d
 
 ## D-154 A hand-back claims its issue without a slot, and the limit on open pull requests counts the writes under way
 
-*2026-12-09. GitHub issues 181 and 182, the two side effects D-152 found, settled in one change since both read the run slots.*
+*2026-12-09. GitHub issues 181 and 182, the two side effects D-152 found, settled in one change since both read the run slots. Deployed on 9 December 2026 (export `63cc316`).*
 
 **Context.** Two executions that look at the loop's open pull requests at the same time both read the Run log before either writes, so both could find the same pull request not yet handed back and both hand it back, with two comments and two tries counted for one pair of heads (issue 181). `Choose the issue` compared `merge.open_pull_requests` with the pull requests GitHub lists, so with more than one run slot, further executions could take new issues while the first was still writing and had opened nothing (issue 182). With one slot neither shows, since a hand-back takes no slot and only one write runs at a time, and both would show as soon as the limit is raised.
 
