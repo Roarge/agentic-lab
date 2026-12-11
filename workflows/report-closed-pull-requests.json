@@ -60,7 +60,7 @@
         [
           {
             "index": 0,
-            "node": "Read the opened pull requests",
+            "node": "Read the review rows",
             "type": "main"
           }
         ]
@@ -150,6 +150,17 @@
           {
             "index": 0,
             "node": "Pick the closed pull requests",
+            "type": "main"
+          }
+        ]
+      ]
+    },
+    "Read the review rows": {
+      "main": [
+        [
+          {
+            "index": 0,
+            "node": "Read the opened pull requests",
             "type": "main"
           }
         ]
@@ -380,7 +391,7 @@
       "id": "a4541690-6e05-4c5d-90cb-d20ac9ef427d",
       "name": "Pick the closed pull requests",
       "parameters": {
-        "jsCode": "// The loop's pull requests that were merged or closed in the last seven days, at most one for each issue: the latest the\n// loop opened for it. Nothing of a pull request's own text is kept, since anyone who may write to the repository can change it.\nconst DAYS = 7;\nconst config = $('Parse configuration').first().json.config;\nconst res = $('List closed pull requests').first().json;\nconst nothing = (why) => [{ json: { none: true, why, closed: [] } }];\nif (res.statusCode !== 200 || !Array.isArray(res.body)) return nothing('GitHub did not list the closed pull requests: status ' + res.statusCode);\nconst rows = $input.all().map((i) => i.json || {});\nif (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');\nconst opened = rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);\n// The latest pull request the loop opened for each issue.\nconst latest = new Map();\nfor (const r of opened) if (!latest.has(r.issue_key) || Number(r.pr_number) > latest.get(r.issue_key)) latest.set(r.issue_key, Number(r.pr_number));\nconst esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');\nconst pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');\nconst repo = String(config.target.repository).toLowerCase();\nconst app = config.target.app_login.toLowerCase();\nconst since = Date.now() - DAYS * 24 * 3600 * 1000;\nconst closed = [];\nfor (const p of res.body) {\n  if (!p || typeof p !== 'object' || p.state !== 'closed' || !p.head || !p.base || !p.user) continue;\n  if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;\n  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || !Number.isSafeInteger(p.number) || p.number < 1) continue;\n  const at = Date.parse(p.closed_at);\n  if (!Number.isFinite(at) || at < since) continue;\n  const hit = pattern.exec(p.head.ref);\n  if (!hit) continue;\n  const key = config.linear.team_key + '-' + Number(hit[1]);\n  if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;\n  // A pull request that a later one of the loop replaced says nothing more about its issue.\n  if (latest.get(key) !== p.number) continue;\n  const merged = typeof p.merged_at === 'string' && p.merged_at !== '';\n  const sha = typeof p.merge_commit_sha === 'string' && new RegExp('^[0-9a-f]{40}$').test(p.merge_commit_sha) ? p.merge_commit_sha : '';\n  closed.push({\n    key,\n    number: p.number,\n    // Built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.\n    url: 'https://github.com/' + config.target.repository + '/pull/' + p.number,\n    merged,\n    merge_url: merged && sha !== '' ? 'https://github.com/' + config.target.repository + '/commit/' + sha : '',\n  });\n}\nif (closed.length === 0) return nothing('');\n// At most 25 in one look, the latest first, so that the query stays well inside what Linear allows. The rest wait for the next.\nclosed.splice(25);\nconst numbers = [...new Set(closed.map((p) => Number(p.key.split('-')[1])))];\nconst query = {\n  query: 'query Closed($team: ID!, $numbers: [Float!], $names: [String!]) {'\n    + ' issues(first: 25, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } labels(first: 50) { nodes { id name } } comments(first: 50) { nodes { body } } } }'\n    + ' outcome: issueLabels(first: 50, filter: { name: { in: $names } }) { nodes { id name team { id } } } }',\n  variables: { team: config.linear.team_id, numbers, names: ['Held for a person', 'Closed unmerged', 'Failed'] },\n};\nreturn [{ json: { none: false, why: '', closed, query } }];",
+        "jsCode": "const ran = (name) => { try { return $(name).isExecuted === true; } catch (e) { return false; } };\n// The loop's pull requests that were merged or closed in the last seven days, at most one for each issue: the latest the\n// loop opened for it. Nothing of a pull request's own text is kept, since anyone who may write to the repository can change it.\nconst DAYS = 7;\nconst config = $('Parse configuration').first().json.config;\nconst res = $('List closed pull requests').first().json;\nconst nothing = (why) => [{ json: { none: true, why, closed: [] } }];\nif (res.statusCode !== 200 || !Array.isArray(res.body)) return nothing('GitHub did not list the closed pull requests: status ' + res.statusCode);\nconst rows = $input.all().map((i) => i.json || {});\nif (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');\n// A pull request that a person's request for changes sent back is never reported: the loop closed it itself, after it had\n// moved the issue back for another attempt, and that attempt, or the cap on attempts, says what became of the issue.\nconst reviewRows = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;\nif (reviewRows === null || reviewRows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');\nconst sentBack = new Set(reviewRows.filter((r) => r.source === 'loop' && r.stage === 'person_review' && r.outcome === 'sending_back').map((r) => r.issue_key + '#' + Number(r.pr_number)));\nconst opened = rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);\n// The latest pull request the loop opened for each issue.\nconst latest = new Map();\nfor (const r of opened) if (!latest.has(r.issue_key) || Number(r.pr_number) > latest.get(r.issue_key)) latest.set(r.issue_key, Number(r.pr_number));\nconst esc = (t) => String(t).replace(/[.*+?^$(){}|[\\]\\\\]/g, '\\\\$&');\nconst pattern = new RegExp('^' + esc(config.target.branch_prefix + config.linear.team_key) + '-([0-9]{1,6})(?:-|$)');\nconst repo = String(config.target.repository).toLowerCase();\nconst app = config.target.app_login.toLowerCase();\nconst since = Date.now() - DAYS * 24 * 3600 * 1000;\nconst closed = [];\nfor (const p of res.body) {\n  if (!p || typeof p !== 'object' || p.state !== 'closed' || !p.head || !p.base || !p.user) continue;\n  if (!p.head.repo || String(p.head.repo.full_name || '').toLowerCase() !== repo || p.base.ref !== config.target.default_branch) continue;\n  if (String(p.user.login || '').toLowerCase() !== app || typeof p.head.ref !== 'string' || !Number.isSafeInteger(p.number) || p.number < 1) continue;\n  const at = Date.parse(p.closed_at);\n  if (!Number.isFinite(at) || at < since) continue;\n  const hit = pattern.exec(p.head.ref);\n  if (!hit) continue;\n  const key = config.linear.team_key + '-' + Number(hit[1]);\n  if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;\n  // A pull request that a later one of the loop replaced says nothing more about its issue.\n  if (latest.get(key) !== p.number) continue;\n  if (sentBack.has(key + '#' + p.number)) continue;\n  const merged = typeof p.merged_at === 'string' && p.merged_at !== '';\n  const sha = typeof p.merge_commit_sha === 'string' && new RegExp('^[0-9a-f]{40}$').test(p.merge_commit_sha) ? p.merge_commit_sha : '';\n  closed.push({\n    key,\n    number: p.number,\n    // Built from the configured repository and the number. GitHub's html_url is a field of its answer and is not taken.\n    url: 'https://github.com/' + config.target.repository + '/pull/' + p.number,\n    merged,\n    merge_url: merged && sha !== '' ? 'https://github.com/' + config.target.repository + '/commit/' + sha : '',\n  });\n}\nif (closed.length === 0) return nothing('');\n// At most 25 in one look, the latest first, so that the query stays well inside what Linear allows. The rest wait for the next.\nclosed.splice(25);\nconst numbers = [...new Set(closed.map((p) => Number(p.key.split('-')[1])))];\nconst query = {\n  query: 'query Closed($team: ID!, $numbers: [Float!], $names: [String!]) {'\n    + ' issues(first: 25, filter: { team: { id: { eq: $team } }, number: { in: $numbers } }) { nodes { id identifier state { id type } labels(first: 50) { nodes { id name } } comments(first: 50) { nodes { body } } } }'\n    + ' outcome: issueLabels(first: 50, filter: { name: { in: $names } }) { nodes { id name team { id } } } }',\n  variables: { team: config.linear.team_id, numbers, names: ['Held for a person', 'Closed unmerged', 'Failed'] },\n};\nreturn [{ json: { none: false, why: '', closed, query } }];",
         "language": "javaScript",
         "mode": "runOnceForAllItems"
       },
@@ -612,6 +623,45 @@
       ],
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5
+    },
+    {
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "id": "e51ae93f-e9b1-4b1b-8e59-c873f70e99a1",
+      "name": "Read the review rows",
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "cachedResultName": "Run log",
+          "mode": "id",
+          "value": "p135MvJsoH33dj3t"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "condition": "eq",
+              "keyName": "source",
+              "keyValue": "loop"
+            },
+            {
+              "condition": "eq",
+              "keyName": "stage",
+              "keyValue": "person_review"
+            }
+          ]
+        },
+        "matchType": "allConditions",
+        "operation": "get",
+        "resource": "row",
+        "returnAll": true
+      },
+      "position": [
+        1232,
+        192
+      ],
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1
     }
   ],
   "settings": {
