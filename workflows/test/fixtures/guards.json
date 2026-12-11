@@ -48,6 +48,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.none !== true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Settle the budget", 0]], [["Read the settles", 0]]]
    },
+   "Ask for permissions?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.login !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Get the reviewer permissions", 0]], [["Weigh the reviews", 0]]]
+   },
    "Ask the gate?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.ask_gate }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Compose the gate", 0]], [["Live run?", 0]]]
@@ -78,7 +82,7 @@
    },
    "Claim a hand-back?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.claim !== null }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Claim the hand-back", 0]], [["Weigh the reviews", 0]]]
+    "outputs": [[["Claim the hand-back", 0]], [["Name the reviewers", 0]]]
    },
    "Claimed?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.claim_held === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -382,6 +386,7 @@
    "Get the review run": [[["Review finished?", 0]]],
    "Go on with the issue": [[["Take over a review?", 0]]],
    "Make the pull request a draft": [[["Made a draft?", 0]]],
+   "Name the reviewers": [[["Ask for permissions?", 0]]],
    "Note the review run": [[["Review started?", 0]]],
    "Note what Linear did": [[["Hand-back stopped?", 0]]],
    "Parse configuration": [[["From the stop form?", 0]]],
@@ -436,6 +441,7 @@
    "Get each pull request": [["Any to look at?", 0]],
    "Get the change for review": [["Publish the change?", 1], ["Review handed over?", 0], ["Review in an execution of its own?", 1]],
    "Get the review comments": [["Merge it?", 1]],
+   "Get the reviewer permissions": [["Ask for permissions?", 0]],
    "Give back the claim": [["Check what was written", 0], ["Stopped unnoticed?", 1]],
    "Give back the claim quietly": [["Claimed?", 1]],
    "Give back the review claim quietly": [["Review claimed?", 1]],
@@ -456,6 +462,7 @@
    "Merge it?": [["Review claimed?", 0]],
    "Merged?": [["Bring up to date?", 0]],
    "Month spent?": [["Budget held?", 1], ["Settling budget held?", 1]],
+   "Name the reviewers": [["Claim a hand-back?", 1]],
    "Note the fault": [["Fault in the loop?", 0]],
    "Note the hand-back": [["Hand back?", 0]],
    "Note the merge": [["Merge it?", 0]],
@@ -519,7 +526,7 @@
    "Wait for CI": [["CI finished?", 1], ["Pushed?", 0], ["Update pushed?", 0]],
    "Wait for the reviewer": [["Review finished?", 1], ["Review started?", 0]],
    "Wait for the writer": [["Note the run", 0], ["Run finished?", 1]],
-   "Weigh the reviews": [["Claim a hand-back?", 1]],
+   "Weigh the reviews": [["Ask for permissions?", 1], ["Get the reviewer permissions", 0]],
    "Write the month notice": [["New this month?", 0]],
    "Write what Linear did": [["Check the notice", 0], ["Hand-back stopped?", 1]]
   }

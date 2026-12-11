@@ -62,6 +62,7 @@ const ALLOWED = {
   'reason: text.slice(0, 480)': 'batch names and issue keys',
   "missed.join(', ')).slice(0, 480)": 'a batch name and issue keys',
   // From the end, with a second half left at the start dropped on the next line.
+  '[...named].sort().slice(0, MOST)': 'at most 20 logins, a list and not a text',
   'text.slice(text.length - most)': 'cut from the end',
   'output.slice(output.length - 4000)': 'cut from the end',
   'verifyOutput.slice(verifyOutput.length - most)': 'cut from the end',

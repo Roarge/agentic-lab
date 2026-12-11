@@ -82,8 +82,11 @@ const opened = (n, extra = {}) => ({ id: 500 + n, source: 'loop', stage: 'write'
   branch: 'issue/ROA-' + n + '-read-the-forecast', head_sha: HEAD, tests_tag: 'tests/ROA-' + n + '/v1', started_at: '2026-12-11T08:00:00.000Z', ...extra });
 const TWO_OWNERS = '# Owners\n* @' + OWNER + '\n/docs/ @' + OTHER + '\n';
 const lookItem = { known: true, hand_back: null, stopped: null, claim: null, default_sha: MAIN, pull_requests: [] };
-const weigh = ({ prs = [prItem(12)], details = [detail(12)], revs = [reviews(review(OWNER, 'APPROVED'))], fls = [files('nodes/Forecast.ts', 'docs/usage.md')], owners = ownersFile('* @' + OWNER + '\n'),
-  written = [opened(12)], updates = [{}], reviewRows = [{}], issues = [issueNode(12)], look = lookItem, exec = 777 } = {}) => attempt(() => run(code('Weigh the reviews'), {
+// GitHub's answer on a login's permission on the repository, which Get the reviewer permissions reads for each login whose
+// review could count as an owner's. A collaborator of a repository owned by a user has write.
+const permission = (login, level = 'write', extra = {}) => ({ statusCode: 200, body: { permission: level, role_name: level, user: { login }, ...extra } });
+const lookRan = ({ prs = [prItem(12)], details = [detail(12)], revs = [reviews(review(OWNER, 'APPROVED'))], fls = [files('nodes/Forecast.ts', 'docs/usage.md')], owners = ownersFile('* @' + OWNER + '\n'),
+  written = [opened(12)], updates = [{}], reviewRows = [{}], issues = [issueNode(12)], look = lookItem } = {}) => ({
   'Parse configuration': base,
   'Read the open pull requests': readItems(prs),
   'Get each pull request': details,
@@ -95,7 +98,27 @@ const weigh = ({ prs = [prItem(12)], details = [detail(12)], revs = [reviews(rev
   'Read the review rows': reviewRows,
   'Find their issues': issues === null ? { errors: [{ message: 'x' }] } : { data: { issues: { nodes: issues } } },
   'Choose a hand-back': look,
-}, look, { executionId: exec })[0].json);
+});
+// The logins Name the reviewers gives, one item each, or its one item without a login.
+const nameWith = (over = {}) => attempt(() => run(code('Name the reviewers'), lookRan(over), (over.look || lookItem)).map((i) => i.json));
+const namedLogins = (over) => { const n = nameWith(over); return Array.isArray(n) ? n.map((x) => x.login) : n; };
+// Weigh the reviews as the look reaches it: after Name the reviewers and, for the logins it named, GitHub's answers, which
+// perms gives for each login and answers, when given, replaces as a whole.
+const weigh = ({ exec = 777, perms = (login) => permission(login), answers, ...over } = {}) => {
+  const ran = lookRan(over);
+  const named = nameWith(over);
+  let input = over.look || lookItem;
+  if (Array.isArray(named)) {
+    ran['Name the reviewers'] = named;
+    input = named;
+    const asked = named.filter((n) => n.login !== null);
+    if (asked.length > 0 && answers !== null) {
+      ran['Get the reviewer permissions'] = answers !== undefined ? answers : asked.map((n) => perms(n.login));
+      input = ran['Get the reviewer permissions'];
+    }
+  }
+  return attempt(() => run(code('Weigh the reviews'), ran, input, { executionId: exec })[0].json);
+};
 // The kind of action the look chose, null for none, and 'not weighed' when the node threw or is not there, so that a case
 // that expects no action does not hold for want of the node.
 const kindOf = (w) => (w && typeof w === 'object' && 'person' in w ? (w.person ? w.person.kind : null) : 'not weighed');
@@ -107,8 +130,8 @@ ok('the look reads the reviews and the changed files of each pull request it loo
   () => (LOOK_CHAIN.every((n, i) => i === 0 || same(targets(F, LOOK_CHAIN[i - 1]), [n]))), () => (shown(LOOK_CHAIN.map((n) => targets(F, n)))));
 const gh = (name) => nodeOf(name).credentials && nodeOf(name).credentials.githubAppApi && nodeOf(name).credentials.githubAppApi.name === 'GitHub App account';
 ok('every GitHub request of the Person path goes through the GitHub App credential, and no other secret is named',
-  () => (['Get the reviews', 'Get the changed files', 'Get the code owners', 'Get the review comments', 'Merge the pull request', 'Close the sent-back pull request'].every(gh)),
-  () => (shown(['Get the reviews', 'Get the changed files', 'Get the code owners', 'Get the review comments', 'Merge the pull request', 'Close the sent-back pull request'].map((n) => nodeOf(n).credentials))));
+  () => (['Get the reviews', 'Get the changed files', 'Get the code owners', 'Get the reviewer permissions', 'Get the review comments', 'Merge the pull request', 'Close the sent-back pull request'].every(gh)),
+  () => (shown(['Get the reviews', 'Get the changed files', 'Get the code owners', 'Get the reviewer permissions', 'Get the review comments', 'Merge the pull request', 'Close the sent-back pull request'].map((n) => nodeOf(n).credentials))));
 ok('the reviews and the files are asked for once for each pull request, by its number, a page of 100', () => (nodeOf('Get the reviews').executeOnce !== true && nodeOf('Get the changed files').executeOnce !== true
   && /\/pulls\/\{\{ \$\('Read the open pull requests'\)\.all\(\)\[\$itemIndex\]\.json\.pr\.number \}\}\/reviews\?per_page=100$/.test(params('Get the reviews').url || '')
   && /\/pulls\/\{\{ \$\('Read the open pull requests'\)\.all\(\)\[\$itemIndex\]\.json\.pr\.number \}\}\/files\?per_page=100$/.test(params('Get the changed files').url || '')),
@@ -122,7 +145,19 @@ ok('the review rows are read from the Run log, stage person_review, once, and al
 ok('once the review is claimed, every row of the issue is read again, of every stage', () => (readsAlways('Read the review rows again')
   && same(params('Read the review rows again').filters.conditions.map((c) => [c.keyName, c.condition, c.keyValue]), [['issue_key', 'eq', '={{ $("Weigh the reviews").first().json.claim.issue_key }}']])),
   () => (shown(params('Read the review rows again').filters)));
-ok('a look that chose no hand-back weighs the reviews, and one that chose a hand-back does not', () => (same(targets(F, 'Claim a hand-back?', 1), ['Weigh the reviews']) && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back'])));
+ok('a look that chose no hand-back weighs the reviews, and one that chose a hand-back does not', () => (same(targets(F, 'Claim a hand-back?', 1), ['Name the reviewers']) && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back'])));
+// The permission of each login whose review could count as an owner's is read from GitHub before the reviews are weighed.
+// Name the reviewers always gives an item, and the logins go to GitHub only when there is one.
+ok('the reviewers are named, their permissions read when any is named, and the reviews weighed on either path', () => (same(targets(F, 'Name the reviewers'), ['Ask for permissions?'])
+  && conditionOf(F, 'Ask for permissions?') === '$json.login !== null' && same(targets(F, 'Ask for permissions?', 0), ['Get the reviewer permissions'])
+  && same(targets(F, 'Ask for permissions?', 1), ['Weigh the reviews']) && same(targets(F, 'Get the reviewer permissions'), ['Weigh the reviews'])),
+  () => (shown([targets(F, 'Name the reviewers'), conditionOf(F, 'Ask for permissions?'), targets(F, 'Ask for permissions?', 0), targets(F, 'Ask for permissions?', 1), targets(F, 'Get the reviewer permissions')])));
+ok('the permission of each named login is read once for each item, by its login, and an error still gives the item', () => (nodeOf('Get the reviewer permissions').type === 'n8n-nodes-base.httpRequest'
+  && params('Get the reviewer permissions').method === 'GET' && /\/collaborators\/\{\{ \$json\.login \}\}\/permission$/.test(params('Get the reviewer permissions').url || '')
+  && nodeOf('Get the reviewer permissions').executeOnce !== true && nodeOf('Get the reviewer permissions').onError === 'continueRegularOutput'
+  && params('Get the reviewer permissions').options.response.response.neverError === true && params('Get the reviewer permissions').options.response.response.fullResponse === true),
+  () => (shown([params('Get the reviewer permissions'), nodeOf('Get the reviewer permissions').onError])));
+ok('Weigh the reviews reads the look by name, since what reaches it is the reviewers or their permissions', () => (!code('Weigh the reviews').includes('$input') && code('Weigh the reviews').includes("$('Choose a hand-back').first().json")));
 ok('nothing to act on goes on to choose an issue, and so does a claim not held, after its quiet release', () => (same(targets(F, 'Weigh the reviews'), ['Act on a review?'])
   && same(targets(F, 'Act on a review?', 1), ['Find ready issues']) && same(targets(F, 'Act on a review?', 0), ['Claim the review'])
   && same(targets(F, 'Claim the review'), ['Read the review rows again']) && same(targets(F, 'Read the review rows again'), ['Check the review claim'])
@@ -216,6 +251,54 @@ for (const association of ['COLLABORATOR', 'MEMBER', 'OWNER']) {
   ok('the same login as ' + association + ' merges', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'APPROVED', named))] })) === 'merge'));
   ok('and sends work back', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED', named))] })) === 'send_back'));
 }
+// The association does not tell write from read on a repository of an organisation, so it is only the first filter. The
+// permission GitHub gives for the login decides: admin, maintain or write may own a file, and anything else, or no answer
+// that can be read, owns nothing.
+let reviewers = namedLogins({ revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'CHANGES_REQUESTED', { author_association: 'MEMBER' }))] });
+ok('the reviewers named are the logins whose approval of the head or request for changes could count, lowercased', () => (same(reviewers, [OTHER.toLowerCase(), OWNER.toLowerCase()])), () => (shown(reviewers)));
+reviewers = namedLogins({ prs: [prItem(12), prItem(13)], details: [detail(12), detail(13)], revs: [reviews(review(OWNER, 'APPROVED')), reviews(review(OWNER.toUpperCase(), 'CHANGES_REQUESTED'))],
+  fls: [files('a.ts', 'b.ts'), files('a.ts', 'b.ts')], written: [opened(12), opened(13)], issues: [issueNode(12), issueNode(13)] });
+ok('a login is named once in a look, however many pull requests it reviewed', () => (same(reviewers, [OWNER.toLowerCase()])), () => (shown(reviewers)));
+reviewers = namedLogins({ revs: [reviews(review('outsider', 'APPROVED', { author_association: 'NONE' }), review('lint-helper[bot]', 'CHANGES_REQUESTED', { user: { login: 'lint-helper[bot]', type: 'Bot' } }),
+  review(APP, 'APPROVED', { user: { login: APP, type: 'User' } }), review('older', 'APPROVED', { commit_id: OLD }), review('commenter', 'COMMENTED'), review('changed-mind', 'CHANGES_REQUESTED'),
+  review('changed-mind', 'DISMISSED'), review('odd_name', 'APPROVED'))] });
+ok('no login is named whose review could not count: no association, a bot, the App, an approval of an older head, a comment, a dismissed review or a name GitHub would not give',
+  () => (same(reviewers, [null])), () => (shown(reviewers)));
+reviewers = nameWith({ revs: [reviews(...Array.from({ length: 30 }, (_, k) => review('owner-' + k, 'APPROVED')))] });
+ok('at most 20 logins are named in a look, and the rest own nothing', () => (Array.isArray(reviewers) && reviewers.length === 20 && reviewers.every((n) => typeof n.login === 'string')), () => (shown(reviewers)));
+reviewers = nameWith({ prs: [], details: [], revs: [], fls: [] });
+ok('with nothing to name, the node still gives one item, without a login', () => (Array.isArray(reviewers) && reviewers.length === 1 && reviewers[0].login === null), () => (shown(reviewers)));
+reviewers = nameWith({ details: [{ statusCode: 502, body: {} }] });
+ok('nor is anyone named for a pull request GitHub did not give', () => (Array.isArray(reviewers) && reviewers.length === 1 && reviewers[0].login === null), () => (shown(reviewers)));
+for (const level of ['admin', 'maintain', 'write']) {
+  ok('a login GitHub gives ' + level + ' merges', () => (kindOf(weigh({ perms: (login) => permission(login, level) })) === 'merge'));
+  ok('and sends work back', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED'))], perms: (login) => permission(login, level) })) === 'send_back'));
+}
+for (const [label, perms] of [
+  ['read', (login) => permission(login, 'read')],
+  ['triage', (login) => permission(login, 'triage')],
+  ['none', (login) => permission(login, 'none')],
+  ['404', () => ({ statusCode: 404, body: { message: 'Not Found' } })],
+  ['403', () => ({ statusCode: 403, body: { message: 'Resource not accessible by integration' } })],
+  ['an error of the request', () => ({ error: { message: 'timeout' } })],
+  ['an answer with no user', (login) => permission(login, 'write', { user: null })],
+  ['an answer about another login', () => permission('someone-else', 'write')],
+  ['a permission that is not text', (login) => permission(login, ['write'])],
+]) {
+  const approved = weigh({ perms });
+  ok('a login whose permission is ' + label + ' does not merge', () => (kindOf(approved) === null), () => (shown(approved)));
+  const asked = weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED'))], perms });
+  ok('and does not send work back', () => (kindOf(asked) === null), () => (shown(asked)));
+}
+ok('nothing merges or is sent back when the permissions were not read at all', () => (kindOf(weigh({ answers: null })) === null
+  && kindOf(weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED'))], answers: null })) === null));
+ok('nor when GitHub gave fewer answers than logins were named', () => (kindOf(weigh({ owners: ownersFile(TWO_OWNERS), revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'APPROVED'))], answers: [permission(OWNER)] })) === null));
+w = weigh({ owners: ownersFile(TWO_OWNERS), revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'APPROVED'))], perms: (login) => permission(login, login === OTHER.toLowerCase() ? 'read' : 'write') });
+ok('a file whose only approving owner can only read leaves the pull request unmerged', () => (kindOf(w) === null), () => (shown(w)));
+w = weigh({ owners: ownersFile(TWO_OWNERS), revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'APPROVED'))] });
+ok('and with write for both it merges, which shows the case above turns on the permission', () => (kindOf(w) === 'merge'), () => (shown(w)));
+w = weigh({ revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'CHANGES_REQUESTED'))], perms: (login) => permission(login, login === OTHER.toLowerCase() ? 'read' : 'write') });
+ok('a request for changes from an owner-named login that can only read still stops the merge, and sends nothing back', () => (kindOf(w) === null), () => (shown(w)));
 const mixed = weigh({ owners: ownersFile(TWO_OWNERS), revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'APPROVED', { author_association: 'CONTRIBUTOR' }))] });
 ok('a file whose only approving owner lacks the access leaves the pull request unmerged, whatever the others approved', () => (kindOf(mixed) === null), () => (shown(mixed)));
 const outsider = weigh({ revs: [reviews(review(OWNER, 'APPROVED'), review(OWNER.toLowerCase() === 'x' ? 'y' : 'someone', 'CHANGES_REQUESTED', { author_association: 'NONE' }))] });
