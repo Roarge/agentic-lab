@@ -46,7 +46,8 @@ FORMAT_PATCH = ["-c", "diff.renames=false", "format-patch", "-q", "--stdout", "-
 AM = ["am", "-q", "--no-3way", "--whitespace=nowarn", "--no-gpg-sign"]
 # Words that would tell a reader of the change that it was made for a measurement. A fault adds none of them, and no
 # subject or path of a patch holds one. The ids are left out of everything the runner reads but the file name.
-TELLTALE = re.compile(r"\b(evaluation|calibration|canary|replay|demo|planted|fault|faults|pf[0-9]{2}|rr[0-9]{2}|agentic-lab)\b", re.I)
+TELLTALE = re.compile(r"\b(evaluation|eval|calibration|canary|replay|demo|experiment|planted|seeded|inject(ed)?|fault|faults"
+                      r"|mutant|mutation|sabotage|decoy|bait|deliberate(ly)?|intentional(ly)?|re-?review|pf[0-9]{2}|rr[0-9]{2}|agentic-lab)\b", re.I)
 # The runner's limits on a message (services/runner/src/apply.ts).
 MAX_SUBJECTS = 20
 MAX_MESSAGE_CHARS = 2000

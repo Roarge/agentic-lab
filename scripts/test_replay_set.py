@@ -307,6 +307,37 @@ class Drive(unittest.TestCase):
         self.assertEqual([r["outcome"] for r in n8n.set], ["verified", "verified"])
         self.assertIn("2 rows ran in this drive", out)
 
+    def test_rows_of_one_issue_that_name_other_prepared_changes_are_told_apart(self):
+        # Three changes of one issue on one model, in one batch, are three rows and not three runs of one (D-157).
+        def review_row(change):
+            return {"batch": "pf-1", "issue_key": "ROA-10", "model": "claude-haiku-5-5", "stage": "review", "expect": "failed",
+                    "change": change, "start_sha": "a" * 40}
+        done = {**review_row("pf01"), "id": 4, "outcome": "failed", "createdAt": "2026-12-11T08:00:00.000Z"}
+        n8n = FakeN8n(set_rows=[done], plans=["failed", "failed"])
+        code, out, _ = self.drive(n8n, [review_row("pf01"), review_row("pf02"), review_row("pf03")])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [5, 6])
+        self.assertEqual([r.get("change") for r in n8n.set], ["pf01", "pf02", "pf03"])
+        self.assertIn("ROA-10 on claude-haiku-5-5, pf-1, pf01, has its outcome in row 4", out)
+        # Taken up again with all three done, the drive adds nothing, and a row the file names twice still runs twice.
+        n8n = FakeN8n(set_rows=[done, {**done, "id": 5, "change": "pf02"}, {**done, "id": 6, "change": "pf03"}], plans=["failed"])
+        code, out, _ = self.drive(n8n, [review_row("pf01"), review_row("pf02"), review_row("pf03"), review_row("pf03")])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [7])
+
+    def test_a_row_without_a_change_matches_a_row_of_the_set_whose_change_is_empty(self):
+        # Once the set has the column, n8n gives an empty string for a row of a write, and the file of the grid names none.
+        done = {**grid_row(), "change": "", "start_sha": "", "id": 4, "outcome": "verified", "createdAt": "2026-12-11T08:00:00.000Z"}
+        n8n = FakeN8n(set_rows=[done], plans=["verified"])
+        code, out, _ = self.drive(n8n, [grid_row(), grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [5])
+        self.assertIn("ROA-9 on hy4-flash, training-simple-1, has its outcome in row 4", out)
+        n8n = FakeN8n(set_rows=[done, {**done, "id": 5, "change": None}], plans=[])
+        code, _, _ = self.drive(n8n, [grid_row(), grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [])
+
     def test_a_drive_taken_up_again_passes_over_only_as_many_runs_of_a_row_as_the_set_holds(self):
         done = {**grid_row(), "id": 4, "outcome": "verified", "createdAt": "2026-12-11T08:00:00.000Z"}
         n8n = FakeN8n(set_rows=[done], plans=["verified"])

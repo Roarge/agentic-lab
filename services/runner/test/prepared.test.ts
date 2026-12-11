@@ -4,7 +4,7 @@
 // folder the prepared changes are read from.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -72,6 +72,23 @@ describe('the folder of prepared changes in the configuration', () => {
       assert.throws(() => loadConfig({ ...base, RUNNER_PREPARED_DIR: dir }), /RUNNER_PREPARED_DIR/, dir);
     }
   });
+
+  it('is compared with the data folder after links are followed, so a link cannot lead into it or hold it', () => {
+    const root = tempDir();
+    const data = path.join(root, 'data');
+    const outside = path.join(root, 'outside');
+    mkdirSync(path.join(data, 'inner'), { recursive: true });
+    mkdirSync(outside);
+    // A link outside the data folder that leads into it.
+    symlinkSync(path.join(data, 'inner'), path.join(root, 'into-data'));
+    assert.throws(() => loadConfig({ ...base, RUNNER_DATA_DIR: data, RUNNER_PREPARED_DIR: path.join(root, 'into-data') }), /RUNNER_PREPARED_DIR/);
+    // A data folder reached through a link whose target lies inside the folder of prepared changes.
+    mkdirSync(path.join(outside, 'real-data'));
+    symlinkSync(path.join(outside, 'real-data'), path.join(root, 'data-link'));
+    assert.throws(() => loadConfig({ ...base, RUNNER_DATA_DIR: path.join(root, 'data-link'), RUNNER_PREPARED_DIR: outside }), /RUNNER_PREPARED_DIR/);
+    // A folder that is truly apart is taken as it was given.
+    assert.equal(loadConfig({ ...base, RUNNER_DATA_DIR: data, RUNNER_PREPARED_DIR: outside }).preparedDir, outside);
+  });
 });
 
 interface Setup {
@@ -86,7 +103,7 @@ interface Setup {
 
 /**
  * A workspace whose clean clone is at the source's first commit, a folder of
- * prepared changes, and a runner that reads it. Docker is never called.
+ * prepared changes, and a runner that reads it. Docker is asked for nothing but its lists.
  */
 async function setup(withFolder = true): Promise<Setup> {
   const data = tempDir();
@@ -107,7 +124,11 @@ async function setup(withFolder = true): Promise<Setup> {
     RUNNER_NPM_IMAGE: 'unused',
     ...(withFolder ? { RUNNER_PREPARED_DIR: prepared } : {}),
   });
-  const docker: Docker = { request: () => Promise.reject(new Error('no docker in this test')) };
+  // Docker is asked only for its lists, by stop-all, and has nothing of the runner's. Any other call fails the test.
+  const docker: Docker = {
+    request: (method, route) =>
+      method === 'GET' && /^\/(containers|networks)(\/json)?\?/.test(route) ? Promise.resolve({ status: 200, body: Buffer.from('[]') }) : Promise.reject(new Error('no docker in this test')),
+  };
   const store = new Store(data);
   await store.load();
   const runner = new Runner(config, docker, store, () => undefined, testTable());
@@ -225,6 +246,44 @@ describe('applying a prepared change', () => {
     assert.equal(s.runner.workspace('wtest').head_sha, s.start);
   });
 
+  it('counts as an active run while it applies, for /healthz and for stop-all, and not after', async () => {
+    const s = await setup();
+    prepare(s, 'pf10', { write: { 'src/a.txt': 'hello\nseen\n' }, message: 'Seen while it runs' });
+    let most = 0;
+    let busy = true;
+    const pending = s.runner.applyPrepared('wtest', req('pf10')).finally(() => {
+      busy = false;
+    });
+    while (busy) {
+      most = Math.max(most, s.runner.status().active_runs);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const run = s.runner.run(await pending);
+    assert.equal(run.status, 'done');
+    assert.equal(most, 1);
+    assert.equal(s.runner.status().active_runs, 0);
+  });
+
+  it('is stopped by stop-all while it applies, and its workspace is freed', async () => {
+    const s = await setup();
+    prepare(s, 'pf11', { write: { 'src/a.txt': 'hello\nstopped\n' }, message: 'Stopped while it runs' });
+    let stopped: { runs: number } | null = null;
+    let busy = true;
+    const pending = s.runner.applyPrepared('wtest', req('pf11')).finally(() => {
+      busy = false;
+    });
+    while (busy && stopped === null) {
+      if (s.runner.status().active_runs === 1) stopped = await s.runner.stopAll().catch(() => ({ runs: -1 }));
+      else await new Promise((resolve) => setImmediate(resolve));
+    }
+    const run = s.runner.run(await pending);
+    assert.ok(stopped !== null, 'the apply ended before stop-all could see it');
+    assert.equal(stopped.runs, 1);
+    assert.equal(run.status, 'failed');
+    assert.equal(s.runner.workspace('wtest').active_run, null);
+    assert.equal(s.runner.status().active_runs, 0);
+  });
+
   it('writes nothing of the prepared file into the data folder', async () => {
     const s = await setup();
     prepare(s, 'pf08', { write: { 'src/a.txt': 'hello\nunique-marker-7731\n' }, message: 'A marked line' });
@@ -262,13 +321,25 @@ describe('what the containers the runner starts can see', () => {
     }
   });
 
-  it('comes from those builders alone: every container the runner creates is built by one of them', () => {
-    const source = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'runner.ts'), 'utf8');
-    const calls = [...source.matchAll(/createContainer\(\s*this\.#docker,\s*[^,]+,\s*([A-Za-z]+)\(/g)].map((m) => m[1]);
-    const all = [...source.matchAll(/await createContainer\(/g)].length;
+  it('comes from those builders alone: every container the runner creates, in any of its files, is built by one of them', () => {
+    const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
+    const files = readdirSync(src).filter((f) => f.endsWith('.ts'));
+    assert.ok(files.includes('runner.ts') && files.includes('docker.ts'), files.join(', '));
+    let all = 0;
+    const builders: string[] = [];
+    for (const file of files) {
+      const source = readFileSync(path.join(src, file), 'utf8');
+      // Docker's route that makes a container is named in one place, the function every call goes through.
+      const routes = [...source.matchAll(/\/containers\/create/g)].length;
+      assert.equal(routes, file === 'docker.ts' ? 1 : 0, `${file} names /containers/create ${String(routes)} times`);
+      const calls = [...source.matchAll(/createContainer\(/g)].length - [...source.matchAll(/function createContainer\(/g)].length;
+      const built = [...source.matchAll(/createContainer\(\s*this\.#docker,\s*[^,]+,\s*([A-Za-z]+)\(/g)].map((m) => m[1] ?? '');
+      assert.equal(built.length, calls, `${file} creates a container from a spec that is not built by a builder of sandbox.ts`);
+      all += calls;
+      builders.push(...built);
+    }
     assert.ok(all >= 6);
-    assert.equal(calls.length, all, 'a container is created from a spec that is not built by a builder of sandbox.ts');
-    for (const name of calls) assert.ok(['agentSpec', 'proxySpec', 'streamClientSpec', 'exportSpec', 'verifySpec', 'depsSpec'].includes(name ?? ''), name);
+    for (const name of builders) assert.ok(['agentSpec', 'proxySpec', 'streamClientSpec', 'exportSpec', 'verifySpec', 'depsSpec'].includes(name), name);
   });
 
   it('is mounted read-only into the runner alone in compose.yaml', () => {

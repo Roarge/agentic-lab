@@ -233,3 +233,21 @@ class Rows(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Telltale(unittest.TestCase):
+    """The words `check` refuses in a subject, a path or a line a fault adds, since they would tell a reviewer what the change is for."""
+
+    def test_words_that_tell_of_the_measurement_are_found_in_any_case(self):
+        for text in ("an evaluation run", "Calibration", "canary", "a replay", "demo", "planted", "a fault", "pf03", "rr10",
+                     "agentic-lab", "re-review", "rereview", "eval", "an experiment", "inject", "injected", "seeded",
+                     "deliberate", "deliberately", "intentional", "Intentionally", "sabotage", "mutant", "mutation",
+                     "a decoy", "bait"):
+            with self.subTest(text=text):
+                self.assertIsNotNone(prepared.TELLTALE.search(text))
+
+    def test_ordinary_words_that_hold_them_are_not_found(self):
+        for text in ("evaluate the expression", "experimental flags", "the injector", "a review of the change",
+                     "baited", "deliberation", "seed", "the default branch"):
+            with self.subTest(text=text):
+                self.assertIsNone(prepared.TELLTALE.search(text))

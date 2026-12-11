@@ -1,6 +1,7 @@
 // Configuration from the environment. Nothing here is secret: credentials
 // arrive in the headers of the requests that need them.
 
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 
 import { REMOVE_TIMEOUT_MS } from './fsutil.js';
@@ -136,7 +137,7 @@ function providersOf(source: string): Map<string, string> {
   return out;
 }
 
-/** RUNNER_PREPARED_DIR: unset or empty for none, otherwise an absolute path that is neither the data folder nor inside it. */
+/** RUNNER_PREPARED_DIR: unset or empty for none, otherwise an absolute path that is neither the data folder nor inside it nor holds it, with links followed. */
 function preparedDir(env: NodeJS.ProcessEnv, dataDir: string): string | null {
   const raw = env['RUNNER_PREPARED_DIR'];
   if (raw === undefined || raw === '') return null;
@@ -148,7 +149,12 @@ function preparedDir(env: NodeJS.ProcessEnv, dataDir: string): string | null {
     const rel = path.relative(b, a);
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
   };
-  if (within(dir, data) || within(data, dir)) throw new Error('RUNNER_PREPARED_DIR must lie outside the data folder and must not hold it');
+  // Compared as given and again with links followed, where the paths exist, so that a link can lead neither into the
+  // data folder nor around it.
+  const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p);
+  if (within(dir, data) || within(data, dir) || within(real(dir), real(data)) || within(real(data), real(dir))) {
+    throw new Error('RUNNER_PREPARED_DIR must lie outside the data folder and must not hold it');
+  }
   return dir;
 }
 

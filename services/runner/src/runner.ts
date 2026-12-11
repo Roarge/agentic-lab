@@ -1481,6 +1481,10 @@ export class Runner {
       ws.runs.push(id);
       await this.#store.saveRun(run);
       await this.#store.saveWorkspace(ws);
+      // Counted as active while it applies, so that /healthz shows it and stop-all stops it and waits for it.
+      let finished: () => void = () => undefined;
+      const active: ActiveRun = { cancel: new AbortController(), done: new Promise<void>((resolve) => { finished = resolve; }) };
+      this.#active.set(id, active);
       const started = Date.now();
       try {
         await this.#setStatus(run, 'running');
@@ -1488,7 +1492,8 @@ export class Runner {
         // The terms of the last run are the ones the push checks the branch name against.
         ws.identity_terms = req.identity_terms;
         const change = { mbox: text, author: req.git_author, policy: req.policy, identity: compileTerms(req.identity_terms), terms: req.identity_terms };
-        await this.#applyChange(run, ws, change, [], new AbortController().signal);
+        await this.#applyChange(run, ws, change, [], active.cancel.signal);
+        if (active.cancel.signal.aborted) throw new Error('stopped by stop-all');
         run.timings['duration_ms'] = Date.now() - started;
         await this.#setStatus(run, 'done');
         this.#log('prepared_change_applied', { run_id: id, workspace_id: wsId, applied: run.applied, findings: run.findings.length, duration_ms: Date.now() - started });
@@ -1496,10 +1501,12 @@ export class Runner {
         run.error = short(err);
         run.timings['duration_ms'] = Date.now() - started;
         if (isActive(run.status)) await this.#setStatus(run, 'failed').catch(() => undefined);
-        this.#log('run_failed', { run_id: id, workspace_id: wsId, reason: 'error', duration_ms: Date.now() - started });
+        this.#log('run_failed', { run_id: id, workspace_id: wsId, reason: active.cancel.signal.aborted ? 'stopped' : 'error', duration_ms: Date.now() - started });
       } finally {
         ws.active_run = null;
         await this.#store.saveWorkspace(ws).catch(() => undefined);
+        this.#active.delete(id);
+        finished();
       }
       return id;
     });

@@ -27,7 +27,7 @@ the set without an outcome, so the next run of the set runs it again. Once a
 run has ended, `wait` names each such row on standard error with the cause the
 Run log gives.
 
-`drive` is for replays of a write (D-159). n8n 3.4.3 takes a case of a run of the
+`drive` is for replays of a write (D-159) and of the review stage (D-157). n8n 3.4.3 takes a case of a run of the
 set as finished once its execution waits at a Wait node, which a write does
 while its writer works, and then starts the next case. Run as one set, the
 writes after the first would find the run slots taken and stay without an
@@ -37,8 +37,8 @@ before it adds the next. A replay that found no run slot is started again. A
 refused budget, an execution that stopped, a row the Run log has and the set
 never shows, and a row that shows nothing for 75 minutes end the drive, and so
 does a set that holds a row without an outcome when the drive begins. A row of
-the file whose batch, issue, model and stage the set already holds with an
-outcome is passed over, so the same command takes a drive up again. A row the
+the file whose batch, issue, model, stage and prepared change the set already
+holds with an outcome is passed over, so the same command takes a drive up again. A row the
 file names twice runs twice, and is passed over only as often as the set holds
 it with an outcome.
 """
@@ -145,11 +145,13 @@ OTHERS_LIMIT_S = 45 * 60
 
 
 def key_of(row):
-    return (row.get("batch"), row.get("issue_key"), row.get("model"), row.get("stage") or "write")
+    # A replay of the review stage names the prepared change it applies, and several may share an issue, a model and a
+    # batch (D-157). A row of another stage names none, which the set gives as an empty string once it has the column.
+    return (row.get("batch"), row.get("issue_key"), row.get("model"), row.get("stage") or "write", row.get("change") or "")
 
 
 def named(row):
-    return f"{row.get('issue_key')} on {row.get('model')}, {row.get('batch')}"
+    return f"{row.get('issue_key')} on {row.get('model')}, {row.get('batch')}" + (f", {row['change']}" if row.get("change") else "")
 
 
 def drive(rows, batch, ask, sleep, now):
