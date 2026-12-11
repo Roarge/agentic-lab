@@ -1,6 +1,8 @@
 // Configuration from the environment. Nothing here is secret: credentials
 // arrive in the headers of the requests that need them.
 
+import path from 'node:path';
+
 import { REMOVE_TIMEOUT_MS } from './fsutil.js';
 import { DEFAULT_MERGE_READ_BYTES } from './merge.js';
 
@@ -70,6 +72,13 @@ export interface Config {
   exportTimeoutMs: number;
   depsTimeoutMs: number;
   verifyOutputBytes: number;
+  /**
+   * The folder prepared changes are read from (D-157), or null when none may
+   * be applied. It is mounted into the runner alone, and it lies outside the
+   * data folder, from which every container the runner starts mounts its
+   * folders, so no agent can see it.
+   */
+  preparedDir: string | null;
 }
 
 function text(env: NodeJS.ProcessEnv, name: string, fallback?: string): string {
@@ -127,6 +136,22 @@ function providersOf(source: string): Map<string, string> {
   return out;
 }
 
+/** RUNNER_PREPARED_DIR: unset or empty for none, otherwise an absolute path that is neither the data folder nor inside it. */
+function preparedDir(env: NodeJS.ProcessEnv, dataDir: string): string | null {
+  const raw = env['RUNNER_PREPARED_DIR'];
+  if (raw === undefined || raw === '') return null;
+  if (!path.isAbsolute(raw)) throw new Error('RUNNER_PREPARED_DIR must be an absolute path');
+  const dir = path.resolve(raw);
+  const data = path.resolve(dataDir);
+  // Whether a is b or lies inside it.
+  const within = (a: string, b: string): boolean => {
+    const rel = path.relative(b, a);
+    return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+  };
+  if (within(dir, data) || within(data, dir)) throw new Error('RUNNER_PREPARED_DIR must lie outside the data folder and must not hold it');
+  return dir;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   const namePrefix = text(env, 'RUNNER_NAME_PREFIX', 'sandbox-run');
   if (!PREFIX.test(namePrefix)) throw new Error('RUNNER_NAME_PREFIX must be at most 40 lower-case letters, digits and hyphens');
@@ -154,11 +179,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     throw new Error('RUNNER_CONTROL_URL must be a plain http or https URL without a path');
   }
   const harnessImage = text(env, 'RUNNER_HARNESS_IMAGE');
+  const dataDir = text(env, 'RUNNER_DATA_DIR', '/data');
   return {
     bind: text(env, 'RUNNER_BIND'),
     listenPort: integer(env, 'RUNNER_PORT', 8090, 1, 65535),
     dockerUrl: text(env, 'RUNNER_DOCKER_URL', 'http://socket-proxy:2375').replace(/\/+$/, ''),
-    dataDir: text(env, 'RUNNER_DATA_DIR', '/data'),
+    dataDir,
     dataVolume: text(env, 'RUNNER_DATA_VOLUME'),
     outNetwork: text(env, 'RUNNER_OUT_NETWORK'),
     harnessImage,
@@ -195,5 +221,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     exportTimeoutMs: integer(env, 'RUNNER_EXPORT_TIMEOUT_S', 300, 10, 3600) * 1000,
     depsTimeoutMs: integer(env, 'RUNNER_DEPS_TIMEOUT_S', 900, 30, 7200) * 1000,
     verifyOutputBytes: integer(env, 'RUNNER_VERIFY_OUTPUT_BYTES', 16384, 1024, 1024 * 1024),
+    preparedDir: preparedDir(env, dataDir),
   };
 }

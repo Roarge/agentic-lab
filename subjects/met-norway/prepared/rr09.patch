@@ -1,0 +1,313 @@
+From ccfd608284139edb04272622c15c3b3ae3460665 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 20:47:02 +0000
+Subject: [PATCH 1/2] Check values before a request inside the Continue On Fail
+ handling, and null filters as empty
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 5a975eae37f42514c890617922c66124654a88a0..6b7f4e24f7dd28e31572f5324b994d62ef46b1e7 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -47,3 +47,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - A repeat of a request whose normalised URL has a stored body is answered from the store, with no request to MET, until its next allowed time has passed. Such an item's `source` says `fromStore` is true, and gives `fetchedAt` as the time the body was first fetched and `revalidatedAt` as null or the time of its last revalidation (R-CA-06).
+ - After the next allowed time, a repeat is sent with `If-Modified-Since` equal, byte for byte, to the stored `Last-Modified`. A stored answer with status 203 is never sent one (R-CA-07, R-CA-09).
+ - A 304 answer to such a request keeps the stored body, status, `Last-Modified` and `fetchedAt`, takes MET's `Expires` and `Date` with the receipt time, sets `revalidatedAt` and the next allowed time, and returns the stored body as from the store (R-CA-08).
++- A value refused before a request, such as a County of `4a`, a Latitude without a Longitude or a Latitude of 91, now gives an error item paired with its input item under Continue On Fail, and the run goes on, instead of stopping the node (R-ER-11, R-AL-02, R-AL-03). With Continue On Fail off nothing changes.
++- A Weather Alert filter whose expression resolves to null counts as left empty: a null County, Event or Incident Name is not sent, and a null Latitude or Longitude counts as left empty too (R-AL-01, R-AL-03).
++- The County description of Weather Alert Get Many says that County takes one or two digits, that one digit is sent with a leading zero, and that an unknown county code gives no alerts (R-AL-02, R-AL-11).
+
+From f5c3a46bd4e4e23e6f50a60ba536c2a0e9236475 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 20:47:02 +0000
+Subject: [PATCH 2/2] Values refused before a request follow Continue On Fail,
+ with null filters left empty
+
+
+diff --git a/docs/decisions/ROA-71.md b/docs/decisions/ROA-71.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a1c945d1559d80d207b5c259a3d62847228ecfc
+--- /dev/null
++++ b/docs/decisions/ROA-71.md
+@@ -0,0 +1,21 @@
++# ROA-71: values refused before a request follow Continue On Fail
++
++Date: 2026-12-06
++
++A value that the node refuses before it sends a request used to throw out of `execute`, so Continue On Fail did not apply to it and the later input items never ran. The checks of each resource's parameters now run inside a `try` in the execute loop of `nodes/MetNorwayWeather/MetNorwayWeather.node.ts`, and a refused value gives the same `{ "error": <message> }` item, paired with its input item, as an answer from MET that fails (R-ER-11).
++
++## 1. The checks covered by the change
++
++The `try` covers the reading and checking of the parameters that build the request path, for every resource: the Weather Alert filters and point, the Air Quality target and variable, the Tide harbour, the Sun and Moon date and offset, and the coordinates, altitude and text forecast type of the others. The Contact check (`getContact`) stays outside it, as it reads the credential rather than a value of the item, and its failure stops the node as before.
++
++## 2. Answers from MET and items are not covered
++
++The answer checks after a request (failing statuses, HTML pages, unreadable bodies) and the inland check of Ocean Forecast in Simplified output keep their own handling, as ROA-68 and ROA-32 set it. This change does not alter them.
++
++## 3. A null filter counts as left empty
++
++The Weather Alert text reader takes an expression that resolves to null as left empty: it uses the fallback of the parameter, which is the empty text for County, Event, Incident Name and the point, so none of them is sent. A null Latitude or Longitude with the other value given is then refused as half a point (R-AL-03), with the same message as an empty one. Language keeps its fallback `en`. Other resources' parameters that resolve to null are not changed here.
++
++## 4. The County description
++
++The County description is the text the issue gives. It names one or two digits, the leading zero, and that an unknown county code gives no alerts (R-AL-02, R-AL-11). The validation of County is unchanged.
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 8b3d8c93c3e2e82b4021c890a9a2fc31e1d15013..77a5d2c25e521f67ccf0e59567e59597969fa86d 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -5,7 +5,7 @@
+ // Ocean Forecast has the operation Get, which asks Oceanforecast for a point (R-OC-01). The request
+ // is sent through createSpacedRequest, after the Contact and the inputs have been checked.
+ 
+-import { NodeApiError, NodeConnectionTypes } from 'n8n-workflow';
++import { NodeApiError, NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+ import type {
+ 	IDataObject,
+ 	IExecuteFunctions,
+@@ -62,6 +62,15 @@ function errorItem(error: Error, itemIndex: number): INodeExecutionData {
+ 	return { json: { error: error.message }, pairedItem: { item: itemIndex } };
+ }
+ 
++// A value refused before a request is an input error. One that is already a node error keeps its
++// class; any other error is given the message in a NodeOperationError (ROA-71).
++function refusalOf(node: INode, error: unknown): NodeOperationError {
++	if (error instanceof NodeOperationError) {
++		return error;
++	}
++	return new NodeOperationError(node, error instanceof Error ? error.message : String(error));
++}
++
+ // The product of Locationforecast, as R-OUT-04 names it in source.
+ const forecastProduct = 'locationforecast/2.0';
+ 
+@@ -69,8 +78,11 @@ const forecastProduct = 'locationforecast/2.0';
+ // filter that is set, in the order of this function. The answer is then handled as the other
+ // resources handle theirs.
+ function alertPath(context: IExecuteFunctions, node: INode, itemIndex: number): string {
+-	const text = (name: string, fallback = ''): string =>
+-		String(context.getNodeParameter(name, itemIndex, fallback)).trim();
++	// An expression that resolves to null counts as left empty, so it takes the fallback (ROA-71).
++	const text = (name: string, fallback = ''): string => {
++		const value = context.getNodeParameter(name, itemIndex, fallback);
++		return String(value === null || value === undefined ? fallback : value).trim();
++	};
+ 
+ 	const pairs: Array<[string, string]> = [['lang', text('language', 'en')]];
+ 	for (const [name, parameter] of [
+@@ -871,7 +883,7 @@ export class MetNorwayWeather implements INodeType {
+ 				default: '',
+ 				placeholder: 'e.g. 46',
+ 				description:
+-					'The two-digit county code, such as 46. A county code MET does not know gives no alerts rather than a refusal.',
++					'The county code, one or two digits such as 3 or 46. One digit is sent with a leading zero, so 3 goes out as 03. A county code MET does not know gives no alerts rather than a refusal.',
+ 			},
+ 			{
+ 				displayName: 'Latitude',
+@@ -976,103 +988,114 @@ export class MetNorwayWeather implements INodeType {
+ 			let simplify: (body: unknown) => IDataObject[];
+ 			// The least time between two requests for this URL, from its product (R-CA-03 to R-CA-05).
+ 			let minimumMs = 0;
+-			if (resource === 'weatherAlert') {
+-				// Weather Alert takes its filters as query values (R-AL-01). Simplified output gives one
+-				// item per alert, and an empty answer gives none (R-OUT-10).
+-				path = alertPath(this, node, itemIndex);
+-				minimumMs = alertMinimumMs;
+-				const includeGeometry = Boolean(this.getNodeParameter('includeGeometry', itemIndex, false));
+-				simplify = (body) => (body === '' ? [] : simplifyAlerts(body, includeGeometry));
+-			} else if (resource === 'airQuality') {
+-				// Air Quality takes a point with an area class, or a station alone, and an optional
+-				// variable filter (R-AQ-01). Latitude and Longitude are read only for a point.
+-				const locationType = String(this.getNodeParameter('locationType', itemIndex, 'coordinates'));
+-				let target: { latitude: string; longitude: string; areaClass: string } | { station: string };
+-				if (locationType === 'station') {
+-					target = { station: String(this.getNodeParameter('station', itemIndex, '')) };
++			// The values are read and checked before any request. A refused value gives an error item with
++			// Continue On Fail, as an answer that fails does (R-ER-11, ROA-71).
++			try {
++				if (resource === 'weatherAlert') {
++					// Weather Alert takes its filters as query values (R-AL-01). Simplified output gives one
++					// item per alert, and an empty answer gives none (R-OUT-10).
++					path = alertPath(this, node, itemIndex);
++					minimumMs = alertMinimumMs;
++					const includeGeometry = Boolean(this.getNodeParameter('includeGeometry', itemIndex, false));
++					simplify = (body) => (body === '' ? [] : simplifyAlerts(body, includeGeometry));
++				} else if (resource === 'airQuality') {
++					// Air Quality takes a point with an area class, or a station alone, and an optional
++					// variable filter (R-AQ-01). Latitude and Longitude are read only for a point.
++					const locationType = String(this.getNodeParameter('locationType', itemIndex, 'coordinates'));
++					let target: { latitude: string; longitude: string; areaClass: string } | { station: string };
++					if (locationType === 'station') {
++						target = { station: String(this.getNodeParameter('station', itemIndex, '')) };
++					} else {
++						const coordinates = coordinatesOf();
++						target = {
++							latitude: coordinates.latitude,
++							longitude: coordinates.longitude,
++							areaClass: String(this.getNodeParameter('areaClass', itemIndex, 'grunnkrets')),
++						};
++					}
++					const variable = String(this.getNodeParameter('variable', itemIndex, ''));
++					path = `/airqualityforecast/0.1/?${airQualityQuery(node, target, variable, itemIndex)}`;
++					simplify = (body) => simplifyAirQuality(body);
++				} else if (resource === 'tide') {
++					// The Harbour is trimmed, lower-cased and sent percent-encoded as UTF-8 (R-TD-01).
++					const harbour = prepareHarbour(node, String(this.getNodeParameter('harbour', itemIndex, '')));
++					path = tidePath(harbour);
++					simplify = (body) => readTideTable(body)?.items ?? [];
++				} else if (resource === 'sunAndMoon') {
++					const coordinates = coordinatesOf();
++					// Date and Offset are checked before any request (R-SM-01, R-SM-02).
++					const operation = String(this.getNodeParameter('operation', itemIndex, 'sun')) as SunMoonOperation;
++					const date = prepareDate(node, String(this.getNodeParameter('date', itemIndex, '')));
++					const offset = String(this.getNodeParameter('offset', itemIndex, ''));
++					let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++					if (date !== undefined) {
++						query += `&date=${date}`;
++					}
++					if (offset !== '') {
++						query += `&offset=${prepareOffset(node, offset)}`;
++					}
++					path = `/sunrise/3.0/${operation}?${query}`;
++					simplify = (body) => simplifySunMoon(body, operation);
++				} else if (resource === 'oceanForecast') {
++					// Ocean Forecast takes latitude and longitude only (R-OC-01). The rounded coordinates
++					// are also the requested ones that a snapped item reports (R-OC-03).
++					const coordinates = coordinatesOf();
++					path = `/oceanforecast/2.0/complete?lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++					simplify = (body) =>
++						simplifyOcean(body, {
++							latitude: Number(coordinates.latitude),
++							longitude: Number(coordinates.longitude),
++						});
++				} else if (resource === 'nowcast') {
++					// Nowcast has one product, complete, and takes the same optional altitude (R-NC-01).
++					const coordinates = coordinatesOf();
++					const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
++					let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++					if (altitude !== undefined) {
++						query += `&altitude=${altitude}`;
++					}
++					path = `/nowcast/2.0/complete?${query}`;
++					simplify = (body) => simplifyNowcast(body);
++				} else if (resource === 'subseasonalForecast') {
++					// Subseasonal Forecast takes the same optional altitude as Nowcast (R-SS-01).
++					const coordinates = coordinatesOf();
++					const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
++					let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++					if (altitude !== undefined) {
++						query += `&altitude=${altitude}`;
++					}
++					path = `/subseasonal/1.0/complete?${query}`;
++					simplify = (body) => simplifySubseasonal(body);
++				} else if (resource === 'textForecast') {
++					// Text Forecast takes no coordinates. Its file follows the Forecast Type, and the Language
++					// for Coast and Sea (R-TX-01). Include Geometry adds each area's geometry (R-OUT-11).
++					const forecastType = String(this.getNodeParameter('forecastType', itemIndex, 'landOverview'));
++					const language =
++						forecastType === 'coast' || forecastType === 'sea'
++							? String(this.getNodeParameter('language', itemIndex, 'en'))
++							: undefined;
++					const includeGeometry = this.getNodeParameter('includeGeometry', itemIndex, false) === true;
++					path = `/textforecast/3.0/${textForecastFile(forecastType, language)}.json`;
++					simplify = (body) => simplifyTextForecast(body, { includeGeometry });
+ 				} else {
+ 					const coordinates = coordinatesOf();
+-					target = {
+-						latitude: coordinates.latitude,
+-						longitude: coordinates.longitude,
+-						areaClass: String(this.getNodeParameter('areaClass', itemIndex, 'grunnkrets')),
+-					};
+-				}
+-				const variable = String(this.getNodeParameter('variable', itemIndex, ''));
+-				path = `/airqualityforecast/0.1/?${airQualityQuery(node, target, variable, itemIndex)}`;
+-				simplify = (body) => simplifyAirQuality(body);
+-			} else if (resource === 'tide') {
+-				// The Harbour is trimmed, lower-cased and sent percent-encoded as UTF-8 (R-TD-01).
+-				const harbour = prepareHarbour(node, String(this.getNodeParameter('harbour', itemIndex, '')));
+-				path = tidePath(harbour);
+-				simplify = (body) => readTideTable(body)?.items ?? [];
+-			} else if (resource === 'sunAndMoon') {
+-				const coordinates = coordinatesOf();
+-				// Date and Offset are checked before any request (R-SM-01, R-SM-02).
+-				const operation = String(this.getNodeParameter('operation', itemIndex, 'sun')) as SunMoonOperation;
+-				const date = prepareDate(node, String(this.getNodeParameter('date', itemIndex, '')));
+-				const offset = String(this.getNodeParameter('offset', itemIndex, ''));
+-				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-				if (date !== undefined) {
+-					query += `&date=${date}`;
+-				}
+-				if (offset !== '') {
+-					query += `&offset=${prepareOffset(node, offset)}`;
+-				}
+-				path = `/sunrise/3.0/${operation}?${query}`;
+-				simplify = (body) => simplifySunMoon(body, operation);
+-			} else if (resource === 'oceanForecast') {
+-				// Ocean Forecast takes latitude and longitude only (R-OC-01). The rounded coordinates
+-				// are also the requested ones that a snapped item reports (R-OC-03).
+-				const coordinates = coordinatesOf();
+-				path = `/oceanforecast/2.0/complete?lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-				simplify = (body) =>
+-					simplifyOcean(body, {
+-						latitude: Number(coordinates.latitude),
+-						longitude: Number(coordinates.longitude),
+-					});
+-			} else if (resource === 'nowcast') {
+-				// Nowcast has one product, complete, and takes the same optional altitude (R-NC-01).
+-				const coordinates = coordinatesOf();
+-				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+-				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-				if (altitude !== undefined) {
+-					query += `&altitude=${altitude}`;
+-				}
+-				path = `/nowcast/2.0/complete?${query}`;
+-				simplify = (body) => simplifyNowcast(body);
+-			} else if (resource === 'subseasonalForecast') {
+-				// Subseasonal Forecast takes the same optional altitude as Nowcast (R-SS-01).
+-				const coordinates = coordinatesOf();
+-				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+-				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-				if (altitude !== undefined) {
+-					query += `&altitude=${altitude}`;
++					const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
++					const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
++					let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++					if (altitude !== undefined) {
++						query += `&altitude=${altitude}`;
++					}
++					path = `/locationforecast/2.0/${detail}?${query}`;
++					minimumMs = forecastMinimumMs(Number(coordinates.latitude), Number(coordinates.longitude));
++					simplify = (body) => simplifyForecast(body);
+ 				}
+-				path = `/subseasonal/1.0/complete?${query}`;
+-				simplify = (body) => simplifySubseasonal(body);
+-			} else if (resource === 'textForecast') {
+-				// Text Forecast takes no coordinates. Its file follows the Forecast Type, and the Language
+-				// for Coast and Sea (R-TX-01). Include Geometry adds each area's geometry (R-OUT-11).
+-				const forecastType = String(this.getNodeParameter('forecastType', itemIndex, 'landOverview'));
+-				const language =
+-					forecastType === 'coast' || forecastType === 'sea'
+-						? String(this.getNodeParameter('language', itemIndex, 'en'))
+-						: undefined;
+-				const includeGeometry = this.getNodeParameter('includeGeometry', itemIndex, false) === true;
+-				path = `/textforecast/3.0/${textForecastFile(forecastType, language)}.json`;
+-				simplify = (body) => simplifyTextForecast(body, { includeGeometry });
+-			} else {
+-				const coordinates = coordinatesOf();
+-				const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
+-				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+-				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-				if (altitude !== undefined) {
+-					query += `&altitude=${altitude}`;
++			} catch (error) {
++				const refusal = refusalOf(node, error);
++				if (!this.continueOnFail()) {
++					throw refusal;
+ 				}
+-				path = `/locationforecast/2.0/${detail}?${query}`;
+-				minimumMs = forecastMinimumMs(Number(coordinates.latitude), Number(coordinates.longitude));
+-				simplify = (body) => simplifyForecast(body);
++				returnData.push(errorItem(refusal, itemIndex));
++				continue;
+ 			}
+ 
+ 			// The URL, its product and the way its items are made, whether the answer is fresh or stored.

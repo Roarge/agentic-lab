@@ -1,0 +1,624 @@
+From 03d7243262d36e7065cef7d879f6c5c6690ed9ae Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 14:02:02 +0000
+Subject: [PATCH 1/3] Add unit tests for Air Quality simplified items and its
+ 400 error
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 477c7b91f8688d06d4b69d276b6652904a1f55e6..598f197bbb0bb6528345bdb930f2e75cba29b527 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -34,3 +34,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - A 200, 203 or 204 answer with an HTML content type is not read as data: it stops the item with the same input error (R-ER-08). A failing status with an HTML body is still reported by its status.
+ - A 200 or 203 body that is cut off or is not valid JSON stops the item with an API error, cause temporarily-unavailable, and the message "MET Norway sent a response that could not be read", instead of a parser message (R-ER-09). An empty body is not treated as unreadable.
+ - A 203 answer gives its items as a 200 does, and each item's `source` also holds `warning`: "MET Norway marks this product version as deprecated or in beta." (R-ER-10).
++- The MET Norway Weather node with the resource Air Quality and the operation Get, which asks the Air Quality forecast for a point in Norway by Latitude and Longitude, with an Area Class (Grunnkrets by default, Fylke, Kommune or Delomrade), or for a station by its code alone. A Variable, when set, asks for that variable only (`filter_vars`). The operation description says that MET may change the product without notice (R-AQ-01, R-AQ-02). With Output Simplified it gives one item per entry of MET's answer, hourly or daily, with `from`, `to`, `reftime`, each variable under its name, `units`, `reasonVariables` and `reasonSources` when MET gives a reason, the location fields `locationName`, `areaclass`, `areacode` and `path`, numeric `latitude` and `longitude`, and `source` (R-AQ-03, R-AQ-04).
++- A point outside Norway, which MET answers with a JSON 400 whose `detail` starts with `unknown location`, fails with the API error "The location is outside the area covered by Air Quality", with a description that names Norway (R-AQ-05, R-ER-04). Any other JSON `detail` of a 400 is put into the error description.
+
+From 16a3f138e98d57ce808e306eb13e5a045e37d503 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 14:02:02 +0000
+Subject: [PATCH 2/3] Add the Air Quality resource with Get, simplified per
+ entry and its own 400 error
+
+
+diff --git a/docs/decisions/ROA-30.md b/docs/decisions/ROA-30.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3693694ba30e7633c4c1a8b2a27251efbd4ce668
+--- /dev/null
++++ b/docs/decisions/ROA-30.md
+@@ -0,0 +1,40 @@
++# ROA-30: the Air Quality Get operation
++
++Date: 2026-12-05
++
++Air Quality is a resource of the node with the operation Get. Its code is in `nodes/MetNorwayWeather/airQuality.ts` (the coverage and product, the query, the simplified items and the 400 error) and in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts` (the parameters and the request). The acceptance tests are in `test/acceptance/ROA-30/`, and the unit tests are in `test/air-quality.test.mts`.
++
++## 1. The resource and operation values
++
++The Resource option is named `Air Quality` with the value `airQuality`, as R-UI-01 gives, and is placed first so the list stays in alphabetical order. Its Operation is named `Get` with the value `get`, and its action label is "Get an air quality forecast for a location", as section 2 of the specification gives.
++
++## 2. The operation description
++
++The description says that MET states that the availability and content of this product may change without notice, which is the sentence R-AQ-02 asks for. The statement that location names and paths are Norwegian text is left to ROA-35, as the issue says.
++
++## 3. Location Type, Area Class, Station and Variable
++
++- Location Type is an options parameter named `locationType` with the options Coordinates (`coordinates`, the default) and Station (`station`).
++- The area class parameter is named `areaClass` and displayed as "Area Class". It is an options parameter whose values are `grunnkrets` (the default), `fylke`, `kommune` and `delomrade`. It is shown only for Coordinates, since MET takes it with a point and not with a station.
++- Station is a text parameter named `station`, shown only for Station. An empty Station, after trimming, is refused before any request with an input error. The issue does not say what an empty Station does, so this choice is made here.
++- Variable is a text parameter named `variable`, shown for both location types. Its default is empty, and an empty Variable sends no `filter_vars`. The issue does not list MET's variables, which run to dozens and change, so the node takes the name as typed and does not offer a choice of names.
++
++## 4. Latitude and Longitude for Air Quality
++
++Air Quality has its own Latitude and Longitude parameters, with the same names, types and descriptions as the others, shown for Coordinates only. The existing ones are not shown for Air Quality, so that a station gets no coordinates and a parameter is never shown twice.
++
++## 5. The query
++
++A point sends `lat`, `lon` and `areaclass`, with the coordinates rounded as for the other resources. A station sends `station` alone. The Variable is added as `filter_vars` only when it is not empty. Station and Variable are percent-encoded. No `reftime` or `show` is sent, as the issue and section 8.8 say.
++
++## 6. The simplified items
++
++Each entry of `data.time` gives one item, in MET's order, with `from`, `to` and `reftime` (from `meta.reftime`, since the entries have none). Each variable is an item field under its own name, holding its `value`, and `units` holds the unit of each variable that has one. `reasonVariables` and `reasonSources` are copied from `reason` only when the entry has a reason. The recorded daily entries have no `reason` key at all, though the issue and the specification say it is null, so an absent reason is treated like a null one. The location fields come from `meta.location`, with `latitude` and `longitude` converted from MET's strings to numbers. Each item carries `source` with the product `airqualityforecast/0.1`, as the other resources do (R-OUT-04).
++
++## 7. A 400 outside Norway, and other 400 details
++
++A 400 whose JSON body has a `detail` text is handled by the Air Quality mapping. A detail that starts with `unknown location` gives the message "The location is outside the area covered by Air Quality", the failure cause `configuration-invalid` (R-ER-04), and the description `<detail>. Air Quality covers Norway.` Any other detail gives the message of R-ER-01, "MET Norway did not accept the request parameters", the same cause, and the detail itself as the description. The issue does not settle the message and cause for other details, so this choice is made here, following R-ER-01. A 400 without such a detail, and every other status, goes to the general mapping of ROA-21. The 422 coverage for Air Quality is Norway.
++
++## 8. Not done here
++
++`reftime` and `show=metadata` are not offered. Selected Fields, Continue On Fail and responses with an empty `data.time` belong to ROA-32.
+
+From 9da6a23328b01ae81e08a099c130fd49e63d1796 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 14:02:02 +0000
+Subject: [PATCH 3/3] Add the Air Quality Get operation, simplified per entry,
+ with its own 400 error
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index b3c9c24f6634c21de2e1ff5acb5e1cb169f3a4f5..0f4aa17df396d51989c35fa93403182ee4c95b10 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -16,6 +16,13 @@ import type {
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
+ import { prepareAltitude } from './altitude';
++import {
++	airQualityAreaError,
++	airQualityCoverage,
++	airQualityProduct,
++	airQualityQuery,
++	simplifyAirQuality,
++} from './airQuality';
+ import { statusError, stopsRequests, unreadableResponseError, unrecognisedPathError } from './errors';
+ import { prepareCoordinates } from './coordinates';
+ import { prepareDate } from './date';
+@@ -73,6 +80,10 @@ export class MetNorwayWeather implements INodeType {
+ 				type: 'options',
+ 				noDataExpression: true,
+ 				options: [
++					{
++						name: 'Air Quality',
++						value: 'airQuality',
++					},
+ 					{
+ 						name: 'Forecast',
+ 						value: 'forecast',
+@@ -100,6 +111,117 @@ export class MetNorwayWeather implements INodeType {
+ 				],
+ 				default: 'forecast',
+ 			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++					},
++				},
++				options: [
++					{
++						name: 'Get',
++						value: 'get',
++						action: 'Get an air quality forecast for a location',
++						description:
++							'Get the hourly and daily air quality forecast for Norway, by coordinates or by station. MET states that the availability and content of this product may change without notice.',
++					},
++				],
++				default: 'get',
++			},
++			{
++				displayName: 'Location Type',
++				name: 'locationType',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++					},
++				},
++				options: [
++					{
++						name: 'Coordinates',
++						value: 'coordinates',
++						description: 'Latitude and longitude of a point in Norway',
++					},
++					{
++						name: 'Station',
++						value: 'station',
++						description: 'A station code given by MET Norway',
++					},
++				],
++				default: 'coordinates',
++				description: 'Whether to ask for a point by its coordinates or for a station',
++			},
++			{
++				displayName: 'Area Class',
++				name: 'areaClass',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++						locationType: ['coordinates'],
++					},
++				},
++				options: [
++					{
++						name: 'Grunnkrets',
++						value: 'grunnkrets',
++						description: 'The smallest statistical area, the default',
++					},
++					{
++						name: 'Fylke',
++						value: 'fylke',
++						description: 'The county',
++					},
++					{
++						name: 'Kommune',
++						value: 'kommune',
++						description: 'The municipality',
++					},
++					{
++						name: 'Delomrade',
++						value: 'delomrade',
++						description: 'The part of a municipality',
++					},
++				],
++				default: 'grunnkrets',
++				description: 'The area class of the location that MET reports',
++			},
++			{
++				displayName: 'Station',
++				name: 'station',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++						locationType: ['station'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. ABC123',
++				description: 'The station code, sent to MET Norway as it is given',
++			},
++			{
++				displayName: 'Variable',
++				name: 'variable',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. no2_concentration',
++				description: 'A variable name to ask for only that variable. Leave empty to ask for all variables.',
++			},
+ 			{
+ 				displayName: 'Operation',
+ 				name: 'operation',
+@@ -257,7 +379,7 @@ export class MetNorwayWeather implements INodeType {
+ 				type: 'options',
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast', 'nowcast', 'oceanForecast', 'subseasonalForecast', 'sunAndMoon', 'tide'],
++						resource: ['airQuality', 'forecast', 'nowcast', 'oceanForecast', 'subseasonalForecast', 'sunAndMoon', 'tide'],
+ 						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+@@ -266,7 +388,7 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Simplified',
+ 						value: 'simplified',
+ 						description:
+-							'Forecast, Nowcast, Ocean Forecast and Subseasonal Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event. Tide: one item per row of the table.',
++							'Air Quality: one item per entry, with each value under its name and its unit in units, and the location. Forecast, Nowcast, Ocean Forecast and Subseasonal Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event. Tide: one item per row of the table.',
+ 					},
+ 					{
+ 						name: 'Raw',
+@@ -320,6 +442,38 @@ export class MetNorwayWeather implements INodeType {
+ 				placeholder: 'e.g. 5.3221',
+ 				description: 'Longitude in decimal degrees, from -180 to 180, rounded to four decimals',
+ 			},
++			{
++				displayName: 'Latitude',
++				name: 'latitude',
++				type: 'string',
++				required: true,
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++						locationType: ['coordinates'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 60.3913',
++				description: 'Latitude in decimal degrees, from -90 to 90, rounded to four decimals',
++			},
++			{
++				displayName: 'Longitude',
++				name: 'longitude',
++				type: 'string',
++				required: true,
++				displayOptions: {
++					show: {
++						resource: ['airQuality'],
++						operation: ['get'],
++						locationType: ['coordinates'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 5.3221',
++				description: 'Longitude in decimal degrees, from -180 to 180, rounded to four decimals',
++			},
+ 			{
+ 				displayName: 'Altitude',
+ 				name: 'altitude',
+@@ -398,7 +552,25 @@ export class MetNorwayWeather implements INodeType {
+ 
+ 			let path: string;
+ 			let simplify: (body: unknown) => IDataObject[];
+-			if (resource === 'tide') {
++			if (resource === 'airQuality') {
++				// Air Quality takes a point with an area class, or a station alone, and an optional
++				// variable filter (R-AQ-01). Latitude and Longitude are read only for a point.
++				const locationType = String(this.getNodeParameter('locationType', itemIndex, 'coordinates'));
++				let target: { latitude: string; longitude: string; areaClass: string } | { station: string };
++				if (locationType === 'station') {
++					target = { station: String(this.getNodeParameter('station', itemIndex, '')) };
++				} else {
++					const coordinates = coordinatesOf();
++					target = {
++						latitude: coordinates.latitude,
++						longitude: coordinates.longitude,
++						areaClass: String(this.getNodeParameter('areaClass', itemIndex, 'grunnkrets')),
++					};
++				}
++				const variable = String(this.getNodeParameter('variable', itemIndex, ''));
++				path = `/airqualityforecast/0.1/?${airQualityQuery(node, target, variable, itemIndex)}`;
++				simplify = (body) => simplifyAirQuality(body);
++			} else if (resource === 'tide') {
+ 				// The Harbour is trimmed, lower-cased and sent percent-encoded as UTF-8 (R-TD-01).
+ 				const harbour = prepareHarbour(node, String(this.getNodeParameter('harbour', itemIndex, '')));
+ 				path = tidePath(harbour);
+@@ -477,6 +649,8 @@ export class MetNorwayWeather implements INodeType {
+ 				const area =
+ 					resource === 'sunAndMoon'
+ 						? { resource: 'Sun and Moon' }
++						: resource === 'airQuality'
++							? { resource: 'Air Quality', coverage: airQualityCoverage }
+ 						: resource === 'nowcast'
+ 							? { resource: 'Nowcast', coverage: nowcastCoverage }
+ 							: resource === 'subseasonalForecast'
+@@ -486,7 +660,10 @@ export class MetNorwayWeather implements INodeType {
+ 								: resource === 'tide'
+ 									? { resource: 'Tide' }
+ 									: { resource: 'Forecast' };
+-				const error = statusError(node, response, { ...area, itemIndex });
++				// Air Quality answers a point outside Norway with its own JSON 400 (R-AQ-05).
++				const error =
++					(resource === 'airQuality' ? airQualityAreaError(node, response, itemIndex) : undefined) ??
++					statusError(node, response, { ...area, itemIndex });
+ 				if (stopsRequests(response.statusCode)) {
+ 					stopped = error;
+ 				}
+@@ -525,6 +702,8 @@ export class MetNorwayWeather implements INodeType {
+ 			const product =
+ 				resource === 'forecast'
+ 					? forecastProduct
++					: resource === 'airQuality'
++						? airQualityProduct
+ 					: resource === 'oceanForecast'
+ 						? oceanProduct
+ 						: resource === 'tide'
+diff --git a/nodes/MetNorwayWeather/airQuality.ts b/nodes/MetNorwayWeather/airQuality.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b09e1b4ad9e426c321bb2710373a7ea79ec060b4
+--- /dev/null
++++ b/nodes/MetNorwayWeather/airQuality.ts
+@@ -0,0 +1,139 @@
++// Air Quality: its coverage and product, the query it sends, the simplified items and the 400 answer
++// that MET gives for a point outside Norway (R-AQ-01, R-AQ-03, R-AQ-04, R-AQ-05). Each entry of
++// the answer becomes one item, hourly or daily alike, with its values named as MET names them.
++
++import { NodeApiError, NodeOperationError } from 'n8n-workflow';
++import type { IDataObject, INode, JsonObject } from 'n8n-workflow';
++
++/** The area Air Quality covers, as the 422 description names it (R-ER-04, R-AQ-05). */
++export const airQualityCoverage = 'Norway';
++
++/** The product of Airqualityforecast, as R-OUT-04 names it in source. */
++export const airQualityProduct = 'airqualityforecast/0.1';
++
++/** The area classes that MET accepts for a point, the first one being the default (R-AQ-01). */
++export const airQualityAreaClasses = ['grunnkrets', 'fylke', 'kommune', 'delomrade'];
++
++function isObject(value: unknown): value is Record<string, unknown> {
++	return value !== null && typeof value === 'object' && !Array.isArray(value);
++}
++
++/** The query that Air Quality sends, without the leading `?` (R-AQ-01). */
++export interface AirQualityQuery {
++	/** The location: coordinates with an area class, or a station alone. */
++	location: string;
++	/** The variable filter, only when one is given. */
++	filter?: string;
++}
++
++/**
++ * Builds the query for a point, `lat`, `lon` and `areaclass`, or for a station, `station` alone. A
++ * variable is sent as `filter_vars` only when it is not empty (R-AQ-01).
++ */
++export function airQualityQuery(
++	node: INode,
++	target: { latitude: string; longitude: string; areaClass: string } | { station: string },
++	variable: string,
++	itemIndex?: number,
++): string {
++	let location: string;
++	if ('station' in target) {
++		const station = target.station.trim();
++		if (station === '') {
++			throw new NodeOperationError(node, 'Station must not be empty', { itemIndex });
++		}
++		location = `station=${encodeURIComponent(station)}`;
++	} else {
++		location = `lat=${target.latitude}&lon=${target.longitude}&areaclass=${encodeURIComponent(target.areaClass)}`;
++	}
++	const filter = variable.trim();
++	return filter === '' ? location : `${location}&filter_vars=${encodeURIComponent(filter)}`;
++}
++
++/**
++ * Returns one simplified item for each entry of `data.time`, in MET's order, without `source`.
++ * Each item holds `from`, `to` and `reftime` (from `meta`), each variable's value under its name,
++ * `units` for the variables that have one, the location fields from `meta.location` with the
++ * coordinates as numbers, and `reasonVariables` and `reasonSources` only when the entry has a
++ * reason (a null or absent reason gives neither). Throws when the answer has no time list.
++ */
++export function simplifyAirQuality(body: unknown): IDataObject[] {
++	const data = isObject(body) && isObject(body.data) ? body.data : undefined;
++	const meta = isObject(body) && isObject(body.meta) ? body.meta : undefined;
++	const entries = data?.time;
++	if (!Array.isArray(entries) || meta === undefined) {
++		throw new Error('The answer from MET Norway has no air quality time list');
++	}
++	const location = isObject(meta.location) ? meta.location : {};
++
++	return entries.map((entry) => {
++		if (!isObject(entry)) {
++			throw new Error('The answer from MET Norway has an entry that is not an object');
++		}
++		const item: IDataObject = {};
++		const units: IDataObject = {};
++		if (isObject(entry.variables)) {
++			for (const [name, variable] of Object.entries(entry.variables)) {
++				if (!isObject(variable)) {
++					continue;
++				}
++				item[name] = variable.value as IDataObject[string];
++				if (typeof variable.units === 'string') {
++					units[name] = variable.units;
++				}
++			}
++		}
++		item.from = entry.from as IDataObject[string];
++		item.to = entry.to as IDataObject[string];
++		item.reftime = meta.reftime as IDataObject[string];
++		item.units = units;
++		if (isObject(entry.reason)) {
++			item.reasonVariables = (Array.isArray(entry.reason.variables) ? entry.reason.variables : []) as IDataObject[string];
++			item.reasonSources = (Array.isArray(entry.reason.sources) ? entry.reason.sources : []) as IDataObject[string];
++		}
++		item.locationName = location.name as IDataObject[string];
++		item.areaclass = location.areaclass as IDataObject[string];
++		item.areacode = location.areacode as IDataObject[string];
++		item.path = location.path as IDataObject[string];
++		item.latitude = Number(location.latitude);
++		item.longitude = Number(location.longitude);
++		return item;
++	});
++}
++
++/**
++ * The API error for a 400 whose JSON body has a `detail` text, which MET gives for a point outside
++ * Norway or for another refused parameter (R-AQ-05). A detail that starts with `unknown location`
++ * is reported as outside the area covered, with the coverage Norway. Any other detail is put into
++ * the description. Returns undefined for any other answer, which then gets the general error.
++ */
++export function airQualityAreaError(
++	node: INode,
++	response: { statusCode: number; body: unknown },
++	itemIndex?: number,
++): NodeApiError | undefined {
++	if (response.statusCode !== 400 || !isObject(response.body)) {
++		return undefined;
++	}
++	const detail = response.body.detail;
++	if (typeof detail !== 'string' || detail.trim() === '') {
++		return undefined;
++	}
++	const text = detail.trim();
++	if (text.startsWith('unknown location')) {
++		return new NodeApiError(node, {} as JsonObject, {
++			message: 'The location is outside the area covered by Air Quality',
++			description: `${text}. Air Quality covers ${airQualityCoverage}.`,
++			httpCode: '400',
++			failure: { cause: 'configuration-invalid' },
++			itemIndex,
++		});
++	}
++	return new NodeApiError(node, {} as JsonObject, {
++		message: 'MET Norway did not accept the request parameters',
++		description: text,
++		httpCode: '400',
++		failure: { cause: 'configuration-invalid' },
++		itemIndex,
++	});
++}
+diff --git a/test/air-quality.test.mts b/test/air-quality.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3537ac183a683baaa09a26dfc2dc34d94106c330
+--- /dev/null
++++ b/test/air-quality.test.mts
+@@ -0,0 +1,133 @@
++import { describe, expect, it } from 'vitest';
++import { NodeApiError, type INode } from 'n8n-workflow';
++
++const airQualityModule = '../nodes/MetNorwayWeather/airQuality.ts';
++
++interface AirQualityModule {
++	simplifyAirQuality: (body: unknown) => Array<Record<string, unknown>>;
++	airQualityAreaError: (
++		node: INode,
++		response: { statusCode: number; body: unknown },
++		itemIndex?: number,
++	) => NodeApiError | undefined;
++}
++
++async function loadModule(): Promise<AirQualityModule> {
++	return (await import(airQualityModule)) as AirQualityModule;
++}
++
++const node: INode = {
++	id: 'roa-30-unit-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++};
++
++// A small answer with one hourly entry, one entry with a reason, and one entry without a reason.
++function answer(): unknown {
++	return {
++		meta: {
++			reftime: '2026-12-03T12:00:00Z',
++			location: {
++				name: 'Vaskerelven',
++				areaclass: 'grunnkrets',
++				longitude: '5.32210',
++				latitude: '60.39130',
++				path: 'Vestland/Bergen/Bergen Sentrum/Vaskerelven',
++				areacode: '46010130',
++			},
++		},
++		data: {
++			time: [
++				{
++					from: '2026-12-03T18:00:00Z',
++					to: '2026-12-03T18:00:00Z',
++					variables: {
++						AQI: { value: 1.5, units: '1' },
++						no2_concentration: { value: 35, units: 'ug/m3' },
++					},
++					reason: { variables: [], sources: [] },
++				},
++				{
++					from: '2026-12-03T19:00:00Z',
++					to: '2026-12-03T19:00:00Z',
++					variables: { AQI: { value: 1.6, units: '1' } },
++					reason: { variables: ['pm10_concentration'], sources: ['traffic'] },
++				},
++				{
++					from: '2026-12-03T23:00:00Z',
++					to: '2026-12-04T22:00:00Z',
++					variables: { AQI: { value: 1.7, units: '1' } },
++				},
++			],
++		},
++	};
++}
++
++describe('simplifyAirQuality', () => {
++	it('gives one item per entry, with the period, the reference time and the location (R-AQ-03, R-AQ-04)', async () => {
++		const { simplifyAirQuality } = await loadModule();
++		const items = simplifyAirQuality(answer());
++		expect(items.length).toBe(3);
++		expect(items[0]).toStrictEqual({
++			from: '2026-12-03T18:00:00Z',
++			to: '2026-12-03T18:00:00Z',
++			reftime: '2026-12-03T12:00:00Z',
++			AQI: 1.5,
++			no2_concentration: 35,
++			units: { AQI: '1', no2_concentration: 'ug/m3' },
++			reasonVariables: [],
++			reasonSources: [],
++			locationName: 'Vaskerelven',
++			areaclass: 'grunnkrets',
++			areacode: '46010130',
++			path: 'Vestland/Bergen/Bergen Sentrum/Vaskerelven',
++			latitude: 60.3913,
++			longitude: 5.3221,
++		});
++	});
++
++	it('copies the reason lists only when the entry has a reason (R-AQ-03)', async () => {
++		const { simplifyAirQuality } = await loadModule();
++		const items = simplifyAirQuality(answer());
++		expect(items[1]).toMatchObject({
++			reasonVariables: ['pm10_concentration'],
++			reasonSources: ['traffic'],
++		});
++		expect(items[2]).not.toHaveProperty('reasonVariables');
++		expect(items[2]).not.toHaveProperty('reasonSources');
++	});
++});
++
++describe('airQualityAreaError', () => {
++	it('reports a 400 whose detail starts with unknown location as outside Norway (R-AQ-05)', async () => {
++		const { airQualityAreaError } = await loadModule();
++		const error = airQualityAreaError(node, {
++			statusCode: 400,
++			body: { detail: 'unknown location: (139.6503,35.6762)' },
++		});
++		expect(error).toBeInstanceOf(NodeApiError);
++		expect(error?.message).toBe('The location is outside the area covered by Air Quality');
++		expect(error?.failure).toStrictEqual({ cause: 'configuration-invalid' });
++		expect(error?.httpCode).toBe('400');
++		expect(error?.description).toContain('Air Quality covers Norway.');
++	});
++
++	it('puts any other detail of a 400 into the description (R-AQ-05)', async () => {
++		const { airQualityAreaError } = await loadModule();
++		const error = airQualityAreaError(node, {
++			statusCode: 400,
++			body: { detail: 'station not found: ABC123' },
++		});
++		expect(error?.description).toBe('station not found: ABC123');
++		expect(error?.message).toBe('MET Norway did not accept the request parameters');
++	});
++
++	it('leaves other statuses and bodies without a detail to the general errors', async () => {
++		const { airQualityAreaError } = await loadModule();
++		expect(airQualityAreaError(node, { statusCode: 404, body: { detail: 'x' } })).toBeUndefined();
++		expect(airQualityAreaError(node, { statusCode: 400, body: '400 Bad Request' })).toBeUndefined();
++	});
++});

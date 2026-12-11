@@ -29,7 +29,7 @@ import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
-import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, writeAtomic } from './fsutil.js';
+import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, UnsafeFileError, writeAtomic } from './fsutil.js';
 import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { pathText, splitZ } from './gitpath.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
@@ -62,7 +62,7 @@ import { skillSetAt } from './skills.js';
 import { defaultHead, makeReviewCopy, MATERIAL_MOUNT, recordedBases, REVIEW_REFUSALS, ReviewError, scanReview, SKILLS_MOUNT, verdictFindings, writeMaterial, writeSkillsAt } from './review.js';
 import type { MergeRecord, RunRecord, Store, WorkspaceRecord } from './store.js';
 import { httpReservations, type ReservationAnswer, type Reservations } from './reservation.js';
-import { MODEL_ID, REVIEWER_ROLE, type MergeRequest, type ModelListRequest, type StreamRecordingRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
+import { MODEL_ID, type PreparedChangeRequest, REVIEWER_ROLE, type MergeRequest, type ModelListRequest, type StreamRecordingRequest, type PushRequest, type RunRequest, type TagRequest, type TestsBeforeRequest, type VerifyRequest, type WorkspaceRequest } from './validate.js';
 import { changesOutsideTheSet, classify, outsideTheSetAnswer, suiteOutcome, TESTS_NONCE_FILE, TESTS_REPORTER_FILE, testsReporter, withTypeErrors, type ReportFile, type TestsBeforeAnswer } from './testsbefore.js';
 import { readTypecheck, TYPECHECK_IN_RUN_S, TYPECHECK_SCRIPT_FILE, TYPECHECK_STDOUT_MAX_BYTES, TYPECHECK_TIMEOUT_S, typecheckScript, type TypecheckOutcome } from './typecheck.js';
 
@@ -199,6 +199,8 @@ const NOTHING_SENT = {
 } as const;
 
 const MAX_PATCHES = 500;
+/** The role a run that records a prepared change has (D-157). No agent has it. */
+export const PREPARED_ROLE = 'prepared';
 export const MAX_PATCH_BYTES = 64 * 1024 * 1024;
 export const MAX_TRANSCRIPT_BYTES = 128 * 1024 * 1024;
 
@@ -1417,6 +1419,93 @@ export class Runner {
   }
 
   /**
+   * Applies a prepared change to the workspace head in place of a writer's
+   * run (D-157), and returns the id of the run that records it. Nothing is
+   * sent to a model, no container is started and no reservation is asked
+   * for, since nothing is spent. The change is read from the folder of
+   * prepared changes, which no container sees, by a name the request gives,
+   * and it goes through the very step a writer's patches go through, with the
+   * author, the rules and the identity terms of the request. The run is
+   * recorded with the role prepared, a cost of nothing and no request sent,
+   * so that the workflow reads it as it reads a writer's run. A change that
+   * does not apply, or changes nothing, leaves the head where it was.
+   */
+  async applyPrepared(wsId: string, req: PreparedChangeRequest): Promise<string> {
+    const dir = this.#config.preparedDir;
+    if (dir === null) throw new RunnerError(404, 'no folder of prepared changes is configured', 'prepared_changes_off');
+    this.workspace(wsId);
+    let mbox: Buffer | null;
+    try {
+      mbox = await readUntrusted(path.join(dir, `${req.change}.patch`), MAX_PATCH_BYTES);
+    } catch (err) {
+      if (err instanceof UnsafeFileError) throw new RunnerError(400, 'the prepared change is not a regular file within the limit', 'prepared_change_unsafe');
+      throw err;
+    }
+    if (mbox === null) throw new RunnerError(404, 'no prepared change has that name', 'prepared_change_missing');
+    const text = mbox;
+    return this.#withLock(wsId, async () => {
+      const ws = this.workspace(wsId);
+      if (ws.active_run !== null) throw new RunnerError(409, 'a run is already in progress on this workspace');
+      if (ws.merge?.status === 'conflict') throw new RunnerError(409, 'the workspace\'s merge is in conflict', 'merge_in_conflict');
+      const settledWith = ws.merge?.terms_digest ?? null;
+      if (settledWith !== null && termsDigest(req.identity_terms) !== settledWith) throw new RunnerError(409, IDENTITY_TERMS_CHANGED, 'identity_terms_changed');
+      const id = newId('r');
+      const run: RunRecord = {
+        id,
+        workspace_id: wsId,
+        role: PREPARED_ROLE,
+        model: '',
+        status: 'queued',
+        error: null,
+        created_at: now(),
+        caps: { cost_usd: 0, requests: 0, max_in_flight: 0, wall_clock_s: 0, max_turns: 0 },
+        policy: req.policy,
+        git_author: req.git_author,
+        start_sha: ws.head_sha,
+        head_sha: null,
+        branch: null,
+        applied: false,
+        timings: { queued_at: now() },
+        exit: null,
+        result: null,
+        usage: structuredClone(NOTHING_SENT),
+        cost_usd: '0',
+        export: null,
+        commits: [],
+        files: [],
+        stats: null,
+        findings: [],
+        summary_findings: [],
+      };
+      ws.active_run = id;
+      ws.runs.push(id);
+      await this.#store.saveRun(run);
+      await this.#store.saveWorkspace(ws);
+      const started = Date.now();
+      try {
+        await this.#setStatus(run, 'running');
+        await this.#setStatus(run, 'exporting');
+        // The terms of the last run are the ones the push checks the branch name against.
+        ws.identity_terms = req.identity_terms;
+        const change = { mbox: text, author: req.git_author, policy: req.policy, identity: compileTerms(req.identity_terms), terms: req.identity_terms };
+        await this.#applyChange(run, ws, change, [], new AbortController().signal);
+        run.timings['duration_ms'] = Date.now() - started;
+        await this.#setStatus(run, 'done');
+        this.#log('prepared_change_applied', { run_id: id, workspace_id: wsId, applied: run.applied, findings: run.findings.length, duration_ms: Date.now() - started });
+      } catch (err) {
+        run.error = short(err);
+        run.timings['duration_ms'] = Date.now() - started;
+        if (isActive(run.status)) await this.#setStatus(run, 'failed').catch(() => undefined);
+        this.#log('run_failed', { run_id: id, workspace_id: wsId, reason: 'error', duration_ms: Date.now() - started });
+      } finally {
+        ws.active_run = null;
+        await this.#store.saveWorkspace(ws).catch(() => undefined);
+      }
+      return id;
+    });
+  }
+
+  /**
    * What the runner knows of the run started under a ledger ref, for the
    * workflow that settles what a failed execution left held (D-143). Run
    * records outlive their workspace and a restart, so `run` null with
@@ -2210,71 +2299,88 @@ export class Runner {
       return;
     }
 
-    await this.#withLock(ws.id, async () => {
-      if (signal.aborted) throw new Error('stopped');
-      const merge = ws.merge;
-      const settling = run.settles === true;
-      // The settling commit's first parent must be the head, so that the branch only moves forward.
-      if (settling && (merge?.status !== 'conflict' || merge.conflict_sha !== run.start_sha || merge.ref_sha !== ws.head_sha)) throw new Error('the merge this run was to settle is no longer in conflict');
-      const back = ws.head_sha;
-      // The runner's merge commit, or the run's commit that settled the merge: its message is scanned again with this run's terms.
-      const mergeCommit = inspectFrom(ws) === ws.base_sha ? [] : [inspectFrom(ws)];
-      const outcome = await applyPatches({
-        repo: this.#abs(this.#rel(ws.id, 'base')),
-        runId: run.id,
-        startSha: run.start_sha,
-        // A run that settles a merge is the first on its branch beyond the ref's head, and is inspected from the commit with the marks.
-        baseSha: settling ? run.start_sha : inspectFrom(ws),
-        carried: settling ? [] : (merge?.carried ?? []),
-        rescan: settling ? [] : mergeCommit,
-        restoreSha: back,
-        ...(settling && merge !== undefined ? { settle: { conflicts: merge.conflicts, markerSize: merge.marker_size, parents: [merge.ref_sha, merge.default_sha] as const } } : {}),
-        mbox: Buffer.concat(texts),
-        author: req.git_author,
-        policy: req.policy,
-        identity,
-        maxFileBytes: this.#config.maxFileBytes,
-        now: new Date(),
-        limits: { applyBytes: this.#config.applyMaxBytes, cloneBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs },
-        log: this.#log,
-      });
-      if (outcome.kind !== 'applied') {
-        // The workspace head stays where it was, so the next run starts from it.
-        run.findings = capFindings([...findings, ...outcome.findings]);
-        run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
-        if (outcome.kind === 'no_change') {
-          run.no_change = true;
-          run.agent_commits = outcome.agent_commits;
-        }
-        if (run.findings.length > 0) {
-          ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
-          await this.#store.saveWorkspace(ws);
-        }
-        await this.#store.saveRun(run);
-        return;
-      }
-      const repo = this.#abs(this.#rel(ws.id, 'base'));
-      await recordApplied({
-        run,
-        ws,
-        outcome,
-        findings,
-        saveRun: (r) => this.#store.saveRun(r),
-        saveWorkspace: (w) => this.#store.saveWorkspace(w),
-        undo: async () => {
-          await git(['checkout', '-q', '-f', '--detach', back], { cwd: repo });
-          await git(['branch', '-q', '-D', outcome.branch], { cwd: repo });
-          await dropUnreachable(repo);
-        },
-        signal,
-        termsDigest: termsDigest(req.identity_terms),
-      });
-      if (settling) {
-        // Settled: the commit with the marks goes, with everything only it reached.
-        await git(['update-ref', '-d', CONFLICT_REF], { cwd: repo });
-        await dropUnreachable(repo);
-      }
+    await this.#withLock(ws.id, () =>
+      this.#applyChange(run, ws, { mbox: Buffer.concat(texts), author: req.git_author, policy: req.policy, identity, terms: req.identity_terms }, findings, signal),
+    );
+  }
+
+  /**
+   * Applies a change, a writer's patches or a prepared change (D-157), to the
+   * clean clone at the workspace head, inspects it and records the outcome on
+   * the run and the workspace. Both go through this alone, so a prepared
+   * change meets every check a writer's patches meet. The caller holds the
+   * workspace lock.
+   */
+  async #applyChange(
+    run: RunRecord,
+    ws: WorkspaceRecord,
+    change: { mbox: Buffer; author: { name: string; email: string }; policy: RunRequest['policy']; identity: ReturnType<typeof compileTerms>; terms: readonly string[] },
+    findings: Finding[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (signal.aborted) throw new Error('stopped');
+    const merge = ws.merge;
+    const settling = run.settles === true;
+    // The settling commit's first parent must be the head, so that the branch only moves forward.
+    if (settling && (merge?.status !== 'conflict' || merge.conflict_sha !== run.start_sha || merge.ref_sha !== ws.head_sha)) throw new Error('the merge this run was to settle is no longer in conflict');
+    const back = ws.head_sha;
+    // The runner's merge commit, or the run's commit that settled the merge: its message is scanned again with this run's terms.
+    const mergeCommit = inspectFrom(ws) === ws.base_sha ? [] : [inspectFrom(ws)];
+    const outcome = await applyPatches({
+      repo: this.#abs(this.#rel(ws.id, 'base')),
+      runId: run.id,
+      startSha: run.start_sha,
+      // A run that settles a merge is the first on its branch beyond the ref's head, and is inspected from the commit with the marks.
+      baseSha: settling ? run.start_sha : inspectFrom(ws),
+      carried: settling ? [] : (merge?.carried ?? []),
+      rescan: settling ? [] : mergeCommit,
+      restoreSha: back,
+      ...(settling && merge !== undefined ? { settle: { conflicts: merge.conflicts, markerSize: merge.marker_size, parents: [merge.ref_sha, merge.default_sha] as const } } : {}),
+      mbox: change.mbox,
+      author: change.author,
+      policy: change.policy,
+      identity: change.identity,
+      maxFileBytes: this.#config.maxFileBytes,
+      now: new Date(),
+      limits: { applyBytes: this.#config.applyMaxBytes, cloneBytes: this.#config.diskCapBytes, maxEntries: this.#config.diskMaxEntries, walkMs: this.#config.diskWalkMs },
+      log: this.#log,
     });
+    if (outcome.kind !== 'applied') {
+      // The workspace head stays where it was, so the next run starts from it.
+      run.findings = capFindings([...findings, ...outcome.findings]);
+      run.stats = { commits: 0, files: 0, added: 0, deleted: 0 };
+      if (outcome.kind === 'no_change') {
+        run.no_change = true;
+        run.agent_commits = outcome.agent_commits;
+      }
+      if (run.findings.length > 0) {
+        ws.last_inspection = { run_id: run.id, head_sha: ws.head_sha, findings: run.findings };
+        await this.#store.saveWorkspace(ws);
+      }
+      await this.#store.saveRun(run);
+      return;
+    }
+    const repo = this.#abs(this.#rel(ws.id, 'base'));
+    await recordApplied({
+      run,
+      ws,
+      outcome,
+      findings,
+      saveRun: (r) => this.#store.saveRun(r),
+      saveWorkspace: (w) => this.#store.saveWorkspace(w),
+      undo: async () => {
+        await git(['checkout', '-q', '-f', '--detach', back], { cwd: repo });
+        await git(['branch', '-q', '-D', outcome.branch], { cwd: repo });
+        await dropUnreachable(repo);
+      },
+      signal,
+      termsDigest: termsDigest(change.terms),
+    });
+    if (settling) {
+      // Settled: the commit with the marks goes, with everything only it reached.
+      await git(['update-ref', '-d', CONFLICT_REF], { cwd: repo });
+      await dropUnreachable(repo);
+    }
   }
 
   // ------------------------------------------------------------ stop-all

@@ -1,0 +1,555 @@
+From bbf9f7216e4939e32c6c9252ccde9232871a4950 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 19:28:43 +0000
+Subject: [PATCH 1/3] Add unit tests for If-Modified-Since and the 304
+ revalidation of a stored entry
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index a5851a84e08130af2092da5d8f5ee2888190f12c..5a975eae37f42514c890617922c66124654a88a0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -44,3 +44,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - Sun and Moon items, in Raw and in Simplified output, carry the same `source` as the Forecast items: `fetchedAt` (the time the answer was received), `revalidatedAt` (null), `expires` and `lastModified` (ISO 8601 UTC from MET's headers, or null when MET sends none), `fromStore` (false), `product` (`sunrise/3.0`), and the `attribution` and `licenceUrl` credit. Simplified items also keep `derived` and `derivedNote` for `timeUtc` (R-OUT-04, R-OUT-05, R-OUT-06).
+ - Weather Alert Get Many pads a one-digit County to two digits, so `3` is sent as `03`, and sends a two-digit County unchanged. A County that is not one or two digits, such as `123`, `4a` or `03,46`, stops the item with an input error before any request (R-AL-02). Latitude and Longitude given without each other stop the item with an input error that says both are needed, before any request (R-AL-03).
+ - The node keeps, in its workflow static data, a store of MET's last 200 or 203 answer for each request URL, with the body, status, headers, receipt time and the time before which the URL is not asked again. The store is only recorded; it does not yet change the requests (R-CA-01 to R-CA-05, R-CA-11).
++- A repeat of a request whose normalised URL has a stored body is answered from the store, with no request to MET, until its next allowed time has passed. Such an item's `source` says `fromStore` is true, and gives `fetchedAt` as the time the body was first fetched and `revalidatedAt` as null or the time of its last revalidation (R-CA-06).
++- After the next allowed time, a repeat is sent with `If-Modified-Since` equal, byte for byte, to the stored `Last-Modified`. A stored answer with status 203 is never sent one (R-CA-07, R-CA-09).
++- A 304 answer to such a request keeps the stored body, status, `Last-Modified` and `fetchedAt`, takes MET's `Expires` and `Date` with the receipt time, sets `revalidatedAt` and the next allowed time, and returns the stored body as from the store (R-CA-08).
+
+From 7aa4e0ff9dfb754c9546d3b9b3cf86711408789a Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 19:28:43 +0000
+Subject: [PATCH 2/3] Serve repeats from the store and revalidate with
+ If-Modified-Since
+
+
+diff --git a/docs/decisions/ROA-26.md b/docs/decisions/ROA-26.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..d25c993d0ac2877b343dee4e1e1266168db42df3
+--- /dev/null
++++ b/docs/decisions/ROA-26.md
+@@ -0,0 +1,33 @@
++# ROA-26: serve repeats from the store and revalidate with If-Modified-Since
++
++Date: 2026-12-06
++
++A request whose normalised URL has a stored entry is answered from the store while its next allowed time has not passed, and sends nothing (R-CA-06). After that time it is sent with `If-Modified-Since` set to the stored `Last-Modified` (R-CA-07). A 304 keeps the stored body and refreshes the timing (R-CA-08). The code is in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts`, `transport.ts`, `store.ts` (`revalidatedEntry`) and `source.ts` (`buildSource`).
++
++## 1. A repeat exactly at the next allowed time is sent
++
++The store answers only when the current time is before `nextAllowedAt`. At that instant or later, the node asks MET again. The specification leaves the instant open, and the scenarios avoid it.
++
++## 2. Conditional request only for a stored 200 with Last-Modified
++
++`If-Modified-Since` is sent only when the entry has status 200 and a `Last-Modified` header, and its value is the stored raw header, byte for byte. An entry with status 203 is never revalidated (R-CA-09), so its repeat after the next allowed time is a plain request. An entry without `Last-Modified` is also asked for again without the header, because there is no value to send.
++
++## 3. A 304 counts as a revalidation only for a conditional request
++
++A 304 is taken as MET's answer to the stored body only when the request carried `If-Modified-Since`. Any other 304 keeps the status error it had before.
++
++## 4. What a 304 changes in the entry
++
++Only the fields R-CA-08 names change: `expires` and `date` take the 304's raw values, `receivedAt` and `revalidatedAt` the receipt time of the 304, and `nextAllowedAt` is computed by R-CA-03 with the product minimum of the request. The body, status, `lastModified` and `fetchedAt` stay as they were. The entry is written before the items are made.
++
++## 5. Items from the store have the same shape as fresh ones
++
++A body served from the store, or revalidated by a 304, goes through the same code that makes the items of a fresh answer, so Raw and Simplified output, the Ocean Forecast and Sun and Moon source fields and the 203 warning are the same. The `source` of such an item has `fromStore` true, `fetchedAt` set to the time the body was first fetched, `revalidatedAt` set to the time of its last 304 (null when there has been none), and `lastModified` and `expires` taken from the entry.
++
++## 6. The same conditional header on redirects
++
++A followed redirect (R-REQ-06) carries the same `If-Modified-Since` as the request it follows.
++
++## 7. Products without a minimum
++
++Resources without a product minimum (R-CA-03) are served from the store until the five-minute floor has passed, as the rule for every product says.
+
+From 683402604ddc5c6e33fa9f7b0f9b8077ceaa5b02 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 19:28:43 +0000
+Subject: [PATCH 3/3] Record the decisions and changelog entries for serving
+ repeats from the store
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 3285e40b10dc8d6be6da18554eb6f48fca639d07..8b3d8c93c3e2e82b4021c890a9a2fc31e1d15013 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -39,7 +39,16 @@ import { prepareHarbour, readTideTable, tidePath, tideProduct, unreadableError }
+ import { simplifyTextForecast, textForecastFile, textForecastProduct } from './textForecast';
+ import { buildSource, creditSource, oceanItemSource, sunMoonItemSource, withStatusWarning } from './source';
+ import { createSpacedRequest } from './transport';
+-import { alertMinimumMs, entryFor, forecastMinimumMs, normalisedUrl, storeResponse } from './store';
++import {
++	alertMinimumMs,
++	entryFor,
++	forecastMinimumMs,
++	normalisedUrl,
++	revalidatedEntry,
++	storedEntries,
++	storeResponse,
++	type StoredResponse,
++} from './store';
+ 
+ // Statuses that give a body with data (R-OUT-02). Other statuses are reported by ROA-21.
+ const bodyStatuses = [200, 203];
+@@ -91,6 +100,56 @@ function alertPath(context: IExecuteFunctions, node: INode, itemIndex: number):
+ 	return `/metalerts/2.0/current.json?${alertQuery(pairs)}`;
+ }
+ 
++// The product named in the source of the items of each resource (R-OUT-04, ROA-69, ROA-70).
++function productOf(resource: string): string | undefined {
++	return resource === 'forecast'
++		? forecastProduct
++		: resource === 'airQuality'
++			? airQualityProduct
++			: resource === 'oceanForecast'
++				? oceanProduct
++				: resource === 'tide'
++					? tideProduct
++					: resource === 'subseasonalForecast'
++						? subseasonalProduct
++						: resource === 'textForecast'
++							? textForecastProduct
++							: resource === 'weatherAlert'
++								? alertsProduct
++								: resource === 'nowcast'
++									? nowcastProduct
++									: resource === 'sunAndMoon'
++										? sunriseProduct
++										: undefined;
++}
++
++// What the items of one answer are made from: MET's status and body, and the source of the items.
++// A body served from the store is given in this shape too, so its items are shaped as a fresh one's.
++interface Answer {
++	statusCode: number;
++	body: unknown;
++	source: Record<string, unknown>;
++}
++
++// The answer for a body served from the store (R-CA-06, R-CA-08): its source says it came from the
++// store, with the time it was first fetched and the time of its last revalidation.
++function servedAnswer(entry: StoredResponse, product: string | undefined): Answer {
++	return {
++		statusCode: entry.status,
++		body: entry.body,
++		source:
++			product === undefined
++				? creditSource
++				: buildSource({
++						receivedAt: entry.fetchedAt,
++						headers: { expires: entry.expires, 'last-modified': entry.lastModified },
++						product,
++						fromStore: true,
++						revalidatedAt: entry.revalidatedAt,
++					}),
++	};
++}
++
+ export class MetNorwayWeather implements INodeType {
+ 	description: INodeTypeDescription = {
+ 		displayName: 'MET Norway Weather',
+@@ -1016,7 +1075,59 @@ export class MetNorwayWeather implements INodeType {
+ 				simplify = (body) => simplifyForecast(body);
+ 			}
+ 
+-			const response = await request(path, contact);
++			// The URL, its product and the way its items are made, whether the answer is fresh or stored.
++			const url = normalisedUrl(path);
++			const product = productOf(resource);
++			const itemsOf = (answer: Answer): INodeExecutionData[] => {
++				// Simplified output gives one item per time step, event or record, each with the source of
++				// the answer (R-FC-02, R-SM-03, R-OUT-06). Raw output keeps MET's body as data.
++				if (output === 'simplified') {
++					// A point on land gets MET's answer with no time steps, which is an input error here
++					// (R-OC-02). Raw output keeps the answer as it is.
++					if (resource === 'oceanForecast' && isInlandAnswer(answer.body)) {
++						throw oceanInlandError(node, itemIndex);
++					}
++					// A Sun or Moon item holds the derived timeUtc, so its source names it, and an Ocean
++					// Forecast item names the derived snapped (R-OUT-06).
++					const itemSource = withStatusWarning(
++						resource === 'sunAndMoon'
++							? sunMoonItemSource(answer.source)
++							: resource === 'oceanForecast'
++								? oceanItemSource(answer.source)
++								: answer.source,
++						answer.statusCode,
++					);
++					return simplify(answer.body).map((item) => ({
++						json: { ...item, source: structuredClone(itemSource) },
++						pairedItem: { item: itemIndex },
++					}));
++				}
++				return [
++					{
++						json: {
++							data: answer.body as IDataObject,
++							source: withStatusWarning({ ...answer.source }, answer.statusCode),
++						},
++						pairedItem: { item: itemIndex },
++					},
++				];
++			};
++
++			// The stored entry of this URL, if the node has one (R-CA-01). A repeat before its next allowed
++			// time is answered from the store, and no request is sent (R-CA-06).
++			const stored = storedEntries(this.getWorkflowStaticData('node')).find((entry) => entry.url === url);
++			if (stored !== undefined && Date.now() < stored.nextAllowedAt) {
++				returnData.push(...itemsOf(servedAnswer(stored, product)));
++				continue;
++			}
++
++			// A repeat after the next allowed time asks again with If-Modified-Since, equal to the stored
++			// Last-Modified (R-CA-07). A 203 is never sent one, as its version does not support it (R-CA-09).
++			const conditional =
++				stored !== undefined && stored.status !== 203 && stored.lastModified !== null
++					? stored.lastModified
++					: undefined;
++			const response = await request(path, contact, conditional);
+ 
+ 			// A redirect that was not followed, or an HTML page given as a success, is not MET's data
+ 			// (R-REQ-06, R-ER-08). A failing status with an HTML body is still a status error.
+@@ -1029,6 +1140,19 @@ export class MetNorwayWeather implements INodeType {
+ 				continue;
+ 			}
+ 
++			// MET answered 304 to a conditional request: the stored body is kept, its timing is taken from
++			// the 304, and the body is returned as from the store (R-CA-08).
++			if (stored !== undefined && conditional !== undefined && response.statusCode === 304) {
++				const revalidated = revalidatedEntry(stored, {
++					headers: response.headers,
++					receivedAt: response.receivedAt,
++					minimumMs,
++				});
++				storeResponse(this.getWorkflowStaticData('node') as Record<string, unknown>, revalidated);
++				returnData.push(...itemsOf(servedAnswer(revalidated, product)));
++				continue;
++			}
++
+ 			if (!bodyStatuses.includes(response.statusCode)) {
+ 				const area =
+ 					resource === 'sunAndMoon'
+@@ -1088,7 +1212,7 @@ export class MetNorwayWeather implements INodeType {
+ 			storeResponse(
+ 				this.getWorkflowStaticData('node') as Record<string, unknown>,
+ 				entryFor({
+-					url: normalisedUrl(path),
++					url,
+ 					body: response.body,
+ 					status: response.statusCode,
+ 					headers: response.headers,
+@@ -1101,67 +1225,20 @@ export class MetNorwayWeather implements INodeType {
+ 			// Forecast item gets the same source as the Forecast items (R-OUT-04), and so does a Tide
+ 			// item, with the product tidalwater/1.1. Weather Alert and Nowcast items name their products
+ 			// metalerts/2.0 and nowcast/2.0 (ROA-69). Sun and Moon items name sunrise/3.0 (ROA-70).
+-			const product =
+-				resource === 'forecast'
+-					? forecastProduct
+-					: resource === 'airQuality'
+-						? airQualityProduct
+-					: resource === 'oceanForecast'
+-						? oceanProduct
+-						: resource === 'tide'
+-							? tideProduct
+-							: resource === 'subseasonalForecast'
+-								? subseasonalProduct
+-								: resource === 'textForecast'
+-									? textForecastProduct
+-									: resource === 'weatherAlert'
+-										? alertsProduct
+-										: resource === 'nowcast'
+-											? nowcastProduct
+-											: resource === 'sunAndMoon'
+-												? sunriseProduct
+-												: undefined;
+-			const source =
+-				product === undefined
+-					? creditSource
+-					: buildSource({
+-							receivedAt: response.receivedAt,
+-							headers: response.headers,
+-							product,
+-						});
+-
+-			if (output === 'simplified') {
+-				// A point on land gets MET's answer with no time steps, which is an input error here
+-				// (R-OC-02). Raw output keeps the answer as it is.
+-				if (resource === 'oceanForecast' && isInlandAnswer(response.body)) {
+-					throw oceanInlandError(node, itemIndex);
+-				}
+-				// One item per time step or per event, each with the same source as the raw item
+-				// (R-FC-02, R-SM-03). A Sun or Moon item holds the derived timeUtc, so its source
+-				// names it, and an Ocean Forecast item names the derived snapped (R-OUT-06).
+-				const itemSource = withStatusWarning(
+-					resource === 'sunAndMoon'
+-						? sunMoonItemSource(source)
+-						: resource === 'oceanForecast'
+-							? oceanItemSource(source)
+-							: source,
+-					response.statusCode,
+-				);
+-				for (const item of simplify(response.body)) {
+-					returnData.push({
+-						json: { ...item, source: structuredClone(itemSource) },
+-						pairedItem: { item: itemIndex },
+-					});
+-				}
+-			} else {
+-				returnData.push({
+-					json: {
+-						data: response.body as IDataObject,
+-						source: withStatusWarning({ ...source }, response.statusCode),
+-					},
+-					pairedItem: { item: itemIndex },
+-				});
+-			}
++			returnData.push(
++				...itemsOf({
++					statusCode: response.statusCode,
++					body: response.body,
++					source:
++						product === undefined
++							? creditSource
++							: buildSource({
++									receivedAt: response.receivedAt,
++									headers: response.headers,
++									product,
++								}),
++				}),
++			);
+ 		}
+ 
+ 		return [returnData];
+diff --git a/nodes/MetNorwayWeather/source.ts b/nodes/MetNorwayWeather/source.ts
+index ac9ca62965aea320840ed2d1651ec1faf97018e5..969f4759180a0d56419fad86acf1b22c3301cb47 100644
+--- a/nodes/MetNorwayWeather/source.ts
++++ b/nodes/MetNorwayWeather/source.ts
+@@ -48,20 +48,25 @@ function headerNamed(headers: Record<string, unknown>, name: string): unknown {
+ 
+ /**
+  * Returns the `source` of a Forecast item. `receivedAt` is the time, in milliseconds since 1970,
+- * at which MET's answer was received, and becomes `fetchedAt`. `revalidatedAt` is null and
+- * `fromStore` false, since every answer here is a fresh 200.
++ * at which MET's answer was received, and becomes `fetchedAt`. For a fresh answer `revalidatedAt`
++ * is null and `fromStore` false. For a body served from the store, `fromStore` is true and
++ * `revalidatedAt` is the time of its last 304 in milliseconds since 1970, or null when it has none
++ * (R-OUT-04, R-CA-08). `receivedAt` is then the time the body was first fetched.
+  */
+ export function buildSource(options: {
+ 	receivedAt: number;
+ 	headers: Record<string, unknown>;
+ 	product: string;
++	fromStore?: boolean;
++	revalidatedAt?: number | null;
+ }): Record<string, unknown> {
++	const revalidatedAt = options.revalidatedAt ?? null;
+ 	return {
+ 		fetchedAt: new Date(options.receivedAt).toISOString(),
+-		revalidatedAt: null,
++		revalidatedAt: revalidatedAt === null ? null : new Date(revalidatedAt).toISOString(),
+ 		expires: httpDateToIso(headerNamed(options.headers, 'expires')),
+ 		lastModified: httpDateToIso(headerNamed(options.headers, 'last-modified')),
+-		fromStore: false,
++		fromStore: options.fromStore === true,
+ 		product: options.product,
+ 		...creditSource,
+ 	};
+diff --git a/nodes/MetNorwayWeather/store.ts b/nodes/MetNorwayWeather/store.ts
+index de00c1fd7453e747b6429192d1b153e2740537e4..4e4f1390976686a5320d1d9d82aec5dcf6f975a9 100644
+--- a/nodes/MetNorwayWeather/store.ts
++++ b/nodes/MetNorwayWeather/store.ts
+@@ -131,6 +131,33 @@ export function entryFor(options: {
+ 	};
+ }
+ 
++/**
++ * The entry after a 304 (R-CA-08): the body, status, Last-Modified and fetchedAt stay as they
++ * were, and Expires, Date and the receipt time become those of the 304. The 304 sets revalidatedAt
++ * to its receipt time, and the next allowed time is computed as R-CA-03 says. The argument is not
++ * changed.
++ */
++export function revalidatedEntry(
++	entry: StoredResponse,
++	options: { headers: Record<string, unknown>; receivedAt: number; minimumMs: number },
++): StoredResponse {
++	const expires = rawHeader(options.headers, 'expires');
++	const date = rawHeader(options.headers, 'date');
++	return {
++		...entry,
++		expires,
++		date,
++		receivedAt: options.receivedAt,
++		revalidatedAt: options.receivedAt,
++		nextAllowedAt: nextAllowedTime({
++			receivedAt: options.receivedAt,
++			expires,
++			date,
++			minimumMs: options.minimumMs,
++		}),
++	};
++}
++
+ /** Records an entry in the static data of a node, replacing the one with the same URL (R-CA-11). */
+ export function storeResponse(staticData: Record<string, unknown>, entry: StoredResponse): void {
+ 	const current = staticData[storeKey];
+diff --git a/nodes/MetNorwayWeather/transport.ts b/nodes/MetNorwayWeather/transport.ts
+index e48b43aa8f5619d0158a53d2c994d62b5a17379b..b895609b635aace7cdb696260f689074ee076f98 100644
+--- a/nodes/MetNorwayWeather/transport.ts
++++ b/nodes/MetNorwayWeather/transport.ts
+@@ -60,12 +60,12 @@ export function createMetRequester(
+  */
+ export function createSpacedRequest(
+ 	send: Send,
+-): (path: string, contact: string) => Promise<MetResponse> {
++): (path: string, contact: string, ifModifiedSince?: string) => Promise<MetResponse> {
+ 	let queue: Promise<unknown> = Promise.resolve();
+ 	let lastStart: number | undefined;
+ 
+ 	// Sends one GET to `url`, once the sends before it have finished and the spacing has passed.
+-	const sendSpaced = (url: string, contact: string): Promise<MetResponse> => {
++	const sendSpaced = (url: string, contact: string, ifModifiedSince?: string): Promise<MetResponse> => {
+ 		const result = queue.then(async () => {
+ 			if (lastStart !== undefined) {
+ 				const wait = lastStart + minimumStartGapMs - Date.now();
+@@ -74,7 +74,7 @@ export function createSpacedRequest(
+ 				}
+ 			}
+ 			lastStart = Date.now();
+-			return sendOnce(send, url, contact);
++			return sendOnce(send, url, contact, ifModifiedSince);
+ 		});
+ 		// The next send waits for this one to finish, whether it succeeded or failed.
+ 		queue = result.then(
+@@ -84,11 +84,11 @@ export function createSpacedRequest(
+ 		return result;
+ 	};
+ 
+-	return async (path: string, contact: string) => {
++	return async (path: string, contact: string, ifModifiedSince?: string) => {
+ 		let url = metBase + path;
+ 		let redirects = 0;
+ 		for (;;) {
+-			const response = await sendSpaced(url, contact);
++			const response = await sendSpaced(url, contact, ifModifiedSince);
+ 			const location = redirectLocation(response.statusCode, response.headers);
+ 			if (location === undefined) {
+ 				return response;
+@@ -144,13 +144,20 @@ function redirectLocation(statusCode: number, headers: Record<string, unknown>):
+ 	return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+ }
+ 
+-async function sendOnce(send: Send, url: string, contact: string): Promise<MetResponse> {
++async function sendOnce(
++	send: Send,
++	url: string,
++	contact: string,
++	ifModifiedSince: string | undefined,
++): Promise<MetResponse> {
+ 	const response = await send({
+ 		url,
+ 		method: 'GET',
+ 		headers: {
+ 			'Accept-Encoding': 'gzip, deflate',
+ 			'User-Agent': buildUserAgent(contact),
++			// Sent byte for byte as the stored Last-Modified was received (R-CA-07).
++			...(ifModifiedSince === undefined ? {} : { 'If-Modified-Since': ifModifiedSince }),
+ 		},
+ 		encoding: 'arraybuffer',
+ 		returnFullResponse: true,
+diff --git a/test/revalidation.test.mts b/test/revalidation.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..58dec615c65dfa585b8dea58ce04183126fd2018
+--- /dev/null
++++ b/test/revalidation.test.mts
+@@ -0,0 +1,89 @@
++// Unit tests for the conditional request and the 304 revalidation of a stored entry (R-CA-07,
++// R-CA-08). The acceptance tests of ROA-26 cover the node end to end; these cover the modules.
++
++import { describe, expect, it } from 'vitest';
++import type { IHttpRequestOptions, IN8nHttpFullResponse } from 'n8n-workflow';
++
++const storeModule = '../nodes/MetNorwayWeather/store.ts';
++const transportModule = '../nodes/MetNorwayWeather/transport.ts';
++
++interface StoreModule {
++	revalidatedEntry: (
++		entry: Record<string, unknown>,
++		options: { headers: Record<string, unknown>; receivedAt: number; minimumMs: number },
++	) => Record<string, unknown>;
++}
++
++interface TransportModule {
++	createSpacedRequest: (
++		send: (options: IHttpRequestOptions) => Promise<IN8nHttpFullResponse>,
++	) => (
++		path: string,
++		contact: string,
++		ifModifiedSince?: string,
++	) => Promise<{ statusCode: number; headers: Record<string, unknown>; body: unknown }>;
++}
++
++const minuteMs = 60 * 1000;
++
++describe('Revalidation of a stored entry (R-CA-08)', () => {
++	// The worked example of R-CA-08: a 304 for Oslo received at 21:03:28 with Expires 21:03:03
++	// and Date 21:03:28 gives 21:33:28, the 30-minute Forecast minimum.
++	it('keeps the body, status, Last-Modified and fetchedAt, and takes the timing of the 304', async () => {
++		const store = (await import(storeModule)) as StoreModule;
++		const receivedAt = Date.parse('2026-12-03T21:03:28Z');
++		const entry = {
++			url: 'https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=59.9139&lon=10.7522&altitude=10',
++			body: { type: 'Feature' },
++			status: 200,
++			lastModified: 'Thu, 03 Dec 2026 20:00:00 GMT',
++			expires: 'Thu, 03 Dec 2026 20:30:00 GMT',
++			date: 'Thu, 03 Dec 2026 20:00:00 GMT',
++			fetchedAt: Date.parse('2026-12-03T20:00:00Z'),
++			receivedAt: Date.parse('2026-12-03T20:00:00Z'),
++			revalidatedAt: null,
++			nextAllowedAt: Date.parse('2026-12-03T20:30:00Z'),
++		};
++		const updated = store.revalidatedEntry(entry, {
++			headers: { date: 'Thu, 03 Dec 2026 21:03:28 GMT', expires: 'Thu, 03 Dec 2026 21:03:03 GMT' },
++			receivedAt,
++			minimumMs: 30 * minuteMs,
++		});
++
++		expect(updated.body).toStrictEqual({ type: 'Feature' });
++		expect(updated.status).toBe(200);
++		expect(updated.lastModified).toBe('Thu, 03 Dec 2026 20:00:00 GMT');
++		expect(updated.fetchedAt).toBe(Date.parse('2026-12-03T20:00:00Z'));
++		expect(updated.expires).toBe('Thu, 03 Dec 2026 21:03:03 GMT');
++		expect(updated.date).toBe('Thu, 03 Dec 2026 21:03:28 GMT');
++		expect(updated.receivedAt).toBe(receivedAt);
++		expect(updated.revalidatedAt).toBe(receivedAt);
++		expect(updated.nextAllowedAt).toBe(Date.parse('2026-12-03T21:33:28Z'));
++	});
++});
++
++describe('Conditional request (R-CA-07)', () => {
++	it('sends If-Modified-Since byte for byte when it is given, and no such header otherwise', async () => {
++		const transport = (await import(transportModule)) as TransportModule;
++		const sent: IHttpRequestOptions[] = [];
++		const send = async (options: IHttpRequestOptions): Promise<IN8nHttpFullResponse> => {
++			sent.push(options);
++			return {
++				statusCode: 200,
++				headers: {},
++				body: Buffer.from('{}'),
++			} as unknown as IN8nHttpFullResponse;
++		};
++		const request = transport.createSpacedRequest(send);
++		const contact = 'https://vaerlogg.no/kontakt';
++		const value = 'Thursday, 03-Dec-26 21:18:28 GMT';
++
++		await request('/locationforecast/2.0/compact?lat=60.3913&lon=5.3221', contact, value);
++		await request('/locationforecast/2.0/compact?lat=60.3913&lon=5.3221', contact);
++
++		const withHeader = sent[0]?.headers as Record<string, unknown>;
++		expect(withHeader['If-Modified-Since']).toBe(value);
++		const without = sent[1]?.headers as Record<string, unknown>;
++		expect(Object.keys(without).some((name) => name.toLowerCase() === 'if-modified-since')).toBe(false);
++	});
++});

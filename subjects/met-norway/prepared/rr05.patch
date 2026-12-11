@@ -1,0 +1,458 @@
+From 0edea59f6bd4b2e6c6e4a71f2e59b702b471bcdd Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 13:51:47 +0000
+Subject: [PATCH 1/4] Add unit tests for Text Forecast paths and simplified
+ items
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 477c7b91f8688d06d4b69d276b6652904a1f55e6..c1cdf45dc6b7506f678ccc617a0e25a08d249ccd 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -34,3 +34,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - A 200, 203 or 204 answer with an HTML content type is not read as data: it stops the item with the same input error (R-ER-08). A failing status with an HTML body is still reported by its status.
+ - A 200 or 203 body that is cut off or is not valid JSON stops the item with an API error, cause temporarily-unavailable, and the message "MET Norway sent a response that could not be read", instead of a parser message (R-ER-09). An empty body is not treated as unreadable.
+ - A 203 answer gives its items as a 200 does, and each item's `source` also holds `warning`: "MET Norway marks this product version as deprecated or in beta." (R-ER-10).
++- The MET Norway Weather node with the resource Text Forecast and the operation Get. Forecast Type offers Land Overview, Coast, Sea, Sea in WMO Terms and Severe Weather Outlook, and Language (English or Norwegian) is shown for Coast and Sea only. Each request goes to the Text Forecast file for the type and language (R-TX-01). With Output Simplified the operation gives one item per area, with the properties as MET sent them, `intervalStart` and `intervalEnd` from the period, and the other top-level fields of the collection, such as `lang`, `lastChange` and the `synoptic` of the sea forecast (R-TX-02). Include Geometry, off by default, adds each area's geometry unchanged (R-OUT-11). With Output Raw the item holds MET's answer as `data`, with `source`.
+
+From fe95bfc9f89c6f94fd18590d65b8bd90ad4c660a Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 13:51:47 +0000
+Subject: [PATCH 2/4] Add the Text Forecast module with request files and
+ simplified items
+
+
+diff --git a/docs/decisions/ROA-20.md b/docs/decisions/ROA-20.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..136b02fe6a0eed98ecd03457b303dac7e391672d
+--- /dev/null
++++ b/docs/decisions/ROA-20.md
+@@ -0,0 +1,29 @@
++# ROA-20: Text Forecast Get
++
++Date: 2026-12-05
++
++The resource is `textForecast` with the display name Text Forecast, and its operation Get has the action label `Get a text forecast for an area`. The code is in `nodes/MetNorwayWeather/textForecast.ts` and in the node.
++
++## 1. Forecast Type values and default
++
++The Forecast Type options are named as the issue gives them, and their values are `landOverview`, `coast`, `sea`, `seaWmo` and `severeWeatherOutlook`, so no language is part of a value. The default is Land Overview. The issue does not name a default, and Land Overview is the one option that needs no Language. The default Language and its note belong to ROA-35.
++
++## 2. Language is a parameter of its own, shown for Coast and Sea
++
++Language has the values `en` and `no`, is shown only when Forecast Type is Coast or Sea, and defaults to `en`. The Land Overview, Sea in WMO Terms and Severe Weather Outlook requests send no language, so no Language is read for them.
++
++## 3. Action label without a capital in the middle
++
++The specification's action label, "Get a text forecast for Norwegian areas", puts a capital in the middle of the sentence on "Norwegian", and the strict lint rule for sentence case refuses that. The label is `Get a text forecast for an area` instead. The specification (section 2) should be changed by its owner to match.
++
++## 4. Include Geometry is shown whatever the Forecast Type and Output
++
++It is a boolean, default false, shown for Resource Text Forecast and Operation Get. The acceptance test reads it with Output at its default Raw, so it cannot depend on Output. Raw output ignores it, as it keeps MET's answer unchanged.
++
++## 5. Simplified item
++
++Each item holds the top-level fields of the collection except `type` and `features`, then `intervalStart` and `intervalEnd` from `when.interval` (each added only when MET sends it), then every property of the feature as sent. Properties win over the top-level fields and the intervals if a name repeats, which MET's responses do not do. The geometry is added last, only when Include Geometry is on. A collection with no feature list gives no items, as R-OUT-10 says for a response with no features.
++
++## 6. Source product
++
++The product in `source` is `textforecast/3.0`, as R-OUT-04 gives a product name for each source. The items of a Text Forecast carry the same source block as the Forecast items.
+
+From 58f0e5f10f2f51c8bb48e23e055f9a405b81daa7 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 13:51:47 +0000
+Subject: [PATCH 3/4] Add the Text Forecast resource with Forecast Type,
+ Language and Include Geometry
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index b3c9c24f6634c21de2e1ff5acb5e1cb169f3a4f5..454ee52a007ee8c2eadc09cfa121f34cf93526bb 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -27,6 +27,7 @@ import { simplifyForecast } from './simplify';
+ import { simplifySunMoon, type SunMoonOperation } from './sunMoon';
+ import { simplifySubseasonal, subseasonalCoverage, subseasonalProduct } from './subseasonal';
+ import { prepareHarbour, readTideTable, tidePath, tideProduct, unreadableError } from './tide';
++import { simplifyTextForecast, textForecastFile, textForecastProduct } from './textForecast';
+ import { buildSource, creditSource, oceanItemSource, sunMoonSource, withStatusWarning } from './source';
+ import { createSpacedRequest } from './transport';
+ 
+@@ -93,6 +94,10 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Sun and Moon',
+ 						value: 'sunAndMoon',
+ 					},
++					{
++						name: 'Text Forecast',
++						value: 'textForecast',
++					},
+ 					{
+ 						name: 'Tide',
+ 						value: 'tide',
+@@ -206,6 +211,26 @@ export class MetNorwayWeather implements INodeType {
+ 				],
+ 				default: 'sun',
+ 			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['textForecast'],
++					},
++				},
++				options: [
++					{
++						name: 'Get',
++						value: 'get',
++						action: 'Get a text forecast for an area',
++						description: "Get MET's written forecast for areas, coast, sea or the outlook",
++					},
++				],
++				default: 'get',
++			},
+ 			{
+ 				displayName: 'Operation',
+ 				name: 'operation',
+@@ -251,13 +276,92 @@ export class MetNorwayWeather implements INodeType {
+ 				default: 'compact',
+ 				description: 'Whether to request the compact or the complete forecast',
+ 			},
++			{
++				displayName: 'Forecast Type',
++				name: 'forecastType',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['textForecast'],
++						operation: ['get'],
++					},
++				},
++				options: [
++					{
++						name: 'Coast',
++						value: 'coast',
++						description: 'The forecast for the coastal areas, in the Language chosen',
++					},
++					{
++						name: 'Land Overview',
++						value: 'landOverview',
++						description: 'The overview of the land forecast areas, in Norwegian',
++					},
++					{
++						name: 'Sea',
++						value: 'sea',
++						description: 'The forecast for the sea areas, in the Language chosen',
++					},
++					{
++						name: 'Sea in WMO Terms',
++						value: 'seaWmo',
++						description: 'The sea forecast in WMO terms',
++					},
++					{
++						name: 'Severe Weather Outlook',
++						value: 'severeWeatherOutlook',
++						description: 'The outlook for severe weather',
++					},
++				],
++				default: 'landOverview',
++				description: 'Which of the written forecasts from MET to get',
++			},
++			{
++				displayName: 'Language',
++				name: 'language',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['textForecast'],
++						operation: ['get'],
++						forecastType: ['coast', 'sea'],
++					},
++				},
++				options: [
++					{
++						name: 'English',
++						value: 'en',
++						description: 'The text in English',
++					},
++					{
++						name: 'Norwegian',
++						value: 'no',
++						description: 'The text in Norwegian, passed on as MET wrote it',
++					},
++				],
++				default: 'en',
++				description: 'The language of the Coast or Sea forecast',
++			},
++			{
++				displayName: 'Include Geometry',
++				name: 'includeGeometry',
++				type: 'boolean',
++				displayOptions: {
++					show: {
++						resource: ['textForecast'],
++						operation: ['get'],
++					},
++				},
++				default: false,
++				description: 'Whether to add the geometry of each area to its simplified item',
++			},
+ 			{
+ 				displayName: 'Output',
+ 				name: 'output',
+ 				type: 'options',
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast', 'nowcast', 'oceanForecast', 'subseasonalForecast', 'sunAndMoon', 'tide'],
++						resource: ['forecast', 'nowcast', 'oceanForecast', 'subseasonalForecast', 'sunAndMoon', 'textForecast', 'tide'],
+ 						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+@@ -266,7 +370,7 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Simplified',
+ 						value: 'simplified',
+ 						description:
+-							'Forecast, Nowcast, Ocean Forecast and Subseasonal Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event. Tide: one item per row of the table.',
++							'Forecast, Nowcast, Ocean Forecast and Subseasonal Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event. Text Forecast: one item per area, with its title and text as MET sent them. Tide: one item per row of the table.',
+ 					},
+ 					{
+ 						name: 'Raw',
+@@ -448,6 +552,17 @@ export class MetNorwayWeather implements INodeType {
+ 				}
+ 				path = `/subseasonal/1.0/complete?${query}`;
+ 				simplify = (body) => simplifySubseasonal(body);
++			} else if (resource === 'textForecast') {
++				// Text Forecast takes no coordinates. Its file follows the Forecast Type, and the Language
++				// for Coast and Sea (R-TX-01). Include Geometry adds each area's geometry (R-OUT-11).
++				const forecastType = String(this.getNodeParameter('forecastType', itemIndex, 'landOverview'));
++				const language =
++					forecastType === 'coast' || forecastType === 'sea'
++						? String(this.getNodeParameter('language', itemIndex, 'en'))
++						: undefined;
++				const includeGeometry = this.getNodeParameter('includeGeometry', itemIndex, false) === true;
++				path = `/textforecast/3.0/${textForecastFile(forecastType, language)}.json`;
++				simplify = (body) => simplifyTextForecast(body, { includeGeometry });
+ 			} else {
+ 				const coordinates = coordinatesOf();
+ 				const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
+@@ -485,7 +600,9 @@ export class MetNorwayWeather implements INodeType {
+ 								? { resource: 'Ocean Forecast', coverage: oceanCoverage }
+ 								: resource === 'tide'
+ 									? { resource: 'Tide' }
+-									: { resource: 'Forecast' };
++									: resource === 'textForecast'
++										? { resource: 'Text Forecast' }
++										: { resource: 'Forecast' };
+ 				const error = statusError(node, response, { ...area, itemIndex });
+ 				if (stopsRequests(response.statusCode)) {
+ 					stopped = error;
+@@ -531,7 +648,9 @@ export class MetNorwayWeather implements INodeType {
+ 							? tideProduct
+ 							: resource === 'subseasonalForecast'
+ 								? subseasonalProduct
+-								: undefined;
++								: resource === 'textForecast'
++									? textForecastProduct
++									: undefined;
+ 			const source =
+ 				product === undefined
+ 					? creditSource
+
+From 7af77794b837f8a2c668d817152ea44b2fea5930 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 13:51:47 +0000
+Subject: [PATCH 4/4] Add Text Forecast Get with one item per area and Include
+ Geometry
+
+
+diff --git a/nodes/MetNorwayWeather/textForecast.ts b/nodes/MetNorwayWeather/textForecast.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..26b6b589ac7da481008491c717cd97f5054e9dc5
+--- /dev/null
++++ b/nodes/MetNorwayWeather/textForecast.ts
+@@ -0,0 +1,75 @@
++// Text Forecast: the request file for each Forecast Type and Language (R-TX-01), and the simplified
++// items, one per feature, with its properties as MET sent them and the period it covers (R-TX-02,
++// R-OUT-11).
++
++import type { IDataObject } from 'n8n-workflow';
++
++/** The product of Text Forecast, as R-OUT-04 names it in source. */
++export const textForecastProduct = 'textforecast/3.0';
++
++function isObject(value: unknown): value is Record<string, unknown> {
++	return value !== null && typeof value === 'object' && !Array.isArray(value);
++}
++
++/**
++ * The file of the Text Forecast request for a Forecast Type, with the Language for Coast and Sea
++ * (`en` or `no`). Throws for a Coast or Sea request without a Language of that kind.
++ */
++export function textForecastFile(forecastType: string, language: string | undefined): string {
++	switch (forecastType) {
++		case 'landOverview':
++			return 'landoverview';
++		case 'coast':
++		case 'sea': {
++			if (language !== 'en' && language !== 'no') {
++				throw new Error('Language must be English or Norwegian for Coast and Sea');
++			}
++			return `${forecastType}_${language}`;
++		}
++		case 'seaWmo':
++			return 'sea_wmo';
++		case 'severeWeatherOutlook':
++			return 'severe-weather-outlook';
++		default:
++			throw new Error(`Unknown Forecast Type ${forecastType}`);
++	}
++}
++
++/**
++ * Returns one simplified item for each feature of a Text Forecast answer, without `source`. Each
++ * item holds the top-level fields of the collection other than `type` and `features`, then the
++ * `intervalStart` and `intervalEnd` of the feature's `when.interval`, then every property of the
++ * feature as MET sent it. With `includeGeometry`, the feature's `geometry` is added as it is.
++ * An answer with no feature list gives no items.
++ */
++export function simplifyTextForecast(body: unknown, options: { includeGeometry: boolean }): IDataObject[] {
++	if (!isObject(body) || !Array.isArray(body.features)) {
++		return [];
++	}
++	const shared: IDataObject = {};
++	for (const [key, value] of Object.entries(body)) {
++		if (key !== 'type' && key !== 'features') {
++			shared[key] = structuredClone(value) as IDataObject[string];
++		}
++	}
++	return (body.features as unknown[]).map((feature) => {
++		const item: IDataObject = structuredClone(shared);
++		const found = isObject(feature) ? feature : {};
++		const when = isObject(found.when) ? found.when : {};
++		const interval = Array.isArray(when.interval) ? when.interval : [];
++		if (interval[0] !== undefined) {
++			item.intervalStart = interval[0] as IDataObject[string];
++		}
++		if (interval[1] !== undefined) {
++			item.intervalEnd = interval[1] as IDataObject[string];
++		}
++		const properties = isObject(found.properties) ? found.properties : {};
++		for (const [key, value] of Object.entries(properties)) {
++			item[key] = structuredClone(value) as IDataObject[string];
++		}
++		if (options.includeGeometry && found.geometry !== undefined) {
++			item.geometry = structuredClone(found.geometry) as IDataObject[string];
++		}
++		return item;
++	});
++}
+diff --git a/test/textforecast.test.mts b/test/textforecast.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..80f6e6f8c2f0e0a868c76ae866451b3b5b57e74e
+--- /dev/null
++++ b/test/textforecast.test.mts
+@@ -0,0 +1,103 @@
++// Unit tests for the Text Forecast request paths and simplified items (R-TX-01, R-TX-02, R-OUT-11).
++// The acceptance tests of ROA-20 cover the node end to end; these cover the module directly.
++
++import { readFileSync } from 'node:fs';
++import { describe, expect, it } from 'vitest';
++
++const textForecastModule = '../nodes/MetNorwayWeather/textForecast.ts';
++
++interface TextForecastModule {
++	textForecastFile: (forecastType: string, language: string | undefined) => string;
++	textForecastProduct: string;
++	simplifyTextForecast: (
++		body: unknown,
++		options: { includeGeometry: boolean },
++	) => Array<Record<string, unknown>>;
++}
++
++async function loadModule(): Promise<TextForecastModule> {
++	return (await import(textForecastModule)) as TextForecastModule;
++}
++
++function readFixture(name: string): Record<string, unknown> {
++	const path = new URL(`./fixtures/textforecast/${name}`, import.meta.url);
++	return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
++}
++
++describe('Text Forecast request paths (R-TX-01)', () => {
++	it.each([
++		['landOverview', undefined, 'landoverview'],
++		['coast', 'en', 'coast_en'],
++		['coast', 'no', 'coast_no'],
++		['sea', 'en', 'sea_en'],
++		['sea', 'no', 'sea_no'],
++		['seaWmo', undefined, 'sea_wmo'],
++		['severeWeatherOutlook', undefined, 'severe-weather-outlook'],
++	])('%s with language %s gives %s', async (forecastType, language, file) => {
++		const { textForecastFile } = await loadModule();
++		expect(textForecastFile(forecastType, language)).toBe(file);
++	});
++
++	it('uses the product textforecast/3.0 in source', async () => {
++		const { textForecastProduct } = await loadModule();
++		expect(textForecastProduct).toBe('textforecast/3.0');
++	});
++});
++
++describe('Text Forecast simplified items (R-TX-02)', () => {
++	it('gives one item per feature, with its properties as sent and its interval', async () => {
++		const { simplifyTextForecast } = await loadModule();
++		const items = simplifyTextForecast(readFixture('tf-sea-en.json'), { includeGeometry: false });
++		expect(items.length).toBe(56);
++		expect(items[0]).toMatchObject({
++			area: 'Inner Skagerrak',
++			text: 'West 6. Slight or moderate. Dry and good. ',
++			wind_warning: '',
++			ice_warning: '',
++			polarlow_warning: '',
++			intervalStart: '2026-12-03T22:00:00Z',
++			intervalEnd: '2026-12-05T10:00:00Z',
++			lang: 'en',
++			lastChange: '2026-12-03T21:40:16Z',
++		});
++		expect(items[14]).toMatchObject({ area: 'C4', wind_warning: 'West gale 8 from Friday 18utc until 22utc' });
++	});
++
++	it('copies the top-level fields of the collection except type and features', async () => {
++		const { simplifyTextForecast } = await loadModule();
++		const body = readFixture('tf-sea-en.json');
++		const items = simplifyTextForecast(body, { includeGeometry: false });
++		for (const item of items) {
++			expect(item.synoptic).toBe(body.synoptic);
++			expect(item).not.toHaveProperty('type');
++			expect(item).not.toHaveProperty('features');
++		}
++	});
++
++	it('passes on a top-level field it has not seen before', async () => {
++		const { simplifyTextForecast } = await loadModule();
++		const body = { ...readFixture('tf-landoverview.json'), issuedBy: 'MET' };
++		const items = simplifyTextForecast(body, { includeGeometry: false });
++		expect(items.length).toBe(36);
++		expect(items[0]).toMatchObject({ issuedBy: 'MET', lang: 'no' });
++	});
++
++	it('leaves out geometry unless it is asked for', async () => {
++		const { simplifyTextForecast } = await loadModule();
++		const body = readFixture('tf-sea-en.json');
++		const plain = simplifyTextForecast(body, { includeGeometry: false });
++		expect(plain.every((item) => !('geometry' in item))).toBe(true);
++		const withGeometry = simplifyTextForecast(body, { includeGeometry: true });
++		const features = body.features as Array<Record<string, unknown>>;
++		withGeometry.forEach((item, index) => {
++			expect(item.geometry).toStrictEqual(features[index]?.geometry);
++		});
++	});
++
++	it('gives no items for a collection with no features', async () => {
++		const { simplifyTextForecast } = await loadModule();
++		expect(simplifyTextForecast({ type: 'FeatureCollection', features: [] }, { includeGeometry: false })).toEqual(
++			[],
++		);
++	});
++});

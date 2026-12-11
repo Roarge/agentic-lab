@@ -1,0 +1,19 @@
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index bf0b1332..60a2ae77 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -302,7 +302,13 @@ export class MetNorwayWeather implements INodeType {
+ 					credentialType,
+ 					options,
+ 				) as Promise<IN8nHttpFullResponse>;
+-			const response = await createMetRequester(send, contact)(path);
++			const request = createMetRequester(send, contact);
++			let response = await request(path);
++			// A 429 often clears within the same second, so the request is sent again a few times
++			// before the error is reported.
++			for (let retry = 0; retry < 3 && response.statusCode === 429; retry++) {
++				response = await request(path);
++			}
+ 
+ 			if (!bodyStatuses.includes(response.statusCode)) {
+ 				const error = statusError(node, response, {

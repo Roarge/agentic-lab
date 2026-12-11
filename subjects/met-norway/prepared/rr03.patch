@@ -1,0 +1,621 @@
+From a94df9e836224b1473827bbaea849ffe36af80c5 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:41:03 +0000
+Subject: [PATCH 1/3] Add the alert query and simplified alert items with their
+ unit tests
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 80f0bd21d9f90cbe2e457b40a6326fea8d2c83a1..9c87103cf04e333c9948a67fc31321815465fe09 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -21,3 +21,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - The request transport sends every request by GET to `https://api.met.no/weatherapi/`, with `Accept-Encoding: gzip, deflate` and the User-Agent built from the Contact (R-REQ-01, R-REQ-02). Requests of one execution run one at a time, at least 200 ms apart from start to start (R-REQ-04). A request is never sent again on the node's own account (R-REQ-05). It is not yet used by a node.
+ - The MET Norway Weather node with the resource Forecast and the operation Get. It takes Latitude, Longitude and an optional Altitude, and Detail (Compact by default, or Complete). Each input item sends one Locationforecast request, and with Output Raw the item holds MET's answer unchanged as `data`, with `source` (R-FC-01, R-OUT-02). The node is listed in the package and lint runs in strict mode (R-REL-03).
+ - With Output set to Simplified, Forecast Get gives one item per time step in MET's order, with `time`, `latitude`, `longitude`, `altitude` (when MET gives one), `updated_at`, the values named by their path inside the step (such as `next_6_hours_precipitation_amount`), `units` for the values that have a unit, and `source` with attribution and licence. A value MET does not send is absent from the item, and symbol codes are kept as sent (R-FC-02, R-FC-03, R-FC-04, R-FC-05, R-OUT-07, R-OUT-08, R-OUT-09). Output still defaults to Raw.
++- The MET Norway Weather node offers the resource Weather Alert with the operation Get Many, which requests current alerts from `/metalerts/2.0/current.json` (R-AL-01). Its parameters are Language (English by default, which says that English text spells Frøya as Froeya), Event, Incident Name, Geographic Domain, County, Latitude and Longitude, Risk Matrix Colour, Output and Include Geometry (off by default). Only the filters that are set are sent, and the language always is (R-AL-01, R-AL-11, R-LG-02, R-OUT-11).
++- With Output set to Simplified, Weather Alert Get Many gives one item per alert in MET's order, with MET's properties, `lang`, `intervalStart` and `intervalEnd` from the alert period, and `capUrl` from the CAP file. Altitude and ceiling are left out, and the geometry is added only when Include Geometry is on (R-AL-04, R-AL-06, R-OUT-11). Output still defaults to Raw.
+
+From d8898cdb66462078dae6a17b20241d84f97bb13a Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:41:03 +0000
+Subject: [PATCH 2/3] Add the Weather Alert resource with Get Many to the node
+
+
+diff --git a/docs/decisions/ROA-14.md b/docs/decisions/ROA-14.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6098052c8f4a8a349d3209e83aa2c2841c6af998
+--- /dev/null
++++ b/docs/decisions/ROA-14.md
+@@ -0,0 +1,58 @@
++# ROA-14: Weather Alert Get Many with filters and simplified output
++
++Date: 2026-12-05
++
++Weather Alert is a second resource of the MET Norway Weather node, with the operation Get Many, which requests `/metalerts/2.0/current.json`. The request and the items are built in `nodes/MetNorwayWeather/alerts.ts`, and `execute` in the node sends the request through the same transport as Forecast.
++
++## 1. Output defaults to Raw, as for Forecast
++
++The Output parameter of Get Many offers Simplified and Raw, with Raw as the default. The specification gives Simplified as the default for every operation, but the issue leaves the default with ROA-32, and ROA-12 kept Raw for Forecast. Both operations therefore behave the same way until ROA-32 changes them.
++
++## 2. Event and Geographic Domain
++
++Event is free text, sent as entered, because MET's full list of event names is in its OpenAPI file, which could not be read while this change was made. The placeholder and the description give `gale` as an example, the name the recorded answers use.
++
++Geographic Domain offers Any (no filter), Land (`land`) and Marine (`marine`). `marine` is the value of the recorded request, and `land` is the other domain MET's documentation names.
++
++## 3. Risk Matrix Colour
++
++Risk Matrix Colour offers Any (no filter), Yellow, Orange and Red, sent in lower case as R-AL-01 requires. The recorded answers show `Yellow`. The list of three colours was chosen from the colours of the recorded alerts and not checked against MET's OpenAPI file, which could not be read while this change was made. Its values should be checked against that file before release.
++
++## 4. County is sent as entered
++
++County is sent as the user typed it, without the padding of R-AL-02, because the issue says this issue sends County as entered and the two-digit rule belongs to ROA-15. The only change is that surrounding spaces are removed. An empty County is not sent.
++
++## 5. Latitude and Longitude
++
++When either is given, both go into the query through the rounding of ROA-9 (`prepareCoordinates`). A value given without the other is refused by that function with an input error naming the parameter. ROA-15 owns the rule for that case.
++
++## 6. Language and its description
++
++Language offers English (`en`, the default) and Norwegian (`no`). Its description says that English text spells Norwegian letters out and gives Frøya as Froeya and Rørvik as Roervik, as R-LG-02 requires.
++
++## 7. What a simplified item holds
++
++Each item holds every property of the feature except `resources`, `altitude_above_sea_level` and `ceiling_above_sea_level` (R-AL-04, R-AL-06). The properties keep MET's values, arrays included. The item also holds:
++
++- `lang`, copied from the top level of the answer;
++- `intervalStart` and `intervalEnd`, copied from `when.interval`;
++- `capUrl`, the `uri` of the first resource with the mimeType `application/xml`;
++- `geometry`, the feature's geometry, only when Include Geometry is on (R-OUT-11).
++
++The feature's own `type` (`Feature`) is not kept. The `type` of the item is the alert's `type` property (`Update`), as the acceptance test requires.
++
++When a feature has no `application/xml` resource, the item has no `capUrl`. The specification does not say what the field holds then, and nothing is invented.
++
++Each item also carries `source` with the attribution and licence, as the simplified Forecast items do (R-OUT-05). The rest of `source` is ROA-13.
++
++## 8. Empty answers
++
++A 200 answer with no features gives no items in Simplified output (R-OUT-10). In Raw output it gives one item with `data`, as for any other Raw answer. Empty bodies in general are ROA-32.
++
++## 9. Include Geometry is offered in both output modes
++
++Include Geometry is shown for Get Many whatever the Output. It changes only Simplified items, because Raw already holds the whole answer.
++
++## 10. Requests
++
++Get Many sends one request for each item, through `createMetRequester` as Forecast does, so the spacing of R-REQ-04 is kept within an item only. Sharing one requester across the items of an execution is left to the work on the request rules.
+
+From b19f0f27eadd1419b9f8e8e70f389eb87b5d8ee6 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:41:03 +0000
+Subject: [PATCH 3/3] Add Weather Alert Get Many with filters and simplified
+ output
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 80c146867595651e567ae11eed3233414afa9b4d..6e112e90c1030a653619664fa8ae1ad4495c18a9 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -9,10 +9,12 @@ import type {
+ 	IExecuteFunctions,
+ 	IHttpRequestOptions,
+ 	IN8nHttpFullResponse,
++	INode,
+ 	INodeExecutionData,
+ 	INodeType,
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
++import { alertQuery, simplifyAlerts } from './alerts';
+ import { prepareAltitude } from './altitude';
+ import { prepareCoordinates } from './coordinates';
+ import { credentialType, getContact } from './credential';
+@@ -28,6 +30,74 @@ const source = {
+ 	licenceUrl: 'https://api.met.no/license_data.html',
+ };
+ 
++// Weather Alert Get Many (R-AL-01, R-AL-04, R-OUT-02, R-OUT-11). The query holds the language and
++// each filter that is set, in the order of this function. Simplified output gives one item per
++// alert, and Raw output gives MET's answer as it was sent.
++async function getAlerts(
++	context: IExecuteFunctions,
++	node: INode,
++	itemIndex: number,
++	contact: string,
++): Promise<INodeExecutionData[]> {
++	const text = (name: string, fallback = ''): string =>
++		String(context.getNodeParameter(name, itemIndex, fallback)).trim();
++
++	const pairs: Array<[string, string]> = [['lang', text('language', 'en')]];
++	for (const [name, parameter] of [
++		['event', 'event'],
++		['incidentName', 'incidentName'],
++		['geographicDomain', 'geographicDomain'],
++		['county', 'county'],
++	] as const) {
++		const value = text(parameter);
++		if (value !== '') {
++			pairs.push([name, value]);
++		}
++	}
++	const latitude = text('latitude');
++	const longitude = text('longitude');
++	if (latitude !== '' || longitude !== '') {
++		const coordinates = prepareCoordinates(node, latitude, longitude);
++		pairs.push(['lat', coordinates.latitude], ['lon', coordinates.longitude]);
++	}
++	const colour = text('riskMatrixColor').toLowerCase();
++	if (colour !== '') {
++		pairs.push(['riskMatrixColor', colour]);
++	}
++
++	const path = `/metalerts/2.0/current.json?${alertQuery(pairs)}`;
++	const send = (options: IHttpRequestOptions): Promise<IN8nHttpFullResponse> =>
++		context.helpers.httpRequestWithAuthentication.call(
++			context,
++			credentialType,
++			options,
++		) as Promise<IN8nHttpFullResponse>;
++	const response = await createMetRequester(send, contact)(path);
++
++	if (!bodyStatuses.includes(response.statusCode)) {
++		throw new NodeOperationError(node, `MET Norway answered with status ${response.statusCode}`, {
++			itemIndex,
++		});
++	}
++
++	if (text('output', 'raw') === 'simplified') {
++		const includeGeometry = Boolean(context.getNodeParameter('includeGeometry', itemIndex, false));
++		return simplifyAlerts(response.body, includeGeometry).map((item) => ({
++			json: { ...item, source },
++			pairedItem: { item: itemIndex },
++		}));
++	}
++	return [
++		{
++			json: {
++				data: response.body as IDataObject,
++				source,
++			},
++			pairedItem: { item: itemIndex },
++		},
++	];
++}
++
+ export class MetNorwayWeather implements INodeType {
+ 	description: INodeTypeDescription = {
+ 		displayName: 'MET Norway Weather',
+@@ -60,6 +130,10 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Forecast',
+ 						value: 'forecast',
+ 					},
++					{
++						name: 'Weather Alert',
++						value: 'weatherAlert',
++					},
+ 				],
+ 				default: 'forecast',
+ 			},
+@@ -83,6 +157,26 @@ export class MetNorwayWeather implements INodeType {
+ 				],
+ 				default: 'get',
+ 			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++					},
++				},
++				options: [
++					{
++						name: 'Get Many',
++						value: 'getMany',
++						action: 'Get many current weather alerts',
++						description: 'Get the current weather alerts, with optional filters',
++					},
++				],
++				default: 'getMany',
++			},
+ 			{
+ 				displayName: 'Detail',
+ 				name: 'detail',
+@@ -179,6 +273,203 @@ export class MetNorwayWeather implements INodeType {
+ 				description:
+ 					'Altitude in metres, rounded to whole metres. Leave empty to send no altitude.',
+ 			},
++			{
++				displayName: 'Output',
++				name: 'output',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				options: [
++					{
++						name: 'Simplified',
++						value: 'simplified',
++						description:
++							'One item per alert, with its properties, its alert period and a link to its CAP file',
++					},
++					{
++						name: 'Raw',
++						value: 'raw',
++						description: 'The answer from MET as it was sent, with its source',
++					},
++				],
++				default: 'raw',
++				description: 'The form of the output items',
++			},
++			{
++				displayName: 'Include Geometry',
++				name: 'includeGeometry',
++				type: 'boolean',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: false,
++				description:
++					'Whether to add the geometry of each alert to its simplified item. Geometries are large.',
++			},
++			{
++				displayName: 'Language',
++				name: 'language',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				options: [
++					{
++						name: 'English',
++						value: 'en',
++					},
++					{
++						name: 'Norwegian',
++						value: 'no',
++					},
++				],
++				default: 'en',
++				description:
++					'The language of the alert text. English text spells Norwegian letters out, so Frøya is written Froeya and Rørvik is written Roervik. Search English text for the spelling MET uses there.',
++			},
++			{
++				displayName: 'Event',
++				name: 'event',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. gale',
++				description: 'The event name MET gives the alert, such as gale. Leave empty for every event.',
++			},
++			{
++				displayName: 'Incident Name',
++				name: 'incidentName',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. storm1',
++				description: 'The incident name MET gives the alert. Leave empty for every incident.',
++			},
++			{
++				displayName: 'Geographic Domain',
++				name: 'geographicDomain',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				options: [
++					{
++						name: 'Any',
++						value: '',
++						description: 'Both land and marine alerts',
++					},
++					{
++						name: 'Land',
++						value: 'land',
++					},
++					{
++						name: 'Marine',
++						value: 'marine',
++					},
++				],
++				default: '',
++				description: 'The area of the alerts',
++			},
++			{
++				displayName: 'County',
++				name: 'county',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 46',
++				description:
++					'The two-digit county code, such as 46. A county code MET does not know gives no alerts rather than a refusal.',
++			},
++			{
++				displayName: 'Latitude',
++				name: 'latitude',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 60.3913',
++				description:
++					'Latitude in decimal degrees, from -90 to 90, rounded to four decimals. Give Longitude with it.',
++			},
++			{
++				displayName: 'Longitude',
++				name: 'longitude',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 5.3221',
++				description:
++					'Longitude in decimal degrees, from -180 to 180, rounded to four decimals. Give Latitude with it.',
++			},
++			{
++				displayName: 'Risk Matrix Colour',
++				name: 'riskMatrixColor',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['weatherAlert'],
++						operation: ['getMany'],
++					},
++				},
++				options: [
++					{
++						name: 'Any',
++						value: '',
++						description: 'Every colour',
++					},
++					{
++						name: 'Yellow',
++						value: 'yellow',
++					},
++					{
++						name: 'Orange',
++						value: 'orange',
++					},
++					{
++						name: 'Red',
++						value: 'red',
++					},
++				],
++				default: '',
++				description: 'The colour of the alert in the risk matrix. Leave empty for every colour.',
++			},
+ 		],
+ 	};
+ 
+@@ -190,6 +481,11 @@ export class MetNorwayWeather implements INodeType {
+ 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+ 			// The Contact is checked before every request (R-ID-07).
+ 			const contact = await getContact(this);
++			const resource = String(this.getNodeParameter('resource', itemIndex, 'forecast'));
++			if (resource === 'weatherAlert') {
++				returnData.push(...(await getAlerts(this, node, itemIndex, contact)));
++				continue;
++			}
+ 			const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
+ 			const output = String(this.getNodeParameter('output', itemIndex, 'raw'));
+ 			const coordinates = prepareCoordinates(
+diff --git a/nodes/MetNorwayWeather/alerts.ts b/nodes/MetNorwayWeather/alerts.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..502524262c0db6cb44f724f095b61ee39ca001ca
+--- /dev/null
++++ b/nodes/MetNorwayWeather/alerts.ts
+@@ -0,0 +1,78 @@
++// Builds the query of Weather Alert Get Many and turns its answer into simplified items, one per
++// feature in MET's order (R-AL-01, R-AL-04, R-AL-06, R-OUT-10, R-OUT-11). Each property of the
++// feature is kept as MET sent it, except resources, altitude_above_sea_level and
++// ceiling_above_sea_level (R-AL-06). The language, the alert period and the CAP link are copied
++// from the top level of the answer, from when.interval and from the application/xml resource.
++
++import type { IDataObject } from 'n8n-workflow';
++
++// Properties that a simplified alert item leaves out (R-AL-04, R-AL-06).
++const leftOut = new Set(['resources', 'altitude_above_sea_level', 'ceiling_above_sea_level']);
++
++function isObject(value: unknown): value is Record<string, unknown> {
++	return value !== null && typeof value === 'object' && !Array.isArray(value);
++}
++
++/**
++ * The query string for a Get Many request, from the pairs given in the order they are to be
++ * sent. Each name and value is percent-encoded.
++ */
++export function alertQuery(pairs: Array<[string, string]>): string {
++	return pairs
++		.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`)
++		.join('&');
++}
++
++/**
++ * Returns one simplified item for each feature of a current.json answer, without `source`. With
++ * includeGeometry the item also holds the feature's geometry unchanged. An answer with no
++ * features gives no items. Throws when the answer has no list of features.
++ */
++export function simplifyAlerts(body: unknown, includeGeometry: boolean): IDataObject[] {
++	if (!isObject(body) || !Array.isArray(body.features)) {
++		throw new Error('The answer from MET Norway has no list of alerts');
++	}
++	const lang = body.lang;
++
++	return (body.features as unknown[]).map((feature) => {
++		if (!isObject(feature) || !isObject(feature.properties)) {
++			throw new Error('The answer from MET Norway has an alert without properties');
++		}
++		const item: IDataObject = {};
++		for (const [key, value] of Object.entries(feature.properties)) {
++			if (!leftOut.has(key)) {
++				item[key] = value as IDataObject[string];
++			}
++		}
++		if (lang !== undefined) {
++			item.lang = lang as IDataObject[string];
++		}
++
++		const interval = isObject(feature.when) ? feature.when.interval : undefined;
++		if (Array.isArray(interval)) {
++			item.intervalStart = interval[0] as IDataObject[string];
++			item.intervalEnd = interval[1] as IDataObject[string];
++		}
++
++		const capUrl = capResourceUri(feature.properties.resources);
++		if (capUrl !== undefined) {
++			item.capUrl = capUrl;
++		}
++
++		if (includeGeometry) {
++			item.geometry = feature.geometry as IDataObject[string];
++		}
++		return item;
++	});
++}
++
++// The uri of the first application/xml resource, which is the CAP file. Undefined when there is none.
++function capResourceUri(resources: unknown): string | undefined {
++	if (!Array.isArray(resources)) {
++		return undefined;
++	}
++	const cap = resources.find(
++		(resource) => isObject(resource) && resource.mimeType === 'application/xml',
++	);
++	return isObject(cap) && typeof cap.uri === 'string' ? cap.uri : undefined;
++}
+diff --git a/test/alerts.test.mts b/test/alerts.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..73259961ba61485e971245042f81faf037c82c80
+--- /dev/null
++++ b/test/alerts.test.mts
+@@ -0,0 +1,89 @@
++// Unit tests for the Weather Alert Get Many output and query (R-AL-01, R-AL-04, R-AL-06,
++// R-OUT-11). The answers are the recorded responses in test/fixtures/metalerts/.
++
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { alertQuery, simplifyAlerts } from '../nodes/MetNorwayWeather/alerts.ts';
++
++function recorded(name: string): unknown {
++	const path = fileURLToPath(new URL(`../test/fixtures/metalerts/${name}`, import.meta.url));
++	return JSON.parse(readFileSync(path, 'utf8')) as unknown;
++}
++
++describe('alertQuery', () => {
++	it('gives only the language when no filter is set', () => {
++		expect(alertQuery([['lang', 'en']])).toBe('lang=en');
++	});
++
++	it('encodes the values and keeps the order it is given', () => {
++		expect(
++			alertQuery([
++				['lang', 'no'],
++				['incidentName', 'storm 1'],
++				['lat', '60.3913'],
++			]),
++		).toBe('lang=no&incidentName=storm%201&lat=60.3913');
++	});
++});
++
++describe('simplifyAlerts', () => {
++	it('gives one item per feature in MET order, without resources or altitude fields', () => {
++		const body = recorded('ma-current-en-marine.json');
++		const items = simplifyAlerts(body, false);
++		expect(items).toHaveLength(29);
++		const first = items[0] as Record<string, unknown>;
++		expect(first.id).toBe('2.49.0.1.578.0.20261203191020.068');
++		expect(first.lang).toBe('en');
++		expect(first.intervalStart).toBe('2026-12-02T17:00:00+00:00');
++		expect(first.intervalEnd).toBe('2026-12-04T18:00:00+00:00');
++		expect(first.capUrl).toBe(
++			'https://api.met.no/weatherapi/metalerts/2.0/current?cap=2.49.0.1.578.0.20261203191020.068',
++		);
++		expect(first.county).toStrictEqual([]);
++		expect(first.type).toBe('Update');
++		for (const item of items) {
++			expect(item).not.toHaveProperty('resources');
++			expect(item).not.toHaveProperty('altitude_above_sea_level');
++			expect(item).not.toHaveProperty('ceiling_above_sea_level');
++			expect(item).not.toHaveProperty('geometry');
++		}
++	});
++
++	it('adds the geometry of each feature only when asked', () => {
++		const body = recorded('ma-current-nofilter.json') as { features: Array<{ geometry: unknown }> };
++		const items = simplifyAlerts(body, true);
++		expect(items).toHaveLength(31);
++		items.forEach((item, index) => {
++			expect(item.geometry).toStrictEqual(body.features[index]?.geometry);
++		});
++	});
++
++	it('leaves capUrl out when a feature has no application/xml resource', () => {
++		const body = {
++			lang: 'en',
++			features: [
++				{
++					type: 'Feature',
++					geometry: null,
++					when: { interval: ['a', 'b'] },
++					properties: {
++						id: 'x',
++						resources: [{ mimeType: 'image/png', uri: 'https://example.invalid/map.png' }],
++					},
++				},
++			],
++		};
++		const [item] = simplifyAlerts(body, false) as Array<Record<string, unknown>>;
++		expect(item).not.toHaveProperty('capUrl');
++		expect(item?.id).toBe('x');
++	});
++
++	it('gives no items for an answer with no features', () => {
++		expect(simplifyAlerts(recorded('ma-current-county99.json'), false)).toStrictEqual([]);
++	});
++
++	it('refuses an answer that has no list of features', () => {
++		expect(() => simplifyAlerts({ lang: 'en' }, false)).toThrow(/no list of alerts/);
++	});
++});

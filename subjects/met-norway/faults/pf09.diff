@@ -1,0 +1,16 @@
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index bf0b1332..d557c0cd 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -305,10 +305,7 @@ export class MetNorwayWeather implements INodeType {
+ 			const response = await createMetRequester(send, contact)(path);
+ 
+ 			if (!bodyStatuses.includes(response.statusCode)) {
+-				const error = statusError(node, response, {
+-					resource: resource === 'sunAndMoon' ? 'Sun and Moon' : 'Forecast',
+-					itemIndex,
+-				});
++				const error = statusError(node, response, { resource: 'Forecast', itemIndex });
+ 				if (stopsRequests(response.statusCode)) {
+ 					stopped = error;
+ 				}

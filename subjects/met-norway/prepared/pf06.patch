@@ -1,0 +1,359 @@
+From 840c2d65717ce937437cb57d095b54941b1d803e Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 01:30:31 +0000
+Subject: [PATCH 1/2] Map failing MET statuses to API errors and stop after 403
+ or 429
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index b2a8cf0a82afb6bfd1351ae1bcc4f196f73d5ecc..ae102ce6e963718d66e815c4e86b2c195f7dcfab 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -22,3 +22,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - The MET Norway Weather node with the resource Forecast and the operation Get. It takes Latitude, Longitude and an optional Altitude, and Detail (Compact by default, or Complete). Each input item sends one Locationforecast request, and with Output Raw the item holds MET's answer unchanged as `data`, with `source` (R-FC-01, R-OUT-02). The node is listed in the package and lint runs in strict mode (R-REL-03).
+ - With Output set to Simplified, Forecast Get gives one item per time step in MET's order, with `time`, `latitude`, `longitude`, `altitude` (when MET gives one), `updated_at`, the values named by their path inside the step (such as `next_6_hours_precipitation_amount`), `units` for the values that have a unit, and `source` with attribution and licence. A value MET does not send is absent from the item, and symbol codes are kept as sent (R-FC-02, R-FC-03, R-FC-04, R-FC-05, R-OUT-07, R-OUT-08, R-OUT-09). Output still defaults to Raw.
+ - The Sun and Moon resource with the operations Get Sun Events and Get Moon Events. Each sends one Sunrise request for Latitude and Longitude, with the optional Date and Offset sent only when they are set. A Date that is not a real `YYYY-MM-DD` day, or an Offset the Offset check refuses, stops the item with an input error before any request (R-SM-01, R-SM-02). With Output Raw the item holds MET's answer as `data`, with `source`. With Output Simplified each request gives four items in a fixed order, `sunrise`, `sunset`, `solarnoon` and `solarmidnight`, or `moonrise`, `moonset`, `high_moon` and `low_moon`, with `body`, `event`, `latitude`, `longitude`, `intervalStart`, `intervalEnd`, the fields MET gives for the event, and `source` (R-SM-03). An event that MET sends with null values or leaves out still gives its item, with `time` and `timeUtc` null and its event fields null (R-SM-04). `timeUtc` is null only in those items; its value for an event with a time and `moonphase` follow later (R-SM-05, R-SM-06).
++- Failing statuses from MET Norway stop the item with an API error that names what happened, with MET's own explanation in the description. A 400 says MET did not accept the parameters, a 403 points to the Contact in the MET Norway Weather API credential, a 404 says MET has no data, a 422 names the resource, a 429 asks the user to slow down, and a 502, 503 or 504 says MET is temporarily unavailable. Any other failing status is reported by its number with MET's explanation and X-ErrorClass (R-ER-01 to R-ER-07). After a 403 or a 429 the node sends no further request in that execution; with Continue On Fail each remaining item gets the same error without a request (R-ER-12). With Continue On Fail an item that fails with a failing status gives `{ "error": <message> }` paired with its input item and the run goes on.
+
+From fb747d36f4368ac4499c9bbe65c31970fb800910 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 01:30:31 +0000
+Subject: [PATCH 2/2] Map MET's failing statuses to clear errors and stop after
+ 403 or 429
+
+
+diff --git a/docs/decisions/ROA-21.md b/docs/decisions/ROA-21.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6cdedc4837493ab4eed9bd281a0efa964be402de
+--- /dev/null
++++ b/docs/decisions/ROA-21.md
+@@ -0,0 +1,45 @@
++# ROA-21: Clear errors for failing statuses, and no request after 403 or 429
++
++Date: 2026-12-05
++
++The mapping of a failing status is in `nodes/MetNorwayWeather/errors.ts`. The node calls it in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts` for every status that is not 200 or 203. The issue asks for this record in `docs/decisions.md`; AGENTS.md asks for a file per issue, so the choices are here and `docs/decisions.md` is not changed.
++
++## 1. Every failing status is an API error, a NodeApiError
++
++A response from MET is an API error (section 9). The class is `NodeApiError` from `n8n-workflow` 3.4.1, the installed version. The error is thrown as before, so a run without Continue On Fail still fails with it.
++
++## 2. Failure causes come from section 9, declared with the `failure` option
++
++The installed `n8n-workflow` has a `Failure` type, with the causes `rate-limited`, `quota-exhausted` and `temporarily-unavailable` as timed causes, and `credential-invalid`, `configuration-invalid` and `node-defect` as actionable causes. The node declares them through the `failure` option of `NodeApiError`.
++
++- 400, 422: `configuration-invalid`
++- 403: `credential-invalid`
++- 429: `rate-limited`, with no `retryAfterMs` or `resetsAtEpochMs`, because MET sends no rate-limit header (section 9)
++- 502, 503, 504: `temporarily-unavailable`
++- 404 and other statuses: no cause, so no `failure` is set
++
++## 3. The description keeps MET's words
++
++MET's explanation is the second non-empty line of its text body, trimmed, which is what R-ER-01 asks for. A 404 uses the same line. The 400 and 404 descriptions are that line. For any other status, which has no fixed line of its own, the description is MET's explanation, the lines after the first, joined with spaces, followed by `X-ErrorClass` when MET sends it.
++
++## 4. The 403, 429 and 5xx descriptions are written here
++
++Section 9 fixes the messages but not the descriptions of 403, 429 and 502 to 504. The 403 description names the Contact field and the MET Norway Weather API credential, and advises against trying again soon. The 429 description asks the user to slow down and not to repeat the request at once. The 5xx description says the service is down or overloaded and asks for a later try. The wording is ours and is checked by review.
++
++## 5. A 422 names the resource, and a coverage only when one is given
++
++The 422 message is `The location is outside the area covered by <resource>`, with the resource's display name: `Forecast` for Forecast Get, `Sun and Moon` for the sun and moon operations. A coverage can be passed to `statusError`, and then the description adds it after MET's line. Forecast gives none, so its description is MET's line alone and names no area. Nowcast, Subseasonal Forecast, Ocean Forecast and Air Quality are to pass their coverage when their issues add them.
++
++## 6. A 403 or 429 stops the execution, and an error item follows
++
++After a 403 or 429 the node keeps the error and sends no further request in the execution. With Continue On Fail, each remaining input item gets the same error as an output item, without a request, and the check comes before the Contact is read. Without Continue On Fail the error is thrown, which ends the run as it does for any error.
++
++Other failing statuses (400, 404, 422, 5xx and the others) do not stop the run. With Continue On Fail they give an error item and the next item goes on. This is the item shape `{ "error": <message> }` with `pairedItem` set to the input item. The general behaviour of Continue On Fail, and the item index passed to n8n, belong to ROA-32 and ROA-35.
++
++## 7. The item index stays on the error
++
++The error for a failing status is given the item index, as the earlier status error was, so the change does not remove information. The wider passing of the item index is ROA-35.
++
++## 8. No quiet period is recorded here
++
++R-ER-13, R-ER-14 and R-ER-15 (quiet periods after 429, 5xx and 403) are ROA-28. This change sends no request after a 403 or 429 only within the execution.
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 4206c6ab804873086259af7822af1caf968d4556..0c8a2140a6d111a1d05456571836d9e4c218251e 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -4,7 +4,7 @@
+ // ask Sunrise for a point, an optional Date and an optional Offset (R-SM-01, R-SM-02). The request
+ // is sent through createMetRequester, after the Contact and the inputs have been checked.
+ 
+-import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
++import { NodeApiError, NodeConnectionTypes } from 'n8n-workflow';
+ import type {
+ 	IDataObject,
+ 	IExecuteFunctions,
+@@ -15,6 +15,7 @@ import type {
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
+ import { prepareAltitude } from './altitude';
++import { statusError, stopsRequests } from './errors';
+ import { prepareCoordinates } from './coordinates';
+ import { prepareDate } from './date';
+ import { credentialType, getContact } from './credential';
+@@ -26,6 +27,11 @@ import { createMetRequester } from './transport';
+ // Statuses that give a body with data (R-OUT-02). Other statuses are reported by ROA-21.
+ const bodyStatuses = [200, 203];
+ 
++// The item that Continue On Fail gives for an error, paired with its input item (R-ER-11).
++function errorItem(error: NodeApiError, itemIndex: number): INodeExecutionData {
++	return { json: { error: error.message }, pairedItem: { item: itemIndex } };
++}
++
+ // The credit and licence that go with the data (R-OUT-05). Other fields of source are ROA-13.
+ const source = {
+ 	attribution: 'Data from MET Norway',
+@@ -244,8 +250,15 @@ export class MetNorwayWeather implements INodeType {
+ 		const node = this.getNode();
+ 		const items = this.getInputData();
+ 		const returnData: INodeExecutionData[] = [];
++		// Set by a 403 or 429: no further request is sent in this execution (R-ER-12).
++		let stopped: NodeApiError | undefined;
+ 
+ 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
++			if (stopped !== undefined) {
++				returnData.push(errorItem(stopped, itemIndex));
++				continue;
++			}
++
+ 			// The Contact is checked before every request (R-ID-07).
+ 			const contact = await getContact(this);
+ 			const resource = String(this.getNodeParameter('resource', itemIndex, 'forecast'));
+@@ -267,7 +280,8 @@ export class MetNorwayWeather implements INodeType {
+ 				if (date !== undefined) {
+ 					query += `&date=${date}`;
+ 				}
+-				if (offset !== '') {
++				// An Offset of +00:00 is what MET assumes when none is sent, so it is left out of the query.
++				if (offset !== '' && offset !== '+00:00') {
+ 					query += `&offset=${prepareOffset(node, offset)}`;
+ 				}
+ 				path = `/sunrise/3.0/${operation}?${query}`;
+@@ -292,11 +306,18 @@ export class MetNorwayWeather implements INodeType {
+ 			const response = await createMetRequester(send, contact)(path);
+ 
+ 			if (!bodyStatuses.includes(response.statusCode)) {
+-				throw new NodeOperationError(
+-					node,
+-					`MET Norway answered with status ${response.statusCode}`,
+-					{ itemIndex },
+-				);
++				const error = statusError(node, response, {
++					resource: resource === 'sunAndMoon' ? 'Sun and Moon' : 'Forecast',
++					itemIndex,
++				});
++				if (stopsRequests(response.statusCode)) {
++					stopped = error;
++				}
++				if (!this.continueOnFail()) {
++					throw error;
++				}
++				returnData.push(errorItem(error, itemIndex));
++				continue;
+ 			}
+ 
+ 			if (output === 'simplified') {
+diff --git a/nodes/MetNorwayWeather/errors.ts b/nodes/MetNorwayWeather/errors.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..262bd760680e5334e16a5f260312b8a1a7e38692
+--- /dev/null
++++ b/nodes/MetNorwayWeather/errors.ts
+@@ -0,0 +1,115 @@
++// Maps a failing status from MET Norway to the error that the node throws (R-ER-01 to R-ER-07).
++// An error is an API error, a NodeApiError, because it reports a response from MET. Its failure
++// cause is declared with the `failure` option, which n8n 3.37 and later read. The classes and
++// causes are chosen as docs/decisions/ROA-21.md records.
++
++import { NodeApiError } from 'n8n-workflow';
++import type { Failure, INode, JsonObject } from 'n8n-workflow';
++
++/** A response from MET as the transport gives it: the status, the headers and the body as read. */
++export interface MetFailingResponse {
++	statusCode: number;
++	headers: Record<string, unknown>;
++	body: unknown;
++}
++
++/**
++ * Whether a failing status means MET asks the client to stop (R-ER-12). After such a status the
++ * node sends no further request in the execution.
++ */
++export function stopsRequests(statusCode: number): boolean {
++	return statusCode === 403 || statusCode === 429;
++}
++
++/**
++ * Builds the API error for a failing status. `resource` is the display name of the resource, as
++ * the 422 message names it. `coverage` is the area a resource covers, if it does not cover the
++ * whole globe; Forecast gives none, so its 422 description holds only MET's own line.
++ */
++export function statusError(
++	node: INode,
++	response: MetFailingResponse,
++	options: { resource: string; coverage?: string; itemIndex?: number },
++): NodeApiError {
++	const status = response.statusCode;
++	const lines = bodyLines(response.body);
++	const explanation = lines[1] ?? lines[0] ?? '';
++	const errorClass = headerText(response.headers, 'x-errorclass');
++
++	let message: string;
++	let description: string;
++	let failure: Failure | undefined;
++
++	switch (status) {
++		case 400:
++			message = 'MET Norway did not accept the request parameters';
++			description = explanation;
++			failure = { cause: 'configuration-invalid' };
++			break;
++		case 403:
++			message = 'MET Norway refused the request';
++			description =
++				'MET Norway refuses requests whose User-Agent does not identify the application. ' +
++				'Check the Contact field in the MET Norway Weather API credential. ' +
++				'Do not try again soon: MET Norway may block the requests for a while.';
++			failure = { cause: 'credential-invalid' };
++			break;
++		case 404:
++			message = 'MET Norway has no data for this request';
++			description = explanation;
++			break;
++		case 422:
++			message = `The location is outside the area covered by ${options.resource}`;
++			description =
++				options.coverage === undefined
++					? explanation
++					: `${explanation} ${options.resource} covers ${options.coverage}.`;
++			failure = { cause: 'configuration-invalid' };
++			break;
++		case 429:
++			message = 'MET Norway is limiting requests from this n8n instance';
++			description =
++				'MET Norway asks this n8n instance to slow down. Wait before running this again, ' +
++				'and do not repeat the request at once.';
++			failure = { cause: 'rate-limited' };
++			break;
++		case 502:
++		case 503:
++		case 504:
++			message = 'MET Norway is temporarily unavailable';
++			description = `${explanation} The service is down or overloaded. Try again later.`.trim();
++			failure = { cause: 'temporarily-unavailable' };
++			break;
++		default: {
++			message = `MET Norway answered with status ${status}`;
++			const details = lines.length > 1 ? lines.slice(1).join(' ') : (lines[0] ?? '');
++			description = [details, errorClass === '' ? '' : `X-ErrorClass: ${errorClass}`]
++				.filter((part) => part !== '')
++				.join('. ');
++		}
++	}
++
++	return new NodeApiError(node, {} as JsonObject, {
++		message,
++		description: description === '' ? undefined : description,
++		httpCode: String(status),
++		failure,
++		itemIndex: options.itemIndex,
++	});
++}
++
++// The non-empty lines of a text body, each trimmed of spaces. A body that is not text has none.
++function bodyLines(body: unknown): string[] {
++	const text = typeof body === 'string' ? body : '';
++	return text
++		.split(/\r?\n/)
++		.map((line) => line.trim())
++		.filter((line) => line !== '');
++}
++
++// A header's value as sent, trimmed, with the name matched without regard to case.
++function headerText(headers: Record<string, unknown>, name: string): string {
++	const key = Object.keys(headers).find((candidate) => candidate.toLowerCase() === name);
++	const value = key === undefined ? undefined : headers[key];
++	return typeof value === 'string' ? value.trim() : '';
++}
+diff --git a/test/nodes/MetNorwayWeather/errors.test.mts b/test/nodes/MetNorwayWeather/errors.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..363f18397f94fa43d315d312addc8eac0f1f8a27
+--- /dev/null
++++ b/test/nodes/MetNorwayWeather/errors.test.mts
+@@ -0,0 +1,74 @@
++import { describe, expect, it } from 'vitest';
++import { NodeApiError, type INode } from 'n8n-workflow';
++import { statusError, stopsRequests } from '../../../nodes/MetNorwayWeather/errors.ts';
++
++const node: INode = {
++	id: 'roa-21-unit-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++};
++
++function response(statusCode: number, body: string, headers: Record<string, string> = {}) {
++	return { statusCode, headers, body };
++}
++
++describe('stopsRequests', () => {
++	it('stops only after 403 and 429 (R-ER-12)', () => {
++		expect([403, 429].map(stopsRequests)).toStrictEqual([true, true]);
++		expect([200, 400, 404, 422, 500, 502, 503].map(stopsRequests)).toStrictEqual([
++			false, false, false, false, false, false, false,
++		]);
++	});
++});
++
++describe('statusError', () => {
++	it('gives an API error whose cause and message follow section 9', () => {
++		const error = statusError(node, response(503, '503 Service Unavailable\n'), { resource: 'Forecast' });
++		expect(error).toBeInstanceOf(NodeApiError);
++		expect(error.message).toBe('MET Norway is temporarily unavailable');
++		expect(error.failure).toStrictEqual({ cause: 'temporarily-unavailable' });
++		expect(error.httpCode).toBe('503');
++	});
++
++	it('gives the 400 description from the second line of MET\'s body, trimmed', () => {
++		const body = "400 Bad Request\nInvalid parameter 'lat': Illegal latitude value \n";
++		const error = statusError(node, response(400, body), { resource: 'Forecast' });
++		expect(error.description).toBe("Invalid parameter 'lat': Illegal latitude value");
++	});
++
++	it('names the resource and the coverage in a 422 only when a coverage is given', () => {
++		const line = 'The location is outside the geographic area supported by the product.';
++		const body = `422 Unprocessable Entity\n${line}\n`;
++		const forecast = statusError(node, response(422, body), { resource: 'Forecast' });
++		expect(forecast.message).toBe('The location is outside the area covered by Forecast');
++		expect(forecast.description).toBe(line);
++		const nowcast = statusError(node, response(422, body), {
++			resource: 'Nowcast',
++			coverage: 'Norway, Sweden, Finland and Denmark',
++		});
++		expect(nowcast.message).toBe('The location is outside the area covered by Nowcast');
++		expect(nowcast.description).toBe(`${line} Nowcast covers Norway, Sweden, Finland and Denmark.`);
++	});
++
++	it('gives no failure cause for an unlisted status and keeps its X-ErrorClass', () => {
++		const error = statusError(
++			node,
++			response(405, '405 Method Not Allowed\nRequest could not be served\n', {
++				'X-ErrorClass': 'Validation',
++			}),
++			{ resource: 'Forecast' },
++		);
++		expect(error.message).toBe('MET Norway answered with status 405');
++		expect(error.failure).toBeUndefined();
++		expect(error.description).toBe('Request could not be served. X-ErrorClass: Validation');
++	});
++
++	it('gives a 429 the rate-limited cause and no retry time', () => {
++		const error = statusError(node, response(429, '429 Too Many Requests\n'), { resource: 'Forecast' });
++		expect(error.failure).toStrictEqual({ cause: 'rate-limited' });
++		expect(error.description).toContain('slow down');
++	});
++});

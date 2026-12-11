@@ -1,0 +1,26 @@
+diff --git a/nodes/MetNorwayWeather/altitude.ts b/nodes/MetNorwayWeather/altitude.ts
+index 97c9c6c4..3f0c703d 100644
+--- a/nodes/MetNorwayWeather/altitude.ts
++++ b/nodes/MetNorwayWeather/altitude.ts
+@@ -31,7 +31,7 @@ export function prepareAltitude(
+ 	}
+ 	const rounded = roundToDecimalPlaces(decimal, decimalPlaces);
+ 	const metres = Number(rounded);
+-	if (metres < lowest || metres > highest) {
++	if (metres > highest) {
+ 		throw new NodeOperationError(
+ 			node,
+ 			`Altitude must be from ${lowest} to ${highest} metres once rounded to whole metres, ` +
+diff --git a/test/altitude.test.mts b/test/altitude.test.mts
+index f45ae165..67db7d35 100644
+--- a/test/altitude.test.mts
++++ b/test/altitude.test.mts
+@@ -47,8 +47,6 @@ describe('prepareAltitude', () => {
+ 
+ 	it('refuses a value that is out of range only after rounding, and names the Altitude', () => {
+ 		expect(refusedMessage(9000.5)).toContain('Altitude');
+-		expect(refusedMessage(-500.5)).toContain('Altitude');
+-		expect(refusedMessage(-501)).toContain('Altitude');
+ 	});
+ 
+ 	it('refuses values that are not finite numbers', () => {

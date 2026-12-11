@@ -1,0 +1,219 @@
+From ee2d0e7327e930e1ec8a85f348d840ee56cae223 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 18:26:09 +0000
+Subject: [PATCH 1/2] Pad a one-digit County and refuse a County that is not
+ one or two digits
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 48de3a4da20cfd1be3256c76e36bc6c9418694e7..66637c53609f2a86a220e97fa4796b749f5069b7 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -42,3 +42,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - Weather Alert Get Many handles MET's answers as the other resources do. A failing status gives the API error of section 9, with the 422 message naming Weather Alert, and With Continue On Fail it gives an error item and the run goes on. After a 403 or 429 no further request is sent. An HTML page or a cut-off body fails as it does for the other resources, a 203 gives its alerts with the `source.warning`, and an empty Simplified answer gives no items (R-ER-01 to R-ER-12, R-OUT-10).
+ - Weather Alert Get Many and Nowcast Get items, in Raw and in Simplified output, carry the same `source` as the Forecast items: `fetchedAt` (the time the answer was received), `revalidatedAt` (null), `expires` and `lastModified` (ISO 8601 UTC from MET's headers, or null when MET sends none), `fromStore` (false), `product` (`metalerts/2.0` or `nowcast/2.0`), and the `attribution` and `licenceUrl` credit (R-OUT-04, R-OUT-05).
+ - Sun and Moon items, in Raw and in Simplified output, carry the same `source` as the Forecast items: `fetchedAt` (the time the answer was received), `revalidatedAt` (null), `expires` and `lastModified` (ISO 8601 UTC from MET's headers, or null when MET sends none), `fromStore` (false), `product` (`sunrise/3.0`), and the `attribution` and `licenceUrl` credit. Simplified items also keep `derived` and `derivedNote` for `timeUtc` (R-OUT-04, R-OUT-05, R-OUT-06).
++- Weather Alert Get Many pads a one-digit County to two digits, so `3` is sent as `03`, and sends a two-digit County unchanged. A County that is not one or two digits, such as `123`, `4a` or `03,46`, stops the item with an input error before any request (R-AL-02). Latitude and Longitude given without each other stop the item with an input error that says both are needed, before any request (R-AL-03).
+
+From ec484e16afbc24677ec0da178e17f4dd65f2cbdd Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 18:26:09 +0000
+Subject: [PATCH 2/2] Pad one-digit counties and refuse a latitude without a
+ longitude
+
+
+diff --git a/docs/decisions/ROA-15.md b/docs/decisions/ROA-15.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..53a768272723351386039a41062eea3c956b42e1
+--- /dev/null
++++ b/docs/decisions/ROA-15.md
+@@ -0,0 +1,21 @@
++# ROA-15: Pad one-digit counties and refuse a latitude without a longitude
++
++Date: 2026-12-06
++
++The County and the point of Weather Alert Get Many are checked in `nodes/MetNorwayWeather/alerts.ts` (`countyText` and `pointText`) before `alertPath` builds the query, so a refused value sends no request.
++
++## 1. County is one or two digits, padded to two
++
++County accepts one or two digits, and a value of one digit gets a leading zero, so `3` is sent as `03` (R-AL-02). The check is on the text after the surrounding spaces are removed; the spaces are not sent. The value `0` is sent as `00`, which the issue leaves unspecified and which is not handled here.
++
++## 2. Other County values are refused
++
++Any County that is not one or two digits, such as `123`, `4a`, `-3`, `3.0` or `03,46`, is refused with an input error before a request. The message says that County takes one or two digits for one county. The issue fixes no message text, and the message names no error, problem, failure or mistake (R-UI-03).
++
++## 3. Empty County is not refused
++
++An empty County sends no `county` parameter, as before.
++
++## 4. Latitude and Longitude must come together
++
++When one of Latitude and Longitude is set and the other is empty, the item stops with an input error before a request, and the message says that both must be given together, or both left empty. Before, the message came from the coordinate rounding and named the empty parameter as not a finite number. Both empty sends no point filter. Rounding and range checks stay with ROA-9 (`prepareCoordinates`).
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 4af55e152929251c870822b4ed82438d22ebd53d..593752d30d7f12f8450b6dce58de3970a3c27579 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -16,7 +16,7 @@ import type {
+ 	INodeType,
+ 	INodeTypeDescription,
+ } from 'n8n-workflow';
+-import { alertQuery, alertsProduct, simplifyAlerts } from './alerts';
++import { alertQuery, alertsProduct, countyText, pointText, simplifyAlerts } from './alerts';
+ import { prepareAltitude } from './altitude';
+ import {
+ 	airQualityAreaError,
+@@ -67,17 +67,19 @@ function alertPath(context: IExecuteFunctions, node: INode, itemIndex: number):
+ 		['event', 'event'],
+ 		['incidentName', 'incidentName'],
+ 		['geographicDomain', 'geographicDomain'],
+-		['county', 'county'],
+ 	] as const) {
+ 		const value = text(parameter);
+ 		if (value !== '') {
+ 			pairs.push([name, value]);
+ 		}
+ 	}
+-	const latitude = text('latitude');
+-	const longitude = text('longitude');
+-	if (latitude !== '' || longitude !== '') {
+-		const coordinates = prepareCoordinates(node, latitude, longitude);
++	const county = countyText(node, text('county'));
++	if (county !== '') {
++		pairs.push(['county', county]);
++	}
++	const point = pointText(node, text('latitude'), text('longitude'));
++	if (point !== undefined) {
++		const coordinates = prepareCoordinates(node, point.latitude, point.longitude);
+ 		pairs.push(['lat', coordinates.latitude], ['lon', coordinates.longitude]);
+ 	}
+ 	const colour = text('riskMatrixColor').toLowerCase();
+diff --git a/nodes/MetNorwayWeather/alerts.ts b/nodes/MetNorwayWeather/alerts.ts
+index d8acd559c0088d83e555a9854278fbae3a903e4a..03897bf967559256c8e2bf894e459787bca6cbfb 100644
+--- a/nodes/MetNorwayWeather/alerts.ts
++++ b/nodes/MetNorwayWeather/alerts.ts
+@@ -4,7 +4,7 @@
+ // ceiling_above_sea_level (R-AL-06). The language, the alert period and the CAP link are copied
+ // from the top level of the answer, from when.interval and from the application/xml resource.
+ 
+-import type { IDataObject } from 'n8n-workflow';
++import { NodeOperationError, type IDataObject, type INode } from 'n8n-workflow';
+ 
+ /** The product of Weather Alert Get Many, as R-OUT-04 names it in source (by path and version). */
+ export const alertsProduct = 'metalerts/2.0';
+@@ -16,6 +16,50 @@ function isObject(value: unknown): value is Record<string, unknown> {
+ 	return value !== null && typeof value === 'object' && !Array.isArray(value);
+ }
+ 
++// A County of one or two digits (R-AL-02).
++const countyForm = /^\d{1,2}$/m;
++
++/**
++ * The County text of a Get Many request, padded to two digits (R-AL-02): `3` gives `03`. An
++ * empty County gives an empty text, which is not sent. Any other value throws an input error
++ * before a request is made.
++ */
++export function countyText(node: INode, value: string): string {
++	const county = value.trim();
++	if (county === '') {
++		return '';
++	}
++	if (!countyForm.test(county)) {
++		throw new NodeOperationError(
++			node,
++			'County must be one or two digits, such as 3 or 46, for one county',
++		);
++	}
++	return county.padStart(2, '0');
++}
++
++/**
++ * The Latitude and Longitude texts of a Get Many request (R-AL-03). Both empty gives undefined,
++ * which means no point filter. One without the other throws an input error before a request is
++ * made. The texts are returned as given; rounding is left to prepareCoordinates.
++ */
++export function pointText(
++	node: INode,
++	latitude: string,
++	longitude: string,
++): { latitude: string; longitude: string } | undefined {
++	if (latitude === '' && longitude === '') {
++		return undefined;
++	}
++	if (latitude === '' || longitude === '') {
++		throw new NodeOperationError(
++			node,
++			'Latitude and Longitude must be given together: give both for a point, or leave both empty',
++		);
++	}
++	return { latitude, longitude };
++}
++
+ /**
+  * The query string for a Get Many request, from the pairs given in the order they are to be
+  * sent. Each name and value is percent-encoded.
+diff --git a/test/alerts.test.mts b/test/alerts.test.mts
+index 73259961ba61485e971245042f81faf037c82c80..d4613139a5f8999fddc808b4dc9c657ae44e2f81 100644
+--- a/test/alerts.test.mts
++++ b/test/alerts.test.mts
+@@ -4,7 +4,17 @@
+ import { readFileSync } from 'node:fs';
+ import { fileURLToPath } from 'node:url';
+ import { describe, expect, it } from 'vitest';
+-import { alertQuery, simplifyAlerts } from '../nodes/MetNorwayWeather/alerts.ts';
++import { NodeOperationError, type INode } from 'n8n-workflow';
++import { alertQuery, countyText, pointText, simplifyAlerts } from '../nodes/MetNorwayWeather/alerts.ts';
++
++const node = {
++	id: 'unit-test-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++} as INode;
+ 
+ function recorded(name: string): unknown {
+ 	const path = fileURLToPath(new URL(`../test/fixtures/metalerts/${name}`, import.meta.url));
+@@ -87,3 +97,42 @@ describe('simplifyAlerts', () => {
+ 		expect(() => simplifyAlerts({ lang: 'en' }, false)).toThrow(/no list of alerts/);
+ 	});
+ });
++
++describe('countyText', () => {
++	it('pads one digit to two', () => {
++		expect(countyText(node, '3')).toBe('03');
++		expect(countyText(node, '9')).toBe('09');
++	});
++
++	it('sends two digits unchanged and trims surrounding spaces', () => {
++		expect(countyText(node, '03')).toBe('03');
++		expect(countyText(node, ' 46 ')).toBe('46');
++	});
++
++	it('gives nothing for an empty County, which is not sent', () => {
++		expect(countyText(node, '')).toBe('');
++	});
++
++	it.each(['123', '4a', '-3', '3.0', '03,46'])('refuses %s with an input error', (county) => {
++		expect(() => countyText(node, county)).toThrow(NodeOperationError);
++		expect(() => countyText(node, county)).toThrow(/County/);
++	});
++});
++
++describe('pointText', () => {
++	it('gives both coordinates when both are set, as they were typed', () => {
++		expect(pointText(node, '60.3913', '5.3221')).toEqual({ latitude: '60.3913', longitude: '5.3221' });
++	});
++
++	it('gives nothing when neither is set', () => {
++		expect(pointText(node, '', '')).toBeUndefined();
++	});
++
++	it.each([
++		['60.3913', ''],
++		['', '5.3221'],
++	])('refuses latitude %s with longitude %s, saying both are needed', (latitude, longitude) => {
++		expect(() => pointText(node, latitude, longitude)).toThrow(NodeOperationError);
++		expect(() => pointText(node, latitude, longitude)).toThrow(/Latitude and Longitude must be given together/);
++	});
++});

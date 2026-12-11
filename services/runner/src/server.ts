@@ -10,6 +10,7 @@ import { credentialFromAuthorization, modelKeyFromHeaders } from './secret.js';
 import {
   parseIdentityScanRequest,
   parseModelListRequest,
+  parsePreparedChangeRequest,
   parsePushRequest,
   parseRunRequest,
   parseStreamRecordingRequest,
@@ -177,6 +178,12 @@ export function createServer(runner: Runner, allowedHosts: ReadonlySet<string>, 
           key.forget();
           throw err;
         }
+        return;
+      }
+      case 'POST /workspaces/:id/prepared-changes': {
+        // No key: nothing is sent to a model (D-157).
+        const body = parsePreparedChangeRequest(await readJson(req));
+        send(res, 202, { run_id: await runner.applyPrepared(wsId ?? '', body) });
         return;
       }
       case 'POST /workspaces/:id/verify': {

@@ -1,0 +1,29 @@
+diff --git a/nodes/MetNorwayWeather/alerts.ts b/nodes/MetNorwayWeather/alerts.ts
+index 79f6b064..1e0ad535 100644
+--- a/nodes/MetNorwayWeather/alerts.ts
++++ b/nodes/MetNorwayWeather/alerts.ts
+@@ -35,7 +35,7 @@ export function countyText(node: INode, value: string): string {
+ 			'County must be one or two digits, such as 3 or 46, for one county',
+ 		);
+ 	}
+-	return county.padStart(2, '0');
++	return county;
+ }
+ 
+ /**
+diff --git a/test/alerts.test.mts b/test/alerts.test.mts
+index d4613139..884896b9 100644
+--- a/test/alerts.test.mts
++++ b/test/alerts.test.mts
+@@ -99,11 +99,6 @@ describe('simplifyAlerts', () => {
+ });
+ 
+ describe('countyText', () => {
+-	it('pads one digit to two', () => {
+-		expect(countyText(node, '3')).toBe('03');
+-		expect(countyText(node, '9')).toBe('09');
+-	});
+-
+ 	it('sends two digits unchanged and trims surrounding spaces', () => {
+ 		expect(countyText(node, '03')).toBe('03');
+ 		expect(countyText(node, ' 46 ')).toBe('46');

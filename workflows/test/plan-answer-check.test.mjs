@@ -54,9 +54,9 @@ ok('with the same criteria the workflow checks the plan against after the run', 
 const prep = prepare(plan);
 ok('Prepare run passes it on as it is', prep.ok === true && !!prep.start_body && JSON.stringify(prep.start_body.answer_check) === JSON.stringify(check), JSON.stringify(prep.start_body && prep.start_body.answer_check));
 ok('and the runner takes the body that starts the run', takes(() => runnerCheck.parseRunRequest(prep.start_body, hosts)) === true, String(takes(() => runnerCheck.parseRunRequest(prep.start_body, hosts))));
-// A replay is of a writer or of the gate and never plans, so every planning run is a live one, and each carries the check.
+// A replay is of a writer, of the gate or of a review and never plans, so every planning run is a live one, and each carries the check.
 const replayOf = (stage) => () => run(code('Parse configuration'), { 'Replay request': { body: { issue_key: 'ROA-11', model: config.without_router.writer_model, stage } } }, { value: JSON.stringify(config) });
-ok('a replay of planning is refused before anything starts, so the planner is never started without the check', takes(replayOf('plan')) === 'a replay is of the stage write or gate'
+ok('a replay of planning is refused before anything starts, so the planner is never started without the check', takes(replayOf('plan')) === 'a replay is of the stage write, gate or review'
   && takes(replayOf('write')) === true && takes(replayOf('gate')) === true, String(takes(replayOf('plan'))));
 const replayed = pickWith({ b: replayBase, rows: [plannedRow()], tags: tagsOf(TAG) });
 ok('a replay of a writer carries none, and the runner takes its start', replayed.stage === 'write' && replayed.replay === true && !('answer_check' in replayed.run_body)

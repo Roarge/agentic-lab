@@ -1,0 +1,383 @@
+From ade4c7f560cc473657e547a3b4448e0653dc6c28 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Fri, 4 Dec 2026 23:10:28 +0000
+Subject: [PATCH] Add the MET Norway Weather node with Forecast Get and raw
+ output
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index e070e6173145f379525ed6b0a86da41b3e00dafe..7f5c7f321704d1c8d83eafccf089c1dcc8c64f2f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -19,3 +19,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - A check that decides whether a Contact can be used: an email address or a web address with a dotted host, at most 200 characters, on one line, and not an example host, one of MET's example contacts, or a banned client name (R-ID-04 to R-ID-06). The credential does not use it yet.
+ - The Offset check for the sun and moon operations: the Offset must be `+HH:MM` or `-HH:MM` from `-12:00` to `+15:00`. `-00:00` and any other form are refused before a request is made, and a `+` is sent as `%2B`.
+ - The request transport sends every request by GET to `https://api.met.no/weatherapi/`, with `Accept-Encoding: gzip, deflate` and the User-Agent built from the Contact (R-REQ-01, R-REQ-02). Requests of one execution run one at a time, at least 200 ms apart from start to start (R-REQ-04). A request is never sent again on the node's own account (R-REQ-05). It is not yet used by a node.
++- The MET Norway Weather node with the resource Forecast and the operation Get. It takes Latitude, Longitude and an optional Altitude, and Detail (Compact by default, or Complete). Each input item sends one Locationforecast request, and with Output Raw the item holds MET's answer unchanged as `data`, with `source` (R-FC-01, R-OUT-02). The node is listed in the package and lint runs in strict mode (R-REL-03).
+diff --git a/docs/decisions/ROA-11.md b/docs/decisions/ROA-11.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..706b3636263e16489bf61f1976f03bc36ceb350d
+--- /dev/null
++++ b/docs/decisions/ROA-11.md
+@@ -0,0 +1,44 @@
++# ROA-11: the MET Norway Weather node with Forecast Get and raw output
++
++Date: 2026-12-04
++
++The node is `MetNorwayWeather` in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts`, with display name MET Norway Weather and name `metNorwayWeather`. It is listed in `n8n.nodes`, and `n8n.strict` is true with the default `eslint.config.mjs` (R-REL-03).
++
++## 1. Output offers Raw only, and Raw is the default
++
++The specification (section 7, R-OUT-01) gives Output three modes, with Simplified as the default. The issue leaves Simplified to ROA-12 and Selected Fields and the default change to ROA-32, and says that until ROA-12 lands only Raw is required. The Output parameter therefore offers the single option Raw, with value `raw`, and Raw is its default. Offering Simplified or Selected Fields now would show options that do nothing.
++
++## 2. Latitude, Longitude and Altitude are text fields
++
++They have type `string`, with an empty default. The coordinate and altitude checks of ROA-9 and ROA-10 accept dot-decimal text, and a text field passes what the user typed to them unchanged, so a value such as `12,5` is refused with the message those checks give. An empty Altitude is the default, and nothing is sent for it. The issue fixes no types, and the acceptance steps accept text.
++
++## 3. Detail
++
++Options Compact (`compact`, the default) and Complete (`complete`). The request path is `/locationforecast/2.0/<detail>` (R-FC-01).
++
++## 4. Query and request
++
++The query is `lat=<latitude>&lon=<longitude>`, followed by `&altitude=<altitude>` only when an Altitude is given. The request goes through `createMetRequester` in `transport.ts`, with n8n's `httpRequestWithAuthentication` and the credential type `metNorwayWeatherApi`, so the credential's `authenticate` also runs. The Contact is checked with `getContact` before the request for each input item (R-ID-07).
++
++## 5. Output item
++
++Each input item gives one item with `json.data`, MET's body as parsed JSON, and `json.source`. The body is the one `transport.ts` reads. A status other than 200 or 203 stops the node with the message `MET Norway answered with status <code>`, with the item index. The messages for MET's failing statuses are ROA-21.
++
++## 6. source holds only attribution and licence
++
++`source` holds `attribution`, `Data from MET Norway`, and `licenceUrl`, `https://api.met.no/license_data.html` (R-OUT-05). AGENTS.md asks for the credit wherever the node presents the data. The rest of `source` (`fetchedAt`, `expires` and the others of R-OUT-04) is ROA-13.
++
++## 7. pairedItem is set
++
++Strict lint requires `pairedItem` on each output item (`@n8n/community-nodes/missing-paired-item`). It is set to the input item's index. The issue puts the wider pairing rules, with continue on fail, in ROA-32.
++
++## 8. Node description choices
++
++- `usableAsTool` is true, because strict lint asks for the property and the operation is a plain read. The descriptions for AI agents are ROA-35.
++- The node has the icon `file:metNorwayWeather.svg`, a generic cloud. Strict lint accepts a node icon only as a file, and the file is the one thing this issue needs from ROA-37. The lint warns that a single file should be given as `{ light, dark }`. ROA-37 owns that change and any other icon work.
++- The Resource field has the single option Forecast, and the Operation field the single option Get with the action label `Get a forecast for a location` (R-UI-01).
++- Parameter descriptions and placeholders follow R-UI-02, with the placeholder starting with "e.g.".
++
++## 9. eslint.config.mjs
++
++It is the unchanged default of `@n8n/node-cli`, as the acceptance test requires. The temporary exception of decision 6 in `docs/decisions.md` ends with this change, as that entry says.
+diff --git a/eslint.config.mjs b/eslint.config.mjs
+index 50eef82b3073a98b7ed99059095ac29d5bffa682..ad811a0baf0e5f4edfda048832211e85e36f4742 100644
+--- a/eslint.config.mjs
++++ b/eslint.config.mjs
+@@ -1,38 +1,3 @@
+-import { readFileSync } from 'node:fs';
+-
+ import { config } from '@n8n/node-cli/eslint';
+ 
+-// Temporary set-up for a package that has no node yet.
+-//
+-// The default n8n configuration rejects a package.json whose "n8n.nodes" list is empty. Until
+-// the first node exists, this file turns off exactly the two rules that check this, for
+-// package.json only, and "n8n.strict" in package.json is false because strict mode only
+-// accepts the unchanged default file.
+-//
+-// As soon as "n8n.nodes" lists a node, linting stops with an instruction to restore the
+-// default. The pull request that adds the first node must then:
+-//   1. replace this whole file with the default two lines:
+-//        import { config } from '@n8n/node-cli/eslint';
+-//        export default config;
+-//   2. set "n8n.strict" to true in package.json.
+-
+-const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+-const nodes = packageJson.n8n?.nodes ?? [];
+-
+-if (nodes.length > 0) {
+-	throw new Error(
+-		'package.json now lists a node. Restore the default eslint.config.mjs and set ' +
+-			'"n8n.strict" to true, as the comment at the top of eslint.config.mjs describes.',
+-	);
+-}
+-
+-export default [
+-	...config,
+-	{
+-		files: ['package.json'],
+-		rules: {
+-			'n8n-nodes-base/community-package-json-n8n-nodes-empty': 'off',
+-			'@n8n/community-nodes/n8n-object-validation': 'off',
+-		},
+-	},
+-];
++export default config;
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..af5eca5e8a25937f76554254b5ba4308e777af29
+--- /dev/null
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -0,0 +1,227 @@
++// The MET Norway Weather node. Its first resource is Forecast with the operation Get, which asks
++// Locationforecast for a point and gives MET's answer unchanged (R-FC-01, R-REQ-03, R-OUT-02,
++// R-UI-01). The request is sent through createMetRequester, after the Contact and the
++// coordinates have been checked.
++
++import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
++import type {
++	IDataObject,
++	IExecuteFunctions,
++	IHttpRequestOptions,
++	IN8nHttpFullResponse,
++	INodeExecutionData,
++	INodeType,
++	INodeTypeDescription,
++} from 'n8n-workflow';
++import { prepareAltitude } from './altitude';
++import { prepareCoordinates } from './coordinates';
++import { credentialType, getContact } from './credential';
++import { createMetRequester } from './transport';
++
++// Statuses that give a body with data (R-OUT-02). Other statuses are reported by ROA-21.
++const bodyStatuses = [200, 203];
++
++// The credit and licence that go with the data (R-OUT-05). Other fields of source are ROA-13.
++const source = {
++	attribution: 'Data from MET Norway',
++	licenceUrl: 'https://api.met.no/license_data.html',
++};
++
++export class MetNorwayWeather implements INodeType {
++	description: INodeTypeDescription = {
++		displayName: 'MET Norway Weather',
++		name: 'metNorwayWeather',
++		icon: 'file:metNorwayWeather.svg',
++		group: ['transform'],
++		version: 1,
++		subtitle: '={{ $parameter["operation"] + ": " + $parameter["resource"] }}',
++		description: 'Get weather data from MET Norway Weather API',
++		defaults: {
++			name: 'MET Norway Weather',
++		},
++		inputs: [NodeConnectionTypes.Main],
++		outputs: [NodeConnectionTypes.Main],
++		usableAsTool: true,
++		credentials: [
++			{
++				name: credentialType,
++				required: true,
++			},
++		],
++		properties: [
++			{
++				displayName: 'Resource',
++				name: 'resource',
++				type: 'options',
++				noDataExpression: true,
++				options: [
++					{
++						name: 'Forecast',
++						value: 'forecast',
++					},
++				],
++				default: 'forecast',
++			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++					},
++				},
++				options: [
++					{
++						name: 'Get',
++						value: 'get',
++						action: 'Get a forecast for a location',
++						description: 'Get the forecast for a latitude and longitude',
++					},
++				],
++				default: 'get',
++			},
++			{
++				displayName: 'Detail',
++				name: 'detail',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++						operation: ['get'],
++					},
++				},
++				options: [
++					{
++						name: 'Compact',
++						value: 'compact',
++						description: 'The values MET gives for each time step, with a shorter range',
++					},
++					{
++						name: 'Complete',
++						value: 'complete',
++						description: 'All the values MET gives for each time step',
++					},
++				],
++				default: 'compact',
++				description: 'Whether to request the compact or the complete forecast',
++			},
++			{
++				displayName: 'Output',
++				name: 'output',
++				type: 'options',
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++						operation: ['get'],
++					},
++				},
++				options: [
++					{
++						name: 'Raw',
++						value: 'raw',
++						description: 'The answer from MET as it was sent, with its source',
++					},
++				],
++				default: 'raw',
++				description: 'The form of the output items',
++			},
++			{
++				displayName: 'Latitude',
++				name: 'latitude',
++				type: 'string',
++				required: true,
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++						operation: ['get'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 60.3913',
++				description: 'Latitude in decimal degrees, from -90 to 90, rounded to four decimals',
++			},
++			{
++				displayName: 'Longitude',
++				name: 'longitude',
++				type: 'string',
++				required: true,
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++						operation: ['get'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 5.3221',
++				description: 'Longitude in decimal degrees, from -180 to 180, rounded to four decimals',
++			},
++			{
++				displayName: 'Altitude',
++				name: 'altitude',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['forecast'],
++						operation: ['get'],
++					},
++				},
++				default: '',
++				placeholder: 'e.g. 12',
++				description:
++					'Altitude in metres, rounded to whole metres. Leave empty to send no altitude.',
++			},
++		],
++	};
++
++	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
++		const node = this.getNode();
++		const items = this.getInputData();
++		const returnData: INodeExecutionData[] = [];
++
++		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
++			// The Contact is checked before every request (R-ID-07).
++			const contact = await getContact(this);
++			const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
++			const coordinates = prepareCoordinates(
++				node,
++				this.getNodeParameter('latitude', itemIndex) as string,
++				this.getNodeParameter('longitude', itemIndex) as string,
++			);
++			const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
++
++			let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++			if (altitude !== undefined) {
++				query += `&altitude=${altitude}`;
++			}
++			const path = `/locationforecast/2.0/${detail}?${query}`;
++
++			const send = (options: IHttpRequestOptions): Promise<IN8nHttpFullResponse> =>
++				this.helpers.httpRequestWithAuthentication.call(
++					this,
++					credentialType,
++					options,
++				) as Promise<IN8nHttpFullResponse>;
++			const response = await createMetRequester(send, contact)(path);
++
++			if (!bodyStatuses.includes(response.statusCode)) {
++				throw new NodeOperationError(
++					node,
++					`MET Norway answered with status ${response.statusCode}`,
++					{ itemIndex },
++				);
++			}
++
++			returnData.push({
++				json: {
++					data: response.body as IDataObject,
++					source,
++				},
++				pairedItem: { item: itemIndex },
++			});
++		}
++
++		return [returnData];
++	}
++}
+diff --git a/nodes/MetNorwayWeather/credential.ts b/nodes/MetNorwayWeather/credential.ts
+index f5ecdb29fc9aa9c49e1258491b8abf2b40be7df6..6a6a67eac7c1c1ae47663c424d38963508a29775 100644
+--- a/nodes/MetNorwayWeather/credential.ts
++++ b/nodes/MetNorwayWeather/credential.ts
+@@ -3,7 +3,7 @@ import type { IExecuteFunctions } from 'n8n-workflow';
+ import { checkContact } from '../../credentials/contact';
+ 
+ // The name of the credential type, as the credential file gives it.
+-const credentialType = 'metNorwayWeatherApi';
++export const credentialType = 'metNorwayWeatherApi';
+ 
+ // The message and description that name the Contact field and say what a usable Contact looks
+ // like (R-ID-07).
+diff --git a/nodes/MetNorwayWeather/metNorwayWeather.svg b/nodes/MetNorwayWeather/metNorwayWeather.svg
+new file mode 100644
+index 0000000000000000000000000000000000000000..4942fefccbccaeb10f884e67449e45497b6b0d9a
+--- /dev/null
++++ b/nodes/MetNorwayWeather/metNorwayWeather.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><path fill="#4a7fa8" d="M18 46h30a10 10 0 0 0 0-20 14 14 0 0 0-27-3 11 11 0 0 0-3 23z"/></svg>
+diff --git a/package.json b/package.json
+index 20a48a20b6e21608277b933fc6570bf3afdad963..8230a6895d8a7b46ad8999b83f153fa20104ace8 100644
+--- a/package.json
++++ b/package.json
+@@ -45,11 +45,13 @@
+ 	],
+ 	"n8n": {
+ 		"n8nNodesApiVersion": 1,
+-		"strict": false,
++		"strict": true,
+ 		"credentials": [
+ 			"dist/credentials/MetNorwayWeatherApi.credentials.js"
+ 		],
+-		"nodes": []
++		"nodes": [
++			"dist/nodes/MetNorwayWeather/MetNorwayWeather.node.js"
++		]
+ 	},
+ 	"devDependencies": {
+ 		"@n8n/node-cli": "1.4.2",

@@ -92,9 +92,14 @@ reachedFrom('Tag the tests', ['Tests for a plan?', 0]);
 // A writer whose workspace merged a default branch that moved since the tests were planned starts only once they have
 // been run again and still fail for want of the change alone. Any other writer starts as before.
 decides('Recheck the tests?', '$("Pick one issue").first().json.stage === "write" && ($("Prepare run").first().json.merge || {}).outcome === "merged"', 'true');
-outputs('Recheck the tests?', ['Check the tests'], ['Anthropic model?']);
+outputs('Recheck the tests?', ['Check the tests'], ['Prepared change?']);
 reachedFrom('Recheck the tests?', ['Bring up to date?', 1]);
-reachedFrom('Anthropic model?', ['Recheck the tests?', 1], ['Tests for a plan?', 1], ['Settling budget held?', 0]);
+// A replay of the review stage applies a prepared change in place of a writer's run, and every other run starts a writer (D-157).
+decides('Prepared change?', '$("Pick one issue").first().json.stage === "review"', 'true');
+outputs('Prepared change?', ['Apply the prepared change'], ['Anthropic model?']);
+reachedFrom('Prepared change?', ['Recheck the tests?', 1]);
+reachedFrom('Apply the prepared change', ['Prepared change?', 0]);
+reachedFrom('Anthropic model?', ['Prepared change?', 1], ['Tests for a plan?', 1], ['Settling budget held?', 0]);
 
 // ------------------------------------------------------------------ the provider's key (M10)
 
