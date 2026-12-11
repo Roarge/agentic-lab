@@ -256,6 +256,12 @@ ok('no node between a take and its release can end the execution by giving no it
 const claimEmptyEnds = emptyEndsOf(afterClaim, CLAIM_RELEASES);
 ok('nor between the claim of a hand-back and its release, which spans every node of the hand-back', has(F, 'Claim the hand-back') && afterClaim.has('Write what Linear did')
   && afterClaim.has('Write the hand-back notice') && claimEmptyEnds.length === 0, shown([afterClaim.size, claimEmptyEnds]));
+// The claim of a review is a take as well (D-156), and its span holds the merge and the send-back of the Person path.
+const REVIEW_RELEASES = ['Give back the review claim', 'Give back the review claim quietly'];
+const afterReviewClaim = reach(['Claim the review'], (n) => REVIEW_RELEASES.includes(n));
+const reviewEmptyEnds = emptyEndsOf(afterReviewClaim, REVIEW_RELEASES);
+ok('nor between the claim of a review and its release, which spans the merge and the send-back', has(F, 'Claim the review') && afterReviewClaim.has('Merge the pull request')
+  && afterReviewClaim.has('Write what the send-back did') && reviewEmptyEnds.length === 0, shown([afterReviewClaim.size, reviewEmptyEnds]));
 const close = attempt(() => run(code('Close the budget'), { 'Build the record': { row: {} } }, [{}]).map((i) => i.json));
 ok('Close the budget gives an item when there is nothing to close', Array.isArray(close) && close.length === 1 && close[0].none === true, shown(close));
 const spendConfig = { models: { 'claude-haiku-5-5': { provider: 'anthropic', prices: { input: 1, output: 5 } }, 'claude-opus-5-5': { provider: 'anthropic', prices: { input: 5, output: 25 } },
