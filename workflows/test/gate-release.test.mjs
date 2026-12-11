@@ -225,8 +225,9 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
   const adds = [];
   for (const f of files) for (const m of read('../src/' + f).matchAll(/issueAddLabel|labelIds|addedLabelIds|issueLabelCreate|issueCreate|issueUpdate\([^)]*labelIds/g)) adds.push(f + ':' + m[0]);
   const addsIn = (f) => adds.filter((x) => x === f + ':issueAddLabel').length;
-  ok('R3: a workflow puts a label on an issue only through issueAddLabel, in the hand-back and for the outcome labels, and addedLabelIds is only read',
-    addsIn('issue-to-pull-request.js') === 4 && addsIn('report-closed-pull-requests.js') === 1 && addsIn('when-the-loop-fails.js') === 1
+  // The send-back of a person's review names it three times: once in its request and twice where the answer is read.
+  ok('R3: a workflow puts a label on an issue only through issueAddLabel, in the hand-back, the send-back of a person\'s review and for the outcome labels, and addedLabelIds is only read',
+    addsIn('issue-to-pull-request.js') === 7 && addsIn('report-closed-pull-requests.js') === 1 && addsIn('when-the-loop-fails.js') === 1
     && adds.filter((x) => !x.startsWith('report-found-work.js:')).every((x) => ['issue-to-pull-request.js', 'report-closed-pull-requests.js', 'when-the-loop-fails.js'].includes(x.split(':')[0]) && ['issueAddLabel', 'addedLabelIds'].includes(x.split(':')[1]))
     && adds.filter((x) => x.endsWith(':addedLabelIds')).every((x) => x.startsWith('issue-to-pull-request.js:')), adds.join(' '));
   // A found issue is created by Report found work alone, with the found label and no other (D-147). The label is found by
@@ -251,7 +252,9 @@ ok('R3: the name is kept plain and at most 100 characters', r.release === true &
     && outcomeCode.includes("names: " + OUTCOMES) && outcomeCode.includes("const failed = labelOf('Failed');") && outcomeCode.includes('add = ids.closed;'));
   const allCode = [...codeNodeMap(F).values()].join('\n');
   ok('R3: and the label it puts on is the ready label', code('Choose a hand-back').includes("const values = { label: ['label', config.linear.label_ready], todo: ['state', states['Todo']] };")
-    && (allCode.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1 && (code('Choose a hand-back').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);
+    && code('Weigh the reviews').includes("variables: { id: issue.id, label: config.linear.label_ready, state: states['Todo'] },")
+    && (allCode.match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 2 && (code('Choose a hand-back').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1
+    && (code('Weigh the reviews').match(/issueAddLabel\(id: \$id, labelId: \$label\)/g) || []).length === 1);
   ok('R3: no other export creates an issue or a label, or sets labels, and that of Report found work only by the pinned form', exports.filter((f) => f !== 'file-backlog-issues-in-linear.json' && f !== 'report-found-work.json').every((f) => !/issueLabelCreate|labelIds|issueCreate/.test(read('../' + f)))
     && (!exports.includes('report-found-work.json') || ((read('../report-found-work.json').match(/labelIds/g) || []).length === 1 && (read('../report-found-work.json').match(/issueCreate/g) || []).length === 1
       && read('../report-found-work.json').includes('labelIds: [$label]') && !/issueLabelCreate/.test(read('../report-found-work.json')))), exports.join(' '));

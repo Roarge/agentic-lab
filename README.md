@@ -52,11 +52,11 @@ One policy, `policy/policy.yaml` in this repository, applies to every issue. A p
 7. The change is checked with `npm run check` on a clean copy without network, scanned for the name of the model that wrote it, pushed, and checked again by the repository's CI.
 8. A reviewer reads the change against the issue and the agreed tests, in a live run in an execution of its own after CI, and its verdict is checked during its run and again after it (D-092). It may fail a change that weakens a check (D-077).
 9. A pull request is opened in three parts: a Summary with the writer's sketch of the change, the Evidence of what ran, and the Merge Danger as the writer judged it (D-047, D-091).
-10. A person reviews the pull request and merges or closes it.
+10. A person reviews the pull request and merges or closes it. When the code owners of every file it changes have approved its current head, the loop merges it at that head, and a request for changes by one of them sends the issue round again (D-156).
 
 A check that fails on the clean copy, or a review that fails the change, sends the issue round again, and the next writer is told what the check printed or what the review found. Every attempt starts afresh from the agreed tests, up to five on one set (D-069), and an attempt that a fault in the repository's test set-up stopped does not count against the five (D-085). A pull request that stops merging is brought up to date by the runner. Where the two sides conflict, a writer settles the conflict, and the result is checked and reviewed before it is pushed (D-068).
 
-Every stage has run in live runs. The first issue taken through all of them was ROA-6 on 4 December 2026, planned at 13:43 UTC and written at 15:51 UTC, each under its own reservation and gate (Run log rows 310 and 311). The first pull request came out of the loop on 4 December 2026, five and a half minutes after the issue was taken, written by `claude-haiku-5-5` for USD 0.0563 (D-036). The Run log holds 22 rows of hand-backs of a pull request and 5 updates by `claude-haiku-5-5` ([the results page](docs/results.md)). The workflow is [`workflows/issue-to-pull-request.json`](workflows/issue-to-pull-request.json), 236 nodes in fourteen lanes with five triggers, exported from n8n with credential names only.
+Every stage up to the opened pull request has run in live runs. The first issue taken through all of them was ROA-6 on 4 December 2026, planned at 13:43 UTC and written at 15:51 UTC, each under its own reservation and gate (Run log rows 310 and 311). The first pull request came out of the loop on 4 December 2026, five and a half minutes after the issue was taken, written by `claude-haiku-5-5` for USD 0.0563 (D-036). The Run log holds 22 rows of hand-backs of a pull request and 5 updates by `claude-haiku-5-5` ([the results page](docs/results.md)). The workflow is [`workflows/issue-to-pull-request.json`](workflows/issue-to-pull-request.json), 271 nodes in fifteen lanes with five triggers, exported from n8n with credential names only.
 
 ![The canvas of the workflow, one lane for each stage](docs/canvas/issue-to-pull-request.svg)
 
@@ -66,7 +66,7 @@ The models are set in `config/loop.yaml`, and [`docs/models.md`](docs/models.md)
 
 Linear shows what became of each issue the loop took (D-142). A merged pull request moves its issue to Done with a comment that links the merge, and one closed without a merge sends it to Backlog with the label `Closed unmerged`. An issue held for a person, or one whose attempt or execution failed, carries the label `Held for a person` or `Failed` and a comment.
 
-Designed and not built: the way back to the writer when a person asks for changes, with the approval of an owner of the code a change touches (GitHub issue 62).
+A person's review on GitHub is read on every look at the open pull requests (D-156). The owners of a file are the named users that `.github/CODEOWNERS` on the default branch gives it, so a change cannot name its own. A request for changes by an owner of a file the change touches sends the issue back to Todo and closes the pull request, and the next attempt starts again from the agreed tests, counts towards the five and is told what the review asked for, made plain and scanned for names. Approvals that cover every changed file by its owners, given on a head the loop's own check passed, have the workflow merge the pull request at that head. No output of a model takes part in that decision, and a person may merge at any time.
 
 ## The controls, and where a person decides
 
@@ -81,7 +81,7 @@ The loop runs at most two executions at once, the number of run slots in the con
 A person decides at these points:
 
 - which issues are marked ready
-- whether a pull request is merged
+- whether a pull request is merged, by pressing merge or by approving it as an owner of the files it changes, and whether it goes back for changes (D-156)
 - whether to release a hold of the gate's classifier, once, with the Linear label `Release the hold` put on by hand (D-079)
 - what becomes of an issue after its fifth failed attempt, and of a pull request whose update the runner refused or that failed (D-068, D-069)
 - whether agreed tests that cannot be passed are replaced, by deleting their tag so that the issue is planned again (D-069)

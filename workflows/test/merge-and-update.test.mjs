@@ -164,6 +164,7 @@ const choose = ({ details = [detail(12, false), detail(13, true)], ref = { statu
       'Get the default branch head': ref,
       'Find their issues': issues === null ? { errors: [{ message: 'x' }] } : { data: { issues: { nodes: issues } } },
       'Read earlier updates': readError ? [{ error: 'the table could not be read' }] : rows,
+      'Read the review rows': [{}],
       'Read the stop notices': notices,
     });
   }
@@ -515,11 +516,11 @@ look = choose({ rows: crashedRows, notices: [{ error: 'the table could not be re
 ok('without the notices nothing is noticed now, and the next execution looks again', look.stopped === null && look.hand_back === null);
 ok('an execution that hands back notices nothing besides', choose().stopped === null);
 const readsNotices = graphOf(F).node('Read the stop notices');
-ok('the notices of stopped hand-backs are read once, after the earlier updates, and a table that cannot be read stops nothing',
+ok('the notices of stopped hand-backs are read once, after the earlier updates and the rows of persons\' reviews, and a table that cannot be read stops nothing',
   readsNotices.parameters.dataTableId.value === 'FtO2rbB6bUeqEulD' && readsNotices.parameters.dataTableId.cachedResultName === 'Notices'
   && hasFilter('Read the stop notices', ['event', 'eq', 'hand_back_stopped'])
   && readsNotices.executeOnce === true && readsNotices.onError === 'continueRegularOutput' && readsNotices.alwaysOutputData === true
-  && runsThrough(F, 'Read earlier updates', 'Read the stop notices', 'Choose a hand-back'));
+  && runsThrough(F, 'Read earlier updates', 'Read the review rows', 'Read the stop notices', 'Choose a hand-back'));
 ok('a stop to notice goes through the nodes of the notice of a third try, and its row before an issue is taken',
   missingEdges(F, [['Hand back?', 1, 'Stopped unnoticed?'], ['Stopped unnoticed?', 0, 'Note the stopped hand-back'], ['Stopped unnoticed?', 1, 'Give back the claim']]) === ''
   && conditionText(F, 'Stopped unnoticed?') === '$json.stopped !== null');
