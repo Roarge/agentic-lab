@@ -4,6 +4,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-11
 
+### Added
+
+- The training grid, decided and not yet run (D-159, part of GitHub issue 11). `records/training/2026-12-11-grid-set.jsonl` holds 41 replays of a write: `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash` on the four simple calibration issues with agreed tests three times, and ROA-12 on those three, `claude-haiku-5-5` and `claude-sonnet-5-5`, estimated at USD 2.28 at Fireworks and USD 6.32 at Anthropic. `records/unit-costs/2026-12-11-unit-costs.md` gives the cost of a plan, a writer run by model and difficulty and a review, with medians, ranges and rows. `scripts/replay-set.py drive <file> [batch]` puts a file's rows to the `Replay set` one at a time and follows each row to its outcome, starts a row again that found no run slot, stops on a refused budget, a stopped execution or a row that never ends, and passes over rows already run. `records/training/README.md` gives the format of a grid's record, and the runbook has a section "The training grid". `scripts/test_replay_set.py` gains 14 cases of the drive and 6 of the grid's file.
+
 ### Changed
 
 - Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.

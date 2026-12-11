@@ -3162,3 +3162,91 @@ So two slots hold at most USD 7 when both are replays of a write at the ceiling,
 **Built here.** The two defaults in `compose.yaml` with their comments, the pinned default in `services/control/test/compose.test.ts`, which failed at 1 before the change, and the sentences on one run at a time in `CLAUDE.md`, the README, `docs/runbook.md` and the READMEs of the control service and the runner.
 
 **Deploy.** With no execution of the loop running and no review due, which is no latest Run log row `review_due`: `docker compose up -d control runner`. Nothing is built, since only the environment changes. A `.env` that still sets either variable keeps its value, so `/healthz` is read afterwards for the limit in force.
+
+## D-159 The training grid: three cheap open models on four simple issues, and one medium issue on five models
+
+*2026-12-11. The answer to D-042, and GitHub issue 11. Decided, and the tooling built and tested. No run of the grid has started. What follows the run is under "Feeding the routing table".*
+
+**Context.** D-042 proposed training on the three cheap open models in full, the five dear open models on two simple issues each, and one medium issue on five models to price the rest. The answer is to take D-042's grid without the five dear open models. The cheap ones are trained in full on the simple issues, three times each, and one medium issue runs once on five models. D-042 put the simple part at about USD 3.5, a figure to be checked. Issue 11 asks for what a planner run, a writer run on each tier and a review cost, and for the grid and its cost in this log.
+
+**The models.** From `config/models.yaml`, the three cheap open models are `hy4-flash`, `deepseek-v4p1-flash-1017` and `glm-5p3-flash`, all at Fireworks, `in_use` and at medium effort. Their runs on ROA-5 cost USD 0.0174, 0.0551 and 0.1191 (rows 14, 16 and 15) and those of the five dear ones USD 0.33 to 1.18 (rows 17 and 19 to 22). The five for the medium issue are D-042's: the three cheap ones, `claude-haiku-5-5` and `claude-sonnet-5-5`, at medium effort. Each runs at the default cap of `run.caps.cost_usd`, USD 1.0, about twice the dearest run of any of them so far, USD 0.4849 by `claude-haiku-5-5` (row 547).
+
+**The issues, and the rule that chose them.** A training run counts in the routing table only on a calibration issue, against agreed tests that a planning row of the Run log made and that a change can pass, and in the cell of the planner's own difficulty. So a simple issue of the grid is one that
+
+- is in the split `calibration` of `subjects/met-norway/tasks/grading.yaml` with the tier `simple`,
+- has a merged pull request of the loop in the node's repository,
+- has exactly one set of agreed tests, the tag `tests/<key>/v1` at the commit of its one planning row, which the planner judged `simple`,
+- and has no finding in `records/agreed-tests/findings.yaml`.
+
+Four issues meet it: ROA-9 (s01, planning row 25, pull request 3), ROA-10 (s02, row 327, pull request 7), ROA-17 (s05, row 28, pull request 4) and ROA-16 (s07, row 628, pull request 40). The other two simple calibration issues fail it. ROA-5 (s03) was written before planning existed and has no tests tag, and its two replays of 9 December ended with `workspace_not_at_tests` (rows 811 and 812). ROA-19 (s08) was judged `medium` by its planner (row 539), so its runs would count in the medium cells. No other issue can stand in, since runs on held-back issues and on tasks outside the set of thirty never set the table (D-072, D-071). **So the grid has four simple issues where the answer named six: 36 runs, not 54.** Each cheap model's simple cell then gets 12 more runs, more than `rule.minimum_runs` (5) and fewer than `training.maximum_runs_per_cell` (18).
+
+The medium issue meets the same rule with `medium` for `simple`, and its live writer passed at the first attempt. Three issues do: ROA-7 (m01), ROA-12 (m04) and ROA-23 (m08). ROA-14 (m06) has a finding of a clash, ROA-30 (m09) has two sets, the first not passable, and ROA-8 (m02) was judged `hard`. Of the three, the grid takes the one whose live first attempt cost nearest the median of `claude-haiku-5-5` at medium, USD 0.0355 over 68 runs, so that it prices a typical issue and not an easy or a hard one. That is ROA-12 (m04), planning row 522, tag `tests/ROA-12/v1` at `88582bee`, pull request 10, first attempt row 523 at USD 0.0372, against USD 0.0374 for ROA-7 and USD 0.0979 for ROA-23.
+
+**The grid.** 41 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`, run one at a time in four batches:
+
+| Batch | Runs | What |
+|---|---|---|
+| `training-simple-1` | 12 | each cheap model on the four simple issues |
+| `training-medium` | 5 | ROA-12 on the five models |
+| `training-simple-2` | 12 | the first batch again |
+| `training-simple-3` | 12 | the first batch again |
+
+Within a batch the models come cheapest first, by their runs on ROA-5 for the open models and by the estimate below for the medium batch, which is D-023's order. The first repeat comes before the medium run so that a measured cost of every cheap model on the grid's own issues is seen before most of the money goes, and the two later repeats come after it, so that a stop leaves whole repeats behind.
+
+**Unit costs.** `records/unit-costs/2026-12-11-unit-costs.md` gives every figure with its rows. In short:
+
+- A plan on `claude-opus-5-5` at high effort: USD 1.2055 at the median, from 0.4682 to 2.3554, over 79 plans. At the planner's simple, medium and hard it is USD 0.8869, 1.3008 and 1.5415. The grid plans nothing.
+- A writer run of `claude-haiku-5-5`, live: USD 0.0159 at simple (29 runs, 0.0074 to 0.0314), 0.0355 at medium (68 runs, 0.0086 to 0.4849) and 0.0429 at hard (23 runs, 0.0136 to 0.1776).
+- A writer run of `hy4-flash` from agreed tests at simple: USD 0.0062 (18 replays, 0.0050 to 0.0117, rows 27, 30 to 32 and 815 to 831). `deepseek-v4p1-flash-1017`, `glm-5p3-flash` and `claude-sonnet-5-5` have one run each, on ROA-5 without agreed tests (rows 16, 15 and 18).
+- A review by the agent reviewer of D-092: USD 0.1359 at simple (30 reviews, 0.0740 to 0.4832), 0.2567 at medium (18, 0.1114 to 0.6966) and 0.3293 at hard (11, 0.2259 to 0.5503).
+
+**The estimate.** These are estimates, not measurements. A writer's run is costed at its model's median from agreed tests where there is one, `hy4-flash` at simple, and otherwise at its one run on ROA-5. At medium the open models and `claude-sonnet-5-5` are costed at their cost on ROA-5 as a share of `claude-haiku-5-5`'s there (row 13, USD 0.0563), times `claude-haiku-5-5`'s median at medium. Every run is taken to be reviewed, at the median review of its difficulty, which overstates a little, since a change whose check fails is not reviewed. A replay of a write asks no gate.
+
+| Model | Runs | Writer, each | Fireworks | Anthropic | Together |
+|---|---|---|---|---|---|
+| `hy4-flash`, simple | 12 | 0.0062 | 0.0739 | 1.6313 | 1.7052 |
+| `deepseek-v4p1-flash-1017`, simple | 12 | 0.0551 | 0.6612 | 1.6313 | 2.2926 |
+| `glm-5p3-flash`, simple | 12 | 0.1191 | 1.4290 | 1.6313 | 3.0604 |
+| `hy4-flash`, medium | 1 | 0.0110 | 0.0110 | 0.2567 | 0.2677 |
+| `deepseek-v4p1-flash-1017`, medium | 1 | 0.0347 | 0.0347 | 0.2567 | 0.2914 |
+| `claude-haiku-5-5`, medium | 1 | 0.0355 | | 0.2922 | 0.2922 |
+| `glm-5p3-flash`, medium | 1 | 0.0750 | 0.0750 | 0.2567 | 0.3317 |
+| `claude-sonnet-5-5`, medium | 1 | 0.1119 | | 0.3686 | 0.3686 |
+| **The grid** | **41** | | **2.28** | **6.32** | **8.61** |
+
+By batch that is USD 0.72 at Fireworks and 1.63 at Anthropic for each simple batch, and USD 0.12 and 1.43 for the medium one. With every review at the dearest yet seen at its difficulty, Anthropic's part would be about USD 21.0. The ledger read with `scripts/ledger.py show` on 11 December 2026 gave USD 4.23 spent of 42 at Fireworks, with USD 35.67 free below the stop line, and USD 128.12 of 240 at Anthropic, with USD 99.88 free. After the grid's estimate about USD 33.4 would be left below the Fireworks stop line for medium and hard issues, which the medium batch is there to price. Each run is held at USD 1 for the writer and USD 1 for the review, and the ledger refuses a hold past a stop line, so no run of the grid can take a provider past its budget whatever it costs.
+
+At the times of the trials of 9 December, 123 to 319 seconds from start to end in n8n for a replay of a write, the 41 take about 1.4 to 3.6 hours, an estimate, with more for any row that waits for a slot.
+
+**D-042's USD 3.5, checked.** The arithmetic holds: 54 runs at the three models' costs on ROA-5, USD 0.1916 for one pass of each, come to USD 3.45 at Fireworks. Two things change it. The grid has 36 such runs, not 54, which is USD 2.30 at the same costs, or USD 2.16 with `hy4-flash` at its median from agreed tests. And D-042 left the reviews out of that figure, putting one at about USD 0.05 when a review was one request. Since D-092 a review is an agent run at USD 0.1359 at the median at simple, so the 36 reviews come to about USD 4.89 at Anthropic, more than the writers at Fireworks.
+
+**Stop rules.** The drive stops by itself on a refused budget, an execution that stopped, a row that never shows an outcome and a row that finds no run slot 20 times. Beyond those, after each batch the set's rows of the batch are read, and the grid goes on only when
+
+- its rows cost no more than twice the batch's estimate, USD 4.71 for a simple batch and USD 3.10 for the medium one, by the total that the drive prints at its end from the rows' `cost_usd`,
+- no row of it ended with a cause in `findings.loop_causes`,
+- and the Fireworks ledger is below its notice line, USD 21 spent.
+
+Otherwise it stops, the record is written from what ran, and going on is a decision of its own.
+
+**The tooling.** `scripts/replay-set.py` and the trigger `Replay set` take the grid's rows as they are: every field passes the check of `Run a replay set`, and `Parse configuration` takes a write with a model and an effort. A write has never been run from the set, as D-044 noted. The source of n8n 3.4.3 in the running image says what would happen. The Wait node puts every execution into the waiting state, a 20-second wait included (`Wait.node.js`). The runner resolves an execution's end at that point (`workflow-runner.js`, `active-executions.js`), and the evaluation runner then takes the case as finished, marks it as having no metrics and starts the next row (`test-runner.service.ee.js`). A resumed execution in the mode `evaluation` reserves no capacity, so it goes on and writes its row of the set at its end. The loop's writes wait at `Wait for the writer` and `Wait for the reviewer`, so a run of the whole set would start the second write within a minute of the first, while the first holds a run slot. With two slots (D-155) the second would take the other, and the rows after it would end with `no_run_slot` while those two ran, each without an outcome and with a Run log row of its own. `replay-set.py wait`, which follows n8n's run, would report it ended while the first write still ran. This is read from the source and has not been seen in a run.
+
+So `scripts/replay-set.py` gains `drive <file> [batch]`. It refuses to begin while the set holds a row without an outcome, and then for each row of the file, in order, adds that row alone, starts a run that therefore holds it alone, and follows the row of the set and the Run log, not n8n's run, until the row has its outcome. A replay that found no run slot, which a live execution holding both slots would cause, is started again a minute later, up to 20 times, without a second row. A cause beginning `budget_`, a row of `When the loop fails`, a Run log row whose set row never shows an outcome, 75 minutes without either and a start that n8n refuses end the drive with an exit status of 1. Rows another run added, such as a pass of the weekly checks, are waited for, up to 45 minutes. A row of the file whose batch, issue, model and stage the set already holds with an outcome is passed over, so the same command takes a stopped drive up again. The drive holds whether or not the reading of n8n's source is right, since it never has two rows without an outcome in the set.
+
+Tests, written first, in `scripts/test_replay_set.py`: 14 cases of the drive against an n8n held in memory, and 6 of the grid's file, which hold it to the rule above from `grading.yaml`, `linear.yaml`, the Run log export and the findings. Before the change all 14 of the drive failed, for want of the function and the command, and the 6 of the grid failed for want of the file. The 8 earlier cases are unchanged and pass, and `left_without_outcome` now reads the latest replay through the same function as the drive. The workflows are not changed, so `run-slot.test.mjs` is untouched, its zero-item check among its cases.
+
+**Feeding the routing table.** After the run, `scripts/replay-set.py log` refreshes `records/run-log/rows.jsonl` and `npm run results` writes `records/routing/table.md`, `config/generated/routing-table.json` and `docs/results.md` from it. `config/routing.yaml` is not changed by the results: the table is counted from the Run log, and nothing in the rules names a run. The counts that change, for runs that end with a verdict on the change, are:
+
+- at simple, `hy4-flash` from 3 counted runs to as many as 15, and `deepseek-v4p1-flash-1017` and `glm-5p3-flash` from none to as many as 12 each,
+- at medium, one run each for `hy4-flash`, `deepseek-v4p1-flash-1017`, `glm-5p3-flash` and `claude-sonnet-5-5`, from none, and `claude-haiku-5-5` from 8 to 9.
+
+Each run gives its cell a pass or a fail and the mean cost of an attempt, the writer's run and its review. A pass estimate counts the seed as two runs for `deepseek-v4p1-flash-1017` and `glm-5p3-flash` and is the share passed alone for `hy4-flash`, which has no seed.
+
+No default moves. The reference, `claude-opus-5-5` at medium effort, has no counted run at any difficulty, so E(reference) has no value, the rule makes no choice, and `claude-haiku-5-5` stays the first writer at every difficulty by `no_choice`. The grid's cells can challenge it at simple only once the reference has `rule.minimum_runs` counted runs there. That is D-082's step, decided on 5 December 2026 and not yet run: five replays of the reference on merged simple issues, about USD 3.96 at Anthropic on row 23's writer cost and the median review at simple, an estimate. With four simple issues that meet the rule, the fifth of those is a second run of one of them. The grid departs from the order in the comment on `training` in `config/routing.yaml`, which sends training to the reference first at each difficulty. The answer to D-042 sets that order aside for this grid.
+
+What shadow mode then has. The router answers from the table baked into the control image, and a live write is always by the fixed writer, so every ask names `claude-haiku-5-5` as the earlier variant or none. A first write stays `no_choice`. A stronger attempt after `claude-haiku-5-5` cannot change through these runs, since none of the three is above it: `glm-5p3-flash` at 37.0% and `deepseek-v4p1-flash-1017` at 38.5% on Terminal-Bench 4.1 are below its 40.0%, and `hy4-flash` has no seed. The links from the three cheap variants and the ladder's order may change, but no shadow ask starts from them. The table's version changes with the refresh. By the runbook's rule under "The router" the control image is built again only when the refresh changes a default, a stronger link, a cap or an admission, which `git diff config/generated/routing-table.json` shows. Otherwise the router goes on answering from the table in its image, and the routing record lists its answers under that version.
+
+`training.waits_for` in `config/routing.yaml` still names D-042, and the comment above it the figure of USD 202. This decision is that answer. Changing the field is a change to the routing rules, merged by hand, and it changes the table's version, so it waits for the next change of the rules.
+
+**Cells still open.** Of the 36 cells, 33 are of admitted variants, `qwen4-max` being held out. A cell closes when the rule is decided either way, which needs E(default) and so E(reference). With E(reference) without a value at every difficulty, none of the 33 can close, before or after the grid.
+
+**What stays open.** Whether the five dear open models get any run is not decided here and is not in the grid. Medium and hard training waits for the medium batch's figures. The record of the run goes under `records/training/` in the format of its `README.md`.

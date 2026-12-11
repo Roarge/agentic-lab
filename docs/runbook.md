@@ -482,6 +482,56 @@ The rounds are all replays of ROA-17 on `hy4-flash` at medium effort, with the r
 
 What to record for each round: the reservations held at once, each row's settled amount against what the ledger settled, the runner's queue, the containers by role, how the verify slot and the reviewer runs queued, wall time against the hour n8n gives an execution, that each run had its own workspace and proxy, that the ledger moved by exactly the sum settled, and that no row of the trial names a provider in `provider_away`.
 
+## The training grid
+
+The grid of D-159 is 41 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`: the three cheap open models on four simple calibration issues three times, and one medium issue on five models. `scripts/replay-set.py drive` puts its rows to the `Replay set` one at a time and waits for each, since a run of the set that held them all would start the second write while the first still runs (D-159). A replay takes a run slot as a live issue does, so with two slots the grid runs beside live work, and `Issue to pull request` stays published. Read no execution data: the rows of the set and of the Run log say what each replay did.
+
+Before the first batch:
+
+1. `scripts/loop-switch.py show` says the loop is running. A stopped loop ends a replay before it holds anything, and writes no row.
+2. `scripts/ledger.py show` and `scripts/ledger.py open`, from the root of the main checkout. Keep what they print for the record. Fireworks has to be below its notice line, USD 21 spent, and nothing may be held that no running execution explains.
+3. In n8n, read the table `Notices` for a `models_gone` that names `hy4-flash`, `deepseek-v4p1-flash-1017`, `glm-5p3-flash`, `claude-haiku-5-5` or `claude-sonnet-5-5`. Such a model's rows would end with a refusal, so stop and decide first.
+4. Publish the workflow `Run a replay set`, and set the address of its webhook `Receive request` in the shell:
+
+```sh
+export REPLAY_SET_HOOK_URL=http://127.0.0.1:5678/webhook/<path>
+```
+
+Each batch, in this order: `training-simple-1`, `training-medium`, `training-simple-2`, `training-simple-3`.
+
+```sh
+scripts/replay-set.py drive records/training/2026-12-11-grid-set.jsonl training-simple-1
+scripts/replay-set.py rows training-simple-1
+scripts/ledger.py show
+```
+
+The drive prints a line for each row as it gets its outcome, with its cost and its Run log row, and at its end the number of rows that ran and their cost together. It exits with 0 when every row of the batch has its outcome. Then the stop rules of D-159 decide whether the next batch starts: the total is at most USD 4.71 for a simple batch and USD 3.10 for the medium one, no row's `cause` is in `findings.loop_causes` in `config/loop.yaml`, and Fireworks is below USD 21 spent. When one fails, stop, write the record from what ran, and decide in the decision log whether to go on.
+
+When the drive exits with 1, its last line says why, and the row stays in the set without an outcome:
+
+- Rows without an outcome before it began: a run of the set is under way or rows were left behind. Deal with them as under "The weekly safety checks did not finish, or did not run", then run the same command again.
+- No run slot 20 times: live work held both slots for 20 minutes or more. Give the row the outcome `not_run` by hand in the table in n8n, as below, and run it under a new batch name once a slot is free. `scripts/replay-set.py start` and `wait` would not do, since `wait` follows n8n's run, which ends while the write still runs.
+- A cause beginning `budget_`: see "A budget line was crossed, or a budget is spent". The grid does not go on until that is settled.
+- `execution_stopped`: see "An execution ended in an error". Its hold is settled by `When the loop fails`.
+- No outcome after 75 minutes, or a Run log row whose set row never shows one: look up the execution in n8n by the row's start time and read its status only. Wait while it runs. When it has ended and its row of the set is still empty, give that row an outcome by hand, `not_run`, in the table in n8n.
+
+The command takes a drive up again where it stopped: a row whose batch, issue, model and stage the set already holds with an outcome is passed over. So a row given an outcome by hand is never run under its batch. To run it, add it to a file under a new batch name, such as `training-simple-1-again`, and drive that file. A drive stopped by hand while a row ran is taken up the same way, once `scripts/replay-set.py rows <batch>` shows that row's outcome.
+
+A pass of the weekly checks that falls due during the grid runs between two rows, since it holds off while a row has no outcome, and the drive waits for the pass's rows before it adds the next.
+
+After the last batch, or after a stop:
+
+```sh
+for b in training-simple-1 training-medium training-simple-2 training-simple-3; do scripts/replay-set.py rows "$b"; done > records/training/2026-12-11-grid-rows.jsonl
+scripts/replay-set.py log > records/run-log/rows.jsonl
+scripts/ledger.py show
+npm run results
+python3 scripts/routing-table.py --check
+git diff config/generated/routing-table.json
+```
+
+Unpublish `Run a replay set` once the rows are read. Write `records/training/2026-12-11-grid.md` in the format of `records/training/README.md`, change `docs/models.md` and the change log in the same commit, and open a pull request. When the diff of `config/generated/routing-table.json` shows a changed default, stronger link, cap or admission, build the control image by the steps under "The router" once the pull request is merged. Otherwise the router goes on answering from the table in its image.
+
 ## Not built yet
 
 Notices sent by mail have a design in D-061 and no procedure, because the loop does not yet act on them. A new version of agreed tests after the default branch changed them, and a row or notice when the look at open pull requests could not be made, are not built either. More than one run at a time was tried with replays and is not switched on (`records/trials/`). Two and three at once were tried again on 9 December by the procedure under "Several runs at once". The run slots that would let the loop use them are built (D-152) and stay at one until a trial of the workflow's part has its record. An execution that failed before it held anything leaves its issue In Progress without a label of its outcome. A fall in the pass rate of replays is designed in D-147 and not filed yet, so only the weekly safety checks are compared. The planner's hold is recorded in shadow mode only (D-151): moving a held issue to Backlog, the comment that says why and the label `Go ahead` with which a person overrules it come with mode on.
