@@ -1,0 +1,35 @@
+diff --git a/nodes/MetNorwayWeather/errors.ts b/nodes/MetNorwayWeather/errors.ts
+index 262bd760..1d3bf047 100644
+--- a/nodes/MetNorwayWeather/errors.ts
++++ b/nodes/MetNorwayWeather/errors.ts
+@@ -3,6 +3,7 @@
+ // cause is declared with the `failure` option, which n8n 3.37 and later read. The classes and
+ // causes are chosen as docs/decisions/ROA-21.md records.
+ 
++import { StatusCodes } from 'http-status-codes';
+ import { NodeApiError } from 'n8n-workflow';
+ import type { Failure, INode, JsonObject } from 'n8n-workflow';
+ 
+@@ -18,7 +19,7 @@ export interface MetFailingResponse {
+  * node sends no further request in the execution.
+  */
+ export function stopsRequests(statusCode: number): boolean {
+-	return statusCode === 403 || statusCode === 429;
++	return statusCode === StatusCodes.FORBIDDEN || statusCode === StatusCodes.TOO_MANY_REQUESTS;
+ }
+ 
+ /**
+diff --git a/package.json b/package.json
+index 8230a689..c4a379c6 100644
+--- a/package.json
++++ b/package.json
+@@ -61,6 +61,9 @@
+ 		"typescript": "5.9.3",
+ 		"vitest": "5.1.2"
+ 	},
++	"dependencies": {
++		"http-status-codes": "^2.3.0"
++	},
+ 	"peerDependencies": {
+ 		"n8n-workflow": "*"
+ 	}

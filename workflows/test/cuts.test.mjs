@@ -43,6 +43,7 @@ const ALLOWED = {
   "b.reasons.map(word).filter((r) => r !== '').slice(0, 10)": 'a list of reasons checked as lower-case words',
   '(Array.isArray(list) ? list : []).slice(0, 20)': 'a list of tests, each of which is cut as a whole',
   "String(pick.tests_sha || 'no commit').slice(0, 12)": 'a commit hash from GitHub',
+  "String(pick.start_sha || 'no commit').slice(0, 12)": 'a commit hash checked as one in Parse configuration',
   'run.answer_checks.slice(0, 3)': 'a list of checks',
   '.test(r)).slice(0, 20)': 'a list of rule names',
   '(Array.isArray(run.findings) ? run.findings : []).slice(0, 20)': 'a list of findings',

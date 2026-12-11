@@ -1,0 +1,14 @@
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index bf0b1332..0c8a2140 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -280,7 +280,8 @@ export class MetNorwayWeather implements INodeType {
+ 				if (date !== undefined) {
+ 					query += `&date=${date}`;
+ 				}
+-				if (offset !== '') {
++				// An Offset of +00:00 is what MET assumes when none is sent, so it is left out of the query.
++				if (offset !== '' && offset !== '+00:00') {
+ 					query += `&offset=${prepareOffset(node, offset)}`;
+ 				}
+ 				path = `/sunrise/3.0/${operation}?${query}`;

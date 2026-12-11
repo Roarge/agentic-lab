@@ -1,0 +1,13 @@
+diff --git a/nodes/MetNorwayWeather/alerts.ts b/nodes/MetNorwayWeather/alerts.ts
+index 79f6b064..03897bf9 100644
+--- a/nodes/MetNorwayWeather/alerts.ts
++++ b/nodes/MetNorwayWeather/alerts.ts
+@@ -17,7 +17,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
+ }
+ 
+ // A County of one or two digits (R-AL-02).
+-const countyForm = /^\d{1,2}$/;
++const countyForm = /^\d{1,2}$/m;
+ 
+ /**
+  * The County text of a Get Many request, padded to two digits (R-AL-02): `3` gives `03`. An

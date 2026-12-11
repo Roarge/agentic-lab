@@ -1,0 +1,215 @@
+From f65a24ba1d53c00c9c5024b2808e432464be3794 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Fri, 4 Dec 2026 15:53:58 +0000
+Subject: [PATCH] Build the User-Agent from the package version and the Contact
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index c4afd1d5fb119b8f94bcee2996301d57e81c796d..c01821f07ebfc761d3877d14b000e2a54f877bdf 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ 
+ ### Added
+ 
++- Every request will carry the User-Agent `n8n-nodes-metno/<version> <contact>`, with the version from `package.json` and the trimmed Contact (R-ID-03). The header is built but not yet sent.
+ - Latitude and longitude are rounded to four decimals, halves away from zero, and sent in their shortest decimal form. A latitude outside -90 to 90 or a longitude outside -180 to 180 after rounding, or a value that is not a finite dot-decimal number, is refused before any request, with an input error naming the parameter.
+ - Project set-up: package metadata, n8n build and lint tooling, type check, Vitest unit tests and Gherkin scenarios, a guard that blocks network access in tests, CI, a pull request guard, a publish workflow (disabled for now) and contributor instructions. The package contains no node yet.
+ - The specification in `docs/specification.md`, its requirements in `docs/requirements.md`, and responses recorded from the MET Norway Weather API in `test/fixtures/`. Pull requests cannot change them.
+diff --git a/credentials/userAgent.ts b/credentials/userAgent.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..575801821f304819b24476bc16cebe76539bed98
+--- /dev/null
++++ b/credentials/userAgent.ts
+@@ -0,0 +1,20 @@
++// Builds the User-Agent header that every request of the node carries (R-ID-03). The version is
++// read from package.json when the module loads, so a release never needs a change here.
++
++import packageJson from '../package.json';
++
++const PRODUCT = 'n8n-nodes-metno';
++
++// Sent when the Contact is left empty, so that MET can still reach someone about the requests.
++const FALLBACK_CONTACT = 'https://github.com/Roarge/n8n-nodes-metno/issues';
++
++/**
++ * Returns the value of the User-Agent header: `n8n-nodes-metno/<version> <contact>`.
++ *
++ * The contact is the Contact as the operator typed it, with surrounding whitespace removed and
++ * nothing else changed. The caller passes only a Contact that the Contact check accepts.
++ */
++export function buildUserAgent(contact: string): string {
++	const given = contact.trim();
++	return `${PRODUCT}/${packageJson.version} ${given === '' ? FALLBACK_CONTACT : given}`;
++}
+diff --git a/docs/decisions.md b/docs/decisions.md
+index 13730aec32db8fdacfcfdb40e90623b85494fede..eb937cc183350c309527ea6bda564ce32e9af184 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -179,3 +179,17 @@ Choices the issue left open:
+ - A space around an otherwise valid Offset, such as ` +01:00` or `+01:00 `, is refused and not trimmed. The user sees the error and corrects the field, and no value is silently changed.
+ - The refusal message names the form and the range. The error carries a description with the accepted form. No wording was given by the issue, so these are the node's own words.
+ - `-00:30` and similar negative offsets within the range are accepted as typed. Only `-00:00` is refused, as the rule for GMT requires.
++
++## 26. The User-Agent is built in `credentials/userAgent.ts` from the version of `package.json`
++
++Date: 2026-12-04
++
++`buildUserAgent(contact)` returns `n8n-nodes-metno/<version> <contact>`. The version is read by importing `package.json` in the module, so a release needs no change in the node: the build emits a copy of `package.json` into `dist/`, next to the compiled module, and the import resolves there. A constant typed by hand would drift from the manifest, which is what R-ID-03 is meant to prevent.
++
++Choices the issue left open:
++
++- The Contact is trimmed with the JavaScript `trim`, the same rule as the Contact check (entry 17). Nothing else is changed: no scheme is added and the letter case is kept.
++- The function does not judge the Contact. Its callers pass only a Contact that the Contact check accepts (ROA-5), and the refusal is ROA-7's.
++- The function takes its one argument and reads no file at run time, so no node or credential code touches the file system (AGENTS.md).
++
++Test support: `features/steps/contact.steps.mts` keeps its Contacts in the world of each scenario instead of in module variables, and reads `state.contact` for the single-text step, which `test/acceptance/ROA-6` defines. Without this, the scenarios of `features/contact.feature` that use the single-text step would fail.
+diff --git a/features/steps/contact.steps.mts b/features/steps/contact.steps.mts
+index c8a4e4e86e76b8bae0d900422c3b77184d83b33f..e3611218a96b141d7d119400a54b473e9dcb727a 100644
+--- a/features/steps/contact.steps.mts
++++ b/features/steps/contact.steps.mts
+@@ -9,10 +9,15 @@ interface ContactRow {
+ 	outcome: string;
+ }
+ 
+-// The Contacts under test, and what the node decided for each.
+-let contacts: string[] = [];
+-let decisions: boolean[] = [];
+-let rows: ContactRow[] = [];
++// The Contacts of a scenario, the decisions made for them and the table rows, kept in the world
++// of the scenario. The single-text step "the Contact is "<text>"" is defined in
++// test/acceptance/ROA-6, which keeps the text in state.contact.
++interface ContactWorld {
++	contact?: string;
++	contacts?: string[];
++	decisions?: boolean[];
++	rows?: ContactRow[];
++}
+ 
+ // Descriptions used in the "would not stay on one header line" scenario.
+ const insertions: Record<string, string> = {
+@@ -22,52 +27,67 @@ const insertions: Record<string, string> = {
+ 	'the character U+0000': '\u0000',
+ };
+ 
+-Given(/^the Contact is "([^"]*)"$/, (_state: unknown, contact: string) => {
+-	contacts = [contact];
+-});
++// The Contacts of the scenario: a list given by a Given step or a table, or the one text in
++// state.contact.
++function contactsOf(state: ContactWorld): string[] {
++	if (state.contacts !== undefined) {
++		return state.contacts;
++	}
++	if (state.contact === undefined) {
++		throw new Error('The scenario gave no Contact');
++	}
++	return [state.contact];
++}
+ 
+-Given(/^the Contact is (the empty text|three spaces)$/, (_state: unknown, kind: string) => {
+-	contacts = [kind === 'three spaces' ? '   ' : ''];
++Given(/^the Contact is (the empty text|three spaces)$/, (state: ContactWorld, kind: string) => {
++	state.contacts = [kind === 'three spaces' ? '   ' : ''];
+ });
+ 
+ Given(
+ 	/^the Contact is "https:\/\/vaerlogg\.no\/" followed by (\d+) letters "a", with (\d+) spaces before and after it$/,
+-	(_state: unknown, count: string, pad: string) => {
++	(state: ContactWorld, count: string, pad: string) => {
+ 		const space = ' '.repeat(Number(pad));
+-		contacts = [space + 'https://vaerlogg.no/' + 'a'.repeat(Number(count)) + space];
++		state.contacts = [space + 'https://vaerlogg.no/' + 'a'.repeat(Number(count)) + space];
+ 	},
+ );
+ 
+ Given(
+ 	/^the Contact is "https:\/\/vaerlogg\.no" then (.+) then "\/kontakt"$/,
+-	(_state: unknown, description: string) => {
++	(state: ContactWorld, description: string) => {
+ 		const inserted = insertions[description];
+ 		if (inserted === undefined) {
+ 			throw new Error(`No character is defined for "${description}"`);
+ 		}
+-		contacts = ['https://vaerlogg.no' + inserted + '/kontakt'];
++		state.contacts = ['https://vaerlogg.no' + inserted + '/kontakt'];
+ 	},
+ );
+ 
+-Given(/^these Contacts, each made of a local part, "@" and a host$/, (_state: unknown, table: { hashes(): ContactRow[] }) => {
+-	rows = table.hashes();
+-	contacts = rows.map((row) => `${row['local part']}@${row.host}`);
+-});
++Given(
++	/^these Contacts, each made of a local part, "@" and a host$/,
++	(state: ContactWorld, table: { hashes(): ContactRow[] }) => {
++		const rows = table.hashes();
++		state.rows = rows;
++		state.contacts = rows.map((row) => `${row['local part']}@${row.host}`);
++	},
++);
+ 
+-When(/^the node decides whether the Contact can be used$/, (_state: unknown) => {
+-	decisions = contacts.map((contact) => checkContact(contact).usable);
++When(/^the node decides whether the Contact can be used$/, (state: ContactWorld) => {
++	state.decisions = contactsOf(state).map((contact) => checkContact(contact).usable);
+ });
+ 
+-When(/^the node decides whether each Contact can be used$/, (_state: unknown) => {
+-	decisions = contacts.map((contact) => checkContact(contact).usable);
++When(/^the node decides whether each Contact can be used$/, (state: ContactWorld) => {
++	state.decisions = contactsOf(state).map((contact) => checkContact(contact).usable);
+ });
+ 
+-Then(/^the Contact is (accepted|refused)$/, (_state: unknown, outcome: string) => {
+-	expect(decisions).toHaveLength(1);
+-	expect(decisions[0]).toBe(outcome === 'accepted');
++Then(/^the Contact is (accepted|refused)$/, (state: ContactWorld, outcome: string) => {
++	expect(state.decisions).toHaveLength(1);
++	expect(state.decisions?.[0]).toBe(outcome === 'accepted');
+ });
+ 
+-Then(/^each Contact gets the outcome in its row$/, (_state: unknown) => {
++Then(/^each Contact gets the outcome in its row$/, (state: ContactWorld) => {
++	const rows = state.rows ?? [];
++	const decisions = state.decisions ?? [];
++	const contacts = contactsOf(state);
+ 	expect(decisions).toHaveLength(rows.length);
+ 	rows.forEach((row, index) => {
+ 		const expected = row.outcome === 'accepted';
+diff --git a/test/userAgent.test.mts b/test/userAgent.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bafd7804f67b9dbe8f10481265be86f0416d870f
+--- /dev/null
++++ b/test/userAgent.test.mts
+@@ -0,0 +1,30 @@
++// Unit tests for credentials/userAgent.ts (R-ID-03). The acceptance scenarios of ROA-6 cover the
++// issue's examples; these tests pin the format and the version source directly.
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++import { buildUserAgent } from '../credentials/userAgent.ts';
++
++const manifest = JSON.parse(
++	readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'),
++) as { version: string };
++
++describe('buildUserAgent', () => {
++	it('puts the product, the package version and the Contact in that order', () => {
++		expect(buildUserAgent('https://vaerlogg.no/kontakt')).toBe(
++			`n8n-nodes-metno/${manifest.version} https://vaerlogg.no/kontakt`,
++		);
++	});
++
++	it('takes the version from package.json', () => {
++		expect(buildUserAgent('drift@vaerlogg.no').startsWith(`n8n-nodes-metno/${manifest.version} `)).toBe(true);
++	});
++
++	it('removes surrounding whitespace only', () => {
++		expect(buildUserAgent(' \t vaerlogg.no/Om \n')).toBe(`n8n-nodes-metno/${manifest.version} vaerlogg.no/Om`);
++	});
++
++	it('adds no scheme and keeps the letter case', () => {
++		expect(buildUserAgent('VaerLogg.no')).toBe(`n8n-nodes-metno/${manifest.version} VaerLogg.no`);
++	});
++});

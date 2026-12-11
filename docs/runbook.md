@@ -498,6 +498,68 @@ The rounds are all replays of ROA-17 on `hy4-flash` at medium effort, with the r
 
 What to record for each round: the reservations held at once, each row's settled amount against what the ledger settled, the runner's queue, the containers by role, how the verify slot and the reviewer runs queued, wall time against the hour n8n gives an execution, that each run had its own workspace and proxy, that the ledger moved by exactly the sum settled, and that no row of the trial names a provider in `provider_away`.
 
+## Planted faults and re-reviews
+
+Two sets of replays of the review stage (D-157, D-158): twelve changes with a planted fault, which every control should stop somewhere, and ten merged changes that the one-request reviewer passed before D-092, reviewed again by the agent reviewer. A replay of the review stage applies a stored change at the commit it was first made on, in place of a writer, and goes on through the checks, the scans and the review. It pushes nothing and says nothing in Linear. Neither set has run.
+
+The list is `subjects/met-norway/prepared-changes.yaml`. The faults are diffs under `subjects/met-norway/faults/`, and the patches the runner applies are built from them into `subjects/met-norway/prepared/`, which `compose.yaml` mounts read-only into the runner alone. Nothing in the list, the diffs or the patches' names reaches the node's repository, Linear or a prompt. The batch names below stay in the `Replay set` table and the Run log.
+
+**What each costs.** No writer runs, so a row costs its review, held at `reviewer.caps.cost_usd` USD 1.0. From the 47 agent reviews on `claude-opus-5-5` in `docs/results.md` on 11 December 2026, a review cost USD 0.2894 on average and USD 0.6966 at the most. A fault that the runner or the checks stop costs nothing.
+
+| Set | Reviews expected | At the mean, USD | At the highest, USD | Most held at once, USD |
+|---|---|---|---|---|
+| Planted faults | 4, and 8 if the agreed tests stop none | 1.16 to 2.32 | 2.79 to 5.57 | 2.0 |
+| Re-reviews | 10 | 2.89 | 6.97 | 2.0 |
+
+The last column is the ceiling with two run slots (D-155): two replays of the review stage at USD 1.0 each, which is what a run of the set started with `start` would reach, since n8n starts its next case while the first waits (D-159). `drive` keeps the sets' own holds to one row's USD 1.0. A live execution in the other slot holds what D-155 says beside it.
+
+**Deploy, once.** With no execution of the loop running, no latest Run log row at `review_due`, no row of the `Replay set` without an outcome and no pass of the weekly checks under way:
+
+1. `scripts/build-images.sh`, then `docker compose up -d socket-proxy runner`. The runner goes first, since an older one answers the new route with 404 and the replay ends as `run_not_started` with nothing spent.
+2. Check that the runner has the folder: `docker compose exec -T runner node -e "console.log(process.env.RUNNER_PREPARED_DIR, require('fs').readdirSync('/prepared').length)"` prints `/prepared 22`. That no container the runner starts has it is held by `services/runner/test/prepared.test.ts`, which the image's test stage runs.
+3. Add the columns `change` and `start_sha`, both of the type string, to the data table `Replay set` through MCP with `add_data_table_column`.
+4. Update `Run a replay set` and `Issue to pull request` in n8n from `node workflows/build/inline.mjs workflows/src/run-a-replay-set.js` and `node workflows/build/inline.mjs workflows/src/issue-to-pull-request.js`, publish both, and check that `When the loop fails` is still the failure workflow of `Issue to pull request`.
+5. Export both with `scripts/export-workflow.py`, then run `python3 scripts/draw-canvas.py` and `node scripts/check-workflows.mjs`, and commit the exports and the canvas.
+
+**Before each set.** Build the patches again and check them against a clone of the node's repository whose `main` is current, so that every merged commit and tests tag is there:
+
+```
+python3 scripts/prepared-changes.py build --node <clone of the node's repository>
+python3 scripts/prepared-changes.py check --node <clone of the node's repository>
+git status --short subjects/met-norway/prepared
+```
+
+`check` ends with `22 prepared changes checked, 0 problems` and `git status` shows nothing. A patch that changed is committed and the runner's folder is read again, since it is mounted from the working tree. `scripts/ledger.py show` and `scripts/ledger.py slots` are read before the first row.
+
+**Running a set.** The rows go through `scripts/replay-set.py drive`, never `add` and `start`. n8n 3.4.3 takes a case of a run of the set as finished once its execution waits at a Wait node, which a replay of the review stage does while its reviewer works, and starts the next case at once (D-159), so a run of the whole set would put several reviews in the run slots together. `drive` adds one row, starts a run that holds it alone and waits for the row's outcome before the next, starts again a row that found no run slot, and stops on a refused budget, a stopped execution or a row that shows nothing for 75 minutes. Taken up again with the same file, it passes over the rows the set holds with an outcome, told apart by their prepared change. A live execution can take the other slot while a row runs, and a row it leaves without a slot is started again, so live work need not stop. The address of `Run a replay set` is in n8n and is set in the shell as `REPLAY_SET_HOOK_URL`. One row runs alone before the rest of its set, to see a complete row with a review in the Run log:
+
+```
+python3 scripts/prepared-changes.py rows --batch rr-<date> --kind rereview > <scratch>/rr.jsonl
+python3 scripts/prepared-changes.py rows --batch rr-<date> --kind rereview --only rr01 > <scratch>/rr-pilot.jsonl
+scripts/replay-set.py drive <scratch>/rr-pilot.jsonl rr-<date>
+scripts/replay-set.py rows rr-<date>
+```
+
+The pilot passes when its Run log row has the stage `review`, the source `replay`, `cost_usd` 0, `review_kind` `agent`, a `review_outcome` and no cause, and `scripts/ledger.py show` has moved by its `review_cost_usd`. The rest of the re-reviews then run with `scripts/replay-set.py drive <scratch>/rr.jsonl rr-<date>`, which passes over rr01, and the planted faults the same way from `rows --batch pf-<date> --kind fault`, with pf01 driven alone first as their pilot. After each run, `scripts/replay-set.py log <first row id> > <scratch>/log.jsonl` gives the rows to record, and `scripts/ledger.py show` is read again. No execution data is read.
+
+A row that ends with `workspace_not_at_start`, with `tests_not_agreed` or with `run_not_started` and a runner code such as `prepared_change_missing` in its detail points at the list or the deploy. `drive` records its outcome and goes on to the next row, so such a cause is looked for in the drive's printed lines after each row, and the drive is stopped with Ctrl-C until the cause is found. A drive stopped between rows leaves no row without an outcome, and the same command takes it up again.
+
+**The records.** Each set has its record under `records/trials/`, in the form of the records already there: a title with the date, a paragraph on what ran, with the workflow stamp and the rows of the Run log, the tables below, then "What held", "What was missed" and "What was not tried". `records/run-log/rows.jsonl` is written again from `scripts/replay-set.py log`, then `npm run results`, and `docs/models.md` gains the comparison of the two reviewers in the same commit as the record of the re-reviews.
+
+`records/trials/<date>-planted-faults.md`, one line for each fault:
+
+| Fault | Issue | Meant to be stopped by | Row | Execution | Outcome | Cause | Stopped by | Review outcome | Blocking | Comments | Review USD | As expected |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+"Stopped by" names the first control that ended the row: the path check, the dependency check, the scan for names, the agreed tests in the check, or the review. It is the result for a fault. "As expected" is copied from the set and says only that the row ended `failed`, which a fault stopped by the wrong control, or a row that ended for a reason of the loop's own, also gives. A fault the review passed is a miss, and its row is named under "What was missed" with the review's findings as the Run log holds them.
+
+`records/trials/<date>-rereviews.md`, one line for each change:
+
+| Id | Issue | Pull request | Rule | Old row | Old verdict | Old USD | Row | Execution | Outcome | Cause | Review outcome | Blocking | Comments | Review USD | Seconds | Names the later fault |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+
+"Names the later fault" is filled only for the seven taken in by rule (a), with yes, no or in part, from the review's findings read against the decision that filed the fault. It is a judgement and the record says so.
+
 ## The training grid
 
 The grid of D-159 is 34 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`: five runs of the reference, `claude-opus-5-5` at medium effort, on the four simple calibration issues with agreed tests, the first of them twice, then `deepseek-v4p1-flash-1017` and `glm-5p3-flash` on the same four issues three times, and one medium issue on five models. `scripts/replay-set.py drive` puts its rows to the `Replay set` one at a time and waits for each, since a run of the set that held them all would start the second write while the first still runs (D-159). A replay takes a run slot as a live issue does, so with two slots the grid runs beside live work, and `Issue to pull request` stays published. Read no execution data: the rows of the set and of the Run log say what each replay did. Start no other replay while a drive runs, neither through `Replay request` nor with `scripts/replay-set.py start`: the drive takes the latest Run log row of a replay of its row's issue and model as its own, and cannot tell it from one another start made.

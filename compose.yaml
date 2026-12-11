@@ -154,8 +154,13 @@ services:
       # Empty means the default in services/runner/src/config.ts.
       RUNNER_BRANCH_PATTERN: ${RUNNER_BRANCH_PATTERN:-}
       RUNNER_TAG_PATTERN: ${RUNNER_TAG_PATTERN:-}
+      # The changes a replay of the review stage applies in place of a
+      # writer's run (D-157). Read by the runner alone: no container it starts
+      # mounts anything but folders of runner_data.
+      RUNNER_PREPARED_DIR: /prepared
     volumes:
       - runner_data:/data
+      - ./subjects/met-norway/prepared:/prepared:ro
     networks:
       loop:
         aliases: [runner-api]

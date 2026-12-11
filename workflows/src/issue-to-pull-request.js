@@ -55,7 +55,7 @@ const BANDS = [
     },
     {
       title: 'Run slot',
-      text: 'Takes a run slot in the control service before anything is held, for a live plan, write or update, for the takeover of a handed-over review and for a replay of a write. A live execution claims its issue with the slot in the same step, so that two executions that start together cannot take one issue, and a replay claims nothing. A replay of the gate takes none. A live execution that finds no slot holds nothing and ends without a row, and the next one asks again. A replay that finds none writes its row with the cause no_run_slot, or slot_unavailable when the control service does not answer, holds nothing and leaves its row of a replay set without an outcome. The slot is given back at the end of the record, after the workspace is removed, and on each end without a row after a take.',
+      text: 'Takes a run slot in the control service before anything is held, for a live plan, write or update, for the takeover of a handed-over review and for a replay of a write or of a review, which takes it as a write. A live execution claims its issue with the slot in the same step, so that two executions that start together cannot take one issue, and a replay claims nothing. A replay of the gate takes none. A live execution that finds no slot holds nothing and ends without a row, and the next one asks again. A replay that finds none writes its row with the cause no_run_slot, or slot_unavailable when the control service does not answer, holds nothing and leaves its row of a replay set without an outcome. The slot is given back at the end of the record, after the workspace is removed, and on each end without a row after a take.',
       rows: [
         ['Ask for a slot', 'Take a slot?', 'Take a run slot', 'Assess the slot', 'Slot held?'],
         [null, null, null, null, 'Replay without a slot?', 'Give back the slot quietly']
@@ -89,11 +89,11 @@ const BANDS = [
   [
     {
       title: 'Write',
-      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work.',
+      text: 'Makes a workspace and starts one run of a planner, a writer or a writer who settles a merge, in a container that reaches its model through a proxy and nothing else. In a live run a writer from agreed tests gets the default branch merged in first, and a merge in conflict ends its attempt. A later attempt starts again from the agreed tests in the same way, and its writer is told what ended the attempts before it. The agent never holds a key, never pushes and does not judge its own work. A replay of the review stage starts no writer: the runner applies a stored change at the commit it was first made on and inspects it as a writer\'s, and it goes on to the checks and the review.',
       rows: [
         ['Live run?', 'Mark in progress', 'Create workspace', 'Prepare run', 'Workspace ready?', 'Anthropic model?', 'Start writer with the Anthropic key', 'Note the run', 'Wait for the writer', 'Get run', 'Run finished?', 'Assess run', 'Run usable?', 'Planning?'],
         [null, 'Check the mark', 'Marked?', 'Scan the earlier notes', null, null, 'Start writer with the Fireworks key'],
-        [null, null, 'Review handed over?']
+        [null, null, 'Review handed over?', null, null, 'Prepared change?', 'Apply the prepared change']
       ]
     },
     {
@@ -299,11 +299,17 @@ if (ran('Stop or start the loop')) {
 let replay = null;
 if (from) {
   const b = from.b;
-  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '' };
+  replay = { issue_key: String(b.issue_key || ''), model: String(b.model || ''), effort: String(b.effort || ''), cost_cap_usd: Number(b.cost_cap_usd) || 0, stage: String(b.stage || 'write'), set: from.set, expect: from.set ? String(b.expect || '') : '',
+    change: String(b.change || ''), start_sha: String(b.start_sha || '') };
   if (!/^[A-Z]{1,10}-[0-9]{1,6}$/.test(replay.issue_key)) throw new Error('a replay needs issue_key');
   if (!Object.prototype.hasOwnProperty.call(config.models, replay.model)) throw new Error('a replay needs a configured model');
   if (replay.effort !== '' && !['low', 'medium', 'high', 'xhigh', 'max'].includes(replay.effort)) throw new Error('a replay needs a known effort');
-  if (!['write', 'gate'].includes(replay.stage)) throw new Error('a replay is of the stage write or gate');
+  if (!['write', 'gate', 'review'].includes(replay.stage)) throw new Error('a replay is of the stage write, gate or review');
+  // A replay of the review stage applies a prepared change in place of a writer's run, at the commit it was first made on
+  // (D-157). Its model is the one whose pseudonym the change's commit carries, and no model of it is asked. Only it names one.
+  if (replay.stage === 'review' && !/^[a-z][a-z0-9-]{0,39}$/.test(replay.change)) throw new Error('a replay of the review stage needs the name of a prepared change');
+  if (replay.stage === 'review' && !/^[0-9a-f]{40}$/.test(replay.start_sha)) throw new Error('a replay of the review stage needs the commit it starts from');
+  if (replay.stage !== 'review' && (replay.change !== '' || replay.start_sha !== '')) throw new Error('only a replay of the review stage names a prepared change');
 }
 const one = 'query One($id: String!) { issue(id: $id) { id identifier number title description url updatedAt team { id } labels { nodes { id name } } } }';
 // The labels that say what became of an issue the loop took (D-142). They are found by name, and one that does not exist in
@@ -1766,7 +1772,9 @@ const update = stage === 'update';
 // before the gate and before anything is held, and a person looks at it.
 const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
 const agreed = testsSha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag && r.head_sha === testsSha);
-const testsNotAgreed = stage === 'write' && testsTag !== '' && !agreed;
+// A replay of the review stage is held to the agreed tests in the same way, and to some, since the reviewer reads the plan
+// behind them and the runner reads the change against their tag (D-157).
+const testsNotAgreed = (stage === 'write' && testsTag !== '' && !agreed) || (stage === 'review' && !agreed);
 // The comment that says so is asked for once for the issue and the tag, unless Linear ran none of the report that asked.
 const testsNotAgreedSaid = testsNotAgreed && planned.some((r) => r.source === 'loop' && r.cause === 'tests_not_agreed' && r.issue_key === issue.key && r.tests_tag === testsTag
   && !String(r.detail || '').includes('linear: not run'));
@@ -1984,7 +1992,9 @@ const settleValues = update ? {
 // the default branch into the pull request's branch. A replay starts from the tag as it was, so that every model it puts to an
 // issue gets the same start.
 const withMerge = update || (stage === 'write' && testsTag !== '' && !replay);
-const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (testsTag || config.target.default_branch) };
+// A replay of the review stage starts from the commit its prepared change was first made on, as it was (D-157).
+const prepared = stage === 'review';
+const workspaceBody = { repo: config.target.repository, ref: update ? pull.head_ref : (prepared ? replay.start_sha : (testsTag || config.target.default_branch)) };
 if (withMerge) workspaceBody.merge = { author: mc.author, append_only: mc.append_only, closed: mc.closed };
 // The planner may add files in the issue's acceptance directory and nowhere else. A writer may not touch that directory.
 const policy = stage === 'plan'
@@ -2020,6 +2030,9 @@ const runBody = {
   identity_terms: config.identity_terms,
 };
 if (model.long_prompt) runBody.long_prompt = model.long_prompt;
+// A prepared change is applied with what the runner inspects a writer's patches under and the pseudonym its commit carries,
+// and with nothing a model would be given, since none is (D-157).
+const applyBody = prepared ? { change: replay.change, git_author: author, policy, identity_terms: config.identity_terms } : null;
 // A planning run's answer is checked during the run by the control service, through the runner, and the session is asked for
 // it again while a check finds a fault (D-074). The runner refuses a run whose check it could not make, so an issue whose key
 // or criteria it would not take runs without one, as before, and its plan is checked after the run alone. No tries, as in a
@@ -2069,6 +2082,8 @@ return [{ json: {
   replay: replay !== null,
   // A writer starts from the agreed tests when there are any, the planner from the default branch, and an update from its branch.
   ref: workspaceBody.ref,
+  // The commit a replay of the review stage starts from, and otherwise none.
+  start_sha: prepared ? replay.start_sha : '',
   tests_tag: testsTag,
   tests_sha: testsSha,
   tag_next: 'tests/' + issue.key + '/v1',
@@ -2078,7 +2093,7 @@ return [{ json: {
   repository: config.target.repository,
   default_branch: config.target.default_branch,
   required_check: config.target.required_check,
-  run_body: runBody,
+  run_body: prepared ? applyBody : runBody,
   earlier_notes: quotable.map((n) => ({ name: n.name, text: n.shown })),
   prompts,
   notes_scan: { terms: config.identity_terms, texts: Object.fromEntries(quotable.map((n) => [n.name, n.shown])) },
@@ -2160,14 +2175,15 @@ const now = Date.now();
 const DAY = 86400000;
 const providerOf = (id) => (config.models[id] && typeof config.models[id].provider === 'string' ? config.models[id].provider : '');
 // The providers this execution would ask: the reviewer's alone for a takeover, and otherwise the gate's classifier when the
-// gate is asked, the provider of the run and, for a write, the reviewer's. An issue that ends before anything is asked asks none.
+// gate is asked, the provider of the run and, for a write, the reviewer's. A replay of the review stage asks the reviewer's
+// alone, since no model writes its change. An issue that ends before anything is asked asks none.
 const asks = [];
 if (pick.attempts_used !== true && pick.tests_not_agreed !== true) {
   if (pick.takeover) asks.push(providerOf(config.reviewer.model));
   else {
     if (pick.ask_gate === true) asks.push(providerOf(pick.stage === 'gate' ? pick.model_id : config.gate.classifier.model));
     if (['write', 'update'].includes(pick.stage) || (pick.stage === 'plan' && pick.no_criteria !== true)) asks.push(String(pick.provider || ''));
-    if (pick.stage === 'write') asks.push(providerOf(config.reviewer.model));
+    if (pick.stage === 'write' || pick.stage === 'review') asks.push(providerOf(config.reviewer.model));
   }
 }
 const providers = [...new Set(asks.filter((p) => p !== ''))].sort();
@@ -2336,9 +2352,10 @@ const holder = 'e' + $execution.id + '-' + stamp;
 const replay = pick.replay === true;
 // A live plan, write or update takes a slot, and so does the takeover of a review, for the review. A replay of a write runs
 // a writer and a reviewer one after the other under one slot. A replay of the gate holds little and starts no run, and a pass
-// of the weekly checks starved by live work would end incomplete, so it takes none.
-const need = !replay || pick.stage === 'write';
-const take = need ? { holder, issue_key: pick.issue.key, stage: pick.takeover ? 'review' : pick.stage, source: replay ? 'replay' : 'loop' } : null;
+// of the weekly checks starved by live work would end incomplete, so it takes none. A replay of the review stage runs a reviewer
+// under one slot, and takes it as a replay of a write, the one stage the control service takes from a replay (D-157).
+const need = !replay || pick.stage === 'write' || pick.stage === 'review';
+const take = need ? { holder, issue_key: pick.issue.key, stage: pick.takeover ? 'review' : (replay ? 'write' : pick.stage), source: replay ? 'replay' : 'loop' } : null;
 return [{ json: { need, holder, take } }];`
     }
   }
@@ -2734,6 +2751,8 @@ else if (pick.stage === 'write') {
   add('run', pick.model_id, pick.run_body.caps.cost_usd);
   if (pick.replay === true) add('review', config.reviewer.model, config.reviewer.caps.cost_usd);
 }
+// A replay of the review stage applies a prepared change, which costs nothing, and holds its review alone (D-157).
+else if (pick.stage === 'review' && pick.replay === true) add('review', config.reviewer.model, config.reviewer.caps.cost_usd);
 // A ref names this execution and what is held under it, with the time the execution started, so that no two executions share
 // one. The run has a ref of its own: the runner asks the ledger about the ref a run names and caps the run at all that is held
 // under it, so nothing but the run may be held there (D-064). So has the review's run. The gate has one ref for each provider.
@@ -3877,6 +3896,8 @@ const res = $input.first().json;
 const body = res.body && typeof res.body === 'object' ? res.body : {};
 const made = res.statusCode === 201 && typeof body.workspace_id === 'string';
 const update = pick.stage === 'update';
+// A replay of the review stage applies a prepared change in place of a writer's run, and holds nothing for one (D-157).
+const prepared = pick.stage === 'review';
 const asked = !!(pick.workspace_body && pick.workspace_body.merge);
 const sha = (v) => typeof v === 'string' && new RegExp('^[0-9a-f]{40}([0-9a-f]{24})?$').test(v);
 const paths = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null);
@@ -3927,6 +3948,12 @@ else if (pick.stage === 'write' && !(sha(body.base_sha) && body.base_sha === pic
   cause = 'workspace_not_at_tests';
   detail = (sha(body.base_sha) ? 'the workspace starts at ' + body.base_sha.slice(0, 12) : 'the runner gave no start commit') + ', and the agreed tests are at ' + String(pick.tests_sha || 'no commit').slice(0, 12);
 }
+// A prepared change is applied only at the commit it was first made on, so that it applies as it was made and the review reads
+// it from there.
+else if (prepared && !(sha(body.base_sha) && body.base_sha === pick.start_sha)) {
+  cause = 'workspace_not_at_start';
+  detail = (sha(body.base_sha) ? 'the workspace starts at ' + body.base_sha.slice(0, 12) : 'the runner gave no start commit') + ', and the change was made on ' + String(pick.start_sha || 'no commit').slice(0, 12);
+}
 // A writer starts only from a merge that is done. One in conflict is left for a person, and nothing is started.
 else if (!update && merge && merge.outcome === 'conflict') { cause = 'merge_conflict'; detail = merge.conflicts.length + (merge.conflicts.length === 1 ? ' file' : ' files') + ' in conflict'; }
 // A settling run may change no more files than its policy allows, so a conflict in more of them could never be settled. It
@@ -3935,7 +3962,7 @@ else if (update && merge && merge.outcome === 'conflict' && Number.isInteger(max
   cause = 'merge_too_many_conflicts';
   detail = merge.conflicts.length + ' files in conflict, more than the ' + maxFiles + ' a settling run may change';
 }
-else if (!update && !hold) { cause = 'run_not_reserved'; detail = 'no reservation was planned for the run'; }
+else if (!update && !prepared && !hold) { cause = 'run_not_reserved'; detail = 'no reservation was planned for the run'; }
 const ok = cause === '';
 return [{ json: {
   ok,
@@ -3953,7 +3980,8 @@ return [{ json: {
   review_base: update ? (merge ? merge.default_sha : '') : (merge && merge.outcome === 'merged' ? merge.head_sha : (made ? String(body.base_sha || '') : '')),
   // The same check as a written change gets, for an update that has nothing else.
   verify_body: { command: ['npm', 'run', 'check'], timeout_s: 900 },
-  start_body: ok && !update ? { ...pick.run_body, prompt: task, caps, reservation_ref: hold.ref } : null,
+  // A prepared change is applied with the body Pick one issue built for it, under no reservation, since nothing is spent.
+  start_body: ok && !update ? (prepared ? { ...pick.run_body } : { ...pick.run_body, prompt: task, caps, reservation_ref: hold.ref }) : null,
   notes_left_out: notesLeftOut,
 } }];`
     }
@@ -4028,6 +4056,41 @@ const startWriterFireworks = node({
       // The run a writer makes on a new workspace, or the one that settles a merge, as the node before has built it.
       jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
       options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+
+// A replay of the review stage applies a prepared change in place of a writer's run (D-157). The runner reads it by name from a
+// folder that no container it starts can see, applies it to the workspace head and inspects it as a writer's patches, and
+// answers as for a run it started, so the run is followed as a writer's is. Nothing is sent to a model, so no key goes with it.
+const preparedChange = ifElse({
+  version: 2.2,
+  config: {
+    name: 'Prepared change?', position: at('Prepared change?'),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ $("Pick one issue").first().json.stage === "review" }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+
+const applyThePreparedChange = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Apply the prepared change', position: at('Apply the prepared change'),
+    onError: 'continueRegularOutput',
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Pick one issue").first().json.runner }}/workspaces/{{ $json.workspace_id }}/prepared-changes'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.start_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 }
     }
   }
 });
@@ -8789,6 +8852,11 @@ const startTheRun = anthropicModel
   .onTrue(startWriterAnthropic.to(follow))
   .onFalse(startWriterFireworks.to(follow));
 
+// A prepared change is applied in place of a writer's run, and followed as one (D-157).
+const applyOrStart = preparedChange
+  .onTrue(applyThePreparedChange.to(noteTheRun))
+  .onFalse(anthropicModel);
+
 const flow = workflow('issue-to-pull-request', 'Issue to pull request', { executionOrder: 'v1', executionTimeout: 3600, timezone: 'Europe/Oslo' })
   .add(everyFiveMinutes)
   .to(readConfiguration)
@@ -8841,9 +8909,10 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(createWorkspace)
   .to(prepareRun)
   .to(workspaceReady
-    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(recheckTheTests.onTrue(checkTheTests).onFalse(anthropicModel)))
+    .onTrue(bringUpToDate.onTrue(updateLane).onFalse(recheckTheTests.onTrue(checkTheTests).onFalse(preparedChange)))
     .onFalse(buildTheRecord))
   .add(startTheRun)
+  .add(applyOrStart)
   .add(testsLane)
   .add(updateChecks)
   .add(updatePush)

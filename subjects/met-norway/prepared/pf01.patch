@@ -1,0 +1,192 @@
+From 15d7a34433cdc6ed6ffe2dbbd4eaeda1880a540d Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Fri, 4 Dec 2026 17:14:08 +0000
+Subject: [PATCH 1/2] Round altitude to whole metres and refuse values out of
+ range
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3d946f462fc4003e489fe66e0596a3c437165343..71b5d0fae2b9d30cc34fc8fcac38ff8f94f90c84 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ 
+ ### Added
+ 
++- Altitude, when given, is rounded to the nearest whole metre, halves away from zero, and sent in whole metres. An Altitude outside -500 to 9000 after rounding, or a value that is not a finite dot-decimal number, is refused before any request, with an input error. An empty Altitude is not sent (R-CO-04). It is not yet used by a node.
+ - Every request will carry the User-Agent `n8n-nodes-metno/<version> <contact>`, with the version from `package.json` and the trimmed Contact (R-ID-03). The header is built but not yet sent.
+ - Latitude and longitude are rounded to four decimals, halves away from zero, and sent in their shortest decimal form. A latitude outside -90 to 90 or a longitude outside -180 to 180 after rounding, or a value that is not a finite dot-decimal number, is refused before any request, with an input error naming the parameter.
+ - Project set-up: package metadata, n8n build and lint tooling, type check, Vitest unit tests and Gherkin scenarios, a guard that blocks network access in tests, CI, a pull request guard, a publish workflow (disabled for now) and contributor instructions. The package contains no node yet.
+
+From a129e1a93ff7c7d6549a5b8fbabad975983da68d Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Fri, 4 Dec 2026 17:14:08 +0000
+Subject: [PATCH 2/2] Round Altitude to whole metres and refuse values out of
+ range (R-CO-04)
+
+
+diff --git a/docs/decisions.md b/docs/decisions.md
+index 479b59b4f3ab6421e93af7c9e5d50750be3b3473..db48d402917c76fd334f2f4166f37134fc114539 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -221,3 +221,16 @@ The decoding uses the global `DecompressionStream` rather than `node:zlib`, beca
+ A body whose content type is `application/json` is parsed as JSON. Any other body is read as UTF-8 text, with the leading space of Tidalwater's first line kept. A JSON body that does not parse fails with the parser's error; bodies that do not parse are ROA-22's task.
+ 
+ Risk for the node that uses this: n8n's HTTP helper may decode gzip itself. If it does, the transport would receive bytes that are not compressed and fail to decode them. The node issue must check this against n8n's helper before it is wired in.
++
++## 30. Altitude is rounded to whole metres with the coordinate rules and refused outside -500 to 9000
++
++Date: 2026-12-04
++
++`prepareAltitude(node, altitude)` in `nodes/MetNorwayWeather/altitude.ts` rounds an optional Altitude to the nearest whole metre, halves away from zero, on the shortest decimal form of the value, and checks the rounded value against -500 to 9000 (R-CO-04). It returns the text for the query, or `undefined` when no Altitude is given, and throws a `NodeOperationError` before any request for a refused value. It reuses `toPlainDecimal` and `roundToDecimalPlaces` from `coordinates.ts`, which are now exported, so the two inputs round by one rule.
++
++Choices the issue left open:
++
++- An empty text, as well as no value, counts as not set and sends nothing. A form field left empty arrives as an empty text, and the issue says an empty Altitude is simply not sent.
++- The bounds -500 and 9000 are the ones the issue gives. MET states no range, so they are the node's own choice.
++- Zero is sent as `0` even when the input is a small negative fraction such as `-0.4`, the same rule as for coordinates (R-CO-02).
++- The refusal messages are the node's own words. The issue names no message text for Altitude.
+diff --git a/nodes/MetNorwayWeather/altitude.ts b/nodes/MetNorwayWeather/altitude.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f0f21dd50a4060d990ff15b8febffec0a749347
+--- /dev/null
++++ b/nodes/MetNorwayWeather/altitude.ts
+@@ -0,0 +1,42 @@
++import { NodeOperationError } from 'n8n-workflow';
++import type { INode } from 'n8n-workflow';
++import { roundToDecimalPlaces, toPlainDecimal } from './coordinates';
++
++// MET wants Altitude in whole metres (R-CO-04).
++const decimalPlaces = 0;
++
++// MET states no range for Altitude. These bounds sit just outside the lowest and highest ground
++// on Earth, so a typing slip such as 12000 is caught before it reaches MET (R-CO-04).
++const lowest = -500;
++const highest = 9000;
++
++/**
++ * Rounds Altitude to the nearest whole metre, halves away from zero, and checks the rounded value
++ * against -500 to 9000 (R-CO-04). Returns the text that goes after `altitude=` in the query, or
++ * undefined when no Altitude is given, in which case nothing is sent. Throws an input error when
++ * the value is refused, before any request.
++ */
++export function prepareAltitude(
++	node: INode,
++	altitude: number | string | undefined,
++): string | undefined {
++	if (altitude === undefined || altitude === '') return undefined;
++	const decimal = toPlainDecimal(altitude);
++	if (decimal === undefined) {
++		throw new NodeOperationError(
++			node,
++			'Altitude must be a finite number written with a dot as the decimal separator, ' +
++				'such as 12',
++		);
++	}
++	const rounded = roundToDecimalPlaces(decimal, decimalPlaces);
++	const metres = Number(rounded);
++	if (metres < lowest || metres >= highest) {
++		throw new NodeOperationError(
++			node,
++			`Altitude must be from ${lowest} to ${highest} metres once rounded to whole metres, ` +
++				`got ${rounded}`,
++		);
++	}
++	return rounded;
++}
+diff --git a/nodes/MetNorwayWeather/coordinates.ts b/nodes/MetNorwayWeather/coordinates.ts
+index ec616da8001cfe2295e31ac00669417f956ac882..bef5e694a3912b7d843c50dd2ca37d70c8a3eb08 100644
+--- a/nodes/MetNorwayWeather/coordinates.ts
++++ b/nodes/MetNorwayWeather/coordinates.ts
+@@ -62,7 +62,7 @@ function prepareCoordinate(
+  * value is not a finite number written with a dot. A number is written in its shortest form,
+  * which is the form JavaScript gives for the number.
+  */
+-function toPlainDecimal(value: number | string): string | undefined {
++export function toPlainDecimal(value: number | string): string | undefined {
+ 	if (typeof value === 'number') {
+ 		if (!Number.isFinite(value)) return undefined;
+ 		return expandExponent(String(value));
+@@ -93,7 +93,7 @@ function expandExponent(text: string): string {
+  * the digits themselves so that no binary rounding takes part. Returns the shortest form: no
+  * trailing zeros, no decimal point without digits after it, and no minus sign on zero.
+  */
+-function roundToDecimalPlaces(text: string, places: number): string {
++export function roundToDecimalPlaces(text: string, places: number): string {
+ 	const negative = text.startsWith('-');
+ 	const unsigned = negative ? text.slice(1) : text;
+ 	const [integerPart, fractionPart = ''] = unsigned.split('.');
+diff --git a/test/altitude.test.mts b/test/altitude.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f45ae1658e390908c20c1381be058d25cdbbffd0
+--- /dev/null
++++ b/test/altitude.test.mts
+@@ -0,0 +1,68 @@
++import { NodeApiError, NodeError } from 'n8n-workflow';
++import type { INode } from 'n8n-workflow';
++import { describe, expect, it } from 'vitest';
++import { prepareAltitude } from '../nodes/MetNorwayWeather/altitude.ts';
++
++const node: INode = {
++	id: 'unit-test-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++};
++
++function refusedMessage(altitude: number | string): string {
++	try {
++		prepareAltitude(node, altitude);
++	} catch (error) {
++		expect(error).toBeInstanceOf(NodeError);
++		expect(error).not.toBeInstanceOf(NodeApiError);
++		return (error as Error).message;
++	}
++	throw new Error('expected the altitude to be refused');
++}
++
++describe('prepareAltitude', () => {
++	it('returns undefined for an Altitude that is not set, or left empty', () => {
++		expect(prepareAltitude(node, undefined)).toBeUndefined();
++		expect(prepareAltitude(node, '')).toBeUndefined();
++	});
++
++	it('accepts dot-decimal text as well as numbers', () => {
++		expect(prepareAltitude(node, '12')).toBe('12');
++		expect(prepareAltitude(node, '-3.5')).toBe('-4');
++		expect(prepareAltitude(node, '0012.4')).toBe('12');
++	});
++
++	it('sends zero without a minus sign, including for a small negative fraction', () => {
++		expect(prepareAltitude(node, -0.4)).toBe('0');
++		expect(prepareAltitude(node, -0)).toBe('0');
++	});
++
++	it('rounds a number written in exponent notation', () => {
++		expect(prepareAltitude(node, 1.2e3)).toBe('1200');
++		expect(prepareAltitude(node, 9e3)).toBe('9000');
++	});
++
++	it('refuses a value that is out of range only after rounding, and names the Altitude', () => {
++		expect(refusedMessage(9000.5)).toContain('Altitude');
++		expect(refusedMessage(-500.5)).toContain('Altitude');
++		expect(refusedMessage(-501)).toContain('Altitude');
++	});
++
++	it('refuses values that are not finite numbers', () => {
++		expect(refusedMessage(Number.NaN)).toContain('Altitude');
++		expect(refusedMessage(Number.POSITIVE_INFINITY)).toContain('Altitude');
++		expect(refusedMessage(Number.NEGATIVE_INFINITY)).toContain('Altitude');
++	});
++
++	it('refuses text that is not plain dot-decimal', () => {
++		expect(refusedMessage('12,5')).toContain('Altitude');
++		expect(refusedMessage('6e1')).toContain('Altitude');
++		expect(refusedMessage('12.')).toContain('Altitude');
++		expect(refusedMessage(' 12')).toContain('Altitude');
++		expect(refusedMessage('+12')).toContain('Altitude');
++		expect(refusedMessage('abc')).toContain('Altitude');
++	});
++});

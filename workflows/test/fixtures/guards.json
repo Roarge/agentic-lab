@@ -188,6 +188,10 @@
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage }}", "operator": {"type": "string", "operation": "equals"}, "rightValue": "plan"}], "combinator": "and"},
     "outputs": [[["Validate the plan", 0]], [["Settling a merge?", 0]]]
    },
+   "Prepared change?": {
+    "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"review\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
+    "outputs": [[["Apply the prepared change", 0]], [["Anthropic model?", 0]]]
+   },
    "Provider notice?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.notices.length > 0 }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
     "outputs": [[["Note the provider notices", 0]], [["Provider paused?", 0]]]
@@ -206,7 +210,7 @@
    },
    "Recheck the tests?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $(\"Pick one issue\").first().json.stage === \"write\" && ($(\"Prepare run\").first().json.merge || {}).outcome === \"merged\" }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
-    "outputs": [[["Check the tests", 0]], [["Anthropic model?", 0]]]
+    "outputs": [[["Check the tests", 0]], [["Prepared change?", 0]]]
    },
    "Release possible?": {
     "decides": {"options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict"}, "conditions": [{"leftValue": "={{ $json.release_possible === true }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}], "combinator": "and"},
@@ -400,7 +404,8 @@
   "after": {
    "Agreed and under the cap?": [["Review taken up?", 0], ["Take over a review?", 1]],
    "Anthropic classifier?": [["Release possible?", 1], ["Reuse possible?", 1], ["Take the release?", 1]],
-   "Anthropic model?": [["Recheck the tests?", 1], ["Settling budget held?", 0], ["Tests for a plan?", 1]],
+   "Anthropic model?": [["Prepared change?", 1], ["Settling budget held?", 0], ["Tests for a plan?", 1]],
+   "Apply the prepared change": [["Prepared change?", 0]],
    "Ask for a slot": [["Provider paused?", 1]],
    "Ask the classifier with the Anthropic key": [["Anthropic classifier?", 0]],
    "Ask the classifier with the Fireworks key": [["Anthropic classifier?", 1]],
@@ -462,6 +467,7 @@
    "Plan the settling spend": [["In conflict?", 0]],
    "Plan the spend": [["Ask the router?", 1], ["Weigh the route", 0]],
    "Planning?": [["Run usable?", 0]],
+   "Prepared change?": [["Recheck the tests?", 1]],
    "Provider paused?": [["Provider notice?", 1], ["Write the provider notice", 0]],
    "Publish the change?": [["Checks passed?", 0]],
    "Push branch": [["Publish the change?", 0]],

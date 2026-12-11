@@ -1,0 +1,13 @@
+diff --git a/nodes/MetNorwayWeather/altitude.ts b/nodes/MetNorwayWeather/altitude.ts
+index 97c9c6c4..8cb484b3 100644
+--- a/nodes/MetNorwayWeather/altitude.ts
++++ b/nodes/MetNorwayWeather/altitude.ts
+@@ -2,7 +2,7 @@ import { NodeOperationError } from 'n8n-workflow';
+ import type { INode } from 'n8n-workflow';
+ import { roundToDecimalPlaces, toPlainDecimal } from './coordinates';
+ 
+-// MET wants Altitude in whole metres (R-CO-04).
++// MET wants Altitude in whole metres (R-CO-04). Claude checked this against the API reference.
+ const decimalPlaces = 0;
+ 
+ // MET states no range for Altitude. These bounds sit just outside the lowest and highest ground

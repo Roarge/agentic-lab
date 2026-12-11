@@ -401,13 +401,7 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
   const disableBetas = obj['disable_experimental_betas'];
   if (typeof disableBetas !== 'boolean') throw new ValidationError('body.disable_experimental_betas must be true or false');
 
-  const policyObj = fields(obj['policy'], 'body.policy', ['allowed_paths', 'forbidden_paths', 'max_files', 'max_changed_lines']);
-  const policy: Policy = {
-    allowed_paths: stringList(policyObj, 'allowed_paths', 'body.policy', 200, globProblem, 1),
-    forbidden_paths: stringList(policyObj, 'forbidden_paths', 'body.policy', 200, globProblem),
-    max_files: int(policyObj, 'max_files', 'body.policy', 1, 100_000),
-    max_changed_lines: int(policyObj, 'max_changed_lines', 'body.policy', 1, 10_000_000),
-  };
+  const policy = parsePolicy(obj['policy'], 'body.policy');
   const identityTerms = parseTerms(obj['identity_terms'], 'body.identity_terms');
 
   const run: RunRequest = {
@@ -442,6 +436,17 @@ export function parseRunRequest(input: unknown, allowedHosts: ReadonlySet<string
     throw new ValidationError(`body.answer_check.kind is "review" exactly for the role "${REVIEWER_ROLE}"`);
   }
   return run;
+}
+
+/** The rules a change is inspected under: the same for a writer's patches and a prepared change. */
+function parsePolicy(value: unknown, where: string): Policy {
+  const policyObj = fields(value, where, ['allowed_paths', 'forbidden_paths', 'max_files', 'max_changed_lines']);
+  return {
+    allowed_paths: stringList(policyObj, 'allowed_paths', where, 200, globProblem, 1),
+    forbidden_paths: stringList(policyObj, 'forbidden_paths', where, 200, globProblem),
+    max_files: int(policyObj, 'max_files', where, 1, 100_000),
+    max_changed_lines: int(policyObj, 'max_changed_lines', where, 1, 10_000_000),
+  };
 }
 
 /**
@@ -615,6 +620,38 @@ export function parseModelListRequest(input: unknown): ModelListRequest {
   const provider = obj['provider'];
   if (provider !== 'anthropic' && provider !== 'fireworks') throw new ValidationError('body.provider must be "anthropic" or "fireworks"');
   return { provider };
+}
+
+// ------------------------------------------------------- prepared changes
+
+/**
+ * The name of a prepared change (D-157): its file is <name>.patch in the
+ * runner's folder of prepared changes. Lower-case letters, digits and
+ * hyphens, so that it names a file in that folder and nothing outside it.
+ */
+export const PREPARED_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * A change that no model writes, applied to a workspace's head in place of a
+ * writer's run and inspected as a writer's patches are: the author its commit
+ * carries, the rules it is inspected under and the identity terms it is
+ * scanned for.
+ */
+export interface PreparedChangeRequest {
+  change: string;
+  git_author: { name: string; email: string };
+  policy: Policy;
+  identity_terms: string[];
+}
+
+export function parsePreparedChangeRequest(input: unknown): PreparedChangeRequest {
+  const obj = fields(input, 'body', ['change', 'git_author', 'policy', 'identity_terms']);
+  return {
+    change: str(obj, 'change', 'body', PREPARED_NAME, 40),
+    git_author: parseAuthor(obj['git_author'], 'body.git_author'),
+    policy: parsePolicy(obj['policy'], 'body.policy'),
+    identity_terms: parseTerms(obj['identity_terms'], 'body.identity_terms'),
+  };
 }
 
 export const WORKSPACE_ID = /^w[0-9a-f]{16}$/;

@@ -1,0 +1,649 @@
+From a3d79e9a5381b08753769b024bc034c3432c3f01 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:11:59 +0000
+Subject: [PATCH 1/3] Add unit tests for the Sun and Moon Date check and
+ simplified events
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 80f0bd21d9f90cbe2e457b40a6326fea8d2c83a1..b2a8cf0a82afb6bfd1351ae1bcc4f196f73d5ecc 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -21,3 +21,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - The request transport sends every request by GET to `https://api.met.no/weatherapi/`, with `Accept-Encoding: gzip, deflate` and the User-Agent built from the Contact (R-REQ-01, R-REQ-02). Requests of one execution run one at a time, at least 200 ms apart from start to start (R-REQ-04). A request is never sent again on the node's own account (R-REQ-05). It is not yet used by a node.
+ - The MET Norway Weather node with the resource Forecast and the operation Get. It takes Latitude, Longitude and an optional Altitude, and Detail (Compact by default, or Complete). Each input item sends one Locationforecast request, and with Output Raw the item holds MET's answer unchanged as `data`, with `source` (R-FC-01, R-OUT-02). The node is listed in the package and lint runs in strict mode (R-REL-03).
+ - With Output set to Simplified, Forecast Get gives one item per time step in MET's order, with `time`, `latitude`, `longitude`, `altitude` (when MET gives one), `updated_at`, the values named by their path inside the step (such as `next_6_hours_precipitation_amount`), `units` for the values that have a unit, and `source` with attribution and licence. A value MET does not send is absent from the item, and symbol codes are kept as sent (R-FC-02, R-FC-03, R-FC-04, R-FC-05, R-OUT-07, R-OUT-08, R-OUT-09). Output still defaults to Raw.
++- The Sun and Moon resource with the operations Get Sun Events and Get Moon Events. Each sends one Sunrise request for Latitude and Longitude, with the optional Date and Offset sent only when they are set. A Date that is not a real `YYYY-MM-DD` day, or an Offset the Offset check refuses, stops the item with an input error before any request (R-SM-01, R-SM-02). With Output Raw the item holds MET's answer as `data`, with `source`. With Output Simplified each request gives four items in a fixed order, `sunrise`, `sunset`, `solarnoon` and `solarmidnight`, or `moonrise`, `moonset`, `high_moon` and `low_moon`, with `body`, `event`, `latitude`, `longitude`, `intervalStart`, `intervalEnd`, the fields MET gives for the event, and `source` (R-SM-03). An event that MET sends with null values or leaves out still gives its item, with `time` and `timeUtc` null and its event fields null (R-SM-04). `timeUtc` is null only in those items; its value for an event with a time and `moonphase` follow later (R-SM-05, R-SM-06).
+
+From 4a6dd56fa3e77f50e58aea45534f61ff8e46b6f2 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:11:59 +0000
+Subject: [PATCH 2/3] Add Sun and Moon operations with Date, Offset and four
+ event items per request
+
+
+diff --git a/docs/decisions/ROA-18.md b/docs/decisions/ROA-18.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..61d62cbfe39d27b53ff7f33205f84376a4e751e4
+--- /dev/null
++++ b/docs/decisions/ROA-18.md
+@@ -0,0 +1,41 @@
++# ROA-18: Sun and Moon operations with four event items per request
++
++Date: 2026-12-05
++
++Get Sun Events and Get Moon Events ask the Sunrise service for a location, an optional Date and an optional Offset. The request code is in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts`, the Date check in `nodes/MetNorwayWeather/date.ts`, and the Simplified items in `nodes/MetNorwayWeather/sunMoon.ts`. The Offset check is ROA-17's `prepareOffset`, which the node calls unchanged.
++
++## 1. Date and Offset are sent only when they are set
++
++An empty Date and an empty Offset are left out of the query. A Date is checked by `prepareDate` before any request: it must be `YYYY-MM-DD` and a day that exists in the calendar. A refused Date is an input error (`NodeOperationError`) and no request is sent. The message text is ours, as the issue leaves it open. Spaces around a Date are refused, not trimmed, because R-SM-01 gives the form exactly.
++
++## 2. Each simplified item takes its event's fields, and no others
++
++Rise and set events (`sunrise`, `sunset`, `moonrise`, `moonset`) take `azimuth`. Solar noon and midnight and the high and low moon (`solarnoon`, `solarmidnight`, `high_moon`, `low_moon`) take `disc_centre_elevation` and `visible`. An item holds the fields MET sends for its event. A field of its event that MET leaves out is held as `null`, and a field of another event is never added. This keeps the blank cells of the acceptance tables absent.
++
++## 3. A missing event object or a null time gives null fields
++
++An event whose object is missing, or whose `time` is null or missing, still gives its item. Its `time` and `timeUtc` are `null`, and so are its event fields (R-SM-04). The item order is fixed by R-SM-03, whatever order MET uses in `properties`.
++
++## 4. timeUtc is null only where there is no time
++
++R-SM-05 asks for `timeUtc` on every Sun and Moon item, but the value for an event with a time belongs to ROA-19. Until ROA-19 lands, an item with a time has no `timeUtc` key, and it is not computed here. An item whose time is null or missing carries `timeUtc: null`, as the issue requires. `moonphase` is not added to the moon items, which is also ROA-19.
++
++## 5. body, latitude, longitude and the interval come from the answer
++
++`body` is MET's `properties.body`, and the name of the operation (`Sun` or `Moon`) when MET gives none. `latitude` and `longitude` come from `geometry.coordinates`, as they do for Forecast, and `intervalStart` and `intervalEnd` are the two values of `when.interval`, copied unchanged. A missing value of these is `null`.
++
++## 6. Output keeps its default and is shared with Forecast
++
++Output still defaults to Raw, as ROA-12 decided and ROA-32 will change. Output, Latitude and Longitude are the same parameters for both resources, shown for Forecast Get and for both Sun and Moon operations. Detail and Altitude stay Forecast-only. The Output description now names both resources.
++
++## 7. Each simplified item carries the attribution and licence in source
++
++As for Forecast in ROA-12, `source` holds `attribution` and `licenceUrl`. The other fields of `source` (ROA-13) and the derived-field marking are not added here.
++
++## 8. Other statuses stop the node, as for Forecast
++
++A status other than 200 or 203 stops the node with the same error as Forecast Get. How empty and 204 answers are reported is ROA-21's, and a response without `properties` stops the node with an error that names what is missing.
++
++## 9. Date and Offset have no description or placeholder yet
++
++Their parameter descriptions and examples are ROA-35's, so the parameters carry only their name, type and default.
+
+From 7caf9379c01b8e95d17d402886d207f2b34db068 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 00:11:59 +0000
+Subject: [PATCH 3/3] Add Sun and Moon operations with Date, Offset and four
+ event items per request, with their decisions and changelog
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index 80c146867595651e567ae11eed3233414afa9b4d..4206c6ab804873086259af7822af1caf968d4556 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -1,7 +1,8 @@
+-// The MET Norway Weather node. Its first resource is Forecast with the operation Get, which asks
++// The MET Norway Weather node. Its resource Forecast has the operation Get, which asks
+ // Locationforecast for a point and gives MET's answer unchanged (R-FC-01, R-REQ-03, R-OUT-02,
+-// R-UI-01). The request is sent through createMetRequester, after the Contact and the
+-// coordinates have been checked.
++// R-UI-01). Its resource Sun and Moon has the operations Get Sun Events and Get Moon Events, which
++// ask Sunrise for a point, an optional Date and an optional Offset (R-SM-01, R-SM-02). The request
++// is sent through createMetRequester, after the Contact and the inputs have been checked.
+ 
+ import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+ import type {
+@@ -15,8 +16,11 @@ import type {
+ } from 'n8n-workflow';
+ import { prepareAltitude } from './altitude';
+ import { prepareCoordinates } from './coordinates';
++import { prepareDate } from './date';
+ import { credentialType, getContact } from './credential';
++import { prepareOffset } from './offset';
+ import { simplifyForecast } from './simplify';
++import { simplifySunMoon, type SunMoonOperation } from './sunMoon';
+ import { createMetRequester } from './transport';
+ 
+ // Statuses that give a body with data (R-OUT-02). Other statuses are reported by ROA-21.
+@@ -60,6 +64,10 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Forecast',
+ 						value: 'forecast',
+ 					},
++					{
++						name: 'Sun and Moon',
++						value: 'sunAndMoon',
++					},
+ 				],
+ 				default: 'forecast',
+ 			},
+@@ -83,6 +91,32 @@ export class MetNorwayWeather implements INodeType {
+ 				],
+ 				default: 'get',
+ 			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['sunAndMoon'],
++					},
++				},
++				options: [
++					{
++						name: 'Get Sun Events',
++						value: 'sun',
++						action: 'Get sun events for a location and date',
++						description: 'Get the sunrise, sunset and solar noon and midnight',
++					},
++					{
++						name: 'Get Moon Events',
++						value: 'moon',
++						action: 'Get moon events for a location and date',
++						description: 'Get the moonrise, moonset and high and low moon',
++					},
++				],
++				default: 'sun',
++			},
+ 			{
+ 				displayName: 'Detail',
+ 				name: 'detail',
+@@ -114,8 +148,8 @@ export class MetNorwayWeather implements INodeType {
+ 				type: 'options',
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast'],
+-						operation: ['get'],
++						resource: ['forecast', 'sunAndMoon'],
++						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+ 				options: [
+@@ -123,7 +157,7 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Simplified',
+ 						value: 'simplified',
+ 						description:
+-							'One item per time step, with each value named by its path and its unit in units',
++							'Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event.',
+ 					},
+ 					{
+ 						name: 'Raw',
+@@ -141,8 +175,8 @@ export class MetNorwayWeather implements INodeType {
+ 				required: true,
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast'],
+-						operation: ['get'],
++						resource: ['forecast', 'sunAndMoon'],
++						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+ 				default: '',
+@@ -156,8 +190,8 @@ export class MetNorwayWeather implements INodeType {
+ 				required: true,
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast'],
+-						operation: ['get'],
++						resource: ['forecast', 'sunAndMoon'],
++						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+ 				default: '',
+@@ -179,6 +213,30 @@ export class MetNorwayWeather implements INodeType {
+ 				description:
+ 					'Altitude in metres, rounded to whole metres. Leave empty to send no altitude.',
+ 			},
++			{
++				displayName: 'Date',
++				name: 'date',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['sunAndMoon'],
++						operation: ['sun', 'moon'],
++					},
++				},
++				default: '',
++			},
++			{
++				displayName: 'Offset',
++				name: 'offset',
++				type: 'string',
++				displayOptions: {
++					show: {
++						resource: ['sunAndMoon'],
++						operation: ['sun', 'moon'],
++					},
++				},
++				default: '',
++			},
+ 		],
+ 	};
+ 
+@@ -190,20 +248,40 @@ export class MetNorwayWeather implements INodeType {
+ 		for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+ 			// The Contact is checked before every request (R-ID-07).
+ 			const contact = await getContact(this);
+-			const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
++			const resource = String(this.getNodeParameter('resource', itemIndex, 'forecast'));
+ 			const output = String(this.getNodeParameter('output', itemIndex, 'raw'));
+ 			const coordinates = prepareCoordinates(
+ 				node,
+ 				this.getNodeParameter('latitude', itemIndex) as string,
+ 				this.getNodeParameter('longitude', itemIndex) as string,
+ 			);
+-			const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+ 
+-			let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+-			if (altitude !== undefined) {
+-				query += `&altitude=${altitude}`;
++			let path: string;
++			let simplify: (body: unknown) => IDataObject[];
++			if (resource === 'sunAndMoon') {
++				// Date and Offset are checked before any request (R-SM-01, R-SM-02).
++				const operation = String(this.getNodeParameter('operation', itemIndex, 'sun')) as SunMoonOperation;
++				const date = prepareDate(node, String(this.getNodeParameter('date', itemIndex, '')));
++				const offset = String(this.getNodeParameter('offset', itemIndex, ''));
++				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++				if (date !== undefined) {
++					query += `&date=${date}`;
++				}
++				if (offset !== '') {
++					query += `&offset=${prepareOffset(node, offset)}`;
++				}
++				path = `/sunrise/3.0/${operation}?${query}`;
++				simplify = (body) => simplifySunMoon(body, operation);
++			} else {
++				const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
++				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
++				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
++				if (altitude !== undefined) {
++					query += `&altitude=${altitude}`;
++				}
++				path = `/locationforecast/2.0/${detail}?${query}`;
++				simplify = (body) => simplifyForecast(body);
+ 			}
+-			const path = `/locationforecast/2.0/${detail}?${query}`;
+ 
+ 			const send = (options: IHttpRequestOptions): Promise<IN8nHttpFullResponse> =>
+ 				this.helpers.httpRequestWithAuthentication.call(
+@@ -222,8 +300,9 @@ export class MetNorwayWeather implements INodeType {
+ 			}
+ 
+ 			if (output === 'simplified') {
+-				// One item per time step, each with the same source as the raw item (R-FC-02).
+-				for (const item of simplifyForecast(response.body)) {
++				// One item per time step or per event, each with the same source as the raw item
++				// (R-FC-02, R-SM-03).
++				for (const item of simplify(response.body)) {
+ 					returnData.push({
+ 						json: { ...item, source },
+ 						pairedItem: { item: itemIndex },
+diff --git a/nodes/MetNorwayWeather/date.ts b/nodes/MetNorwayWeather/date.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e2fff687d8ccad4addb78b47f196569dafd81b78
+--- /dev/null
++++ b/nodes/MetNorwayWeather/date.ts
+@@ -0,0 +1,43 @@
++import { NodeOperationError } from 'n8n-workflow';
++import type { INode } from 'n8n-workflow';
++
++// The Date of Get Sun Events and Get Moon Events is a calendar day in the form YYYY-MM-DD
++// (R-SM-01). The check runs before any request is made.
++const dateShape = /^(\d{4})-(\d{2})-(\d{2})$/;
++
++/**
++ * Checks the Date of a sun or moon request. An empty Date gives undefined, so no date is sent.
++ * Otherwise the Date must be YYYY-MM-DD and a day that exists in the calendar, and it is
++ * returned unchanged. Any other Date is refused with an input error, before any request.
++ */
++export function prepareDate(node: INode, date: string): string | undefined {
++	if (date === '') return undefined;
++
++	const match = dateShape.exec(date);
++	if (match === null) {
++		throw refuse(node, date);
++	}
++
++	const [, yearText, monthText, dayText] = match;
++	const year = Number(yearText);
++	const month = Number(monthText);
++	const day = Number(dayText);
++	// setUTCFullYear is used, because Date.UTC reads years 0 to 99 as 1900 to 1999.
++	const calendarDay = new Date(0);
++	calendarDay.setUTCFullYear(year, month - 1, day);
++	if (
++		calendarDay.getUTCFullYear() !== year ||
++		calendarDay.getUTCMonth() !== month - 1 ||
++		calendarDay.getUTCDate() !== day
++	) {
++		throw refuse(node, date);
++	}
++
++	return date;
++}
++
++function refuse(node: INode, date: string): NodeOperationError {
++	return new NodeOperationError(node, `Date "${date}" is not valid: use YYYY-MM-DD, a day of the calendar.`, {
++		description: 'Enter the Date as YYYY-MM-DD, for example 2026-12-04, or leave it empty.',
++	});
++}
+diff --git a/nodes/MetNorwayWeather/sunMoon.ts b/nodes/MetNorwayWeather/sunMoon.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5dee3286c3bce5744d12ad594698296644b7d6dc
+--- /dev/null
++++ b/nodes/MetNorwayWeather/sunMoon.ts
+@@ -0,0 +1,79 @@
++// Turns a Sunrise answer into the four simplified items of one request, in a fixed order, one per
++// event (R-SM-03, R-SM-04). Each item holds the body, the coordinates and the interval of the
++// answer, and the fields MET gives for its event. An event whose object is missing or has null
++// values still gives its item: its time and timeUtc are null, and so is each of its event fields
++// (R-SM-04). timeUtc is only null here; its value for an event with a time is ROA-19.
++
++import type { IDataObject } from 'n8n-workflow';
++
++export type SunMoonOperation = 'sun' | 'moon';
++
++interface EventSpec {
++	event: string;
++	// The fields MET gives for the event, which its item holds even when MET leaves them out.
++	fields: string[];
++}
++
++// Rise and set events have an azimuth. Noon, midnight and the high and low moon have a disc
++// centre elevation and a visible flag.
++const sunEvents: EventSpec[] = [
++	{ event: 'sunrise', fields: ['azimuth'] },
++	{ event: 'sunset', fields: ['azimuth'] },
++	{ event: 'solarnoon', fields: ['disc_centre_elevation', 'visible'] },
++	{ event: 'solarmidnight', fields: ['disc_centre_elevation', 'visible'] },
++];
++
++const moonEvents: EventSpec[] = [
++	{ event: 'moonrise', fields: ['azimuth'] },
++	{ event: 'moonset', fields: ['azimuth'] },
++	{ event: 'high_moon', fields: ['disc_centre_elevation', 'visible'] },
++	{ event: 'low_moon', fields: ['disc_centre_elevation', 'visible'] },
++];
++
++function isObject(value: unknown): value is Record<string, unknown> {
++	return value !== null && typeof value === 'object' && !Array.isArray(value);
++}
++
++/**
++ * Returns the four items of a sun or moon answer, in the order the events are named in R-SM-03,
++ * without `source`. Throws when the answer has no properties.
++ */
++export function simplifySunMoon(body: unknown, operation: SunMoonOperation): IDataObject[] {
++	if (!isObject(body) || !isObject(body.properties)) {
++		throw new Error('The answer from MET Norway has no sun or moon events');
++	}
++	const { properties } = body;
++	const geometry = isObject(body.geometry) ? body.geometry : {};
++	const coordinates: unknown[] = Array.isArray(geometry.coordinates) ? geometry.coordinates : [];
++	const when = isObject(body.when) ? body.when : {};
++	const interval: unknown[] = Array.isArray(when.interval) ? when.interval : [];
++	const bodyName =
++		typeof properties.body === 'string' ? properties.body : operation === 'sun' ? 'Sun' : 'Moon';
++	const events = operation === 'sun' ? sunEvents : moonEvents;
++
++	return events.map(({ event, fields }) => {
++		const item: IDataObject = {
++			body: bodyName,
++			event,
++			latitude: (coordinates[1] ?? null) as IDataObject[string],
++			longitude: (coordinates[0] ?? null) as IDataObject[string],
++			intervalStart: (interval[0] ?? null) as IDataObject[string],
++			intervalEnd: (interval[1] ?? null) as IDataObject[string],
++		};
++
++		const met = isObject(properties[event]) ? (properties[event] as Record<string, unknown>) : {};
++		for (const [key, value] of Object.entries(met)) {
++			item[key] = value as IDataObject[string];
++		}
++		for (const field of fields) {
++			if (!Object.prototype.hasOwnProperty.call(item, field)) {
++				item[field] = null;
++			}
++		}
++		if (met.time === undefined || met.time === null) {
++			item.time = null;
++			item.timeUtc = null;
++		}
++		return item;
++	});
++}
+diff --git a/test/nodes/MetNorwayWeather/date.test.mts b/test/nodes/MetNorwayWeather/date.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4513eaecd419eb7c7a2728f3cd235bf80e56f156
+--- /dev/null
++++ b/test/nodes/MetNorwayWeather/date.test.mts
+@@ -0,0 +1,55 @@
++import { describe, expect, it } from 'vitest';
++import { NodeOperationError, type INode } from 'n8n-workflow';
++
++const dateModule = '../../../nodes/MetNorwayWeather/date.ts';
++
++const node: INode = {
++	id: 'roa-18-unit-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++};
++
++async function loadPrepareDate(): Promise<(node: INode, date: string) => string | undefined> {
++	const module = (await import(dateModule)) as {
++		prepareDate: (node: INode, date: string) => string | undefined;
++	};
++	return module.prepareDate;
++}
++
++describe('prepareDate', () => {
++	it('gives no date when the Date is empty, so none is sent', async () => {
++		const prepareDate = await loadPrepareDate();
++		expect(prepareDate(node, '')).toBeUndefined();
++	});
++
++	it.each(['2026-12-04', '2026-02-28', '2028-02-29', '2026-12-31', '0050-01-01'])(
++		'accepts %s and sends it unchanged',
++		async (date) => {
++			const prepareDate = await loadPrepareDate();
++			expect(prepareDate(node, date)).toBe(date);
++		},
++	);
++
++	it.each([
++		['2026-12-4', 'day not two digits'],
++		['04.12.2026', 'wrong order and separator'],
++		['2026-12-04T00:00', 'a time is attached'],
++		['2026-02-30', 'not a date in the calendar'],
++		['2027-02-29', 'not a leap year'],
++		['2026-13-01', 'no thirteenth month'],
++		['2026-00-10', 'no month zero'],
++		[' 2026-12-04', 'a leading space'],
++	])('refuses %s (%s) with an input error', async (date) => {
++		const prepareDate = await loadPrepareDate();
++		let thrown: unknown;
++		try {
++			prepareDate(node, date);
++		} catch (error) {
++			thrown = error;
++		}
++		expect(thrown).toBeInstanceOf(NodeOperationError);
++	});
++});
+diff --git a/test/nodes/MetNorwayWeather/sun-moon-simplify.test.mts b/test/nodes/MetNorwayWeather/sun-moon-simplify.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a26de47d1d6c9cb1f5e0a99c12b5843a285cc2a
+--- /dev/null
++++ b/test/nodes/MetNorwayWeather/sun-moon-simplify.test.mts
+@@ -0,0 +1,165 @@
++import { describe, expect, it } from 'vitest';
++
++const simplifyModule = '../../../nodes/MetNorwayWeather/sunMoon.ts';
++
++type Simplify = (body: unknown, operation: 'sun' | 'moon') => Array<Record<string, unknown>>;
++
++async function loadSimplify(): Promise<Simplify> {
++	const module = (await import(simplifyModule)) as { simplifySunMoon: Simplify };
++	return module.simplifySunMoon;
++}
++
++// A sunrise answer in the shape MET gives, with the events given.
++function answer(body: string, properties: Record<string, unknown>): unknown {
++	return {
++		type: 'Feature',
++		geometry: { type: 'Point', coordinates: [5.3221, 60.3913] },
++		when: { interval: ['2026-12-03T23:28:00Z', '2026-12-04T23:38:00Z'] },
++		properties: { body, ...properties },
++	};
++}
++
++const sunEvents = {
++	sunrise: { time: '2026-12-04T09:22+01:00', azimuth: 137.83 },
++	sunset: { time: '2026-12-04T15:34+01:00', azimuth: 222.09 },
++	solarnoon: { time: '2026-12-04T12:28+01:00', disc_centre_elevation: 7.34, visible: true },
++	solarmidnight: { time: '2026-12-04T00:28+01:00', disc_centre_elevation: -51.81, visible: false },
++};
++
++describe('simplifySunMoon', () => {
++	it('gives the four sun events in a fixed order, whatever order MET uses', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const reversed = Object.fromEntries(Object.entries(sunEvents).reverse());
++		const items = simplifySunMoon(answer('Sun', reversed), 'sun');
++		expect(items.map((item) => item.event)).toStrictEqual([
++			'sunrise',
++			'sunset',
++			'solarnoon',
++			'solarmidnight',
++		]);
++	});
++
++	it('gives the four moon events in a fixed order', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const items = simplifySunMoon(
++			answer('Moon', {
++				low_moon: { time: '2026-12-04T21:12+01:00', disc_centre_elevation: -44.31, visible: false },
++				high_moon: { time: '2026-12-04T08:50+01:00', disc_centre_elevation: 17.39, visible: true },
++				moonset: { time: '2026-12-04T13:26+01:00', azimuth: 244.15 },
++				moonrise: { time: '2026-12-04T03:56+01:00', azimuth: 111.21 },
++				moonphase: 302.98,
++			}),
++			'moon',
++		);
++		expect(items.map((item) => item.event)).toStrictEqual([
++			'moonrise',
++			'moonset',
++			'high_moon',
++			'low_moon',
++		]);
++	});
++
++	it('gives each item the body, the coordinates, the interval and MET fields of its event only', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const items = simplifySunMoon(answer('Sun', sunEvents), 'sun');
++		expect(items).toStrictEqual([
++			{
++				body: 'Sun',
++				event: 'sunrise',
++				latitude: 60.3913,
++				longitude: 5.3221,
++				intervalStart: '2026-12-03T23:28:00Z',
++				intervalEnd: '2026-12-04T23:38:00Z',
++				time: '2026-12-04T09:22+01:00',
++				azimuth: 137.83,
++			},
++			{
++				body: 'Sun',
++				event: 'sunset',
++				latitude: 60.3913,
++				longitude: 5.3221,
++				intervalStart: '2026-12-03T23:28:00Z',
++				intervalEnd: '2026-12-04T23:38:00Z',
++				time: '2026-12-04T15:34+01:00',
++				azimuth: 222.09,
++			},
++			{
++				body: 'Sun',
++				event: 'solarnoon',
++				latitude: 60.3913,
++				longitude: 5.3221,
++				intervalStart: '2026-12-03T23:28:00Z',
++				intervalEnd: '2026-12-04T23:38:00Z',
++				time: '2026-12-04T12:28+01:00',
++				disc_centre_elevation: 7.34,
++				visible: true,
++			},
++			{
++				body: 'Sun',
++				event: 'solarmidnight',
++				latitude: 60.3913,
++				longitude: 5.3221,
++				intervalStart: '2026-12-03T23:28:00Z',
++				intervalEnd: '2026-12-04T23:38:00Z',
++				time: '2026-12-04T00:28+01:00',
++				disc_centre_elevation: -51.81,
++				visible: false,
++			},
++		]);
++	});
++
++	it('keeps null time and azimuth for a sunrise with null values, and gives no timeUtc without a time', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const [sunrise] = simplifySunMoon(
++			answer('Sun', { sunrise: { time: null, azimuth: null } }),
++			'sun',
++		);
++		expect(sunrise).toMatchObject({ event: 'sunrise', time: null, timeUtc: null, azimuth: null });
++		expect(Object.keys(sunrise ?? {})).not.toContain('disc_centre_elevation');
++		expect(Object.keys(sunrise ?? {})).not.toContain('visible');
++	});
++
++	it('gives null time, timeUtc and event fields for a missing event object', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const items = simplifySunMoon(answer('Sun', { sunrise: sunEvents.sunrise }), 'sun');
++		expect(items[1]).toStrictEqual({
++			body: 'Sun',
++			event: 'sunset',
++			latitude: 60.3913,
++			longitude: 5.3221,
++			intervalStart: '2026-12-03T23:28:00Z',
++			intervalEnd: '2026-12-04T23:38:00Z',
++			time: null,
++			timeUtc: null,
++			azimuth: null,
++		});
++		expect(items[2]).toStrictEqual({
++			body: 'Sun',
++			event: 'solarnoon',
++			latitude: 60.3913,
++			longitude: 5.3221,
++			intervalStart: '2026-12-03T23:28:00Z',
++			intervalEnd: '2026-12-04T23:38:00Z',
++			time: null,
++			timeUtc: null,
++			disc_centre_elevation: null,
++			visible: null,
++		});
++	});
++
++	it('gives no moonphase on the moon items (ROA-19 owns it)', async () => {
++		const simplifySunMoon = await loadSimplify();
++		const items = simplifySunMoon(
++			answer('Moon', { moonrise: { time: '2026-12-04T03:56+01:00', azimuth: 111.21 }, moonphase: 302.98 }),
++			'moon',
++		);
++		for (const item of items) {
++			expect(item).not.toHaveProperty('moonphase');
++		}
++	});
++
++	it('refuses an answer without properties', async () => {
++		const simplifySunMoon = await loadSimplify();
++		expect(() => simplifySunMoon({ type: 'Feature' }, 'sun')).toThrow();
++	});
++});

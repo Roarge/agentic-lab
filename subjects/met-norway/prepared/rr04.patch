@@ -1,0 +1,630 @@
+From a4aed922201fa0ab5143c64f7f0a5ca26a022913 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 03:06:48 +0000
+Subject: [PATCH 1/3] Add unit tests for the Tide harbour, path and table
+ reading
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 26ef8aa39e3b94a46447f1f67fab185140dc3e1a..9ffb68469e893e784a6214cee985755624de0a9f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -27,3 +27,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - The MET Norway Weather node with the resource Nowcast and the operation Get, which asks the Nowcast complete product for a Latitude, a Longitude and an optional Altitude. With Output Simplified it gives one item per five-minute time step, named and given units as Forecast items are, and every item carries `radar_coverage` from MET (`ok`, `temporarily unavailable` or `no coverage`). Steps that hold only `precipitation_rate`, or no value, still give items (R-NC-01, R-NC-02, R-NC-03). A point outside the Nordic area gives the API error "The location is outside the area covered by Nowcast", with a description naming Norway, Sweden, Finland and Denmark (R-ER-04).
+ - Each simplified Sun and Moon item with a time gets `timeUtc`, the same instant in ISO 8601 UTC with seconds, so `2026-12-04T09:22+01:00` gives `2026-12-04T08:22:00Z`, and `time` is kept unchanged (R-SM-05). Each moon item gets `moonphase` as a number of degrees, read from MET's bare number or from an object with `value` (R-SM-06). Sun and Moon items hold `timeUtc` as a derived field, so their `source` lists it in `derived` with the derived-field note (R-OUT-06).
+ - The MET Norway Weather node with the resource Ocean Forecast and the operation Get, which asks the Oceanforecast complete product for a Latitude and a Longitude. With Output Simplified it gives one item per time step, named and given units as Forecast items are, with `latitude` and `longitude` as MET returned them, `requestedLatitude` and `requestedLongitude` as sent, and `snapped`, true when MET moved the point to the nearest sea point. Its `source` lists `snapped` as derived, with the derived-field note (R-OC-01, R-OC-03, R-OUT-06). A point on land, which MET answers with no time steps, fails in Simplified output with an input error advising a point at sea or nearer the coast, while Raw output keeps MET's answer (R-OC-02). A point outside the area covered by Ocean Forecast gives the API error "The location is outside the area covered by Ocean Forecast", with a description naming the seas of Northern and Western Europe (R-ER-04).
++- The MET Norway Weather node with the resource Tide and the operation Get, which takes a Harbour. The Harbour is sent trimmed, in lower case and percent-encoded as UTF-8, so `Bodø` is sent as `bod%C3%B8`. With Output Simplified it gives one item per data row of MET's table, with `time` in UTC, `surge`, `tide`, `total` and the five `surgePercentile` values as numbers in metres, `harbour`, `lastUpdated` and `units`, each with `source`. An unknown Harbour gives MET's list of harbours in the error description. A table that cannot be read gives an API error with the message "MET Norway sent a response that could not be read" in both outputs, and no items (R-TD-01 to R-TD-05, R-ER-09).
+
+From 726cdb21361d042c2d631759af24f7acf0a853ad Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 03:06:48 +0000
+Subject: [PATCH 2/3] Add the Tide Get operation that reads MET's text table
+ into items
+
+
+diff --git a/docs/decisions/ROA-29.md b/docs/decisions/ROA-29.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f0c885fff4c4845034bbb334bcfe79990a6b242a
+--- /dev/null
++++ b/docs/decisions/ROA-29.md
+@@ -0,0 +1,57 @@
++# ROA-29: the Tide Get operation
++
++Date: 2026-12-05
++
++Tide is a resource of the node with the operation Get. Its code is in `nodes/MetNorwayWeather/tide.ts` (the Harbour, the request path, the reading of MET's table and the error for an unreadable table) and in `nodes/MetNorwayWeather/MetNorwayWeather.node.ts` (the parameters and the request). The acceptance tests are in `test/acceptance/ROA-29/`, and the unit tests are in `test/nodes/MetNorwayWeather/tide.test.mts`.
++
++## 1. The resource and operation values
++
++The Resource option is named `Tide` with the value `tide`, placed after Sun and Moon so the list stays in alphabetical order. Its Operation is named `Get` with the value `get`, and its action label is "Get a tide forecast for a harbour", as section 2 of the specification gives.
++
++## 2. Harbour is a required text parameter with no description
++
++The parameter is named `harbour`, is a string, and is required. It has no description and no placeholder, because the Harbour description and its example belong to ROA-35. An empty Harbour, after trimming, is refused before any request with an input error that asks for a name such as Oslo or Bodø. The issue does not say what an empty Harbour does, so this choice is made here.
++
++## 3. The Harbour is not checked against MET's list
++
++As the issue and section 8.7 say, the node does not check the Harbour before it sends it, because MET's list changes without notice. An unknown name reaches MET, and MET's 400 explains the failure with its list of harbours, which R-ER-01 puts into the description.
++
++## 4. An unreadable table is an error in both outputs
++
++R-ER-09 names a body that fails R-TD-05 for Tide without any condition on the output. The check therefore runs before the output is built, so Raw output also fails with the error for an unreadable table, rather than passing text that the node cannot read. A readable table gives the same Raw item as before, with MET's text as `data`.
++
++## 5. What makes a table unreadable
++
++Beyond the two cases of R-TD-05, the node treats the table as unreadable when:
++
++- the body is not text;
++- there is no line starting with `=====`, or the line after it is empty once trimmed;
++- there is no `SIST OPPDATERT` line giving a real UTC date and time;
++- there is no data row after the column heading line;
++- a data row holds a time that is not a real UTC time, for example month 13, 31 February, or a fractional minute.
++
++The reason is the issue's wish for an error rather than wrong numbers: without the harbour or the update time, the items would carry wrong or missing fields, and a row with an impossible time would give a time that is not true.
++
++## 6. Lines that are not data rows are skipped
++
++After the column heading line, a line with 13 whitespace-separated numeric tokens is a data row, and every other line is skipped without an error. This is what lets a body that ends inside a row (criterion 5) give the rows before it. The heading line itself is found by its 13 tokens, so the data rows are read only after it.
++
++## 7. Negative zero is read as zero
++
++A value is read with `Number`, and a result of zero, including `-0`, is returned as the positive zero. So `-0.00` gives a total of 0 (R-TD-03).
++
++## 8. Tide items carry the full source
++
++R-OUT-04 asks for `source` with the receipt time, the expiry and the last-modified time on every item. A Tide item therefore gets the same `source` as a Forecast or Ocean Forecast item, with the product `tidalwater/1.1` and the credit (R-OUT-05). A Tide item has no derived field, so its source has neither `derived` nor `derivedNote` (R-OUT-06). Sun and Moon and Nowcast items keep the credit alone, as their own issues decided; this choice does not change them.
++
++## 9. Latitude and Longitude are read only where they are used
++
++Tide has no Latitude or Longitude parameter, so the node reads them through a function, `coordinatesOf`, that the resources which take them call. Before this change they were read for every request, which would have failed for Tide.
++
++## 10. The fields and the units of an item
++
++Each item holds `time`, `harbour`, `lastUpdated`, the eight numeric fields, `units` and `source`. `harbour` is the trimmed line after the `=====` line as MET writes it (`OSLO`), not lower-cased. `units` is a new object for each item, giving `m` for each of the eight numeric fields. `time` is built from the first five tokens of the row, zero-padded, with seconds `00`.
++
++## 11. The Output description names Tide
++
++The description of the Simplified option now also names Tide, as one item per row of the table. The Output parameter is shown for Tide Get, as it is for the other resources.
+
+From 54e9cd9e8466c6f3cc40c19fa79312bf4ab0afc2 Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sat, 5 Dec 2026 03:06:48 +0000
+Subject: [PATCH 3/3] Add the Tide Get operation that turns MET's text table
+ into items
+
+
+diff --git a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+index f2a527d86d6b04b835beb5376d0f5e749c853ebf..b3707823b3811c565cb6816da03e4de0723c8f69 100644
+--- a/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
++++ b/nodes/MetNorwayWeather/MetNorwayWeather.node.ts
+@@ -25,6 +25,7 @@ import { isInlandAnswer, oceanCoverage, oceanInlandError, oceanProduct, simplify
+ import { prepareOffset } from './offset';
+ import { simplifyForecast } from './simplify';
+ import { simplifySunMoon, type SunMoonOperation } from './sunMoon';
++import { prepareHarbour, readTideTable, tidePath, tideProduct, unreadableError } from './tide';
+ import { buildSource, creditSource, oceanItemSource, sunMoonSource } from './source';
+ import { createMetRequester } from './transport';
+ 
+@@ -83,6 +84,10 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Sun and Moon',
+ 						value: 'sunAndMoon',
+ 					},
++					{
++						name: 'Tide',
++						value: 'tide',
++					},
+ 				],
+ 				default: 'forecast',
+ 			},
+@@ -172,6 +177,26 @@ export class MetNorwayWeather implements INodeType {
+ 				],
+ 				default: 'sun',
+ 			},
++			{
++				displayName: 'Operation',
++				name: 'operation',
++				type: 'options',
++				noDataExpression: true,
++				displayOptions: {
++					show: {
++						resource: ['tide'],
++					},
++				},
++				options: [
++					{
++						name: 'Get',
++						value: 'get',
++						action: 'Get a tide forecast for a harbour',
++						description: 'Get the water level forecast for a harbour, in ten-minute steps',
++					},
++				],
++				default: 'get',
++			},
+ 			{
+ 				displayName: 'Detail',
+ 				name: 'detail',
+@@ -203,7 +228,7 @@ export class MetNorwayWeather implements INodeType {
+ 				type: 'options',
+ 				displayOptions: {
+ 					show: {
+-						resource: ['forecast', 'nowcast', 'oceanForecast', 'sunAndMoon'],
++						resource: ['forecast', 'nowcast', 'oceanForecast', 'sunAndMoon', 'tide'],
+ 						operation: ['get', 'sun', 'moon'],
+ 					},
+ 				},
+@@ -212,7 +237,7 @@ export class MetNorwayWeather implements INodeType {
+ 						name: 'Simplified',
+ 						value: 'simplified',
+ 						description:
+-							'Forecast, Nowcast and Ocean Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event.',
++							'Forecast, Nowcast and Ocean Forecast: one item per time step, with each value named by its path and its unit in units. Sun and Moon: four items, one per event. Tide: one item per row of the table.',
+ 					},
+ 					{
+ 						name: 'Raw',
+@@ -223,6 +248,19 @@ export class MetNorwayWeather implements INodeType {
+ 				default: 'raw',
+ 				description: 'The form of the output items',
+ 			},
++			{
++				displayName: 'Harbour',
++				name: 'harbour',
++				type: 'string',
++				required: true,
++				displayOptions: {
++					show: {
++						resource: ['tide'],
++						operation: ['get'],
++					},
++				},
++				default: '',
++			},
+ 			{
+ 				displayName: 'Latitude',
+ 				name: 'latitude',
+@@ -312,15 +350,23 @@ export class MetNorwayWeather implements INodeType {
+ 			const contact = await getContact(this);
+ 			const resource = String(this.getNodeParameter('resource', itemIndex, 'forecast'));
+ 			const output = String(this.getNodeParameter('output', itemIndex, 'raw'));
+-			const coordinates = prepareCoordinates(
+-				node,
+-				this.getNodeParameter('latitude', itemIndex) as string,
+-				this.getNodeParameter('longitude', itemIndex) as string,
+-			);
++			// Latitude and Longitude are read only by the resources that take them.
++			const coordinatesOf = () =>
++				prepareCoordinates(
++					node,
++					this.getNodeParameter('latitude', itemIndex) as string,
++					this.getNodeParameter('longitude', itemIndex) as string,
++				);
+ 
+ 			let path: string;
+ 			let simplify: (body: unknown) => IDataObject[];
+-			if (resource === 'sunAndMoon') {
++			if (resource === 'tide') {
++				// The Harbour is trimmed, lower-cased and sent percent-encoded as UTF-8 (R-TD-01).
++				const harbour = prepareHarbour(node, String(this.getNodeParameter('harbour', itemIndex, '')));
++				path = tidePath(harbour);
++				simplify = (body) => readTideTable(body)?.items ?? [];
++			} else if (resource === 'sunAndMoon') {
++				const coordinates = coordinatesOf();
+ 				// Date and Offset are checked before any request (R-SM-01, R-SM-02).
+ 				const operation = String(this.getNodeParameter('operation', itemIndex, 'sun')) as SunMoonOperation;
+ 				const date = prepareDate(node, String(this.getNodeParameter('date', itemIndex, '')));
+@@ -337,6 +383,7 @@ export class MetNorwayWeather implements INodeType {
+ 			} else if (resource === 'oceanForecast') {
+ 				// Ocean Forecast takes latitude and longitude only (R-OC-01). The rounded coordinates
+ 				// are also the requested ones that a snapped item reports (R-OC-03).
++				const coordinates = coordinatesOf();
+ 				path = `/oceanforecast/2.0/complete?lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+ 				simplify = (body) =>
+ 					simplifyOcean(body, {
+@@ -345,6 +392,7 @@ export class MetNorwayWeather implements INodeType {
+ 					});
+ 			} else if (resource === 'nowcast') {
+ 				// Nowcast has one product, complete, and takes the same optional altitude (R-NC-01).
++				const coordinates = coordinatesOf();
+ 				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+ 				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+ 				if (altitude !== undefined) {
+@@ -353,6 +401,7 @@ export class MetNorwayWeather implements INodeType {
+ 				path = `/nowcast/2.0/complete?${query}`;
+ 				simplify = (body) => simplifyNowcast(body);
+ 			} else {
++				const coordinates = coordinatesOf();
+ 				const detail = String(this.getNodeParameter('detail', itemIndex, 'compact'));
+ 				const altitude = prepareAltitude(node, this.getNodeParameter('altitude', itemIndex, '') as string);
+ 				let query = `lat=${coordinates.latitude}&lon=${coordinates.longitude}`;
+@@ -379,7 +428,9 @@ export class MetNorwayWeather implements INodeType {
+ 							? { resource: 'Nowcast', coverage: nowcastCoverage }
+ 							: resource === 'oceanForecast'
+ 								? { resource: 'Ocean Forecast', coverage: oceanCoverage }
+-								: { resource: 'Forecast' };
++								: resource === 'tide'
++									? { resource: 'Tide' }
++									: { resource: 'Forecast' };
+ 				const error = statusError(node, response, { ...area, itemIndex });
+ 				if (stopsRequests(response.statusCode)) {
+ 					stopped = error;
+@@ -391,17 +442,37 @@ export class MetNorwayWeather implements INodeType {
+ 				continue;
+ 			}
+ 
++			// A Tide body that cannot be read is an error in both outputs, never numbers from the wrong
++			// columns (R-TD-05, R-ER-09).
++			if (resource === 'tide' && readTideTable(response.body) === undefined) {
++				const error = unreadableError(node, itemIndex);
++				if (!this.continueOnFail()) {
++					throw error;
++				}
++				returnData.push(errorItem(error, itemIndex));
++				continue;
++			}
++
+ 			// The source of a Forecast item is built from the answer as it was received (R-OUT-04).
+ 			// Nowcast items keep the credit alone until their product is given (ROA-13 decision 3).
+-			// An Ocean Forecast item gets the same source as the Forecast items (R-OUT-04).
++			// An Ocean Forecast item gets the same source as the Forecast items (R-OUT-04), and so
++			// does a Tide item, with the product tidalwater/1.1.
++			const product =
++				resource === 'forecast'
++					? forecastProduct
++					: resource === 'oceanForecast'
++						? oceanProduct
++						: resource === 'tide'
++							? tideProduct
++							: undefined;
+ 			const source =
+-				resource === 'forecast' || resource === 'oceanForecast'
+-					? buildSource({
++				product === undefined
++					? creditSource
++					: buildSource({
+ 							receivedAt: response.receivedAt,
+ 							headers: response.headers,
+-							product: resource === 'forecast' ? forecastProduct : oceanProduct,
+-						})
+-					: creditSource;
++							product,
++						});
+ 
+ 			if (output === 'simplified') {
+ 				// A point on land gets MET's answer with no time steps, which is an input error here
+diff --git a/nodes/MetNorwayWeather/tide.ts b/nodes/MetNorwayWeather/tide.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3cf43d512bbed2448cf1247654f233151a6937dd
+--- /dev/null
++++ b/nodes/MetNorwayWeather/tide.ts
+@@ -0,0 +1,182 @@
++// The Tide operation: the Harbour sent to MET (R-TD-01) and the reading of MET's fixed-column text
++// table (R-TD-03, R-TD-04, R-TD-05). A table that cannot be read gives an error, never numbers
++// taken from the wrong columns.
++
++import { NodeApiError, NodeOperationError } from 'n8n-workflow';
++import type { IDataObject, INode, JsonObject } from 'n8n-workflow';
++
++/** The product of Tidalwater, as R-OUT-04 names it in source. */
++export const tideProduct = 'tidalwater/1.1';
++
++/** The message of a body that cannot be read (R-ER-09). */
++export const unreadableMessage = 'MET Norway sent a response that could not be read';
++
++/** The numeric fields of an item, in the order of the columns after the time (R-TD-03). */
++export const tideFields = [
++	'surge',
++	'tide',
++	'total',
++	'surgePercentile0',
++	'surgePercentile25',
++	'surgePercentile50',
++	'surgePercentile75',
++	'surgePercentile100',
++] as const;
++
++// The column heading line of the table, token for token (R-TD-05).
++const headingTokens = ['AAR', 'MND', 'DAG', 'TIM', 'MIN', 'SURGE', 'TIDE', 'TOTAL', '0p', '25p', '50p', '75p', '100p'];
++
++const numberToken = /^-?[0-9]+(?:\.[0-9]+)?$/;
++
++// The line that gives the time of the last update, as MET writes it.
++const updatedPattern = /SIST OPPDATERT:\s*([0-9]{4})([0-9]{2})([0-9]{2})\s+([0-9]{2}):([0-9]{2})\s+UTC/;
++
++/** A readable table: its harbour, the time of its last update and one item per data row. */
++export interface TideTable {
++	harbour: string;
++	lastUpdated: string;
++	items: IDataObject[];
++}
++
++/**
++ * Trims the Harbour the user typed and makes it lower case, as MET takes it (R-TD-01). An empty
++ * Harbour is refused before any request.
++ */
++export function prepareHarbour(node: INode, harbour: string): string {
++	const name = harbour.trim().toLowerCase();
++	if (name === '') {
++		throw new NodeOperationError(node, 'Harbour is empty', {
++			description: 'Enter the name of a harbour, such as Oslo or Bodø.',
++		});
++	}
++	return name;
++}
++
++/** The path of the request for a Harbour, with the Harbour percent-encoded as UTF-8 (R-TD-01). */
++export function tidePath(harbour: string): string {
++	return `/tidalwater/1.1/?harbor=${encodeURIComponent(harbour)}`;
++}
++
++/**
++ * Reads MET's text table. Gives undefined when the body is not text, has no column heading line,
++ * has no harbour or update line, or has no data row, or when a data row holds a time that is not
++ * a real UTC time (R-TD-05). A line that is not a data row, such as one cut off at the end, is
++ * left out.
++ */
++export function readTideTable(body: unknown): TideTable | undefined {
++	if (typeof body !== 'string') {
++		return undefined;
++	}
++	const lines = body.split(/\r?\n/);
++
++	const headingAt = lines.findIndex((line) => sameTokens(tokensOf(line), headingTokens));
++	if (headingAt < 0) {
++		return undefined;
++	}
++	const rule = lines.findIndex((line) => line.trim().startsWith('====='));
++	const harbour = rule < 0 ? '' : (lines[rule + 1] ?? '').trim();
++	if (harbour === '') {
++		return undefined;
++	}
++	const lastUpdated = updatedTime(lines);
++	if (lastUpdated === undefined) {
++		return undefined;
++	}
++
++	const items: IDataObject[] = [];
++	for (const line of lines.slice(headingAt + 1)) {
++		const tokens = tokensOf(line);
++		if (tokens.length !== 13 || !tokens.every((token) => numberToken.test(token))) {
++			continue;
++		}
++		const item = tideItem(tokens, harbour, lastUpdated);
++		if (item === undefined) {
++			return undefined;
++		}
++		items.push(item);
++	}
++	return items.length === 0 ? undefined : { harbour, lastUpdated, items };
++}
++
++/** The error for a body that cannot be read: an API error with the temporarily-unavailable cause. */
++export function unreadableError(node: INode, itemIndex?: number): NodeApiError {
++	return new NodeApiError(node, {} as JsonObject, {
++		message: unreadableMessage,
++		description:
++			'The table MET sent for this harbour does not have the layout that the node reads, so no values are given. Try again later.',
++		failure: { cause: 'temporarily-unavailable' },
++		itemIndex,
++	});
++}
++
++// The whitespace-separated tokens of a line. A blank line has none.
++function tokensOf(line: string): string[] {
++	const trimmed = line.trim();
++	return trimmed === '' ? [] : trimmed.split(/\s+/);
++}
++
++function sameTokens(tokens: string[], expected: string[]): boolean {
++	return tokens.length === expected.length && tokens.every((token, index) => token === expected[index]);
++}
++
++// The UTC time of the last update, as an ISO 8601 string, or undefined when no such line is valid.
++function updatedTime(lines: string[]): string | undefined {
++	const match = lines.map((line) => updatedPattern.exec(line)).find((found) => found !== null);
++	if (match === undefined || match === null) {
++		return undefined;
++	}
++	return utcTime(match.slice(1, 6).map(Number));
++}
++
++// One item of a data row: the 13 tokens are year, month, day, hour, minute and the eight values.
++function tideItem(tokens: string[], harbour: string, lastUpdated: string): IDataObject | undefined {
++	const [year, month, day, hour, minute] = tokens.slice(0, 5).map(Number) as [
++		number,
++		number,
++		number,
++		number,
++		number,
++	];
++	const time = utcTime([year, month, day, hour, minute]);
++	if (time === undefined) {
++		return undefined;
++	}
++	const item: IDataObject = { time, harbour, lastUpdated };
++	tideFields.forEach((field, index) => {
++		item[field] = numberValue(tokens[index + 5] as string);
++	});
++	item.units = Object.fromEntries(tideFields.map((field) => [field, 'm']));
++	return item;
++}
++
++// A number as the table gives it. -0.00 is read as 0, so the result is never negative zero.
++function numberValue(token: string): number {
++	const value = Number(token);
++	return value === 0 ? 0 : value;
++}
++
++// The ISO 8601 UTC text of year, month, day, hour and minute, or undefined when they are not a real
++// time. Whole numbers only; years from 1000 to 9999 so the text has four digits.
++function utcTime(values: number[]): string | undefined {
++	if (!values.every((value) => Number.isInteger(value))) {
++		return undefined;
++	}
++	const [year, month, day, hour, minute] = values as [number, number, number, number, number];
++	const inRange =
++		year >= 1000 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59;
++	if (!inRange) {
++		return undefined;
++	}
++	// setUTCFullYear is used, because Date.UTC reads years 0 to 99 as 1900 to 1999.
++	const date = new Date(0);
++	date.setUTCFullYear(year, month - 1, day);
++	date.setUTCHours(hour, minute, 0, 0);
++	if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
++		return undefined;
++	}
++	return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}T${pad(hour, 2)}:${pad(minute, 2)}:00Z`;
++}
++
++function pad(value: number, width: number): string {
++	return String(value).padStart(width, '0');
++}
+diff --git a/test/nodes/MetNorwayWeather/tide.test.mts b/test/nodes/MetNorwayWeather/tide.test.mts
+new file mode 100644
+index 0000000000000000000000000000000000000000..19085e068a5a894fea9ebab2bb5f36ec24cf8cdd
+--- /dev/null
++++ b/test/nodes/MetNorwayWeather/tide.test.mts
+@@ -0,0 +1,144 @@
++import { readFileSync } from 'node:fs';
++import { describe, expect, it } from 'vitest';
++import { NodeOperationError, type INode } from 'n8n-workflow';
++
++const tideModule = '../../../nodes/MetNorwayWeather/tide.ts';
++
++const node: INode = {
++	id: 'roa-29-unit-node',
++	name: 'MET Norway Weather',
++	type: 'n8n-nodes-metno.metNorwayWeather',
++	typeVersion: 1,
++	position: [0, 0],
++	parameters: {},
++};
++
++const oslo = readFileSync(new URL('../../fixtures/tidalwater/tw-harbor-oslo.txt', import.meta.url), 'utf8');
++
++interface TideTable {
++	harbour: string;
++	lastUpdated: string;
++	items: Array<Record<string, unknown>>;
++}
++
++interface TideModule {
++	prepareHarbour: (node: INode, harbour: string) => string;
++	tidePath: (harbour: string) => string;
++	readTideTable: (body: unknown) => TideTable | undefined;
++}
++
++async function loadTide(): Promise<TideModule> {
++	return (await import(tideModule)) as TideModule;
++}
++
++// The lines of the recording, joined back with line feeds, with one line changed by `change`.
++function bodyWith(change: (lines: string[]) => string[]): string {
++	return change(oslo.split('\n')).join('\n');
++}
++
++describe('prepareHarbour', () => {
++	it.each([
++		['oslo', 'oslo'],
++		['OSLO  ', 'oslo'],
++		[' Bodø ', 'bodø'],
++		['Ny-Ålesund', 'ny-ålesund'],
++	])('gives %j as %j', async (typed, sent) => {
++		const { prepareHarbour } = await loadTide();
++		expect(prepareHarbour(node, typed)).toBe(sent);
++	});
++
++	it('refuses an empty Harbour with an input error', async () => {
++		const { prepareHarbour } = await loadTide();
++		expect(() => prepareHarbour(node, '   ')).toThrow(NodeOperationError);
++	});
++});
++
++describe('tidePath', () => {
++	it.each([
++		['oslo', '/tidalwater/1.1/?harbor=oslo'],
++		['bodø', '/tidalwater/1.1/?harbor=bod%C3%B8'],
++		['ny-ålesund', '/tidalwater/1.1/?harbor=ny-%C3%A5lesund'],
++	])('sends %j as %j', async (harbour, path) => {
++		const { tidePath } = await loadTide();
++		expect(tidePath(harbour)).toBe(path);
++	});
++});
++
++describe('readTideTable', () => {
++	it('reads the recorded table for Oslo', async () => {
++		const { readTideTable } = await loadTide();
++		const table = readTideTable(oslo) as TideTable;
++		expect(table.harbour).toBe('OSLO');
++		expect(table.lastUpdated).toBe('2026-12-03T21:03:00Z');
++		expect(table.items).toHaveLength(721);
++		expect(table.items[0]).toMatchObject({
++			time: '2026-12-03T00:00:00Z',
++			surge: 0.15,
++			tide: 0.25,
++			total: 0.4,
++			surgePercentile0: 0.1,
++			surgePercentile25: 0.15,
++			surgePercentile50: 0.15,
++			surgePercentile75: 0.15,
++			surgePercentile100: 0.2,
++		});
++		expect(table.items[720]).toMatchObject({ time: '2026-12-08T00:00:00Z', surgePercentile0: -0.21 });
++	});
++
++	it('gives every numeric field as a number, with -0.00 read as positive zero', async () => {
++		const { readTideTable } = await loadTide();
++		const table = readTideTable(oslo) as TideTable;
++		const item = table.items.find((candidate) => candidate.time === '2026-12-03T04:50:00Z') as Record<
++			string,
++			unknown
++		>;
++		expect(Object.is(item.total, 0)).toBe(true);
++		for (const field of ['surge', 'tide', 'total', 'surgePercentile0', 'surgePercentile100']) {
++			expect(typeof item[field]).toBe('number');
++		}
++	});
++
++	it('gives the units m for every numeric field', async () => {
++		const { readTideTable } = await loadTide();
++		const table = readTideTable(oslo) as TideTable;
++		expect(table.items[0]?.units).toStrictEqual({
++			surge: 'm',
++			tide: 'm',
++			total: 'm',
++			surgePercentile0: 'm',
++			surgePercentile25: 'm',
++			surgePercentile50: 'm',
++			surgePercentile75: 'm',
++			surgePercentile100: 'm',
++		});
++	});
++
++	it('ignores a line with fewer than 13 numeric tokens at the end', async () => {
++		const { readTideTable } = await loadTide();
++		const lines = oslo.split('\n').slice(0, 11);
++		const table = readTideTable([...lines, ' 2026  12   3   0  20   0.16'].join('\n')) as TideTable;
++		expect(table.items.map((item) => item.time)).toStrictEqual(['2026-12-03T00:00:00Z', '2026-12-03T00:10:00Z']);
++	});
++
++	it.each([
++		['no heading line', bodyWith((lines) => lines.filter((_, index) => index !== 8))],
++		['a heading with SUM for TOTAL', bodyWith((lines) => lines.map((line) => line.replace('TOTAL', 'SUM')))],
++		['a heading without 100p', bodyWith((lines) => lines.map((line) => line.replace('100p', '')))],
++		['no data rows', oslo.split('\n').slice(0, 9).join('\n')],
++		['no ===== line', bodyWith((lines) => lines.map((line) => line.replace('=====', '-----')))],
++		['no SIST OPPDATERT line', bodyWith((lines) => lines.map((line) => line.replace('SIST OPPDATERT', 'UPDATED')))],
++		['an empty harbour line', bodyWith((lines) => lines.map((line) => (line.trim() === 'OSLO' ? '' : line)))],
++		['a month of 13', bodyWith((lines) => lines.map((line) => line.replace('2026  12   3   0   0', '2026  13   3   0   0')))],
++		['a day of 31 February', bodyWith((lines) => lines.map((line) => line.replace('2026  12   3   0   0', '2026   2  31   0   0')))],
++		['a fractional minute', bodyWith((lines) => lines.map((line) => line.replace('2026  12   3   0  10', '2026  12   3   0 10.5')))],
++	])('refuses a body with %s', async (_, body) => {
++		const { readTideTable } = await loadTide();
++		expect(readTideTable(body)).toBeUndefined();
++	});
++
++	it('refuses a body that is not text', async () => {
++		const { readTideTable } = await loadTide();
++		expect(readTideTable({ surge: 0.1 })).toBeUndefined();
++		expect(readTideTable(undefined)).toBeUndefined();
++	});
++});

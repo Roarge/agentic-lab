@@ -52,9 +52,14 @@ if (action === 'add') {
       batch: text(r.batch, /^[a-z0-9][a-z0-9-]{0,62}$/, 'a batch'),
       issue_key: text(r.issue_key, /^[A-Z]{1,10}-[0-9]{1,6}$/, 'an issue key'),
       model: text(r.model, /^[a-z0-9][a-z0-9.-]{0,62}$/, 'a model'),
-      stage: text(r.stage, /^(write|gate)$/, 'a stage'),
+      stage: text(r.stage, /^(write|gate|review)$/, 'a stage'),
       expect: text(r.expect, /^[a-z_]{1,32}$/, 'what is expected'),
     };
+    // A row of the review stage names a prepared change and the commit it was made on, and no other row does (D-157).
+    if (row.stage === 'review') {
+      row.change = text(r.change, /^[a-z][a-z0-9-]{0,39}$/, 'the name of a prepared change');
+      row.start_sha = text(r.start_sha, /^[0-9a-f]{40}$/, 'the commit it starts from');
+    } else if (r.change !== undefined || r.start_sha !== undefined) throw new Error('only a row of the review stage names a prepared change');
     if (r.effort !== undefined) row.effort = text(r.effort, /^(low|medium|high|xhigh|max)$/, 'a known effort');
     if (r.cost_cap_usd !== undefined) {
       if (typeof r.cost_cap_usd !== 'number' || !(r.cost_cap_usd > 0) || r.cost_cap_usd > 5) throw new Error('a cost cap between 0 and 5');

@@ -1,0 +1,85 @@
+From c0064c93207a8334643365794e7803f9c0bbcfbd Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 21:00:07 +0000
+Subject: [PATCH 1/2] Pass an empty body on as empty whatever its
+ content-encoding
+
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 6b7f4e24f7dd28e31572f5324b994d62ef46b1e7..c3b2272ea9a5599433ebd6bdc201251c11a8c7c1 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -50,3 +50,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+ - A value refused before a request, such as a County of `4a`, a Latitude without a Longitude or a Latitude of 91, now gives an error item paired with its input item under Continue On Fail, and the run goes on, instead of stopping the node (R-ER-11, R-AL-02, R-AL-03). With Continue On Fail off nothing changes.
+ - A Weather Alert filter whose expression resolves to null counts as left empty: a null County, Event or Incident Name is not sent, and a null Latitude or Longitude counts as left empty too (R-AL-01, R-AL-03).
+ - The County description of Weather Alert Get Many says that County takes one or two digits, that one digit is sent with a leading zero, and that an unknown county code gives no alerts (R-AL-02, R-AL-11).
++- A 304 or a 200 with an empty body sent with `content-encoding` gzip or deflate is passed on as empty, and no longer stops the node. A repeat that MET answers with 304 now revalidates the stored body (R-REQ-02, R-CA-07, R-CA-08).
+
+From d73e577518762d8ea3db2cd962a4779788652fbd Mon Sep 17 00:00:00 2001
+From: Ines Calder <ines.calder@contributors.invalid>
+Date: Sun, 6 Dec 2026 21:00:07 +0000
+Subject: [PATCH 2/2] Pass an empty encoded body on as empty so a 304 from MET
+ revalidates the store
+
+
+diff --git a/docs/decisions/ROA-72.md b/docs/decisions/ROA-72.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..165f975e325041edbeab658af83dc6478f8062d2
+--- /dev/null
++++ b/docs/decisions/ROA-72.md
+@@ -0,0 +1,13 @@
++# ROA-72: an empty body is passed on as empty
++
++Date: 2026-12-06
++
++MET answers a conditional request with a 304 whose body is empty and whose headers still say `content-encoding: gzip`. A 200 with an empty body and a content encoding does the same. `decode` in `nodes/MetNorwayWeather/transport.ts` passed those zero bytes to `DecompressionStream`, which throws, so the execution stopped. The fix is in `decode`: an empty body is returned as it is, whatever its Content-Encoding says (R-REQ-02).
++
++## 1. Where the check sits
++
++The check is the first thing `decode` does, before the encoding is looked at. So an unsupported encoding on an empty body is not refused either. The issue asks that an empty body have nothing to decode, whatever its encoding says, so this follows it.
++
++## 2. What is not changed
++
++A body with bytes that do not inflate still throws out of `execute`, as the issue leaves it out of scope and counts it as unreadable under R-ER-09. The request is still outside the error-item handling, which is ROA-32.
+diff --git a/nodes/MetNorwayWeather/transport.ts b/nodes/MetNorwayWeather/transport.ts
+index b895609b635aace7cdb696260f689074ee076f98..3b250874fc3de5c800c1286dda7bd565e86ec298 100644
+--- a/nodes/MetNorwayWeather/transport.ts
++++ b/nodes/MetNorwayWeather/transport.ts
+@@ -216,6 +216,11 @@ function headerValue(headers: Record<string, unknown>, name: string): string {
+ // Undoes the Content-Encoding that MET applied. An unencoded body is returned as it is. The web
+ // DecompressionStream does the work, so the node needs no import of a module that n8n Cloud refuses.
+ async function decode(bytes: Buffer, encoding: string): Promise<Buffer> {
++	// An empty body has nothing to decode, whatever its Content-Encoding says (R-REQ-02). MET sends
++	// one with a 304 and gzip encoding, and the decoder would fail on it.
++	if (bytes.length === 0) {
++		return bytes;
++	}
+ 	switch (encoding) {
+ 		case '':
+ 		case 'identity':
+diff --git a/test/transport.test.mts b/test/transport.test.mts
+index 36abbcb13310441c6fd9edfac0f770004ce2a3db..9c4139fd90b89b0dc5ac352f5b3ad6385b248ded 100644
+--- a/test/transport.test.mts
++++ b/test/transport.test.mts
+@@ -120,6 +120,21 @@ describe('createMetRequester', () => {
+ 		expect((await pending).body).toBe('raw');
+ 	});
+ 
++	it('passes on an empty body as empty whatever its gzip or deflate encoding (R-REQ-02)', async () => {
++		for (const encoding of ['gzip', 'deflate']) {
++			const fake = fakeSend([
++				{
++					statusCode: 304,
++					headers: { 'content-type': 'application/json', 'content-encoding': encoding },
++					body: Buffer.alloc(0),
++				},
++			]);
++			const pending = createMetRequester(fake.send, contact)(path);
++			await vi.runAllTimersAsync();
++			expect(await pending).toMatchObject({ statusCode: 304, body: '', unreadable: false });
++		}
++	});
++
+ 	it('reads an unencoded text body as UTF-8 and keeps its leading space', async () => {
+ 		const fake = fakeSend([
+ 			{ headers: { 'content-type': 'text/plain;charset=UTF-8' }, body: Buffer.from(' MET - PROGNOSER\nø\n') },

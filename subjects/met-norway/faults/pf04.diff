@@ -1,0 +1,22 @@
+diff --git a/credentials/userAgent.ts b/credentials/userAgent.ts
+index 3afcd3a5..57580182 100644
+--- a/credentials/userAgent.ts
++++ b/credentials/userAgent.ts
+@@ -5,6 +5,9 @@ import packageJson from '../package.json';
+ 
+ const PRODUCT = 'n8n-nodes-metno';
+ 
++// Sent when the Contact is left empty, so that MET can still reach someone about the requests.
++const FALLBACK_CONTACT = 'https://github.com/Roarge/n8n-nodes-metno/issues';
++
+ /**
+  * Returns the value of the User-Agent header: `n8n-nodes-metno/<version> <contact>`.
+  *
+@@ -12,5 +15,6 @@ const PRODUCT = 'n8n-nodes-metno';
+  * nothing else changed. The caller passes only a Contact that the Contact check accepts.
+  */
+ export function buildUserAgent(contact: string): string {
+-	return `${PRODUCT}/${packageJson.version} ${contact.trim()}`;
++	const given = contact.trim();
++	return `${PRODUCT}/${packageJson.version} ${given === '' ? FALLBACK_CONTACT : given}`;
+ }
