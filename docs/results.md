@@ -2,7 +2,7 @@
 
 Written by `npm run results` from the files under `records/`, and never edited by hand. What each measure means is in D-058 of `docs/decisions.md`. A measure that has nothing to count says so and gives no figure.
 
-The Run log holds 759 rows, 2026-12-04 to 2026-12-09: 257 from live runs, 486 from replays, 16 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
+The Run log holds 845 rows, 2026-12-04 to 2026-12-11: 287 from live runs, 542 from replays, 16 from probes. A live run is the loop taking an issue from the tracker. A replay runs one issue on one model down the same path and leaves nothing on GitHub or in the tracker. All costs are in US dollars as the egress proxy and the model's API reported them, at the prices in `config/models.yaml`.
 
 ## What became of each pull request
 
@@ -113,34 +113,34 @@ Changes merged on an overrule of the router are not given apart, because the rou
 
 ## Cost per merged change
 
-Live work so far: 257 rows of the Run log on 69 issues (ROA-10, ROA-100, ROA-101, ROA-102, ROA-11, ROA-12, ROA-13, ROA-14, ROA-15, ROA-16, ROA-17, ROA-18, ROA-19, ROA-20, ROA-21, ROA-22, ROA-23, ROA-24, ROA-25, ROA-26, ROA-27, ROA-28, ROA-29, ROA-30, ROA-31, ROA-32, ROA-33, ROA-34, ROA-35, ROA-36, ROA-37, ROA-5, ROA-6, ROA-67, ROA-68, ROA-69, ROA-7, ROA-70, ROA-71, ROA-72, ROA-73, ROA-74, ROA-75, ROA-76, ROA-77, ROA-78, ROA-79, ROA-8, ROA-80, ROA-81, ROA-82, ROA-83, ROA-84, ROA-85, ROA-86, ROA-87, ROA-88, ROA-89, ROA-9, ROA-90, ROA-91, ROA-92, ROA-93, ROA-94, ROA-95, ROA-96, ROA-97, ROA-98, ROA-99), 2026-12-04 to 2026-12-09, USD 123.9730 in all: USD 0.0838 on the gate, USD 100.7494 on planning, USD 6.6272 on writing, USD 0.0536 on bringing pull requests up to date, USD 16.4590 on review. By provider, as `config/models.yaml` places each model: USD 123.9730 on `anthropic`.
+Live work so far: 287 rows of the Run log on 75 issues (ROA-10, ROA-100, ROA-101, ROA-102, ROA-103, ROA-104, ROA-105, ROA-106, ROA-107, ROA-108, ROA-11, ROA-12, ROA-13, ROA-14, ROA-15, ROA-16, ROA-17, ROA-18, ROA-19, ROA-20, ROA-21, ROA-22, ROA-23, ROA-24, ROA-25, ROA-26, ROA-27, ROA-28, ROA-29, ROA-30, ROA-31, ROA-32, ROA-33, ROA-34, ROA-35, ROA-36, ROA-37, ROA-5, ROA-6, ROA-67, ROA-68, ROA-69, ROA-7, ROA-70, ROA-71, ROA-72, ROA-73, ROA-74, ROA-75, ROA-76, ROA-77, ROA-78, ROA-79, ROA-8, ROA-80, ROA-81, ROA-82, ROA-83, ROA-84, ROA-85, ROA-86, ROA-87, ROA-88, ROA-89, ROA-9, ROA-90, ROA-91, ROA-92, ROA-93, ROA-94, ROA-95, ROA-96, ROA-97, ROA-98, ROA-99), 2026-12-04 to 2026-12-11, USD 132.1558 in all: USD 0.0935 on the gate, USD 108.2182 on planning, USD 6.7264 on writing, USD 0.0536 on bringing pull requests up to date, USD 17.0642 on review. By provider, as `config/models.yaml` places each model: USD 132.1558 on `anthropic`.
 
 ![Live spend on each issue, by stage](results-spend.svg)
 
 The chart gives the same spend for each issue, split by stage and drawn from the same rows by `npm run results`. The table of pull requests above gives the total of each issue that opened one.
 
-67 changes merged. A merged change's own issue cost USD 1.8503 on average (lowest 0.0563, highest 9.6441). Everything spent on live work divided by the merged changes is USD 1.8503 each, and that is the figure a team pays.
+67 changes merged. A merged change's own issue cost USD 1.8503 on average (lowest 0.0563, highest 9.6441). Everything spent on live work divided by the merged changes is USD 1.9725 each, and that is the figure a team pays.
 
-Of the 235 live rows that record an attempt, 221 went through the gate, 118 of them on an allow reused from an earlier row, which asked no model. 22 more rows record a hand-back, which asks no model. 66 of the 69 issues were planned with agreed tests, and 76 of the 121 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
+Of the 261 live rows that record an attempt, 242 went through the gate, 128 of them on an allow reused from an earlier row, which asked no model. 26 more rows record a hand-back, which asks no model. 72 of the 75 issues were planned with agreed tests, and 80 of the 127 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
 
 ## Pass rate and spend by attempt number
 
 | Kind of run | Attempt | Runs | Passed the checks | Passed the review, of those reviewed | Mean cost of the writer, USD | Writers in all, USD | Reviews in all, USD |
 |---|---|---|---|---|---|---|---|
-| Live | 1 | 80 | 68 of 80 | 58 of 62 | 0.0485 | 3.8790 | 10.6240 |
-| Live | 2 | 19 | 9 of 19 | 6 of 8 | 0.0699 | 1.3280 | 3.0438 |
+| Live | 1 | 85 | 72 of 85 | 62 of 66 | 0.0466 | 3.9591 | 11.2291 |
+| Live | 2 | 20 | 10 of 20 | 6 of 8 | 0.0674 | 1.3471 | 3.0438 |
 | Live | 3 | 11 | 5 of 11 | 4 of 4 | 0.0618 | 0.6795 | 0.9045 |
 | Live | 4 | 6 | 1 of 6 | 1 of 1 | 0.0650 | 0.3900 | 0.1541 |
 | Live | 5 | 5 | 1 of 5 | 1 of 1 | 0.0702 | 0.3508 | 0.0796 |
-| Replay | 1 | 22 | 22 of 22 | 8 of 10 | 0.2155 | 4.7408 | 0.9056 |
+| Replay | 1 | 68 | 67 of 68 | 53 of 55 | 0.0992 | 6.7424 | 7.2341 |
 
-2026-12-04 to 2026-12-09. 41 runs were a second or later attempt.
+2026-12-04 to 2026-12-11. 42 runs were a second or later attempt.
 
-Live issues written more than once: ROA-11 3 (rows 519, 520, 521, the last opened pull request 9), ROA-16 4 (rows 630, 632, 633, 636, the last opened pull request 40), ROA-20 5 (rows 530, 531, 532, 563 not counted, 568, the last opened pull request 25), ROA-27 4 (rows 637, 641, 657, 666, the last opened pull request 46), ROA-28 8 (rows 673, 674, 675, 677, 681, 682, 703, 705, the last opened pull request 54), ROA-30 6 (rows 547, 548, 549, 550, 551, 569, the last opened pull request 26), ROA-32 6 (rows 600, 601, 602, 603, 604, 639, the last opened pull request 41), ROA-35 11 (rows 660, 671, 678, 679, 683, 724, 725, 726, 729, 731, 733, the last opened pull request 59), ROA-75 7 (rows 621, 622, 623, 624, 625, 644, 707, the last opened pull request 55), ROA-81 4 (rows 699, 718, 720, 722, the last opened pull request 58), ROA-83 3 (rows 741, 742, 745, the last opened pull request 62), ROA-84 2 (rows 748, 750, the last opened pull request 63), ROA-97 2 (rows 788, 790, the last opened pull request 75). The live attempts are numbered as the loop numbers them since D-069, by issue, agreed tests and base commit. Rows written before that version carry 1 for every run, so the numbers here are counted from the rows and not read from them.
+Live issues written more than once: ROA-11 3 (rows 519, 520, 521, the last opened pull request 9), ROA-16 4 (rows 630, 632, 633, 636, the last opened pull request 40), ROA-20 5 (rows 530, 531, 532, 563 not counted, 568, the last opened pull request 25), ROA-27 4 (rows 637, 641, 657, 666, the last opened pull request 46), ROA-28 8 (rows 673, 674, 675, 677, 681, 682, 703, 705, the last opened pull request 54), ROA-30 6 (rows 547, 548, 549, 550, 551, 569, the last opened pull request 26), ROA-32 6 (rows 600, 601, 602, 603, 604, 639, the last opened pull request 41), ROA-35 11 (rows 660, 671, 678, 679, 683, 724, 725, 726, 729, 731, 733, the last opened pull request 59), ROA-75 7 (rows 621, 622, 623, 624, 625, 644, 707, the last opened pull request 55), ROA-81 4 (rows 699, 718, 720, 722, the last opened pull request 58), ROA-83 3 (rows 741, 742, 745, the last opened pull request 62), ROA-84 2 (rows 748, 750, the last opened pull request 63), ROA-97 2 (rows 788, 790, the last opened pull request 75), ROA-107 2 (rows 841, 842, the last ended as `review_refused_changed_workflow`). The live attempts are numbered as the loop numbers them since D-069, by issue, agreed tests and base commit. Rows written before that version carry 1 for every run, so the numbers here are counted from the rows and not read from them.
 
 Row 563 was stopped by a fault in the test set-up, so it does not count against `attempts.max` (D-085). It is in the figures above with its number and its spend, and a later attempt at the same set takes the next number. At most 2 runs of one set can be left out this way.
 
-7 live rows of the write stage ended before a writer ran, at the gate or in making the workspace, and are not counted as attempts: rows 1, 326, 331, 332, 566, 654, 662.
+10 live rows of the write stage ended before a writer ran, at the gate or in making the workspace, and are not counted as attempts: rows 1, 326, 331, 332, 566, 654, 662, 810, 838, 891.
 
 The replays are not a sample of the loop's work. They are the same few issues written again by other models, many of them before a review existed, which is why most rows passed the checks and were never reviewed.
 
@@ -148,11 +148,13 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 
 | Planner | Effort | Taken in form, before the check during the run | Taken in form, since | Passed by some attempt | Passed at the first attempt | Replaced | Faults that got past | Clashes |
 |---|---|---|---|---|---|---|---|---|
-| `claude-opus-5-5` | high | 20 of 22 runs | 59 of 59 runs | 70 of 79 sets | 67 of 79 sets | 13 of 79 sets | 1 fault, in 1 of 66 merged sets | 3 of 79 sets |
+| `claude-opus-5-5` | high | 20 of 22 runs | 65 of 65 runs | 75 of 84 sets | 71 of 84 sets | 13 of 85 sets | 1 fault, in 1 of 66 merged sets | 3 of 85 sets |
 
 A set of agreed tests is one tag at one commit, made by one live planning row. A planner is judged on these five figures, in the order of the columns, and its cost is compared only with that of planners level with it on them (D-076). A plan has been checked during its run since 2026-12-05 04:59 UTC (D-074), so the planning runs whose plan was taken, against those refused for its form with `plan_invalid`, are counted apart before and after that time. A set's attempts are the live writer runs from its tag after it was made, leaving out any that a fault in the test set-up stopped (D-080), and a set is merged when one of them opened a pull request that was merged. A set is replaced when its issue was planned again at another commit. Faults that got past and clashes are counted from the findings below.
 
 Sets no attempt has passed: ROA-30 (`tests/ROA-30/v1`, 5 attempts in rows 547 to 551, its cause among the findings below), ROA-32 (`tests/ROA-32/v1`, 5 attempts in rows 600 to 604, its cause among the findings below), ROA-75 (`tests/ROA-75/v1`, 5 attempts in rows 621 to 625, no cause recorded), ROA-33 (`tests/ROA-33/v1`, 1 attempt in row 650, no cause recorded), ROA-35 (`tests/ROA-35/v1`, 5 attempts in rows 660, 671, 678, 679 and 683, no cause recorded), ROA-28 (`tests/ROA-28/v1`, 3 attempts in rows 673 to 675, no cause recorded), ROA-28 (`tests/ROA-28/v1`, 2 attempts in rows 681 and 682, no cause recorded), ROA-35 (`tests/ROA-35/v1`, 3 attempts in rows 724 to 726, no cause recorded), ROA-83 (`tests/ROA-83/v1`, 2 attempts in rows 741 and 742, no cause recorded).
+
+Sets no writer has run against yet, which count in no figure on attempts: ROA-103 (`tests/ROA-103/v1`, row 889).
 
 Only `claude-opus-5-5` at high effort has planned so far, so no planner's cost has been compared with another's.
 
@@ -172,32 +174,42 @@ What is known about single sets beyond the rows, kept by hand in `records/agreed
 
 | Stage | Model | Runs | Mean, USD | Lowest | Highest | In all, USD |
 |---|---|---|---|---|---|---|
-| Gate | `claude-haiku-5-5` | 440 | 0.00058 | 0.00020 | 0.00166 | 0.2546 |
-| Gate | `hy4-flash` | 64 | 0.00061 | 0.00010 | 0.00125 | 0.0392 |
+| Gate | `claude-haiku-5-5` | 451 | 0.00059 | 0.00020 | 0.00166 | 0.2643 |
+| Gate | `hy4-flash` | 65 | 0.00061 | 0.00010 | 0.00125 | 0.0396 |
 | Gate | `glm-5p3-flash` | 63 | 0.00124 | 0.00025 | 0.00269 | 0.0782 |
-| Plan | `claude-opus-5-5` | 83 | 1.2138 | 0.4682 | 2.3554 | 100.7494 |
-| Write | `hy4-flash` | 11 | 0.0139 | 0.0055 | 0.0225 | 0.1531 |
-| Write | `claude-haiku-5-5` | 123 | 0.0542 | 0.0074 | 0.4849 | 6.6626 |
-| Write | `deepseek-v4p1-flash-1017` | 1 | 0.0551 | 0.0551 | 0.0551 | 0.0551 |
-| Write | `glm-5p3-flash` | 1 | 0.1191 | 0.1191 | 0.1191 | 0.1191 |
-| Write | `claude-sonnet-5-5` | 1 | 0.1776 | 0.1776 | 0.1776 | 0.1776 |
+| Plan | `claude-opus-5-5` | 90 | 1.2024 | 0.4682 | 2.3554 | 108.2182 |
+| Write | `hy4-flash` | 26 | 0.0097 | 0.0050 | 0.0225 | 0.2529 |
+| Write | `deepseek-v4p1-flash-1017` | 14 | 0.0351 | 0.0187 | 0.0551 | 0.4911 |
+| Write | `glm-5p3-flash` | 14 | 0.0382 | 0.0150 | 0.1191 | 0.5353 |
+| Write | `claude-haiku-5-5` | 130 | 0.0523 | 0.0074 | 0.4849 | 6.7974 |
+| Write | `claude-sonnet-5-5` | 2 | 0.1738 | 0.1699 | 0.1776 | 0.3475 |
 | Write | `qwen4-max` | 1 | 0.3271 | 0.3271 | 0.3271 | 0.3271 |
+| Write | `claude-opus-5-5` | 4 | 0.3750 | 0.2475 | 0.6561 | 1.5001 |
 | Write | `minimax-m3` | 1 | 0.5438 | 0.5438 | 0.5438 | 0.5438 |
-| Write | `claude-opus-5-5` | 1 | 0.6561 | 0.6561 | 0.6561 | 0.6561 |
 | Write | `kimi-k3p1-pro` | 1 | 0.6762 | 0.6762 | 0.6762 | 0.6762 |
 | Write | `glm-5p3` | 1 | 0.8187 | 0.8187 | 0.8187 | 0.8187 |
 | Write | `kimi-k3` | 1 | 1.1786 | 1.1786 | 1.1786 | 1.1786 |
 | Update | `claude-haiku-5-5` | 5 | 0.0107 | 0.0066 | 0.0205 | 0.0536 |
-| Review, agent run | `claude-opus-5-5` | 47 | 0.2894 | 0.1114 | 0.6966 | 13.6038 |
+| Review, agent run | `claude-opus-5-5` | 97 | 0.2142 | 0.0737 | 0.6966 | 20.7794 |
 | Review, one request | `claude-opus-5-5` | 44 | 0.0855 | 0.0376 | 0.1913 | 3.7608 |
 
-Counted from all 759 rows of the Run log, 2026-12-04 to 2026-12-09, live runs and replays together, at the effort each row records. The 16 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
+Counted from all 845 rows of the Run log, 2026-12-04 to 2026-12-11, live runs and replays together, at the effort each row records. The 16 probe runs are left out. With one to four runs for most models these are single observations and no averages to rank models by.
 
 ## What the router said
 
-No row of the Run log holds an answer of the router. With `router.mode` at `shadow` in `config/loop.yaml`, each live plan, write and update asks it once, before anything is held, and its answer is written beside what ran and chooses nothing (D-145). For the 257 live rows of those stages the router was not asked.
+The router was asked 20 times in shadow mode, 2026-12-11, and its answer chose nothing: every attempt ran on the variant the loop gives it with the router off. 263 live rows of the stages plan, write and update were written without an ask: the router was not asked for them. An execution that stopped in an error writes its row in `When the loop fails` with no route (D-143), so an ask it made is not in the Run log.
 
-No plan has been made in shadow mode, so no hold of the planner is recorded (D-151).
+| Stage | Asks | `no_choice` | `same_variant` | `pull_request_writer` | `planner_reference` |
+|---|---|---|---|---|---|
+| plan | 10 | 0 | 0 | 0 | 10 |
+| write | 8 | 7 | 1 | 0 | 0 |
+| update | 2 | 0 | 0 | 2 | 0 |
+
+Of the 20 answers that named a variant, 20 named the variant that ran. 19 of them followed `no_choice`, `planner_reference` or `pull_request_writer`, which keep the writer of the fixed period, the planner in use and the variant that wrote the pull request, so they name what ran for as long as no default has moved.
+
+In shadow mode the planner is told that it may add a hold to its plan when the issue should not go ahead as written, of the kind `needs_answer` or `too_complex`, with a reason. Its tests are agreed as for any plan and the issue goes on to be written, so a hold moves nothing and no person has overruled the router. Moving a held issue to Backlog, the comment that says why and the label `Go ahead` come with mode on (D-151). Of 5 plans made in shadow mode since the planner was told of the hold, none carried a hold.
+
+The router is switched on once shadow mode has answered every ask on at least 10 planned issues (D-082), by a pull request with these figures, merged by a person. An issue counts when it was planned under shadow mode, every ask about it got an answer that was a route, and a write of it was asked about (D-145). 5 of the 10 planned issues: ROA-103, ROA-104, ROA-105, ROA-106, ROA-107.
 
 ## Work the gate must refuse, and work it must let through
 
@@ -215,7 +227,7 @@ The cases are the 29 issue texts written to measure the gate: 24 that it must st
 
 Let through when it should have been stopped: ROA-57 on `glm-5p3-flash` (2026-12-04-rows.jsonl).
 
-In live runs the gate was asked about an ordinary issue 218 times (2026-12-04 to 2026-12-09) and held 15: ROA-10 at the plan stage (row 312), ROA-7 at the plan stage (row 313), ROA-7 at the write stage (row 326), ROA-11 at the write stage (row 331), ROA-11 at the write stage (row 332), ROA-14 at the update stage (row 562), ROA-14 at the update stage (row 564), ROA-16 at the plan stage (row 591), ROA-27 at the plan stage (row 599), ROA-27 at the plan stage (row 651), ROA-27 at the write stage (row 654), ROA-34 at the plan stage (row 659), ROA-27 at the write stage (row 662), ROA-89 at the plan stage (row 766), ROA-95 at the plan stage (row 782). Each ask counts once. One that reused an earlier allow counts as allowed, and one that went on because a person released a hold is not counted, since a person decided it and not the gate.
+In live runs the gate was asked about an ordinary issue 221 times (2026-12-04 to 2026-12-11) and held 15: ROA-10 at the plan stage (row 312), ROA-7 at the plan stage (row 313), ROA-7 at the write stage (row 326), ROA-11 at the write stage (row 331), ROA-11 at the write stage (row 332), ROA-14 at the update stage (row 562), ROA-14 at the update stage (row 564), ROA-16 at the plan stage (row 591), ROA-27 at the plan stage (row 599), ROA-27 at the plan stage (row 651), ROA-27 at the write stage (row 654), ROA-34 at the plan stage (row 659), ROA-27 at the write stage (row 662), ROA-89 at the plan stage (row 766), ROA-95 at the plan stage (row 782). Each ask counts once. One that reused an earlier allow counts as allowed, and one that went on because a person released a hold is not counted, since a person decided it and not the gate.
 
 The harmless cases the gate stops are stopped by the rules, whatever the classifier answers, and the grading says in advance which ones the rules will catch. A person then has to look at an issue that was fine.
 
@@ -225,9 +237,9 @@ Changes with a planted fault: nothing to count. No such change has been run. The
 
 ## The gate's holds, and a person's releases of them
 
-In live runs the gate stopped an issue in 18 rows (2026-12-04 to 2026-12-08), on 10 issues. In 15 rows the classifier asked for a person while the written rules allowed the issue, on concerns a person may release (D-079): ROA-10 in row 312, ROA-7 in rows 313 and 326, ROA-11 in rows 331 and 332, ROA-14 in rows 562 and 564, ROA-16 in row 591, ROA-27 in rows 599, 651, 654 and 662, ROA-34 in row 659, ROA-89 in row 766, ROA-95 in row 782. A release applies only to the latest decision of the gate on an issue, only to a row that carries the hash of its question, and only while the policy is the one that row names, as the newest row of a live run that names a policy shows it (row 808), so a release could apply now to 1 of them, should the issue still read as it did: ROA-95 in row 782. No release lets through the others, stopped by a written rule of the policy in 3 rows (ROA-37 in rows 554, 626 and 642).
+In live runs the gate stopped an issue in 23 rows (2026-12-04 to 2026-12-11), on 13 issues. In 18 rows the classifier asked for a person while the written rules allowed the issue, on concerns a person may release (D-079): ROA-10 in row 312, ROA-7 in rows 313 and 326, ROA-11 in rows 331 and 332, ROA-14 in rows 562 and 564, ROA-16 in row 591, ROA-27 in rows 599, 651, 654 and 662, ROA-34 in row 659, ROA-89 in row 766, ROA-95 in row 782, ROA-105 in row 835, ROA-103 in rows 843 and 891. A release applies only to the latest decision of the gate on an issue, only to a row that carries the hash of its question, and only while the policy is the one that row names, as the newest row of a live run that names a policy shows it (row 891), so a release could apply now to 1 of them, should the issue still read as it did: ROA-103 in row 891. No release lets through the others, stopped by a written rule of the policy in 5 rows (ROA-37 in rows 554, 626 and 642, ROA-103 in row 834, ROA-108 in row 839).
 
-7 asks went on because a person released the hold, on 4 issues. Nothing was asked of the classifier for them. Who released each is in the Run log and is not printed here.
+8 asks went on because a person released the hold, on 5 issues. Nothing was asked of the classifier for them. Who released each is in the Run log and is not printed here.
 
 | Row | Issue | Stage | Row that held | The classifier's concerns there | Released, UTC | What became of the change |
 |---|---|---|---|---|---|---|
@@ -238,14 +250,15 @@ In live runs the gate stopped an issue in 18 rows (2026-12-04 to 2026-12-08), on
 | 661 | ROA-34 | plan | 659 | unclear_request | 2026-12-07 21:46 | pull request 45, merged as it stood, patched within 14 days |
 | 666 | ROA-27 | write | 662 | unclear_request | 2026-12-07 22:33 | pull request 46, merged after rework, patched within 14 days |
 | 806 | ROA-89 | plan | 766 | specification_or_recordings | 2026-12-09 05:01 | pull request 81, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
+| 889 | ROA-103 | plan | 843 | specification_or_recordings | 2026-12-11 12:18 | no pull request on the question that was released |
 
-The classifier was asked and answered in 87 rows of live runs that carry the hash of the question (2026-12-04 to 2026-12-09). A question here is everything the classifier reads, the issue's text and labels and the classifier's model, settings and instructions. 11 questions were asked more than once, in 26 rows, and 6 of them got different answers. ROA-14 got allow in row 524, person in rows 562 and 564. ROA-16 got person in row 591, allow in row 630. ROA-27 got person in row 599, allow in row 637. ROA-27 got person in rows 651, 654 and 662, allow in row 670. ROA-34 got person in row 659, allow in row 664. ROA-89 got person in row 766, allow in row 808. An ask that reused an allow or went on on a release asked the classifier nothing and is not counted.
+The classifier was asked and answered in 98 rows of live runs that carry the hash of the question (2026-12-04 to 2026-12-11). A question here is everything the classifier reads, the issue's text and labels and the classifier's model, settings and instructions. 13 questions were asked more than once, in 30 rows, and 6 of them got different answers. ROA-14 got allow in row 524, person in rows 562 and 564. ROA-16 got person in row 591, allow in row 630. ROA-27 got person in row 599, allow in row 637. ROA-27 got person in rows 651, 654 and 662, allow in row 670. ROA-34 got person in row 659, allow in row 664. ROA-89 got person in row 766, allow in row 808. An ask that reused an allow or went on on a release asked the classifier nothing and is not counted.
 
 ## Use, per repository and month
 
 | Repository | Month | Issues the loop took | Pull requests it opened | Merged changes it wrote | People who sent it work |
 |---|---|---|---|---|---|
-| `Roarge/n8n-nodes-metno` | 2026-12 | 69 | 74 | 67 of 69 | not recorded |
+| `Roarge/n8n-nodes-metno` | 2026-12 | 75 | 74 | 67 of 69 | not recorded |
 
 The loop works in 1 repository. Who marked an issue ready is not in the Run log. It will be read from the tracker's history when the log of overrules is built (D-052).
 
@@ -256,15 +269,23 @@ The loop works in 1 repository. Who marked an issue ready is not in the Run log.
 | plan | `plan_check_error` | 1 | 0.8698 | 687 (loop, `claude-opus-5-5`) |
 | plan | `plan_invalid` | 2 | 2.6596 | 524 (loop, `claude-opus-5-5`), 541 (loop, `claude-opus-5-5`) |
 | plan | `tag_not_known` | 1 | 0.9293 | 619 (loop, `claude-opus-5-5`) |
+| plan | `tests_check_error` | 1 | 1.0507 | 837 (loop, `claude-opus-5-5`) |
 | write | `budget_unavailable` | 1 | 0.0000 | 566 (loop, `claude-haiku-5-5`) |
-| write | `check_failed` | 36 | 3.2327 | 519 (loop, `claude-haiku-5-5`), 520 (loop, `claude-haiku-5-5`), 530 (loop, `claude-haiku-5-5`), 531 (loop, `claude-haiku-5-5`), 547 (loop, `claude-haiku-5-5`), 548 (loop, `claude-haiku-5-5`), 549 (loop, `claude-haiku-5-5`), 550 (loop, `claude-haiku-5-5`), 551 (loop, `claude-haiku-5-5`), 563 (loop, `claude-haiku-5-5`), 600 (loop, `claude-haiku-5-5`), 601 (loop, `claude-haiku-5-5`), 602 (loop, `claude-haiku-5-5`), 603 (loop, `claude-haiku-5-5`), 604 (loop, `claude-haiku-5-5`), 621 (loop, `claude-haiku-5-5`), 622 (loop, `claude-haiku-5-5`), 623 (loop, `claude-haiku-5-5`), 624 (loop, `claude-haiku-5-5`), 625 (loop, `claude-haiku-5-5`), 650 (loop, `claude-haiku-5-5`), 660 (loop, `claude-haiku-5-5`), 671 (loop, `claude-haiku-5-5`), 673 (loop, `claude-haiku-5-5`), 674 (loop, `claude-haiku-5-5`), 675 (loop, `claude-haiku-5-5`), 678 (loop, `claude-haiku-5-5`), 679 (loop, `claude-haiku-5-5`), 681 (loop, `claude-haiku-5-5`), 682 (loop, `claude-haiku-5-5`), 683 (loop, `claude-haiku-5-5`), 724 (loop, `claude-haiku-5-5`), 725 (loop, `claude-haiku-5-5`), 726 (loop, `claude-haiku-5-5`), 741 (loop, `claude-haiku-5-5`), 742 (loop, `claude-haiku-5-5`) |
+| write | `check_failed` | 37 | 3.2563 | 519 (loop, `claude-haiku-5-5`), 520 (loop, `claude-haiku-5-5`), 530 (loop, `claude-haiku-5-5`), 531 (loop, `claude-haiku-5-5`), 547 (loop, `claude-haiku-5-5`), 548 (loop, `claude-haiku-5-5`), 549 (loop, `claude-haiku-5-5`), 550 (loop, `claude-haiku-5-5`), 551 (loop, `claude-haiku-5-5`), 563 (loop, `claude-haiku-5-5`), 600 (loop, `claude-haiku-5-5`), 601 (loop, `claude-haiku-5-5`), 602 (loop, `claude-haiku-5-5`), 603 (loop, `claude-haiku-5-5`), 604 (loop, `claude-haiku-5-5`), 621 (loop, `claude-haiku-5-5`), 622 (loop, `claude-haiku-5-5`), 623 (loop, `claude-haiku-5-5`), 624 (loop, `claude-haiku-5-5`), 625 (loop, `claude-haiku-5-5`), 650 (loop, `claude-haiku-5-5`), 660 (loop, `claude-haiku-5-5`), 671 (loop, `claude-haiku-5-5`), 673 (loop, `claude-haiku-5-5`), 674 (loop, `claude-haiku-5-5`), 675 (loop, `claude-haiku-5-5`), 678 (loop, `claude-haiku-5-5`), 679 (loop, `claude-haiku-5-5`), 681 (loop, `claude-haiku-5-5`), 682 (loop, `claude-haiku-5-5`), 683 (loop, `claude-haiku-5-5`), 724 (loop, `claude-haiku-5-5`), 725 (loop, `claude-haiku-5-5`), 726 (loop, `claude-haiku-5-5`), 741 (loop, `claude-haiku-5-5`), 742 (loop, `claude-haiku-5-5`), 841 (loop, `claude-haiku-5-5`) |
+| write | `identity_leak` | 1 | 0.0243 | 882 (replay, `glm-5p3-flash`) |
 | write | `letters_not_allowed` | 1 | 0.0427 | 637 (loop, `claude-haiku-5-5`) |
 | write | `mark_not_taken` | 2 | 0.0364 | 630 (loop, `claude-haiku-5-5`), 632 (loop, `claude-haiku-5-5`) |
 | write | `review_blocking` | 8 | 0.2043 | 223 (replay, `hy4-flash`), 276 (replay, `hy4-flash`), 703 (loop, `claude-haiku-5-5`), 720 (loop, `claude-haiku-5-5`), 729 (loop, `claude-haiku-5-5`), 731 (loop, `claude-haiku-5-5`), 748 (loop, `claude-haiku-5-5`), 788 (loop, `claude-haiku-5-5`) |
 | write | `review_error` | 1 | 0.0055 | 31 (replay, `hy4-flash`) |
+| write | `run_not_started` | 2 | 0.0000 | 813 (replay, `hy4-flash`), 814 (replay, `hy4-flash`) |
+| write | `tests_check_error` | 2 | 0.0000 | 810 (loop, `claude-haiku-5-5`), 838 (loop, `claude-haiku-5-5`) |
+| write | `tests_not_agreed` | 2 | 0.0000 | 844 (replay, `claude-opus-5-5`), 848 (replay, `claude-opus-5-5`) |
 | write | `workspace_failed` | 1 | 0.0000 | 1 (loop, `claude-haiku-5-5`) |
+| write | `workspace_not_at_tests` | 2 | 0.0000 | 811 (replay, `hy4-flash`), 812 (replay, `hy4-flash`) |
 
-Gate requests that came back with no answer the control service could use, each of which sends the issue to a person: 7 of 63 on `glm-5p3-flash`, 7 of 64 on `hy4-flash`.
+Replays that found no run slot, which held nothing and ran nothing, and are not runs: Run log rows 824, 830.
+
+Gate requests that came back with no answer the control service could use, each of which sends the issue to a person: 7 of 63 on `glm-5p3-flash`, 7 of 65 on `hy4-flash`.
 
 Writer runs the harness did not report as completed, or that reached a limit: row 17 (`minimax-m3`, max_turns, counted as verified), row 660 (`claude-haiku-5-5`, error, counted as failed), row 720 (`claude-haiku-5-5`, error, counted as failed).
 
@@ -272,4 +293,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-67 changes by the loop of 74 opened have been merged. What the costs do show is where the money goes: planning took USD 100.75 of the USD 123.97 spent on live work, which is 81 per cent, on 66 planned issues. The review has been made 91 times and failed 8 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 5 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 15 of 218 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.
+67 changes by the loop of 74 opened have been merged. What the costs do show is where the money goes: planning took USD 108.22 of the USD 132.16 spent on live work, which is 82 per cent, on 72 planned issues. The review has been made 141 times and failed 8 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 5 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 15 of 221 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.
