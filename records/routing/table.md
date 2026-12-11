@@ -73,11 +73,11 @@ Seeds at simple: claude-haiku-5-5 1 - 0.25 x (1 - 0.400) = 0.8500, and the refer
 
 The cell holds 4 runs, rows 29, 307, 328 and 636, and 4 passed. Its pass estimate is (2 x 0.8500 + 4) / (2 + 4) = 0.950, and one attempt costs USD 0.0943 on average, the writer's run and its review.
 
-The reference has no counted run here, so its cost has no value under the rules. To show the arithmetic only, a stand-in: its writer runs in the Run log, rows 23 and 845 to 847 at USD 0.3750, which enter no cell, and the mean of the 141 reviews in the Run log, USD 0.1740, all by `claude-opus-5-5` at high effort. That makes cost(reference) 0.5491 and E(reference) = 0.5491 / 0.9145 = 0.600.
+The reference, `claude-opus-5-5` medium, holds 3 runs at simple, rows 845 to 847, and 3 passed. Its pass estimate is (2 x 0.9145 + 3) / (2 + 3) = 0.966, and one attempt costs USD 0.4007 on average, so E(reference) = 0.4007 / 0.966 = 0.415, as the rule works it out for the table.
 
-With it, E(claude-haiku-5-5) = 0.0943 + (1 - 0.950) x 0.600 = 0.124, and claude-haiku-5-5 is the cheaper of the two while its pass rate is above 0.0943 / 0.600 = 0.157. With 4 runs the cell is below rule.minimum_runs, 5. At 5 passes in 5 the lower bound is 0.5493, which gives 0.0943 + (1 - 0.5493) x 0.600 = 0.365 against (1 - 0.1) x 0.600 = 0.540. So 5 clean counted runs would beat the reference at simple.
+With it, E(claude-haiku-5-5) = 0.0943 + (1 - 0.950) x 0.415 = 0.115, and claude-haiku-5-5 is the cheaper of the two while its pass rate is above 0.0943 / 0.415 = 0.227. With 4 runs the cell is below rule.minimum_runs, 5. At 5 passes in 5 the lower bound is 0.5493, which gives 0.0943 + (1 - 0.5493) x 0.415 = 0.281 against (1 - 0.1) x 0.415 = 0.373. So 5 clean counted runs would beat the reference at simple.
 
-The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run log, 130 at a mean of USD 0.0523, and every review gives an attempt cost of 0.2263, E = 0.2263 + (1 - 0.8500) x 0.600 = 0.316 on the seed alone, a pass rate to beat of 0.377, and 0.497 at 5 in 5. Those runs take in held-back issues, tasks outside the set and other difficulties, so the rules do not use them.
+The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run log, 130 at a mean of USD 0.0523, and every review gives an attempt cost of 0.2263, E = 0.2263 + (1 - 0.8500) x 0.415 = 0.289 on the seed alone, a pass rate to beat of 0.545, and 0.413 at 5 in 5. Those runs take in held-back issues, tasks outside the set and other difficulties, so the rules do not use them.
 
 ## The fixed period
 

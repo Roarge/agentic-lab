@@ -1071,24 +1071,37 @@ def worked(routing, seeds, log, by_cell, ref, writer, conf, margin, minimum):
     reviews = [r for r in log if r.get("review_cost_usd") is not None]
     review = statistics.mean(r["review_cost_usd"] for r in reviews)
     reviewers = sorted({(r.get("review_model"), r.get("review_effort")) for r in reviews})
-    stand_ins = [r for r in log if r["stage"] == "write" and results.ran(r) and (r["model"], r.get("effort")) == ref]
     out += [f"The cell holds {count_runs(len(mine))}, rows {results.row_list([run['row']['id'] for run in mine])}, and {passes} passed. "
             f"Its pass estimate is ({s['weight_runs']} x {seed_v:.4f} + {passes}) / ({s['weight_runs']} + {len(mine)}) = {pass_v:.3f}, and one "
             f"attempt costs USD {cost_v:.4f} on average, the writer's run and its review.", ""]
-    if not stand_ins:
-        return out + ["The reference has no writer run in the Run log, so E(reference) cannot be worked out even as an illustration.", ""]
-    ref_writer = statistics.mean(results.num(r["cost_usd"]) for r in stand_ins)
-    cost_r = ref_writer + review
-    e_r = cost_r / seed_r
+    ref_runs = by_cell.get((level, ref), [])
+    ref_passes = sum(1 for run in ref_runs if run["passed"])
+    ref_est = estimate(seed_r, s["weight_runs"], ref_passes, len(ref_runs)) if ref_runs else None
+    if ref_est:
+        # E(reference) as the rule works it out for the table, from the reference's own counted runs in the cell.
+        cost_r = statistics.mean(run["cost"] for run in ref_runs)
+        e_r = cost_r / ref_est
+        out += [f"The reference, {name(ref)}, holds {count_runs(len(ref_runs))} at {level}, rows "
+                f"{results.row_list([run['row']['id'] for run in ref_runs])}, and {ref_passes} passed. Its pass estimate is "
+                f"({s['weight_runs']} x {seed_r:.4f} + {ref_passes}) / ({s['weight_runs']} + {len(ref_runs)}) = {ref_est:.3f}, and one attempt "
+                f"costs USD {cost_r:.4f} on average, so E(reference) = {cost_r:.4f} / {ref_est:.3f} = {e_r:.3f}, as the rule works it out "
+                f"for the table.", ""]
+    else:
+        stand_ins = [r for r in log if r["stage"] == "write" and results.ran(r) and (r["model"], r.get("effort")) == ref]
+        if not stand_ins:
+            return out + ["The reference has no writer run in the Run log, so E(reference) cannot be worked out even as an illustration.", ""]
+        ref_writer = statistics.mean(results.num(r["cost_usd"]) for r in stand_ins)
+        cost_r = ref_writer + review
+        e_r = cost_r / seed_r
+        out += [f"The reference has no counted run here, so its cost has no value under the rules. To show the arithmetic only, a stand-in: "
+                f"its writer run{'s' if len(stand_ins) > 1 else ''} in the Run log, row{'s' if len(stand_ins) > 1 else ''} "
+                f"{results.row_list([r['id'] for r in stand_ins])} at USD {ref_writer:.4f}, which enter{'' if len(stand_ins) > 1 else 's'} no cell, and the mean of "
+                f"the {len(reviews)} reviews in the Run log, USD {review:.4f}, all by "
+                + " and ".join(f"`{m}` at {e} effort" for m, e in reviewers)
+                + f". That makes cost(reference) {cost_r:.4f} and E(reference) = {cost_r:.4f} / {seed_r:.4f} = {e_r:.3f}.", ""]
     e_v = cost_v + (1 - pass_v) * e_r
     lb = lower_bound(minimum, minimum, conf)
     e_lb = cost_v + (1 - lb) * e_r
-    out += [f"The reference has no counted run here, so its cost has no value under the rules. To show the arithmetic only, a stand-in: "
-            f"its writer run{'s' if len(stand_ins) > 1 else ''} in the Run log, row{'s' if len(stand_ins) > 1 else ''} "
-            f"{results.row_list([r['id'] for r in stand_ins])} at USD {ref_writer:.4f}, which enter{'' if len(stand_ins) > 1 else 's'} no cell, and the mean of "
-            f"the {len(reviews)} reviews in the Run log, USD {review:.4f}, all by "
-            + " and ".join(f"`{m}` at {e} effort" for m, e in reviewers)
-            + f". That makes cost(reference) {cost_r:.4f} and E(reference) = {cost_r:.4f} / {seed_r:.4f} = {e_r:.3f}.", ""]
     out += [f"With it, E({writer[0]}) = {cost_v:.4f} + (1 - {pass_v:.3f}) x {e_r:.3f} = {e_v:.3f}, and {writer[0]} is the cheaper of the "
             f"two while its pass rate is above {cost_v:.4f} / {e_r:.3f} = {cost_v / e_r:.3f}. With {count_runs(len(mine))} the cell is "
             + ("below" if len(mine) < minimum else "at or above")
