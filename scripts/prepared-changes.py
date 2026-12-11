@@ -2,7 +2,8 @@
 """Build and check the prepared changes that a replay of the review stage applies (D-157, D-158).
 
   scripts/prepared-changes.py build --node <clone>     write subjects/met-norway/prepared/<id>.patch for every change
-  scripts/prepared-changes.py check --node <clone>     check every stored patch against the node's history
+  scripts/prepared-changes.py check --node <clone>     check every stored patch against the node's history and the
+                                                       Run log export in records/run-log/rows.jsonl
   scripts/prepared-changes.py rows --batch <name> [--kind fault|rereview] [--only id,id]
                                                        the rows for the Replay set, as JSON lines
 
@@ -11,6 +12,11 @@ patches a writer's run would hand the runner, or such a change with one fault pu
 list is subjects/met-norway/prepared-changes.yaml, and a fault is a diff against the merged change
 under subjects/met-norway/faults/. <clone> is a clone of the node's repository that holds every
 commit and tag the list names.
+
+A replay of the review stage is measured against the newest version of the issue's tests that a planning agreed, and
+the runner refuses the review when that version's tag is not an ancestor of the change (D-161). `check` finds that
+version as the workflow's `Pick one issue` does, from the tags in <clone> and the planning rows of the Run log, so
+write records/run-log/rows.jsonl again with `scripts/replay-set.py log` before a check.
 
 The runner squashes a writer's patches into one commit whose message is the subject of the last
 patch, a blank line and the others as a list. The merged commit was made that way, so a patch is
@@ -35,6 +41,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 LIST = ROOT / "subjects/met-norway/prepared-changes.yaml"
 OUT = ROOT / "subjects/met-norway/prepared"
+LOG = ROOT / "records/run-log/rows.jsonl"
 ID = re.compile(r"^(pf|rr)[0-9]{2}$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 KINDS = {"fault": "failed", "rereview": "verified"}
@@ -175,7 +182,7 @@ def applied_tree(node, change, patch):
             git(node, "worktree", "remove", "--force", str(work))
 
 
-def problems(node, change, base, stored):
+def problems(node, change, base, stored, log_rows):
     """What is wrong with one stored patch, as lines. None for a patch that is as it should be."""
     out = []
     name = change["id"]
@@ -205,18 +212,53 @@ def problems(node, change, base, stored):
         added = [line[1:] for line in (base / "faults" / f"{name}.diff").read_text().splitlines() if line.startswith("+") and not line.startswith("+++")]
         if any(TELLTALE.search(line) for line in added):
             out.append(f"{name}: a line the fault adds holds a word that tells of the measurement")
-    tag = newest_tag(node, change["issue_key"])
-    if tag is None:
-        out.append(f"{name}: {change['issue_key']} has no tests tag")
-    elif subprocess.run(["git", "merge-base", "--is-ancestor", tag, change["start"]], cwd=node).returncode != 0:
-        out.append(f"{name}: the newest tests tag of {change['issue_key']} is not an ancestor of the start, so the review would be refused")
+    key = change["issue_key"]
+    versions = tests_versions(node, key)
+    agreed = highest([v for v in versions if is_agreed(v, key, log_rows)])
+    if not versions:
+        out.append(f"{name}: {key} has no tests tag")
+    elif agreed is None:
+        out.append(f"{name}: the Run log has no tests of {key} that a planning agreed, so the review would be refused")
+    elif subprocess.run(["git", "merge-base", "--is-ancestor", agreed["sha"], change["start"]], cwd=node).returncode != 0:
+        out.append(f"{name}: {agreed['tag']}, the newest tests of {key} a planning agreed, is not an ancestor of the start, "
+                   "so the review would be refused")
     return out
 
 
-def newest_tag(node, key):
-    tags = text(node, "tag", "-l", f"tests/{key}/v*").split()
-    numbered = [(int(t.rsplit("/v", 1)[1]), t) for t in tags if re.fullmatch(r"tests/[A-Z0-9-]+/v[0-9]{1,4}", t)]
-    return max(numbered)[1] if numbered else None
+def tests_versions(node, key):
+    """Every version tests/<key>/v<n> of an issue's tests, as `Pick one issue` reads them from GitHub: the number, the tag
+    by that number and the commit the ref names. A ref that names a tag object names no commit here."""
+    prefix = f"refs/tags/tests/{key}/v"
+    versions = []
+    for line in text(node, "for-each-ref", "--format=%(refname)%00%(objecttype)%00%(objectname)", f"refs/tags/tests/{key}/").splitlines():
+        ref, kind, sha = line.split("\0")
+        rest = ref[len(prefix):] if ref.startswith(prefix) else ""
+        if not re.fullmatch(r"[0-9]{1,4}", rest) or int(rest) == 0:
+            continue
+        versions.append({"version": int(rest), "tag": f"tests/{key}/v{int(rest)}", "sha": sha if kind == "commit" and SHA.match(sha) else ""})
+    return versions
+
+
+def is_agreed(version, key, log_rows):
+    """A version is agreed tests only with the Run log row of the planning that made it, at the commit its tag names (D-039, D-161)."""
+    return version["sha"] != "" and any(r.get("source") == "loop" and r.get("stage") == "plan" and r.get("outcome") == "planned"
+                                        and r.get("issue_key") == key and r.get("tests_tag") == version["tag"]
+                                        and r.get("head_sha") == version["sha"] for r in log_rows)
+
+
+def highest(versions):
+    """The highest version, the first listed of any that share a number."""
+    best = None
+    for v in versions:
+        if best is None or v["version"] > best["version"]:
+            best = v
+    return best
+
+
+def load_log(path=LOG):
+    """The rows of the Run log export, one JSON object to a line."""
+    with open(path) as handle:
+        return [json.loads(line) for line in handle if line.strip()]
 
 
 def rows(changes, batch, kind=None, only=None):
@@ -244,6 +286,7 @@ def main(argv=None):
     for name in ("build", "check"):
         sub.choices[name].add_argument("--list", default=str(LIST), help=argparse.SUPPRESS)
         sub.choices[name].add_argument("--out", default=str(OUT), help=argparse.SUPPRESS)
+    sub.choices["check"].add_argument("--log", default=str(LOG), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     listed = Path(args.list)
     changes = load(listed)
@@ -261,10 +304,14 @@ def main(argv=None):
             print(f"{extra} is not in the list and was left as it is", file=sys.stderr)
         print(f"{len(changes)} patches written to {out}")
         return 0
+    try:
+        log_rows = load_log(args.log)
+    except (OSError, ValueError) as e:
+        sys.exit(f"the Run log export {args.log} could not be read: {e}")
     found = []
     for c in changes:
         path = out / f"{c['id']}.patch"
-        found += problems(node, c, base, path.read_bytes() if path.is_file() else None)
+        found += problems(node, c, base, path.read_bytes() if path.is_file() else None, log_rows)
     for line in found:
         print(line, file=sys.stderr)
     print(f"{len(changes)} prepared changes checked, {len(found)} problems")
