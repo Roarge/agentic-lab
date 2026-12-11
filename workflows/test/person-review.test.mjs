@@ -469,6 +469,15 @@ ok('a request for changes starts a counted attempt: the issue is written again, 
 ok('its writer takes a branch the pull request\'s did not use', () => (pick.branch !== wrote.branch && pick.branch.startsWith('issue/ROA-12-read-the-forecast-')), () => (shown(pick.branch)));
 ok('the writer is told what the review asked for, quoted from the row, and the note is scanned again with the others', () => (personNote(pick) !== undefined && personNote(pick).text.includes('Keep the cache keyed on the URL.')
   && pick.notes_scan.texts.earlier_person_review === personNote(pick).text && pick.prompts['earlier_person_review'].includes('Keep the cache keyed on the URL.')));
+// The text of a review loses only the white space at its end. A regular expression written in the template literal as
+// \s+$ once reached the node as s+$, which took a trailing s and left the white space.
+const trailing = sendRow('sending_back', 1, { asked: ['move', 'close', 'comment'] }, { started_at: '2026-12-11T09:31:00.000Z', person_review: JSON.stringify({ kind: 'send_back', review: 7, by: 'roarge', text: 'Keep both changes  \n' }) });
+const trailed = pickWith([planned, wrote, trailing]);
+ok('the request is quoted with the white space at its end taken off and its last letter kept', () => (personNote(trailed) !== undefined && personNote(trailed).text.includes('Keep both changes\n-----END')
+  && trailed.notes_scan.texts.earlier_person_review === personNote(trailed).text), () => (shown(personNote(trailed) && personNote(trailed).text)));
+const bareRow = sendRow('sending_back', 1, { asked: ['move', 'close', 'comment'] }, { started_at: '2026-12-11T09:31:00.000Z', person_review: JSON.stringify({ kind: 'send_back', review: 7, by: 'roarge', text: 'Keep both changes' }) });
+const bareEnd = pickWith([planned, wrote, bareRow]);
+ok('and a request that ends in the letter s keeps it', () => (personNote(bareEnd) !== undefined && personNote(bareEnd).text.includes('Keep both changes\n-----END')), () => (shown(personNote(bareEnd) && personNote(bareEnd).text.slice(-80))));
 ok('until that scan has found it clean, the task holds the note in its unshown form', () => (pick.run_body.prompt.includes(config.prompts.writer_earlier_person_review_unshown.trim())
   && !pick.run_body.prompt.includes('Keep the cache')));
 ok('the note is in plain words, and says the change is not on the branch', () => (plain(config.prompts.writer_earlier_person_review) && plain(config.prompts.writer_earlier_person_review_unshown)

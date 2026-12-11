@@ -1,10 +1,10 @@
 // The export check, scripts/check-workflows.mjs, and the builder it compares with, workflows/build/graph.mjs. Each refusal
 // of the check is shown here on an export or a source that breaks it, so that a refusal that is taken out fails a case.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildSource, inlineSource, stampSource, workflowStamp, WORKFLOW_SHA_MARK } from '../build/graph.mjs';
-import { check, compare, exportProblems, codeProblems, changedOnTheWay, IGNORED, MADE_ONLY_TO_RECORD } from '../../scripts/check-workflows.mjs';
+import { check, compare, exportProblems, codeProblems, changedOnTheWay, lostEscapes, IGNORED, MADE_ONLY_TO_RECORD } from '../../scripts/check-workflows.mjs';
 import { cases as counter } from './lib.mjs';
 
 const { ok, end } = counter();
@@ -264,6 +264,33 @@ const fanExport = (order) => ({ name: 'Fan', nodes: fan.nodes.map((n, k) => ({ .
 ok('one output that leads to two nodes keeps them in the order the source names them', JSON.stringify(fan.connections.S.main[0].map((e) => e.node)) === '["A","B"]'
   && compare('fan.js', fan, 'fan.json', fanExport(['A', 'B'])).length === 0);
 ok('and an export with the targets in another order fails', says(compare('fan.js', fan, 'fan.json', fanExport(['B', 'A'])), "'S' main output 0"));
+
+// ---------------------------------------------------------------- an escape that loses its backslash
+
+// The backslashes below are those of this file: '\\s' is the source's \s, and '\\\\s' its \\s.
+const lostIn = (jsCode, before) => lostEscapes('small.js', sourceWith(jsCode, before));
+const lost = lostIn("return [{ json: { t: 'changes  '.replace(/\\s+$/, '') } }];");
+ok('an escape that a template literal reads as its letter alone is found, with the line of the source and what the node holds',
+  lost.length === 1 && says(lost, 'small.js:4: node \'Work\'.parameters.jsCode holds') && says(lost, "replace(/s+$/, '')") && says(lost, 'write the backslash twice'), lost.join(' | '));
+ok('the same escape written twice passes, and the code then strips the white space and keeps the s',
+  lostIn("return [{ json: { t: 'changes  '.replace(/\\\\s+$/, '') } }];").length === 0
+  && small("return [{ json: { t: 'changes  \\\\n'.replace(/\\\\s+$/, '') } }];").node('Work').parameters.jsCode === "return [{ json: { t: 'changes  \\n'.replace(/\\s+$/, '') } }];");
+const kinds = ['\\d', '\\w', '\\S', '\\D', '\\W', '\\B', '\\.', '\\/', '\\(', '\\[', '\\-', '\\b'];
+const eachKind = kinds.map((k) => lostIn(`return [{ json: { ok: /a${k}z/.test('x') } }];`).length);
+ok('so is each other escape that loses its backslash, and \b, which a template reads as a backspace', eachKind.every((n) => n === 1), JSON.stringify(eachKind));
+ok('two such escapes on one line are one problem, and two lines two', lostIn("const a = /\\d\\w/;\nconst b = /\\s/;\nreturn [];").length === 2);
+ok('an escape that a template gives a meaning, an escaped backslash and an odd run of three are told apart',
+  lostIn('const q = "\\`"; const d = "\\$"; const s = /\\\\s/; return [];').length === 0 && lostIn('const s = /\\\\\\s/; return [];').length === 1);
+ok('an escape outside every template literal, in a comment or a regular expression of the source, is not counted',
+  lostIn('return [];', '// a regular expression such as /\\s+$/ outside a template\nconst outside = /\\s+$/.test(" ");').length === 0);
+const loopSource = read('../src/issue-to-pull-request.js');
+const undone = loopSource.split("asked = cut(clean(asked).replace(/\\\\s+$/, '')").join("asked = cut(clean(asked).replace(/\\s+$/, '')");
+const undoneLost = lostEscapes('issue-to-pull-request.js', undone);
+ok('in the loop, the escape of Pick one issue written once again is found, with its line', undoneLost.length === 1 && says(undoneLost, "issue-to-pull-request.js:") && says(undoneLost, "'Pick one issue'.parameters.jsCode holds \"asked = cut(clean(asked).replace(/s+$/, '')"), undoneLost.join(' | '));
+const allSources = readdirSync(new URL('../src/', import.meta.url)).filter((f) => f.endsWith('.js'));
+const everyLost = allSources.flatMap((f) => lostEscapes(f, read('../src/' + f)));
+ok('no template literal of any source holds an escape that loses its backslash', allSources.length >= 10 && everyLost.length === 0, everyLost.join(' | '));
+ok('and the check runs it on every source in the repository', today.problems.every((p) => !p.includes('write the backslash twice')));
 
 // ---------------------------------------------------------------- what the builder refuses rather than guesses
 

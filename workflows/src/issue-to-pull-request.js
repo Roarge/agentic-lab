@@ -1960,7 +1960,7 @@ if (requestRow !== null) {
   }
   let asked = '';
   try { const v = JSON.parse(String(requestRow.person_review || '')); asked = v && typeof v.text === 'string' ? v.text : ''; } catch (e) { asked = ''; }
-  asked = cut(clean(asked).replace(/\s+$/, ''), 4100);
+  asked = cut(clean(asked).replace(/\\s+$/, ''), 4100);
   notes.push({ name: 'earlier_person_review', shown: asked !== '' ? fillWith(config.prompts.writer_earlier_person_review.trim(), { review_text: asked, marker: markerFor([asked]) }) : null,
     unshown: config.prompts.writer_earlier_person_review_unshown.trim() });
 }

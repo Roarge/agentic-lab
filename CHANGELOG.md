@@ -15,6 +15,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 - Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.
 
+### Fixed
+
+- `Pick one issue` took a trailing letter s off the text of a person's review and left the white space at its end, because `\s` in the template literal of a Code node reaches the node as the letter s. The source writes `\\s`. `scripts/check-workflows.mjs` now builds each source a second time with the backslash of every escape that a template literal reads as its character alone doubled, `\b` counted with them, and names each line of a node that comes out otherwise, with its line in the source. That was the only such escape in `workflows/src/`. `workflows/test/check-workflows.test.mjs` gains 9 cases of the check and `person-review.test.mjs` 2 of the review's text. Not deployed yet.
+
 ## 2026-12-10
 
 ### Fixed
