@@ -525,9 +525,10 @@ The last column is the ceiling with two run slots (D-155): two replays of the re
 4. Update `Run a replay set` and `Issue to pull request` in n8n from `node workflows/build/inline.mjs workflows/src/run-a-replay-set.js` and `node workflows/build/inline.mjs workflows/src/issue-to-pull-request.js`, publish both, and check that `When the loop fails` is still the failure workflow of `Issue to pull request`.
 5. Export both with `scripts/export-workflow.py`, then run `python3 scripts/draw-canvas.py` and `node scripts/check-workflows.mjs`, and commit the exports and the canvas.
 
-**Before each set.** Build the patches again and check them against a clone of the node's repository whose `main` is current, so that every merged commit and tests tag is there:
+**Before each set.** Build the patches again and check them against a clone of the node's repository whose `main` is current, so that every merged commit and tests tag is there. The check judges each change against the tests a replay of the review stage takes, the newest version a planning agreed (D-161), and reads the planning rows from the Run log export, so write that again first:
 
 ```
+scripts/replay-set.py log > records/run-log/rows.jsonl
 python3 scripts/prepared-changes.py build --node <clone of the node's repository>
 python3 scripts/prepared-changes.py check --node <clone of the node's repository>
 git status --short subjects/met-norway/prepared
