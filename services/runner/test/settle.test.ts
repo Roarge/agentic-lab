@@ -95,6 +95,8 @@ class RunDocker implements Docker {
   readonly starts: string[] = [];
   /** While set, a run of the suite does not end until it settles, as a suite that takes minutes. */
   suiteGate: Promise<void> | null = null;
+  /** While set, the creation of a container fails when this says so, given its name and its spec. */
+  refuseCreate: ((name: string, spec: { HostConfig?: { Mounts?: { Target: string }[] } }) => boolean) | null = null;
   /** Set to a list to have the agent wait for the check of its first answer and keep it there. */
   verdicts: string[] | null = null;
   constructor(readonly data: string) {}
@@ -132,6 +134,7 @@ class RunDocker implements Docker {
     if (method === 'GET' && p.startsWith('/containers/json?')) return answer(200, []);
     if (method === 'GET' && p.startsWith('/networks/')) return answer(200, { Name: 'x', IPAM: { Config: [] }, Containers: null, Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' } });
     if (method === 'POST' && p.startsWith('/containers/create?name=')) {
+      if (this.refuseCreate?.(decodeURIComponent(p.slice('/containers/create?name='.length)), body as never) === true) return answer(500, { message: 'refused by the test' });
       this.specs.set(decodeURIComponent(p.slice('/containers/create?name='.length)), body as never);
       return answer(201, { Id: 'c' });
     }
@@ -1188,6 +1191,24 @@ describe('the type check of the agreed tests, after the planning run and during 
       ['a', 'a', 'a', 'b', 'b', 'b'],
     );
     assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [1, 0]);
+  });
+
+  it('gives the verify slot back when a check fails partway, as when the container of its second run of the suite cannot be made (D-160)', async () => {
+    const s = await setup(undefined, { RUNNER_MAX_CONCURRENT_VERIFY: '2' });
+    const r = remoteWith(NODE, { ...NODE, [`test/acceptance/${KEY}/a.test.mts`]: MISSING }, NODE);
+    const id = (await s.runner.createWorkspace(request(r), token())).workspace_id;
+    s.docker.suite = suite;
+    s.docker.withTypescript = true;
+    // The first run of the suite is made, and the container of the second is refused.
+    s.docker.refuseCreate = (_name, spec) => s.docker.suites.length >= 1 && spec.HostConfig?.Mounts?.some((m) => m.Target === NONCE_MOUNT) === true;
+    await assert.rejects(s.runner.testsBefore(id, { key: KEY, timeout_s: 60 }));
+    assert.equal(s.docker.suites.length, 1);
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [2, 0]);
+    // The next check on the workspace takes the slot and ends.
+    s.docker.refuseCreate = null;
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [2, 0]);
   });
 
   it('tells a planner in its run of a type error its tests have, from its own copy mounted read-only', async () => {
