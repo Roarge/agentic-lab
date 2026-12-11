@@ -99,9 +99,11 @@ class FakeN8n:
     the set later the word acts: an outcome (verified or failed) gives the row its outcome and writes its Run log row, a
     cause (no_run_slot, slot_unavailable, budget_month, execution_stopped) writes a Run log row with that cause and leaves
     the row without one, `logged` writes a verified Run log row and leaves the set's row as it was, and `nothing` does
-    nothing. A start with no word left is refused, as n8n refuses one while another run is under way."""
+    nothing. A start with no word left is refused, as n8n refuses one while another run is under way. `fail` names how
+    many of the next asks of an action raise an error of the network, as urlopen does when n8n is down."""
 
-    def __init__(self, set_rows=(), log_rows=(), plans=()):
+    def __init__(self, set_rows=(), log_rows=(), plans=(), fail=None):
+        self.fail = dict(fail or {})
         self.set = [dict(r) for r in set_rows]
         self.log = [dict(r) for r in log_rows]
         self.plans = list(plans)
@@ -143,6 +145,9 @@ class FakeN8n:
     def ask(self, body):
         action = body["action"]
         self.calls.append(action)
+        if self.fail.get(action):
+            self.fail[action] -= 1
+            raise ConnectionRefusedError(111, "refused at http://127.0.0.1:5678/webhook/secret-path")
         if action == "add":
             first = max([r["id"] for r in self.set] + [0]) + 1
             for i, row in enumerate(body["rows"]):
@@ -315,6 +320,34 @@ class Drive(unittest.TestCase):
         self.assertEqual(n8n.added, [])
         self.assertIn("has its outcome in row 5", out)
 
+    def test_a_read_that_gets_no_answer_is_tried_again_20_seconds_later(self):
+        n8n = FakeN8n(plans=["verified"], fail={"rows": 3})
+        code, out, _ = self.drive(n8n, [grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.set[0]["outcome"], "verified")
+        self.assertEqual(n8n.calls[:4], ["rows"] * 4)
+        self.assertEqual(n8n.clock, 60 + 2 * replay_set.POLL_S)
+
+    def test_a_read_that_gets_no_answer_four_times_stops_the_drive(self):
+        n8n = FakeN8n(plans=["verified"], fail={"rows": 4})
+        code, _, err = self.drive(n8n, [grid_row()])
+        self.assertEqual(code, 1)
+        self.assertEqual(n8n.added, [])
+        self.assertIn("n8n did not answer", err)
+        self.assertNotIn("secret-path", err)
+
+    def test_an_add_or_a_start_that_gets_no_answer_stops_the_drive_at_once(self):
+        n8n = FakeN8n(plans=["verified"], fail={"add": 1})
+        code, _, err = self.drive(n8n, [grid_row()])
+        self.assertEqual((code, n8n.calls.count("add"), n8n.starts), (1, 1, 0))
+        self.assertIn("n8n did not answer", err)
+        self.assertNotIn("secret-path", err)
+        n8n = FakeN8n(plans=["verified"], fail={"start": 1})
+        code, _, err = self.drive(n8n, [grid_row()])
+        self.assertEqual((code, n8n.calls.count("start")), (1, 1))
+        self.assertIn("n8n did not answer the start of a run for Row 1", err)
+        self.assertNotIn("secret-path", err)
+
     def test_the_command_reads_a_file_of_json_lines(self):
         n8n = FakeN8n(plans=["verified"])
         with mock.patch("builtins.open", mock.mock_open(read_data=json.dumps(grid_row()) + "\n\n")), \
@@ -326,15 +359,59 @@ class Drive(unittest.TestCase):
         self.assertEqual(n8n.added, [1])
 
 
+class Ask(unittest.TestCase):
+    """The address of the webhook carries its path, which is as good as a key while `Run a replay set` is published, so
+    no message of the script holds it."""
+
+    def run_main(self, url, error=None):
+        out, err = io.StringIO(), io.StringIO()
+        opened = mock.MagicMock(side_effect=error)
+        with mock.patch.dict("os.environ", {"REPLAY_SET_HOOK_URL": url}), mock.patch.object(replay_set.urllib.request, "urlopen", opened), \
+                mock.patch("sys.argv", ["replay-set.py", "rows"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as ended:
+            replay_set.main()
+        return str(ended.exception.code) + out.getvalue() + err.getvalue(), opened
+
+    def test_an_address_that_is_not_a_webhook_of_n8n_on_this_machine_is_refused_without_being_printed(self):
+        for url in ("http://127.0.0.1:5678/rest/secret-path", "http://127.0.0.1:5678/webhook/secret-path?x=1",
+                    "http://127.0.0.1.example:5678/webhook/secret-path", "https://127.0.0.1:5678/webhook/secret-path",
+                    "http://127.0.0.1:5678/webhook/secret-path\n"):
+            text, opened = self.run_main(url)
+            self.assertIn("REPLAY_SET_HOOK_URL", text)
+            self.assertNotIn("secret-path", text)
+            opened.assert_not_called()
+
+    def test_n8n_that_does_not_answer_is_named_without_the_address(self):
+        url = "http://127.0.0.1:5678/webhook/secret-path"
+        errors = [replay_set.urllib.error.URLError(f"refused at {url}"),
+                  replay_set.urllib.error.HTTPError(url, 404, f"no webhook at {url}", {}, None),
+                  replay_set.http.client.RemoteDisconnected(f"closed at {url}"), TimeoutError(f"timed out at {url}")]
+        for error in errors:
+            text, opened = self.run_main(url, error)
+            opened.assert_called_once()
+            self.assertIn("n8n did not answer", text)
+            self.assertNotIn("secret-path", text)
+
+    def test_a_webhook_of_n8n_on_this_machine_is_asked(self):
+        for url in ("http://127.0.0.1:5678/webhook/3f2a-b_c/run", "http://127.0.0.1:5678/webhook-test/3f2a"):
+            answer = mock.MagicMock()
+            answer.__enter__.return_value.read.return_value = json.dumps({"status": 200, "body": {"rows": []}}).encode()
+            with mock.patch.dict("os.environ", {"REPLAY_SET_HOOK_URL": url}), \
+                    mock.patch.object(replay_set.urllib.request, "urlopen", return_value=answer) as opened:
+                self.assertEqual(replay_set.ask({"action": "rows"}), (200, {"rows": []}))
+            self.assertEqual(opened.call_args[0][0].full_url, url)
+
+
 ROOT = Path(__file__).resolve().parent.parent
 GRID = ROOT / "records" / "training" / "2026-12-11-grid-set.jsonl"
 
 
 class TheGrid(unittest.TestCase):
     """The rows D-159 decided, as `drive` will put them to the set: first five replays of the reference variant on the
-    four calibration issues the planner judged simple, the first of them twice (D-082), then the three cheap open models
-    of `config/models.yaml` on the same four issues, three times each, cheapest model first, and one medium issue on
-    five models. Every issue has agreed tests that a planning row of the Run log made and no finding against them, and
+    four calibration issues the planner judged simple, the first of them twice (D-082), then two of the three cheap open
+    models of `config/models.yaml` on the same four issues, three times each, cheapest model first, and one medium issue
+    on five models. `hy4-flash` writes no simple issue, since its cell at simple already holds about as many runs as
+    `training.maximum_runs_per_cell` allows, from the trials of 9 December 2026. Every issue has agreed tests that a planning row of the Run log made and no finding against them, and
     every row passes the check that `Run a replay set` makes of a row."""
 
     SIMPLE = ["ROA-9", "ROA-10", "ROA-17", "ROA-16"]
@@ -378,19 +455,26 @@ class TheGrid(unittest.TestCase):
         self.assertEqual({r["cost_cap_usd"] for r in rows}, {cap})
         self.assertGreaterEqual(len(rows), self.routing["rule"]["minimum_runs"])
 
-    def test_the_simple_grid_is_four_issues_by_three_cheap_models_by_three_repeats_cheapest_first(self):
-        cheap = ["hy4-flash", "deepseek-v4p1-flash-1017", "glm-5p3-flash"]
+    def test_the_simple_grid_is_four_issues_by_two_cheap_models_by_three_repeats_cheapest_first(self):
+        cheap = ["deepseek-v4p1-flash-1017", "glm-5p3-flash"]
         for n in (1, 2, 3):
             rows = self.batch(f"training-simple-{n}")
             self.assertEqual([(r["model"], r["issue_key"]) for r in rows], [(m, k) for m in cheap for k in self.SIMPLE])
         for m in cheap:
             self.assertEqual((self.models[m]["provider"], self.models[m]["status"]), ("fireworks", "in_use"))
         # Lowest cost(v) first (config/routing.yaml, training), by each model's first run on the one issue all eleven
-        # models wrote, ROA-5 on 4 December 2026 (rows 14 to 16).
+        # models wrote, ROA-5 on 4 December 2026 (rows 15 and 16).
         first = {m: min((r for r in self.log if r["issue_key"] == "ROA-5" and r["source"] == "replay" and r["model"] == m), key=lambda r: r["id"])
                  for m in cheap}
-        self.assertEqual([first[m]["id"] for m in cheap], [14, 16, 15])
+        self.assertEqual([first[m]["id"] for m in cheap], [16, 15])
         self.assertEqual(cheap, sorted(cheap, key=lambda m: first[m]["cost_usd"]))
+
+    def test_hy4_flash_writes_no_simple_issue(self):
+        # Its cell at simple holds 3 counted runs in the export to row 808, and the 14 replays of ROA-17 in the trials of
+        # 9 December 2026 (rows 815 to 831, records/trials/) bring it to about 17 at the next refresh, against 18.
+        simple = [r for r in self.rows if r["batch"] != "training-medium"]
+        self.assertNotIn("hy4-flash", {r["model"] for r in simple})
+        self.assertEqual(self.routing["training"]["maximum_runs_per_cell"], 18)
 
     def test_the_medium_issue_runs_once_on_five_models(self):
         rows = self.batch("training-medium")
@@ -418,7 +502,7 @@ class TheGrid(unittest.TestCase):
     def test_only_the_reference_on_the_first_issue_is_named_twice(self):
         keys = Counter((r["batch"], r["issue_key"], r["model"]) for r in self.rows)
         self.assertEqual({k: n for k, n in keys.items() if n > 1}, {("training-reference", "ROA-9", "claude-opus-5-5"): 2})
-        self.assertEqual(len(self.rows), 46)
+        self.assertEqual(len(self.rows), 34)
 
 
 if __name__ == "__main__":

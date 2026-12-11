@@ -42,29 +42,47 @@ outcome is passed over, so the same command takes a drive up again. A row the
 file names twice runs twice, and is passed over only as often as the set holds
 it with an outcome.
 """
+import http.client
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 
 LOOP = "66EjNNFVLlRfEk1F"
 ENDED = {"completed", "error", "cancelled"}
 
 
+# The address of the webhook of `Run a replay set` on this machine. Its path is as good as a key while the workflow is
+# published, so no message of this script holds the address or the text of an error that may.
+HOOK_URL = re.compile(r"http://127\.0\.0\.1:[0-9]{1,5}/webhook(-test)?/[A-Za-z0-9/_-]+")
+# What urlopen and the reading of its answer raise when n8n does not answer, or not in JSON.
+NO_ANSWER = (OSError, ValueError, http.client.HTTPException)
+
+
+class NoAnswer(OSError):
+    """n8n gave no answer that could be read. The text names the kind of error and never the address."""
+
+
 def ask(body):
     url = os.environ.get("REPLAY_SET_HOOK_URL", "")
-    if not url.startswith("http://127.0.0.1:"):
-        sys.exit("REPLAY_SET_HOOK_URL must point at n8n on 127.0.0.1")
+    if not HOOK_URL.fullmatch(url):
+        sys.exit("REPLAY_SET_HOOK_URL must be the address of the webhook of Run a replay set on this machine, "
+                 "http://127.0.0.1:<port>/webhook/<path>")
     request = urllib.request.Request(
         url,
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        answer = json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            answer = json.loads(response.read())
+    except NO_ANSWER as e:
+        code = f", HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else ""
+        raise NoAnswer(f"n8n did not answer in a form that could be read ({type(e).__name__}{code})") from None
     if not isinstance(answer, dict) or "status" not in answer:
         sys.exit("the answer is not in the expected form")
     return answer["status"], answer.get("body")
@@ -116,6 +134,8 @@ def latest_replay(row, log_rows):
 # How long drive waits, in seconds, and how often it tries. A write's execution has n8n's hour, and its run slot frees
 # itself 70 minutes after it was taken (D-152).
 POLL_S = 20
+READ_AGAIN_S = 20
+READ_RETRIES = 3
 LOG_EVERY = 3
 AGAIN_AFTER_S = 60
 MOST_TRIES = 20
@@ -137,7 +157,16 @@ def drive(rows, batch, ask, sleep, now):
     rows = [r for r in rows if batch is None or r.get("batch") == batch]
 
     def read(table=None):
-        status, body = ask({"action": "rows", **({"table": table} if table else {})})
+        # A read asks for nothing to be done, so one that gets no answer is asked again, up to READ_RETRIES times.
+        for attempt in range(READ_RETRIES + 1):
+            try:
+                status, body = ask({"action": "rows", **({"table": table} if table else {})})
+                break
+            except NO_ANSWER:
+                if attempt == READ_RETRIES:
+                    raise RuntimeError(f"n8n did not answer {READ_RETRIES + 1} reads of the {'Run log' if table else 'set'}, "
+                                       f"{READ_AGAIN_S} seconds apart. The drive stopped, and the same command takes it up again.") from None
+                sleep(READ_AGAIN_S)
         if status != 200 or not isinstance(body, dict) or not isinstance(body.get("rows"), list):
             raise RuntimeError(f"the rows of the {'Run log' if table else 'set'} could not be read: {status}")
         return body["rows"]
@@ -171,14 +200,22 @@ def drive(rows, batch, ask, sleep, now):
                     return stop("Rows without an outcome stayed in the set for 45 minutes: "
                                 + ", ".join(f"Row {r['id']} ({named(r)})" for r in others) + ". The drive stopped before " + named(row) + ".")
                 sleep(AGAIN_AFTER_S)
-            status, body = ask({"action": "add", "rows": [row]})
+            try:
+                status, body = ask({"action": "add", "rows": [row]})
+            except NO_ANSWER:
+                return stop(f"n8n did not answer when {named(row)} was to be added, so the row may be in the set or not. "
+                            "The drive stopped. Read the set with scripts/replay-set.py rows before it is taken up again.")
             if status != 200 or not isinstance(body, dict) or not isinstance(body.get("first_id"), int):
                 return stop(f"{named(row)} was not added: {status} {json.dumps(body)}")
             row_id = body["first_id"]
             tries, handled, began, reads, grace = 0, 0, now(), 0, 0
             while True:
                 tries += 1
-                status, body = ask({"action": "start", "workflow_id": LOOP})
+                try:
+                    status, body = ask({"action": "start", "workflow_id": LOOP})
+                except NO_ANSWER:
+                    return stop(f"n8n did not answer the start of a run for Row {row_id} of the set ({named(row)}), so the row may be running. "
+                                "The drive stopped. Wait until the set or the Run log shows how the row ended before it is taken up again.")
                 if status != 201:
                     return stop(f"Row {row_id} of the set ({named(row)}) was added and n8n did not start a run: {status} {json.dumps(body)}")
                 again = False
@@ -235,6 +272,13 @@ def run_id(argv):
 
 
 def main():
+    try:
+        command()
+    except NoAnswer as e:
+        sys.exit(str(e))
+
+
+def command():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     action = sys.argv[1]

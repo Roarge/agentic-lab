@@ -484,7 +484,7 @@ What to record for each round: the reservations held at once, each row's settled
 
 ## The training grid
 
-The grid of D-159 is 46 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`: five runs of the reference, `claude-opus-5-5` at medium effort, on the four simple calibration issues with agreed tests, the first of them twice, then the three cheap open models on the same four issues three times, and one medium issue on five models. `scripts/replay-set.py drive` puts its rows to the `Replay set` one at a time and waits for each, since a run of the set that held them all would start the second write while the first still runs (D-159). A replay takes a run slot as a live issue does, so with two slots the grid runs beside live work, and `Issue to pull request` stays published. Read no execution data: the rows of the set and of the Run log say what each replay did.
+The grid of D-159 is 34 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`: five runs of the reference, `claude-opus-5-5` at medium effort, on the four simple calibration issues with agreed tests, the first of them twice, then `deepseek-v4p1-flash-1017` and `glm-5p3-flash` on the same four issues three times, and one medium issue on five models. `scripts/replay-set.py drive` puts its rows to the `Replay set` one at a time and waits for each, since a run of the set that held them all would start the second write while the first still runs (D-159). A replay takes a run slot as a live issue does, so with two slots the grid runs beside live work, and `Issue to pull request` stays published. Read no execution data: the rows of the set and of the Run log say what each replay did. Start no other replay while a drive runs, neither through `Replay request` nor with `scripts/replay-set.py start`: the drive takes the latest Run log row of a replay of its row's issue and model as its own, and cannot tell it from one another start made.
 
 Before the first batch:
 
@@ -507,7 +507,13 @@ scripts/ledger.py show
 
 The same three commands with the batch's name run each later batch.
 
-The drive prints a line for each row as it gets its outcome, with its cost and its Run log row, and at its end the number of rows that ran and their cost together. It exits with 0 when every row of the batch has its outcome. Then the stop rules of D-159 decide whether the next batch starts: the total is at most USD 7.92 for the reference's batch, USD 4.71 for a simple batch and USD 3.10 for the medium one, no row's `cause` is in `findings.loop_causes` in `config/loop.yaml`, and Fireworks is below USD 21 spent.
+The drive prints a line for each row as it gets its outcome, with its cost and its Run log row, and at its end the number of rows that ran and their cost together. It exits with 0 when every row of the batch has its outcome. Then the stop rules of D-159 decide whether the next batch starts. The batch's cost is the sum of `cost_usd` over its rows in the set, and not the total the drive prints, which counts only the rows of its own run when a drive was taken up again:
+
+```sh
+scripts/replay-set.py rows training-reference | jq -s 'map(.cost_usd // 0) | add'
+```
+
+It is at most USD 7.92 for the reference's batch, USD 3.57 for a simple batch and USD 3.10 for the medium one, no row's `cause` is in `findings.loop_causes` in `config/loop.yaml`, and Fireworks is below USD 21 spent.
 
 After the reference's batch, and before `training-simple-1`, see that at least one of its runs counts:
 
@@ -517,12 +523,13 @@ npm run results
 grep -n 'simple | `claude-opus-5-5` medium' records/routing/table.md
 ```
 
-The line under "Counted runs in each cell" gives the reference's counted runs at simple, and the table under "The table the router reads" shows the rule `default` at simple. With no such line the cheap models' runs would change no choice, so stop there. Leave the refreshed files uncommitted: the steps after the last batch write them again. When one fails, stop, write the record from what ran, and decide in the decision log whether to go on.
+The line under "Counted runs in each cell" gives the reference's counted runs at simple, and the table under "The table the router reads" shows the rule `default` at simple. The same refresh takes in the trials' replays of 9 December, and the cell of `hy4-flash` at simple should then hold about 17 counted runs, which is why the grid gives it none. Note the count for the record. With no such line the cheap models' runs would change no choice, so stop there. Leave the refreshed files uncommitted: the steps after the last batch write them again. When one fails, stop, write the record from what ran, and decide in the decision log whether to go on.
 
 When the drive exits with 1, its last line says why, and the row stays in the set without an outcome:
 
 - Rows without an outcome before it began: a run of the set is under way or rows were left behind. Deal with them as under "The weekly safety checks did not finish, or did not run", then run the same command again.
-- No run slot 20 times: live work held both slots for 20 minutes or more. Give the row the outcome `not_run` by hand in the table in n8n, as below, and run it under a new batch name once a slot is free. `scripts/replay-set.py start` and `wait` would not do, since `wait` follows n8n's run, which ends while the write still runs.
+- No run slot 20 times: live work held both slots for about 40 minutes, since each try with the reads that find its cause takes about two. Give the row the outcome `not_run` by hand in the table in n8n, as below, and run it under a new batch name once a slot is free. `scripts/replay-set.py start` and `wait` would not do, since `wait` follows n8n's run, which ends while the write still runs.
+- n8n did not answer: four reads in a row got no answer, or an add or a start got none. See that n8n runs and that `REPLAY_SET_HOOK_URL` is the address of the published `Run a replay set`, read the set with `scripts/replay-set.py rows <batch>`, and wait until any row in it without an outcome has one, or give it `not_run` as below. Then run the same command again. The message never holds the address.
 - A cause beginning `budget_`: see "A budget line was crossed, or a budget is spent". The grid does not go on until that is settled.
 - `execution_stopped`: see "An execution ended in an error". Its hold is settled by `When the loop fails`.
 - No outcome after 75 minutes, or a Run log row whose set row never shows one: look up the execution in n8n by the row's start time and read its status only. Wait while it runs. When it has ended and its row of the set is still empty, give that row an outcome by hand, `not_run`, in the table in n8n.
