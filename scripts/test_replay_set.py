@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -292,12 +293,27 @@ class Drive(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([(r["batch"], r["issue_key"]) for r in n8n.set], [("training-medium", "ROA-12")])
 
-    def test_a_file_that_names_one_row_twice_is_refused_before_anything_is_asked(self):
+    def test_a_row_the_file_names_twice_runs_twice(self):
+        # The fifth replay of the reference is a second run on one of the four simple issues (D-159).
         n8n = FakeN8n(plans=["verified", "verified"])
-        code, _, err = self.drive(n8n, [grid_row(), grid_row()])
-        self.assertEqual(code, 1)
-        self.assertEqual(n8n.calls, [])
-        self.assertIn("twice", err)
+        code, out, _ = self.drive(n8n, [grid_row(), grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [1, 2])
+        self.assertEqual([r["outcome"] for r in n8n.set], ["verified", "verified"])
+        self.assertIn("2 rows ran in this drive", out)
+
+    def test_a_drive_taken_up_again_passes_over_only_as_many_runs_of_a_row_as_the_set_holds(self):
+        done = {**grid_row(), "id": 4, "outcome": "verified", "createdAt": "2026-12-11T08:00:00.000Z"}
+        n8n = FakeN8n(set_rows=[done], plans=["verified"])
+        code, out, _ = self.drive(n8n, [grid_row(), grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [5])
+        self.assertIn("ROA-9 on hy4-flash, training-simple-1, has its outcome in row 4", out)
+        n8n = FakeN8n(set_rows=[done, {**done, "id": 5}], plans=[])
+        code, out, _ = self.drive(n8n, [grid_row(), grid_row()])
+        self.assertEqual(code, 0)
+        self.assertEqual(n8n.added, [])
+        self.assertIn("has its outcome in row 5", out)
 
     def test_the_command_reads_a_file_of_json_lines(self):
         n8n = FakeN8n(plans=["verified"])
@@ -315,15 +331,20 @@ GRID = ROOT / "records" / "training" / "2026-12-11-grid-set.jsonl"
 
 
 class TheGrid(unittest.TestCase):
-    """The rows D-159 decided, as `drive` will put them to the set: the three cheap open models of `config/models.yaml` on
-    the four calibration issues the planner judged simple, three times each, cheapest model first, then one medium
-    issue on five models. Every issue has agreed tests that a planning row of the Run log made and no finding against
-    them, and every row passes the check that `Run a replay set` makes of a row."""
+    """The rows D-159 decided, as `drive` will put them to the set: first five replays of the reference variant on the
+    four calibration issues the planner judged simple, the first of them twice (D-082), then the three cheap open models
+    of `config/models.yaml` on the same four issues, three times each, cheapest model first, and one medium issue on
+    five models. Every issue has agreed tests that a planning row of the Run log made and no finding against them, and
+    every row passes the check that `Run a replay set` makes of a row."""
+
+    SIMPLE = ["ROA-9", "ROA-10", "ROA-17", "ROA-16"]
 
     @classmethod
     def setUpClass(cls):
         cls.rows = [json.loads(line) for line in GRID.read_text().splitlines() if line.strip()]
         cls.models = yaml.safe_load((ROOT / "config" / "models.yaml").read_text())["models"]
+        cls.routing = yaml.safe_load((ROOT / "config" / "routing.yaml").read_text())
+        cls.loop = yaml.safe_load((ROOT / "config" / "loop.yaml").read_text())
         tasks = ROOT / "subjects" / "met-norway" / "tasks"
         keys = yaml.safe_load((tasks / "linear.yaml").read_text())["issues"]
         key_of = {i: (k if isinstance(k, str) else k["key"]) for i, k in keys.items()}
@@ -336,18 +357,32 @@ class TheGrid(unittest.TestCase):
 
     def test_every_row_passes_the_check_of_run_a_replay_set(self):
         for r in self.rows:
-            self.assertEqual(set(r), {"batch", "issue_key", "model", "stage", "effort", "expect"})
+            fields = {"batch", "issue_key", "model", "stage", "effort", "expect"}
+            self.assertEqual(set(r), fields | ({"cost_cap_usd"} if r["batch"] == "training-reference" else set()))
             self.assertRegex(r["batch"], r"^[a-z0-9][a-z0-9-]{0,62}$")
             self.assertRegex(r["issue_key"], r"^[A-Z]{1,10}-[0-9]{1,6}$")
             self.assertRegex(r["model"], r"^[a-z0-9][a-z0-9.-]{0,62}$")
             self.assertEqual((r["stage"], r["effort"], r["expect"]), ("write", "medium", "verified"))
+            if "cost_cap_usd" in r:
+                self.assertTrue(isinstance(r["cost_cap_usd"], (int, float)) and 0 < r["cost_cap_usd"] <= 5)
+
+    def test_the_reference_runs_first_five_times_on_the_four_simple_issues_at_the_cap_the_router_gives_it(self):
+        rows = self.batch("training-reference")
+        ref = self.routing["reference"]
+        self.assertEqual([r["issue_key"] for r in rows], self.SIMPLE + ["ROA-9"])
+        self.assertEqual({(r["model"], r["effort"]) for r in rows}, {(ref["model"], ref["effort"])})
+        self.assertEqual(self.models[ref["model"]]["provider"], "anthropic")
+        # The variant's own cap in the routing rules, which a replay may ask for up to replay.max_cost_usd.
+        cap = next(v["cost_cap_usd"] for v in self.routing["variants"] if (v["model"], v["effort"]) == (ref["model"], ref["effort"]))
+        self.assertLessEqual(cap, self.loop["replay"]["max_cost_usd"])
+        self.assertEqual({r["cost_cap_usd"] for r in rows}, {cap})
+        self.assertGreaterEqual(len(rows), self.routing["rule"]["minimum_runs"])
 
     def test_the_simple_grid_is_four_issues_by_three_cheap_models_by_three_repeats_cheapest_first(self):
         cheap = ["hy4-flash", "deepseek-v4p1-flash-1017", "glm-5p3-flash"]
-        issues = ["ROA-9", "ROA-10", "ROA-17", "ROA-16"]
         for n in (1, 2, 3):
             rows = self.batch(f"training-simple-{n}")
-            self.assertEqual([(r["model"], r["issue_key"]) for r in rows], [(m, k) for m in cheap for k in issues])
+            self.assertEqual([(r["model"], r["issue_key"]) for r in rows], [(m, k) for m in cheap for k in self.SIMPLE])
         for m in cheap:
             self.assertEqual((self.models[m]["provider"], self.models[m]["status"]), ("fireworks", "in_use"))
         # Lowest cost(v) first (config/routing.yaml, training), by each model's first run on the one issue all eleven
@@ -367,7 +402,7 @@ class TheGrid(unittest.TestCase):
         for r in self.rows:
             if not order or order[-1] != r["batch"]:
                 order.append(r["batch"])
-        self.assertEqual(order, ["training-simple-1", "training-medium", "training-simple-2", "training-simple-3"])
+        self.assertEqual(order, ["training-reference", "training-simple-1", "training-medium", "training-simple-2", "training-simple-3"])
 
     def test_each_issue_is_a_calibration_issue_with_agreed_tests_of_its_difficulty_and_no_finding(self):
         for r in self.rows:
@@ -380,10 +415,10 @@ class TheGrid(unittest.TestCase):
             self.assertEqual(json.loads(plans[0]["plan"])["difficulty"], want, r["issue_key"])
             self.assertFalse([f for f in self.findings if f["issue_key"] == r["issue_key"]], r["issue_key"])
 
-    def test_no_row_of_the_grid_is_named_twice(self):
-        keys = [(r["batch"], r["issue_key"], r["model"]) for r in self.rows]
-        self.assertEqual(len(keys), len(set(keys)))
-        self.assertEqual(len(self.rows), 41)
+    def test_only_the_reference_on_the_first_issue_is_named_twice(self):
+        keys = Counter((r["batch"], r["issue_key"], r["model"]) for r in self.rows)
+        self.assertEqual({k: n for k, n in keys.items() if n > 1}, {("training-reference", "ROA-9", "claude-opus-5-5"): 2})
+        self.assertEqual(len(self.rows), 46)
 
 
 if __name__ == "__main__":

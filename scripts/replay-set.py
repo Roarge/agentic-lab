@@ -38,7 +38,9 @@ refused budget, an execution that stopped, a row the Run log has and the set
 never shows, and a row that shows nothing for 75 minutes end the drive, and so
 does a set that holds a row without an outcome when the drive begins. A row of
 the file whose batch, issue, model and stage the set already holds with an
-outcome is passed over, so the same command takes a drive up again.
+outcome is passed over, so the same command takes a drive up again. A row the
+file names twice runs twice, and is passed over only as often as the set holds
+it with an outcome.
 """
 import json
 import os
@@ -133,10 +135,6 @@ def named(row):
 def drive(rows, batch, ask, sleep, now):
     """Puts each row to the set alone and waits for it, as the module's text says. Returns the exit code."""
     rows = [r for r in rows if batch is None or r.get("batch") == batch]
-    keys = [key_of(r) for r in rows]
-    if len(keys) != len(set(keys)):
-        print("the file names one row twice: a batch, issue, model and stage may come once", file=sys.stderr)
-        return 1
 
     def read(table=None):
         status, body = ask({"action": "rows", **({"table": table} if table else {})})
@@ -154,10 +152,14 @@ def drive(rows, batch, ask, sleep, now):
         if open_rows:
             return stop("The set holds rows without an outcome, which a run would take with the drive's own: "
                         + ", ".join(f"Row {r['id']} ({named(r)})" for r in open_rows) + ". Nothing was added.")
+        named_so_far = {}
         for row in rows:
-            held = [r for r in read() if key_of(r) == key_of(row) and r.get("outcome")]
-            if held:
-                print(f"{named(row)}, has its outcome in row {held[0]['id']} of the set, passed over.")
+            # A row the file names a second time is a second run of it, so the n-th naming is passed over when the set
+            # holds n rows of it with an outcome.
+            nth = named_so_far[key_of(row)] = named_so_far.get(key_of(row), 0) + 1
+            held = sorted((r for r in read() if key_of(r) == key_of(row) and r.get("outcome")), key=lambda r: r["id"])
+            if len(held) >= nth:
+                print(f"{named(row)}, has its outcome in row {held[nth - 1]['id']} of the set, passed over.")
                 continue
             # Another run, such as a pass of the weekly checks, may have added rows since the last one ended.
             waited = now()
