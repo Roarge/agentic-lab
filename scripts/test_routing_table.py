@@ -249,12 +249,16 @@ def synthetic(ref_runs=0, ref_passes=0, challenger=None, held=(), status=None, r
 
 
 class TheTable(unittest.TestCase):
-    def test_on_the_records_no_rule_makes_a_choice_and_the_fixed_writer_stays(self):
+    def test_on_the_records_the_rule_chooses_the_fixed_writer_at_simple_and_makes_no_choice_elsewhere(self):
+        # The training grid of 11 December 2026 gave the reference counted runs at simple only (D-159).
         t = real_table()
         for d in rt.DIFFICULTIES:
-            self.assertEqual(t["difficulties"][d]["rule"], "no_choice", d)
+            self.assertEqual(t["difficulties"][d]["rule"], "default" if d == "simple" else "no_choice", d)
             self.assertEqual(t["difficulties"][d]["default"], {"model": "claude-haiku-5-5", "effort": "medium"})
-            self.assertIsNone(t["difficulties"][d]["e_reference"])
+            if d == "simple":
+                self.assertGreater(t["difficulties"][d]["e_reference"], 0)
+            else:
+                self.assertIsNone(t["difficulties"][d]["e_reference"])
         self.assertEqual(t["fixed_writer"], {"model": "claude-haiku-5-5", "effort": "medium"})
         self.assertEqual(t["reference"], {"model": "claude-opus-5-5", "effort": "medium"})
         self.assertEqual(t["planner"]["default"], {"model": "claude-opus-5-5", "effort": "high"})
@@ -478,7 +482,8 @@ class Route(unittest.TestCase):
 
     def test_a_first_attempt_takes_the_default_of_its_difficulty(self):
         a = self.go()
-        self.assertEqual((a["rule"], a["model"], a["effort"], a["provider"]), ("no_choice", "claude-haiku-5-5", "medium", "anthropic"))
+        self.assertEqual((a["rule"], a["model"], a["effort"], a["provider"]), ("default", "claude-haiku-5-5", "medium", "anthropic"))
+        self.assertEqual(self.go(difficulty="medium")["rule"], "no_choice")
         self.assertEqual(a["cost_cap_usd"], 1.0)
         self.assertEqual(a["passed_over"], [])
         self.assertEqual(a["table"], self.T["version"])
@@ -567,8 +572,8 @@ class Route(unittest.TestCase):
 
     def test_the_examples_in_the_table_are_this_function_s_answers_and_cover_every_rule(self):
         t = real_table()
-        # Every rule this table can give: `default` needs a counted run of the reference, which no difficulty has.
-        self.assertEqual({e["answer"]["rule"] for e in t["examples"]["answers"]}, set(rt.RULES) - {"default"})
+        # Every rule this table can give: `default` at simple, where the reference has counted runs, and `no_choice` elsewhere.
+        self.assertEqual({e["answer"]["rule"] for e in t["examples"]["answers"]}, set(rt.RULES))
         for e in t["examples"]["answers"]:
             self.assertEqual(rt.route(t, e["ask"], e["headroom"]), e["answer"])
         self.assertEqual({e["ask"]["mode"] for e in t["examples"]["answers"]}, {"shadow", "on"})

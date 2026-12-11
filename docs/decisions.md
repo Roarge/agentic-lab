@@ -3407,6 +3407,8 @@ What shadow mode then has. The router answers from the table baked into the cont
 
 **What stays open.** Whether the five dear open models get any run is not decided here and is not in the grid. Nor is the reference's run at medium that D-082 named. Medium and hard training waits for the medium batch's figures. The record of the run goes under `records/training/` in the format of its `README.md`.
 
+**The run.** The grid ran on 11 December 2026 from 09:26 to 13:36 UTC, with the medium batch second, and its record is `records/training/2026-12-11-grid.md`. It cost USD 0.86 at Fireworks and USD 5.97 at Anthropic against the estimate of USD 2.21 and 8.65, and no batch came near the limit on its cost. The reference's two rows on ROA-9 ended as `tests_not_agreed` (rows 844 and 848), a cause in `findings.loop_causes`, which met the stop rule after the reference's batch, and the grid went on with the medium batch. D-161 gives the cause and the fix. Those two rows were not run again, so the reference has three counted runs at simple. The rule now chooses at simple, by `default`, and keeps `claude-haiku-5-5` at medium effort, as estimated above.
+
 ## D-160 A verify slot for each run slot, one slot for a whole check of the agreed tests, and time limits on the monotonic clock
 
 *2026-12-11. After three faults in the Run log on the first morning of two run slots (D-155, deployed at 06:50 UTC). The control service was put back to one slot through the environment of `docker compose up -d control` until this change is deployed.*
