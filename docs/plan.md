@@ -217,7 +217,7 @@ The decision log records what was used for each kind of work and what changed af
 5. Running unattended: the remaining events (D-061). The runbook is written and two runs at once were tried on 4 December 2026. The return path from the Run log, from found work to Linear and from a fault of the loop to an issue here, is built and not yet deployed (D-147). The canvas has one lane and one sticky note for each stage, with a drawing and a screenshot in `docs/canvas/` (D-062).
 6. Drafting raw requests into issues.
 
-Training runs for the routing table wait for an answer to the proposal in D-042, as before.
+Training runs for the routing table follow D-159, the answer to the proposal in D-042: five runs of the reference variant on the four simple calibration issues with agreed tests (D-082), then two of the three cheap open models on the same issues, three times each, and one medium issue on five models. The grid is prepared and has not run.
 
 **Where it stands on 5 December 2026.** The loop has stood stopped since 10:11:46 UTC, with the recorded reason that it is held until the test set-up on the node's default branch handles a step text that two directories define. Three things failed that day, and each left a change behind. The gate's classifier gave ROA-14's unchanged question an allow on 4 December and two holds on 5 December (Run log rows 524, 562 and 564), and a person's release of such a hold, once and bound to the question, has been deployed since 11:54 UTC with no hold released yet (D-079). The node repository's test set-up reached its default branch with a tie between two directories' step definitions in a third directory's features, after five reviews, and a live run found it 11 minutes later (row 563). That run counts against neither the writer nor the planner (D-080), the fix is pull request 24 there and is not merged, and the planning stage may show that frozen tests fail only for want of the implementation (GitHub issue 63). ROA-30's first agreed tests could not be passed by any change and cost five attempts (rows 547 to 551, GitHub issue 57), which now counts against the planner and not the writer (D-076, D-078). At the stop ROA-14 was held by the gate, and ROA-20 and ROA-30, the latter planned again in row 565, wait for the change of the set-up. [The record of reviewed controls for that day](../records/controls/2026-12-05-reviewed-controls.md) has the reviews behind the set-up.
 
@@ -243,7 +243,7 @@ Not delegated:
 
 Waiting for a person since 4 December 2026:
 
-- An answer to the proposal for training runs (D-042) and to the proposal for planted faults (`docs/planted-faults.md`).
+- An answer to the proposal for planted faults (`docs/planted-faults.md`). The proposal for training runs (D-042) was answered on 11 December 2026 (D-159).
 - The name of the second repository, and the GitHub App installed on it.
 - A mail credential in n8n for the notices, and the address they go to, entered into the configuration table by hand (D-061).
 

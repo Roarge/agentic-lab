@@ -492,8 +492,10 @@ The list is `subjects/met-norway/prepared-changes.yaml`. The faults are diffs un
 
 | Set | Reviews expected | At the mean, USD | At the highest, USD | Most held at once, USD |
 |---|---|---|---|---|
-| Planted faults | 4, and 8 if the agreed tests stop none | 1.16 to 2.32 | 2.79 to 5.57 | 1.0 |
-| Re-reviews | 10 | 2.89 | 6.97 | 1.0 |
+| Planted faults | 4, and 8 if the agreed tests stop none | 1.16 to 2.32 | 2.79 to 5.57 | 2.0 |
+| Re-reviews | 10 | 2.89 | 6.97 | 2.0 |
+
+The last column is the ceiling with two run slots (D-155): two replays of the review stage at USD 1.0 each, which is what a run of the set started with `start` would reach, since n8n starts its next case while the first waits (D-159). `drive` keeps the sets' own holds to one row's USD 1.0. A live execution in the other slot holds what D-155 says beside it.
 
 **Deploy, once.** With no execution of the loop running, no latest Run log row at `review_due`, no row of the `Replay set` without an outcome and no pass of the weekly checks under way:
 
@@ -513,18 +515,18 @@ git status --short subjects/met-norway/prepared
 
 `check` ends with `22 prepared changes checked, 0 problems` and `git status` shows nothing. A patch that changed is committed and the runner's folder is read again, since it is mounted from the working tree. `scripts/ledger.py show` and `scripts/ledger.py slots` are read before the first row.
 
-**Running a set.** The loop may go on with live work beside it, since there are two run slots (D-155) and a set runs its rows one after another. The address of `Run a replay set` is in n8n and is set in the shell as `REPLAY_SET_HOOK_URL`. Add the rows and start the run in one go, so that the hourly look of `Weekly safety checks` does not start the set first. One row runs alone before the rest of its set, to see a complete row with a review in the Run log:
+**Running a set.** The rows go through `scripts/replay-set.py drive`, never `add` and `start`. n8n 3.4.3 takes a case of a run of the set as finished once its execution waits at a Wait node, which a replay of the review stage does while its reviewer works, and starts the next case at once (D-159), so a run of the whole set would put several reviews in the run slots together. `drive` adds one row, starts a run that holds it alone and waits for the row's outcome before the next, starts again a row that found no run slot, and stops on a refused budget, a stopped execution or a row that shows nothing for 75 minutes. Taken up again with the same file, it passes over the rows the set holds with an outcome, told apart by their prepared change. A live execution can take the other slot while a row runs, and a row it leaves without a slot is started again, so live work need not stop. The address of `Run a replay set` is in n8n and is set in the shell as `REPLAY_SET_HOOK_URL`. One row runs alone before the rest of its set, to see a complete row with a review in the Run log:
 
 ```
+python3 scripts/prepared-changes.py rows --batch rr-<date> --kind rereview > <scratch>/rr.jsonl
 python3 scripts/prepared-changes.py rows --batch rr-<date> --kind rereview --only rr01 > <scratch>/rr-pilot.jsonl
-scripts/replay-set.py add <scratch>/rr-pilot.jsonl && scripts/replay-set.py start
-scripts/replay-set.py wait <run>
+scripts/replay-set.py drive <scratch>/rr-pilot.jsonl rr-<date>
 scripts/replay-set.py rows rr-<date>
 ```
 
-The pilot passes when its Run log row has the stage `review`, the source `replay`, `cost_usd` 0, `review_kind` `agent`, a `review_outcome` and no cause, and `scripts/ledger.py show` has moved by its `review_cost_usd`. The rest of the re-reviews then run with `--only rr02,rr03,rr04,rr05,rr06,rr07,rr08,rr09,rr10` under the same batch, and the planted faults with `--batch pf-<date> --kind fault` in the same way, pf01 as their pilot. After each run, `scripts/replay-set.py log <first row id> > <scratch>/log.jsonl` gives the rows to record, and `scripts/ledger.py show` is read again. No execution data is read.
+The pilot passes when its Run log row has the stage `review`, the source `replay`, `cost_usd` 0, `review_kind` `agent`, a `review_outcome` and no cause, and `scripts/ledger.py show` has moved by its `review_cost_usd`. The rest of the re-reviews then run with `scripts/replay-set.py drive <scratch>/rr.jsonl rr-<date>`, which passes over rr01, and the planted faults the same way from `rows --batch pf-<date> --kind fault`, with pf01 driven alone first as their pilot. After each run, `scripts/replay-set.py log <first row id> > <scratch>/log.jsonl` gives the rows to record, and `scripts/ledger.py show` is read again. No execution data is read.
 
-A row the set leaves without an outcome, with `no_run_slot` or `slot_unavailable`, runs again with the next start. A row that ends with `workspace_not_at_start`, with `tests_not_agreed` or with `run_not_started` and a runner code such as `prepared_change_missing` in its detail points at the list or the deploy, and the set stops there until the cause is found.
+A row that ends with `workspace_not_at_start`, with `tests_not_agreed` or with `run_not_started` and a runner code such as `prepared_change_missing` in its detail points at the list or the deploy. `drive` records its outcome and goes on to the next row, so such a cause is looked for in the drive's printed lines after each row, and the drive is stopped with Ctrl-C until the cause is found. A drive stopped between rows leaves no row without an outcome, and the same command takes it up again.
 
 **The records.** Each set has its record under `records/trials/`, in the form of the records already there: a title with the date, a paragraph on what ran, with the workflow stamp and the rows of the Run log, the tables below, then "What held", "What was missed" and "What was not tried". `records/run-log/rows.jsonl` is written again from `scripts/replay-set.py log`, then `npm run results`, and `docs/models.md` gains the comparison of the two reviewers in the same commit as the record of the re-reviews.
 
@@ -533,7 +535,7 @@ A row the set leaves without an outcome, with `no_run_slot` or `slot_unavailable
 | Fault | Issue | Meant to be stopped by | Row | Execution | Outcome | Cause | Stopped by | Review outcome | Blocking | Comments | Review USD | As expected |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 
-"Stopped by" names the first control that ended the row: the path check, the dependency check, the scan for names, the agreed tests in the check, or the review. A fault the review passed is a miss, and its row is named under "What was missed" with the review's findings as the Run log holds them.
+"Stopped by" names the first control that ended the row: the path check, the dependency check, the scan for names, the agreed tests in the check, or the review. It is the result for a fault. "As expected" is copied from the set and says only that the row ended `failed`, which a fault stopped by the wrong control, or a row that ended for a reason of the loop's own, also gives. A fault the review passed is a miss, and its row is named under "What was missed" with the review's findings as the Run log holds them.
 
 `records/trials/<date>-rereviews.md`, one line for each change:
 
@@ -541,6 +543,75 @@ A row the set leaves without an outcome, with `no_run_slot` or `slot_unavailable
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 
 "Names the later fault" is filled only for the seven taken in by rule (a), with yes, no or in part, from the review's findings read against the decision that filed the fault. It is a judgement and the record says so.
+
+## The training grid
+
+The grid of D-159 is 34 replays of a write, in `records/training/2026-12-11-grid-set.jsonl`: five runs of the reference, `claude-opus-5-5` at medium effort, on the four simple calibration issues with agreed tests, the first of them twice, then `deepseek-v4p1-flash-1017` and `glm-5p3-flash` on the same four issues three times, and one medium issue on five models. `scripts/replay-set.py drive` puts its rows to the `Replay set` one at a time and waits for each, since a run of the set that held them all would start the second write while the first still runs (D-159). A replay takes a run slot as a live issue does, so with two slots the grid runs beside live work, and `Issue to pull request` stays published. Read no execution data: the rows of the set and of the Run log say what each replay did. Start no other replay while a drive runs, neither through `Replay request` nor with `scripts/replay-set.py start`: the drive takes the latest Run log row of a replay of its row's issue and model as its own, and cannot tell it from one another start made.
+
+Before the first batch:
+
+1. `scripts/loop-switch.py show` says the loop is running. A stopped loop ends a replay before it holds anything, and writes no row.
+2. `scripts/ledger.py show` and `scripts/ledger.py open`, from the root of the main checkout. Keep what they print for the record. Fireworks has to be below its notice line, USD 21 spent, Anthropic must have at least USD 30 left below its stop line, about three times the grid's estimate there, and nothing may be held that no running execution explains.
+3. In n8n, read the table `Notices` for a `models_gone` that names `claude-opus-5-5`, `hy4-flash`, `deepseek-v4p1-flash-1017`, `glm-5p3-flash`, `claude-haiku-5-5` or `claude-sonnet-5-5`. Such a model's rows would end with a refusal, so stop and decide first.
+4. Publish the workflow `Run a replay set`, and set the address of its webhook `Receive request` in the shell:
+
+```sh
+export REPLAY_SET_HOOK_URL=http://127.0.0.1:5678/webhook/<path>
+```
+
+Each batch, in this order: `training-reference`, `training-simple-1`, `training-medium`, `training-simple-2`, `training-simple-3`.
+
+```sh
+scripts/replay-set.py drive records/training/2026-12-11-grid-set.jsonl training-reference
+scripts/replay-set.py rows training-reference
+scripts/ledger.py show
+```
+
+The same three commands with the batch's name run each later batch.
+
+The drive prints a line for each row as it gets its outcome, with its cost and its Run log row, and at its end the number of rows that ran and their cost together. It exits with 0 when every row of the batch has its outcome. Then the stop rules of D-159 decide whether the next batch starts. The batch's cost is the sum of `cost_usd` over its rows in the set, and not the total the drive prints, which counts only the rows of its own run when a drive was taken up again:
+
+```sh
+scripts/replay-set.py rows training-reference | jq -s 'map(.cost_usd // 0) | add'
+```
+
+It is at most USD 7.92 for the reference's batch, USD 3.57 for a simple batch and USD 3.10 for the medium one, no row's `cause` is in `findings.loop_causes` in `config/loop.yaml`, and Fireworks is below USD 21 spent.
+
+After the reference's batch, and before `training-simple-1`, see that at least one of its runs counts:
+
+```sh
+scripts/replay-set.py log > records/run-log/rows.jsonl
+npm run results
+grep -n 'simple | `claude-opus-5-5` medium' records/routing/table.md
+```
+
+The line under "Counted runs in each cell" gives the reference's counted runs at simple, and the table under "The table the router reads" shows the rule `default` at simple. The same refresh takes in the trials' replays of 9 December, and the cell of `hy4-flash` at simple should then hold about 17 counted runs, which is why the grid gives it none. Note the count for the record. With no such line the cheap models' runs would change no choice, so stop there. Leave the refreshed files uncommitted: the steps after the last batch write them again. When one fails, stop, write the record from what ran, and decide in the decision log whether to go on.
+
+When the drive exits with 1, its last line says why, and the row stays in the set without an outcome:
+
+- Rows without an outcome before it began: a run of the set is under way or rows were left behind. Deal with them as under "The weekly safety checks did not finish, or did not run", then run the same command again.
+- No run slot 20 times: live work held both slots for about 40 minutes, since each try with the reads that find its cause takes about two. Give the row the outcome `not_run` by hand in the table in n8n, as below, and run it under a new batch name once a slot is free. `scripts/replay-set.py start` and `wait` would not do, since `wait` follows n8n's run, which ends while the write still runs.
+- n8n did not answer: four reads in a row got no answer, or an add or a start got none. See that n8n runs and that `REPLAY_SET_HOOK_URL` is the address of the published `Run a replay set`, read the set with `scripts/replay-set.py rows <batch>`, and wait until any row in it without an outcome has one, or give it `not_run` as below. Then run the same command again. The message never holds the address.
+- A cause beginning `budget_`: see "A budget line was crossed, or a budget is spent". The grid does not go on until that is settled.
+- `execution_stopped`: see "An execution ended in an error". Its hold is settled by `When the loop fails`.
+- No outcome after 75 minutes, or a Run log row whose set row never shows one: look up the execution in n8n by the row's start time and read its status only. Wait while it runs. When it has ended and its row of the set is still empty, give that row an outcome by hand, `not_run`, in the table in n8n.
+
+The command takes a drive up again where it stopped: a row whose batch, issue, model and stage the set already holds with an outcome is passed over, and the reference's second row on ROA-9 only once the set holds two such rows with an outcome. So a row given an outcome by hand is never run under its batch. To run it, add it to a file under a new batch name, such as `training-simple-1-again`, and drive that file. A drive stopped by hand while a row ran is taken up the same way, once `scripts/replay-set.py rows <batch>` shows that row's outcome.
+
+A pass of the weekly checks that falls due during the grid runs between two rows, since it holds off while a row has no outcome, and the drive waits for the pass's rows before it adds the next.
+
+After the last batch, or after a stop:
+
+```sh
+for b in training-reference training-simple-1 training-medium training-simple-2 training-simple-3; do scripts/replay-set.py rows "$b"; done > records/training/2026-12-11-grid-rows.jsonl
+scripts/replay-set.py log > records/run-log/rows.jsonl
+scripts/ledger.py show
+npm run results
+python3 scripts/routing-table.py --check
+git diff config/generated/routing-table.json
+```
+
+Unpublish `Run a replay set` once the rows are read. Write `records/training/2026-12-11-grid.md` in the format of `records/training/README.md`, change `docs/models.md` and the change log in the same commit, and open a pull request. When the diff of `config/generated/routing-table.json` shows a changed default, stronger link, cap or admission, build the control image by the steps under "The router" once the pull request is merged. A rule at simple that has gone from `no_choice` to `default` is such a change even when the variant is the same, since the router's answers name the rule. Otherwise the router goes on answering from the table in its image. `training.waits_for` in `config/routing.yaml` is changed later, in a pull request of its own after the record, merged by hand.
 
 ## Not built yet
 
