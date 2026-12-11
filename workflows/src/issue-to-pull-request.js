@@ -8105,6 +8105,12 @@ const tick = String.fromCharCode(96);
 const jsonOf = (v) => { try { const x = JSON.parse(String(v || '')); return x && typeof x === 'object' ? x : {}; } catch (e) { return {}; } };
 const list = (v) => (Array.isArray(v) ? v.filter((x) => PARTS.includes(x)) : []);
 const byId = (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0);
+// GitHub counts a code owner only with write access to the repository. A review gives its author's association with the
+// repository, and only the repository's owner, a member of its organisation or a collaborator may own a file here. Any
+// other login named in CODEOWNERS owns nothing: its approval covers no file and its request for changes sends nothing back,
+// though, like anyone's, it stops the merge. On a repository owned by a user every collaborator may push.
+const ACCESS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+const mayOwn = (r) => ACCESS.includes(r.author_association);
 // The send-back: the ready label and the move to Todo in one request to Linear, the close of the pull request on GitHub once
 // Linear has confirmed both, and a comment on the issue once the pull request is closed. The comment holds nothing of the
 // review's text.
@@ -8200,7 +8206,7 @@ for (let i = 0; i < looked.length && person === null; i++) {
   const requests = [...latest.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
   // An owner of a file the change touches asks for changes: the latest such request sends the issue back. A request from
   // anyone else sends nothing back, and any request stops the merge.
-  const fromOwners = requests.filter((r) => owning.has(r.user.login.toLowerCase()));
+  const fromOwners = requests.filter((r) => mayOwn(r) && owning.has(r.user.login.toLowerCase()));
   if (fromOwners.length > 0) {
     if (!issue || !waits) { notKnown.push(p.number); continue; }
     const r = fromOwners.reduce((a, x) => (Number(x.id) > Number(a.id) ? x : a));
@@ -8218,7 +8224,7 @@ for (let i = 0; i < looked.length && person === null; i++) {
     || updates.some((r) => r.source === 'loop' && r.stage === 'update' && r.outcome === 'updated' && Number(r.pr_number) === p.number && r.issue_key === p.key && r.head_sha === head);
   if (!checked) continue;
   // An approval counts for the head it was given on, and only while it is its author's latest review.
-  const approvals = [...latest.values()].filter((r) => r.state === 'APPROVED' && r.commit_id === head);
+  const approvals = [...latest.values()].filter((r) => r.state === 'APPROVED' && r.commit_id === head && mayOwn(r));
   const approvers = new Set(approvals.map((r) => r.user.login.toLowerCase()));
   if (!paths.every((path) => ownersOf(path).some((o) => approvers.has(o)))) continue;
   person = {
