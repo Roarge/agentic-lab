@@ -13,7 +13,8 @@
 // comment is there is left alone. An issue the loop is at work on, In
 // Progress, is left for a later look, and so is a closed pull request whose
 // issue a person has put back with the ready label, or which a later pull
-// request of the loop has replaced. Nothing is done while the loop is
+// request of the loop has replaced, or which a person's request for changes
+// sent back (D-156). Nothing is done while the loop is
 // stopped.
 import { workflow, newCredential, node, trigger, ifElse, expr } from '@n8n/workflow-sdk';
 
@@ -135,6 +136,30 @@ const readTheOpenedPullRequests = node({
   }
 });
 
+// The rows of persons' reviews (D-156). A pull request that a request for changes sent back was closed by the loop after
+// it moved the issue back to Todo with the ready label, and what becomes of the issue is said by its later attempts.
+const readTheReviewRows = node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name: 'Read the review rows',
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions: [
+        { keyName: 'source', condition: 'eq', keyValue: 'loop' },
+        { keyName: 'stage', condition: 'eq', keyValue: 'person_review' }
+      ] },
+      returnAll: true
+    }
+  }
+});
+
 const pickTheClosedPullRequests = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -143,7 +168,8 @@ const pickTheClosedPullRequests = node({
     parameters: {
       mode: 'runOnceForAllItems',
       language: 'javaScript',
-      jsCode: `// The loop's pull requests that were merged or closed in the last seven days, at most one for each issue: the latest the
+      jsCode: `// text.js: ran
+// The loop's pull requests that were merged or closed in the last seven days, at most one for each issue: the latest the
 // loop opened for it. Nothing of a pull request's own text is kept, since anyone who may write to the repository can change it.
 const DAYS = 7;
 const config = $('Parse configuration').first().json.config;
@@ -152,6 +178,11 @@ const nothing = (why) => [{ json: { none: true, why, closed: [] } }];
 if (res.statusCode !== 200 || !Array.isArray(res.body)) return nothing('GitHub did not list the closed pull requests: status ' + res.statusCode);
 const rows = $input.all().map((i) => i.json || {});
 if (rows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');
+// A pull request that a person's request for changes sent back is never reported: the loop closed it itself, after it had
+// moved the issue back for another attempt, and that attempt, or the cap on attempts, says what became of the issue.
+const reviewRows = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;
+if (reviewRows === null || reviewRows.some((r) => r.error !== undefined)) return nothing('the Run log could not be read');
+const sentBack = new Set(reviewRows.filter((r) => r.source === 'loop' && r.stage === 'person_review' && r.outcome === 'sending_back').map((r) => r.issue_key + '#' + Number(r.pr_number)));
 const opened = rows.filter((r) => r.source === 'loop' && r.stage === 'write' && r.pr_number !== null && r.pr_number !== undefined && r.pr_number !== '' && Number(r.pr_number) > 0);
 // The latest pull request the loop opened for each issue.
 const latest = new Map();
@@ -174,6 +205,7 @@ for (const p of res.body) {
   if (!opened.some((r) => Number(r.pr_number) === p.number && r.branch === p.head.ref && r.issue_key === key)) continue;
   // A pull request that a later one of the loop replaced says nothing more about its issue.
   if (latest.get(key) !== p.number) continue;
+  if (sentBack.has(key + '#' + p.number)) continue;
   const merged = typeof p.merged_at === 'string' && p.merged_at !== '';
   const sha = typeof p.merge_commit_sha === 'string' && new RegExp('^[0-9a-f]{40}$').test(p.merge_commit_sha) ? p.merge_commit_sha : '';
   closed.push({
@@ -402,6 +434,7 @@ export default workflow('report-closed-pull-requests', 'Report closed pull reque
   .to(parseConfiguration)
   .to(readTheStopSwitch)
   .to(loopStopped.onFalse(listClosedPullRequests
+    .to(readTheReviewRows)
     .to(readTheOpenedPullRequests)
     .to(pickTheClosedPullRequests)
     .to(anyClosed.onTrue(findTheirIssues

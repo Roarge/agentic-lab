@@ -589,6 +589,33 @@ class AnswerTries(unittest.TestCase):
         build.again_prompt({"planner_again": good, "reviewer_again": good})
 
 
+class PersonReviewNote(unittest.TestCase):
+    """The note that tells a writer what a person's request for changes asked for (D-156). The workflow fills in the
+    review's text and a marker chosen when the task is written, so the quoting form needs both and the unshown form
+    neither, and a stored configuration without them has no note to give."""
+
+    def test_the_real_files_build(self):
+        prompts = build.build()["prompts"]
+        self.assertIn("{{review_text}}", prompts["writer_earlier_person_review"])
+        self.assertIn("{{marker}}", prompts["writer_earlier_person_review"])
+        self.assertNotIn("{{", prompts["writer_earlier_person_review_unshown"])
+        build.person_review_prompts(prompts)
+
+    def test_refuses_a_note_without_its_places_or_without_either_form(self):
+        good = {"writer_earlier_person_review": "Asked:\n{{marker}}\n{{review_text}}\n{{marker}}\n", "writer_earlier_person_review_unshown": "Not available here.\n"}
+        build.person_review_prompts(good)
+        for change in ({"writer_earlier_person_review": "Asked:\n{{review_text}}\n"}, {"writer_earlier_person_review": "Asked:\n{{marker}}\n"},
+                       {"writer_earlier_person_review_unshown": "Not {{review_text}} here.\n"}, {"writer_earlier_person_review": ""}):
+            with self.subTest(change=change):
+                with self.assertRaises(SystemExit) as caught:
+                    build.person_review_prompts({**good, **change})
+                self.assertIn("prompts/writer.earlier-person-review", str(caught.exception.code))
+        for name in good:
+            with self.subTest(missing=name):
+                with self.assertRaises(SystemExit):
+                    build.person_review_prompts({k: v for k, v in good.items() if k != name})
+
+
 class PlannerHold(unittest.TestCase):
     """The sentence that tells the planner it may add a hold to its plan (D-052, D-151). The workflow adds it to the planner's
     brief in shadow mode, so it has to name exactly the kinds the plan schema takes, and the limit of the reason."""

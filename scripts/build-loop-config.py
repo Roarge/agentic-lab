@@ -257,6 +257,20 @@ def hold_prompt(prompts):
         fail(f"prompts/planner.hold.md: must name `hold`, each kind of the plan schema's hold ({', '.join(kinds)}) and no other, and the limit of {most} characters")
 
 
+def person_review_prompts(prompts):
+    """The note that tells a writer what a person's request for changes asked
+    for (D-156). The quoting form has a place for the review's text and the
+    marker the workflow chooses when it writes the task, and the unshown form
+    fills in nothing, so that the writer gets the same sentence whether the
+    scan found the text clean or not."""
+    shown = prompts.get("writer_earlier_person_review")
+    unshown = prompts.get("writer_earlier_person_review_unshown")
+    if not isinstance(shown, str) or "{{review_text}}" not in shown or "{{marker}}" not in shown:
+        fail("prompts/writer.earlier-person-review.md: must hold {{review_text}} and {{marker}}")
+    if not isinstance(unshown, str) or unshown.strip() == "" or "{{" in unshown:
+        fail("prompts/writer.earlier-person-review-unshown.md: must be a sentence that fills in nothing")
+
+
 def reviewer_caps(reviewer):
     """The limits of the reviewer's run. The review runs in an execution of
     its own, so its wall clock may take a quarter of the hour that n8n
@@ -786,11 +800,12 @@ def build():
     release_label(gate, "ready")
     if set(gate["kinds"]) & set(gate["requesters"]):
         fail("loop.yaml: a label cannot be both a kind and a requester")
-    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "planner_hold", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "reviewer_again", "gate_system", "gate_task", "probe_task"):
+    for name in ("writer_system", "writer_task", "writer_earlier_check", "writer_earlier_check_unshown", "writer_earlier_review", "writer_earlier_review_unshown", "writer_earlier_person_review", "writer_earlier_person_review_unshown", "writer_acceptance_none", "writer_acceptance_frozen", "writer_settle_system", "writer_settle_task", "planner_system", "planner_task", "planner_again", "planner_hold", "reviewer_system", "reviewer_task", "reviewer_tests_agreed", "reviewer_tests_none", "reviewer_again", "gate_system", "gate_task", "probe_task"):
         if name not in prompts:
             fail(f"prompts/: {name} is missing")
     again_prompt(prompts)
     hold_prompt(prompts)
+    person_review_prompts(prompts)
     # A prompt is read by the agent it is sent to, so it must not name a model or a vendor.
     scan = re.compile("|".join(r"(?<![a-z0-9])" + re.escape(t).replace(r"\-", "[-_ ]") + r"(?![a-z0-9])" for t in sorted(every_term)))
     for name, text in prompts.items():

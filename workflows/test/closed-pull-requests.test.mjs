@@ -1,6 +1,6 @@
 // What Linear is told when a pull request of the loop is merged or closed without a merge, in the workflow "Report
 // closed pull requests" (D-142).
-import { cases as counter, codeNodes, conditionOf, missingEdges, paramsOf, run } from './lib.mjs';
+import { cases as counter, codeNodes, conditionOf, graphOf, missingEdges, paramsOf, run } from './lib.mjs';
 
 const FILE = 'report-closed-pull-requests.js';
 const code = codeNodes(FILE);
@@ -31,7 +31,8 @@ for (const [label, c] of [['no target', { ...config, target: {} }], ['no app acc
 
 // ------------------------------------------------------------ which pull requests are looked at
 
-const pick = (list, rows, status = 200) => run(code('Pick the closed pull requests'), { 'Parse configuration': parsed, 'List closed pull requests': { statusCode: status, body: list } }, rows)[0].json;
+const pick = (list, rows, status = 200, reviewRows = [{}]) => run(code('Pick the closed pull requests'), { 'Parse configuration': parsed, 'List closed pull requests': { statusCode: status, body: list },
+  'Read the review rows': reviewRows }, rows)[0].json;
 let p = pick([pr(5, 'ABC-1', { merged_at: ago(1) }), pr(6, 'ABC-2')], [row(5, 'ABC-1'), row(6, 'ABC-2')]);
 ok('a merged and a closed pull request of the loop are both taken', p.none === false && p.closed.length === 2 && p.closed[0].merged === true && p.closed[1].merged === false, JSON.stringify(p.closed));
 ok('the merge is linked by its commit, built from the configured repository', p.closed[0].merge_url === 'https://github.com/Owner/node/commit/' + SHA && p.closed[0].url === 'https://github.com/Owner/node/pull/5' && p.closed[1].merge_url === '');
@@ -56,6 +57,16 @@ p = pick([], [], 500);
 ok('a list GitHub did not give is nothing to look at', p.none === true && p.why.includes('status 500'));
 p = pick([pr(5, 'ABC-1')], [{ error: 'unreadable' }]);
 ok('a Run log that cannot be read is nothing to look at', p.none === true && p.why.includes('Run log'));
+// A pull request that a person's request for changes sent back was closed by the loop, which moved its issue to Todo with
+// the ready label first (D-156). Its issue may end without a later pull request, at the cap on attempts or after a check
+// that failed, and it is then not this closed pull request that says what became of it.
+const sending = (n, key, extra = {}) => ({ id: 900 + n, source: 'loop', stage: 'person_review', outcome: 'sending_back', issue_key: key, pr_number: n, ...extra });
+p = pick([pr(5, 'ABC-1')], [row(5, 'ABC-1')], 200, [sending(5, 'ABC-1')]);
+ok('a pull request that a request for changes sent back is not looked at', p.none === true, JSON.stringify(p));
+p = pick([pr(5, 'ABC-1')], [row(5, 'ABC-1')], 200, [sending(5, 'ABC-1', { outcome: 'merging' }), sending(4, 'ABC-1'), sending(5, 'ABC-2')]);
+ok('a row of another pull request, another issue or a merge does not keep one out', p.none === false && p.closed.length === 1, JSON.stringify(p));
+p = pick([pr(5, 'ABC-1')], [row(5, 'ABC-1')], 200, [{ error: 'unreadable' }]);
+ok('a Run log whose rows of reviews cannot be read is nothing to look at', p.none === true && p.why === 'the Run log could not be read', JSON.stringify(p));
 p = pick(Array.from({ length: 30 }, (_, i) => pr(i + 1, 'ABC-' + (i + 1))), Array.from({ length: 30 }, (_, i) => row(i + 1, 'ABC-' + (i + 1))));
 ok('at most 25 are looked at in one go', p.closed.length === 25);
 
@@ -112,7 +123,8 @@ ok('the nodes are wired in order, and nothing goes on while the loop is stopped'
   ['Parse configuration', 0, 'Read the stop switch'],
   ['Read the stop switch', 0, 'Loop stopped?'],
   ['Loop stopped?', 1, 'List closed pull requests'],
-  ['List closed pull requests', 0, 'Read the opened pull requests'],
+  ['List closed pull requests', 0, 'Read the review rows'],
+  ['Read the review rows', 0, 'Read the opened pull requests'],
   ['Read the opened pull requests', 0, 'Pick the closed pull requests'],
   ['Pick the closed pull requests', 0, 'Any closed?'],
   ['Any closed?', 0, 'Find their issues'],
@@ -123,6 +135,13 @@ ok('the nodes are wired in order, and nothing goes on while the loop is stopped'
   ['Plan the comments', 0, 'Any to comment?'],
   ['Any to comment?', 0, 'Comment on the issues'],
 ]) === '');
+{
+  const reads = graphOf(FILE).node('Read the review rows') || {};
+  const conds = reads.parameters && reads.parameters.filters ? reads.parameters.filters.conditions.map((c) => [c.keyName, c.condition, c.keyValue]) : [];
+  ok('the rows of persons\' reviews are read once from the Run log, always with an item, and a table that cannot be read stops nothing', reads.type === 'n8n-nodes-base.dataTable'
+    && reads.alwaysOutputData === true && reads.executeOnce === true && reads.onError === 'continueRegularOutput' && reads.parameters.dataTableId.value === 'p135MvJsoH33dj3t'
+    && JSON.stringify(conds) === JSON.stringify([['source', 'eq', 'loop'], ['stage', 'eq', 'person_review']]), JSON.stringify(conds));
+}
 ok('the stopped loop leads nowhere', missingEdges(FILE, [['Loop stopped?', 0, 'List closed pull requests']]) !== '');
 ok('the IF nodes test what their names say', conditionOf(FILE, 'Any closed?') === '$json.none !== true' && conditionOf(FILE, 'Anything to report?') === '$json.none !== true' && conditionOf(FILE, 'Any to comment?') === '$json.none !== true');
 ok('the move is sent before the comment, each as its own request', paramsOf(FILE, 'Move the issues').jsonBody === '={{ JSON.stringify($json.move) }}' && paramsOf(FILE, 'Comment on the issues').jsonBody === '={{ JSON.stringify($json.comment) }}');
