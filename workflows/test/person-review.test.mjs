@@ -70,7 +70,9 @@ const prItem = (n, extra = {}) => ({ key: 'ROA-' + n, number: n, url: 'https://g
 const readItems = (prs) => prs.map((p) => ({ none: false, known: true, all: prs, count: prs.length, count_known: true, issues_query: {}, pr: p }));
 const detail = (n, extra = {}) => ({ statusCode: 200, body: { number: n, state: 'open', draft: false, mergeable: true, changed_files: 2, head: { sha: HEAD }, ...extra } });
 let reviewId = 1000;
-const review = (login, state, extra = {}) => ({ id: reviewId++, user: { login, type: 'User' }, state, commit_id: HEAD, body: '', submitted_at: '2026-12-11T09:00:00Z', ...extra });
+// GitHub gives each review the author's association with the repository. A collaborator of a repository owned by a user
+// may push to it.
+const review = (login, state, extra = {}) => ({ id: reviewId++, user: { login, type: 'User' }, state, commit_id: HEAD, body: '', submitted_at: '2026-12-11T09:00:00Z', author_association: 'COLLABORATOR', ...extra });
 const reviews = (...list) => ({ statusCode: 200, body: list });
 const files = (...names) => ({ statusCode: 200, body: names.map((f) => (typeof f === 'string' ? { filename: f, status: 'modified' } : f)) });
 const ownersFile = (text) => ({ statusCode: 200, body: { type: 'file', encoding: 'base64', path: '.github/CODEOWNERS', content: Buffer.from(text).toString('base64').replace(/(.{60})/g, '$1\n') } });
@@ -195,6 +197,25 @@ w = weigh({ revs: [reviews(review(APP, 'APPROVED', { user: { login: APP, type: '
 ok('the App\'s own review, or any account that is not a person\'s, never counts', () => (kindOf(w) === null), () => (shown(w)));
 w = weigh({ revs: [reviews(review(OWNER, 'APPROVED'), review('passer-by', 'CHANGES_REQUESTED'))] });
 ok('a request for changes from anyone stops the merge, and one from a person who owns nothing changed sends nothing back', () => (kindOf(w) === null), () => (shown(w)));
+// GitHub counts a code owner only with write access to the repository. A review's author_association says whether its
+// author is the repository's owner, a member of its organisation or a collaborator, and a login named in CODEOWNERS that
+// is none of these owns nothing here: its approval covers no file and its request for changes sends nothing back.
+for (const association of ['NONE', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', undefined]) {
+  const named = { author_association: association };
+  const approved = weigh({ revs: [reviews(review(OWNER, 'APPROVED', named))] });
+  ok('an owner-named login whose association is ' + association + ' does not merge', () => (kindOf(approved) === null), () => (shown(approved)));
+  const asked = weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED', named))] });
+  ok('and does not send work back', () => (kindOf(asked) === null), () => (shown(asked)));
+}
+for (const association of ['COLLABORATOR', 'MEMBER', 'OWNER']) {
+  const named = { author_association: association };
+  ok('the same login as ' + association + ' merges', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'APPROVED', named))] })) === 'merge'));
+  ok('and sends work back', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'CHANGES_REQUESTED', named))] })) === 'send_back'));
+}
+const mixed = weigh({ owners: ownersFile(TWO_OWNERS), revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'APPROVED', { author_association: 'CONTRIBUTOR' }))] });
+ok('a file whose only approving owner lacks the access leaves the pull request unmerged, whatever the others approved', () => (kindOf(mixed) === null), () => (shown(mixed)));
+const outsider = weigh({ revs: [reviews(review(OWNER, 'APPROVED'), review(OWNER.toLowerCase() === 'x' ? 'y' : 'someone', 'CHANGES_REQUESTED', { author_association: 'NONE' }))] });
+ok('a request for changes from someone without access still stops the merge', () => (kindOf(outsider) === null), () => (shown(outsider)));
 for (const [label, over] of [
   ['GitHub has not worked out whether it merges', { details: [detail(12, { mergeable: null })] }],
   ['it does not merge', { details: [detail(12, { mergeable: false })] }],
