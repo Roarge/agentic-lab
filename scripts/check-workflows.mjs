@@ -22,10 +22,14 @@
 // of a surrogate passes unchanged too, and in a regular expression without the u flag only the four-digit form names
 // one. For the same reason the code may not hold U+2028 or U+2029 as characters, which is what a four-digit escape
 // written straight into the source's template literal turns into.
+//
+// Nor may a template literal of a source hold an escape that loses its backslash when the literal is read. Written in
+// a template literal, /\s+$/ reaches the code of a Code node as /s+$/, which strips the letter s. Each such escape is
+// found by building the source a second time with its backslash doubled and naming every line that comes out otherwise.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { buildSource } from '../workflows/build/graph.mjs';
+import { buildSource, stampSource } from '../workflows/build/graph.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -202,6 +206,62 @@ export function codeProblems(source, graph) {
   return problems;
 }
 
+// An escape in a template literal keeps only its character unless the literal gives it a meaning: a line end, \n, \r,
+// \t, \f, \v, \0, \x, \u, a quote, a backslash, a backtick or a dollar sign. \b is counted with the escapes that
+// lose their backslash, since a template reads it as a backspace where a regular expression meant the edge of a word,
+// and so is \$ when no brace follows it, which a regular expression meant as a dollar sign. Only an odd run of
+// backslashes ends in an escape.
+const LOSSY = /(?<!\\)((?:\\\\)*)\\([^nrtfv0-9xu'"\\`$\r\n\u2028\u2029]|\$(?!\{))/g;
+// A line without its backslashes, and with a backspace read back as the b it was written as, to find it in the source.
+const bare = (line) => line.replace(/\\/g, '').replace(/\x08/g, 'b');
+
+/**
+ * The escapes of a source's template literals that lost their backslash in its graph. The source is built a second
+ * time with the backslash of each such escape doubled, which a template literal reads as the backslash and the
+ * character, and every line of a node's text that comes out otherwise is where one was lost. A doubled escape outside
+ * a template literal, in a comment or a regular expression of the source's own, changes no line of a node.
+ */
+export function lostEscapes(source, text) {
+  const stamped = stampSource(text);
+  const kept = stamped.replace(LOSSY, (m, even, c) => even + '\\\\' + c);
+  if (kept === stamped) return [];
+  const built = buildSource(stamped, source);
+  let whole;
+  try {
+    whole = buildSource(kept, source);
+  } catch (error) {
+    return [`${source}: does not build with the backslash of each escape doubled, so its template literals were not checked: ${error.message}`];
+  }
+  const lines = stamped.split('\n');
+  const escaped = lines.map((line, i) => i).filter((i) => lines[i].replace(LOSSY, '') !== lines[i]);
+  const problems = [];
+  const walk = (got, meant, where) => {
+    if (typeof got === 'string' && typeof meant === 'string') {
+      if (got === meant) return;
+      const gotLines = got.split('\n');
+      const meantLines = meant.split('\n');
+      if (gotLines.length !== meantLines.length) {
+        problems.push(`${source}: ${where} comes out otherwise with the backslash of each escape doubled. Write the backslash twice in the template literal`);
+        return;
+      }
+      gotLines.forEach((line, i) => {
+        if (line === meantLines[i]) return;
+        const at = escaped.filter((j) => bare(lines[j]).includes(bare(line).trim()));
+        problems.push(`${source}${at.length === 1 ? ':' + (at[0] + 1) : ''}: ${where} holds ${shown(line.trim())} where the source meant`
+          + ` ${shown(meantLines[i].trim())}. An escape in a template literal loses its backslash: write the backslash twice`);
+      });
+      return;
+    }
+    if (got && meant && typeof got === 'object' && typeof meant === 'object') {
+      for (const key of new Set([...Object.keys(got), ...Object.keys(meant)])) walk(got[key], meant[key], `${where}.${key}`);
+      return;
+    }
+    if (!same(got, meant)) problems.push(`${source}: ${where} is ${shown(got)}, and ${shown(meant)} with the backslash of each escape doubled`);
+  };
+  for (const n of built.nodes) walk(n, whole.node(n.name), `node '${n.name}'`);
+  return problems;
+}
+
 /** Every problem of the exports and sources under one root, with the sources that may be without an export. */
 export function check(root = ROOT, madeOnlyToRecord = MADE_ONLY_TO_RECORD) {
   const problems = [];
@@ -212,14 +272,16 @@ export function check(root = ROOT, madeOnlyToRecord = MADE_ONLY_TO_RECORD) {
   const unexported = [];
   for (const source of readdirSync(path.join(dir, 'src')).filter((f) => f.endsWith('.js')).sort()) {
     const exportName = source.replace(/\.js$/, '.json');
+    const text = readFileSync(path.join(dir, 'src', source), 'utf8');
     let graph;
     try {
-      graph = buildSource(readFileSync(path.join(dir, 'src', source), 'utf8'), source);
+      graph = buildSource(text, source);
     } catch (error) {
       problems.push(`${source}: does not build: ${error.message}`);
       continue;
     }
     problems.push(...codeProblems(source, graph));
+    problems.push(...lostEscapes(source, text));
     if (!existsSync(path.join(dir, exportName))) {
       if (madeOnlyToRecord.includes(source)) unexported.push(source);
       else problems.push(`${source}: no export named ${exportName}`);

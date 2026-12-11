@@ -101,7 +101,7 @@ ok('a look that notices a stopped hand-back claims the issue as well, since it w
 
 // A look with nothing to claim weighs the reviews of persons (D-156), which go on to the ready issues when they have nothing to act on.
 ok('the look goes on to the claim, and a look with nothing to claim goes on to the ready issues through the reviews', same(targets(F, 'Choose a hand-back'), ['Claim a hand-back?'])
-  && cond('Claim a hand-back?') === '$json.claim !== null' && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back']) && same(targets(F, 'Claim a hand-back?', 1), ['Weigh the reviews'])
+  && cond('Claim a hand-back?') === '$json.claim !== null' && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back']) && same(targets(F, 'Claim a hand-back?', 1), ['Name the reviewers'])
   && same(targets(F, 'Act on a review?', 1), ['Find ready issues']),
   shown([targets(F, 'Choose a hand-back'), cond('Claim a hand-back?'), targets(F, 'Claim a hand-back?', 0), targets(F, 'Claim a hand-back?', 1)]));
 ok('the claim is taken, the issue\'s rows read again and the claim checked, before anything of the hand-back', same(targets(F, 'Claim the hand-back'), ['Read the hand-back rows'])

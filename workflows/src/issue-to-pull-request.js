@@ -35,10 +35,10 @@ const BANDS = [
     },
     {
       title: 'Person review',
-      text: 'Reads, for each pull request of the loop that the look reads, the reviews on it and the files it changes, and once the code owners in .github/CODEOWNERS on the default branch at the head the look read. Only a named user owns a file here, and a file of the code owners that this reading does not take owns nothing at all. A look that chose no hand-back does one thing at most, for the oldest pull request that has one. A request for changes by an owner of a file the change touches sends the issue back for another attempt, which starts again from the agreed tests, counts towards the limit on attempts and is told what the review asked for, made plain and scanned for names. Its row is written first, the issue goes back to Todo with the ready label, the pull request is closed only once Linear has confirmed both and the comment goes once it is closed. A pull request whose every changed file has an owner who approved its current head, at a head the loop\'s own check passed, with no request for changes standing and that GitHub says merges, is merged at that head once its row is written. Nothing a model wrote is read for either. The issue is claimed in the control service before anything is written, and the claim is given back before an issue is chosen. A person may merge at any time.',
+      text: 'Reads, for each pull request of the loop that the look reads, the reviews on it and the files it changes, and once the code owners in .github/CODEOWNERS on the default branch at the head the look read. Only a named user owns a file here, and only while GitHub gives that login admin, maintain or write on the repository, read for each reviewer whose review could count. A file of the code owners that this reading does not take owns nothing at all. A look that chose no hand-back does one thing at most, for the oldest pull request that has one. A request for changes by an owner of a file the change touches sends the issue back for another attempt, which starts again from the agreed tests, counts towards the limit on attempts and is told what the review asked for, made plain and scanned for names. Its row is written first, the issue goes back to Todo with the ready label, the pull request is closed only once Linear has confirmed both and the comment goes once it is closed. A pull request whose every changed file has an owner who approved its current head, at a head the loop\'s own check passed, with no request for changes standing and that GitHub says merges, is merged at that head once its row is written. Nothing a model wrote is read for either. The issue is claimed in the control service before anything is written, and the claim is given back before an issue is chosen. A person may merge at any time.',
       rows: [
         ['Get the reviews', 'Get the changed files', 'Get the code owners', 'Read the review rows', 'Weigh the reviews', 'Act on a review?', 'Claim the review', 'Read the review rows again', 'Check the review claim', 'Review claimed?', 'Give back the review claim quietly'],
-        [null, null, null, null, null, null, null, null, null, 'Merge it?', 'Note the merge', 'Write the merge row', 'Check the merge row', 'Merge the pull request', 'Note what the merge did', 'Write what the merge did', 'Give back the review claim'],
+        [null, 'Name the reviewers', 'Ask for permissions?', 'Get the reviewer permissions', null, null, null, null, null, 'Merge it?', 'Note the merge', 'Write the merge row', 'Check the merge row', 'Merge the pull request', 'Note what the merge did', 'Write what the merge did', 'Give back the review claim'],
         [null, null, null, null, null, null, null, null, null, 'Get the review comments', 'Compose the review request', 'Scan the review request', 'Note the send-back', 'Write the send-back', 'Check the send-back row', 'Move it back?', 'Send the issue back'],
         [null, null, null, null, null, null, null, null, null, 'Read the send-back move', 'Close it now?', 'Close the sent-back pull request', 'Read the close', 'Comment on the send-back now?', 'Comment on the send-back', 'Note what the send-back did', 'Write what the send-back did']
       ]
@@ -1960,7 +1960,7 @@ if (requestRow !== null) {
   }
   let asked = '';
   try { const v = JSON.parse(String(requestRow.person_review || '')); asked = v && typeof v.text === 'string' ? v.text : ''; } catch (e) { asked = ''; }
-  asked = cut(clean(asked).replace(/\s+$/, ''), 4100);
+  asked = cut(clean(asked).replace(/\\s+$/, ''), 4100);
   notes.push({ name: 'earlier_person_review', shown: asked !== '' ? fillWith(config.prompts.writer_earlier_person_review.trim(), { review_text: asked, marker: markerFor([asked]) }) : null,
     unshown: config.prompts.writer_earlier_person_review_unshown.trim() });
 }
@@ -8068,7 +8068,7 @@ const weighTheReviews = node({
 // Nothing a model wrote is read: the reviews, the files and the owners come from GitHub, the heads from the Run log.
 const base = $('Parse configuration').first().json;
 const config = base.config;
-const look = $input.first().json;
+const look = $('Choose a hand-back').first().json;
 const read = $('Read the open pull requests').first().json;
 const nothing = (detail) => [{ json: { person: null, claim: null, detail, not_known: [] } }];
 const isSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
@@ -8172,11 +8172,28 @@ const jsonOf = (v) => { try { const x = JSON.parse(String(v || '')); return x &&
 const list = (v) => (Array.isArray(v) ? v.filter((x) => PARTS.includes(x)) : []);
 const byId = (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0);
 // GitHub counts a code owner only with write access to the repository. A review gives its author's association with the
-// repository, and only the repository's owner, a member of its organisation or a collaborator may own a file here. Any
-// other login named in CODEOWNERS owns nothing: its approval covers no file and its request for changes sends nothing back,
-// though, like anyone's, it stops the merge. On a repository owned by a user every collaborator may push.
+// repository, and only the repository's owner, a member of its organisation or a collaborator may own a file here. That
+// does not tell write from read on a repository of an organisation, so the permission GitHub gave in Get the reviewer
+// permissions decides, for each login Name the reviewers named: admin, maintain or write. A login without such an answer,
+// or with any other, owns nothing: its approval covers no file and its request for changes sends nothing back, though,
+// like anyone's, it stops the merge. Answers that do not match the logins one for one count as none at all.
 const ACCESS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
-const mayOwn = (r) => ACCESS.includes(r.author_association);
+const WRITE = ['admin', 'maintain', 'write'];
+const mayPush = (() => {
+  const out = new Set();
+  const asked = ran('Name the reviewers') ? $('Name the reviewers').all().map((i) => (i.json || {}).login).filter((l) => typeof l === 'string') : [];
+  if (asked.length === 0 || !ran('Get the reviewer permissions')) return out;
+  const given = $('Get the reviewer permissions').all().map((i) => i.json);
+  if (given.length !== asked.length) return out;
+  asked.forEach((login, k) => {
+    const a = given[k] && typeof given[k] === 'object' ? given[k] : {};
+    const b = a.statusCode === 200 && a.body && typeof a.body === 'object' ? a.body : null;
+    const u = b && b.user && typeof b.user === 'object' ? b.user : null;
+    if (u && typeof u.login === 'string' && u.login.toLowerCase() === login && WRITE.includes(b.permission)) out.add(login);
+  });
+  return out;
+})();
+const mayOwn = (r) => ACCESS.includes(r.author_association) && mayPush.has(r.user.login.toLowerCase());
 // The send-back: the ready label and the move to Todo in one request to Linear, the close of the pull request on GitHub once
 // Linear has confirmed both, and a comment on the issue once the pull request is closed. The comment holds nothing of the
 // review's text.
@@ -8330,6 +8347,64 @@ return [{ json: { person, claim, detail: person === null ? 'nothing to act on' :
     }
   }
 });
+// The logins whose review could count as an owner's, for which GitHub is asked the permission on the repository before the
+// reviews are weighed (D-156). The association GitHub gives with a review is the first filter, and only a person's latest
+// review that asks for changes, or that approves the head GitHub gives, names its author. A login is named once in a look,
+// in the order of the pull requests and of the reviews, oldest first, and 20 at most, and a login not named owns nothing.
+// The node always gives an item, one without a login when it names none, so that the reviews are weighed on either path.
+const nameTheReviewers = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Name the reviewers', position: at('Name the reviewers'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+const base = $('Parse configuration').first().json;
+const app = String(base.config.target.app_login).toLowerCase();
+const none = [{ json: { login: null } }];
+const first = ran('Read the open pull requests') ? $('Read the open pull requests').first() : null;
+const read = first && first.json ? first.json : {};
+if (read.known !== true || read.none === true || !ran('Get each pull request') || !ran('Get the reviews')) return none;
+const ACCESS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+// A login as GitHub gives one, which goes into the address of the request unescaped.
+const LOGIN = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const MOST = 20;
+const isSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+const byId = (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0);
+const looked = $('Read the open pull requests').all().map((i) => (i.json || {}).pr || {});
+const details = $('Get each pull request').all().map((i) => i.json);
+const reviewAnswers = $('Get the reviews').all().map((i) => i.json);
+const named = new Set();
+for (let i = 0; i < looked.length; i++) {
+  const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
+  const b = d.statusCode === 200 && d.body && typeof d.body === 'object' ? d.body : null;
+  if (!b || b.number !== looked[i].number || !b.head || !isSha(b.head.sha)) continue;
+  const ra = reviewAnswers[i] && typeof reviewAnswers[i] === 'object' ? reviewAnswers[i] : {};
+  if (ra.statusCode !== 200 || !Array.isArray(ra.body)) continue;
+  // Each person's latest review that approves, asks for changes or was dismissed, as Weigh the reviews reads it.
+  const latest = new Map();
+  for (const r of ra.body.filter((x) => x && typeof x === 'object').sort(byId)) {
+    if (!r.user || r.user.type !== 'User' || typeof r.user.login !== 'string') continue;
+    const who = r.user.login.toLowerCase();
+    if (who === app) continue;
+    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED') latest.set(who, r);
+  }
+  for (const [who, r] of latest) {
+    if (!ACCESS.includes(r.author_association) || !LOGIN.test(r.user.login)) continue;
+    if (r.state === 'CHANGES_REQUESTED' || (r.state === 'APPROVED' && r.commit_id === b.head.sha)) named.add(who);
+  }
+}
+const logins = [...named].slice(0, MOST);
+return logins.length > 0 ? logins.map((login) => ({ json: { login } })) : none;`
+    }
+  }
+});
+const askForPermissions = ifNode('Ask for permissions?', '$json.login !== null');
+// One request for each login named, with the GitHub App credential. An answer that is not 200 with admin, maintain or
+// write, an error included, leaves the login owning nothing.
+const getTheReviewerPermissions = githubGet('Get the reviewer permissions', REPOSITORY + '/collaborators/{{ $json.login }}/permission', false);
 const actOnAReview = ifNode('Act on a review?', '$json.person !== null');
 
 // The claim of the issue, as a hand-back claims it (D-154): one step in the control service that holds no run slot.
@@ -8762,8 +8837,10 @@ const afterLook = chooseAHandBack.to(
       .onTrue(handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
         .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(giveBackTheClaim)))
       .onFalse(giveBackTheClaimQuietly.to(findReadyIssues))))
-    .onFalse(weighTheReviews)
+    .onFalse(nameTheReviewers)
 );
+// The permission of each login whose review could count is read before the reviews are weighed, when any is named.
+const reviewerLook = nameTheReviewers.to(askForPermissions.onTrue(getTheReviewerPermissions.to(weighTheReviews)).onFalse(weighTheReviews));
 // A person's review, weighed only when the look chose no hand-back. Nothing of a merge or a send-back is written before the
 // issue is claimed and its rows of the stage are read again, and the claim is given back before an issue is chosen.
 const reviewLook = weighTheReviews.to(actOnAReview
@@ -8873,6 +8950,7 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(afterMove)
   .add(afterHandBack)
   .add(afterSecondRow)
+  .add(reviewerLook)
   .add(reviewLook)
   .add(afterSendBackMove)
   .add(afterSendBackClose)

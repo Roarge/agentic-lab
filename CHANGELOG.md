@@ -15,6 +15,11 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 - Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.
 
+### Fixed
+
+- The Person path of `Issue to pull request` counted a review as an owner's on the author's association alone, which does not tell write from read on a repository of an organisation (D-156). The new node `Name the reviewers` names each login whose review could count, 20 at most and once each, `Get the reviewer permissions` reads `GET /repos/{repo}/collaborators/{login}/permission` for each with the GitHub App credential, and `Weigh the reviews` counts only `admin`, `maintain` or `write`. Any other answer, a failed read included, leaves the login owning nothing, so nothing is merged or sent back on its review. `person-review.test.mjs` gains 38 cases, 32 of which failed before, `slot-claims.test.mjs`, `cuts.test.mjs`, `text.test.mjs` and the guard pins follow the new nodes, and the runbook and `docs/ideas.md` say so. Not deployed yet.
+- `Pick one issue` took a trailing letter s off the text of a person's review and left the white space at its end, because `\s` in the template literal of a Code node reaches the node as the letter s. The source writes `\\s`. `scripts/check-workflows.mjs` now builds each source a second time with the backslash of every escape that a template literal reads as its character alone doubled, `\b` and a `\$` that no brace follows counted with them, and names each line of a node that comes out otherwise, with its line in the source. That was the only such escape in `workflows/src/`. `workflows/test/check-workflows.test.mjs` gains 11 cases of the check and `person-review.test.mjs` 2 of the review's text. Not deployed yet.
+
 ## 2026-12-10
 
 ### Fixed
