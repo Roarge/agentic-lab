@@ -15,6 +15,10 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 - Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.
 
+### Fixed
+
+- Three faults of the first morning of two run slots (D-160, Run log rows 837, 838 and 841). Two checks of the agreed tests shared the runner's one verify slot and took it in turn step by step, so a planning's type check waited past its 90 seconds and ended as `typecheck_no_slot`, and a writer's recheck waited past the 780 seconds n8n gives it. `compose.yaml` now sets `RUNNER_MAX_CONCURRENT_VERIFY` to 3, a verify slot for each run slot and one more, and a check of the agreed tests keeps one slot from its first run of the suite to the end of its type check. A sleep of the machine made the runner stop a writer's check as `disk_limit`, since the walk of the disk watch read the wall clock. The walks, the type check's deadline and the removal's time limit now read the monotonic clock. The runner's `/healthz` gives `verify_slots_free` and `verify_waiting`. The runbook says what `typecheck_no_slot`, `status none` and a stop by `time` mean.
+
 ## 2026-12-10
 
 ### Fixed

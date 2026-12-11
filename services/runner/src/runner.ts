@@ -29,7 +29,7 @@ import { type ApplyOutcome, applyPatches } from './apply.js';
 import { keepRunOutput, readRunResult } from './result.js';
 import type { Config } from './config.js';
 import { type DiskLimits, watchDisk } from './disk.js';
-import { listUntrustedFiles, measureTrees, readUntrusted, removeTreeUnder, type TreeOver, UnsafeFileError, writeAtomic } from './fsutil.js';
+import { listUntrustedFiles, measureTrees, monotonicNow, readUntrusted, removeTreeUnder, type TreeOver, UnsafeFileError, writeAtomic } from './fsutil.js';
 import { abortAm, cloneReachable, dropUnreachable, git, gitBuffer, isAuthRefusal, resetAttributes, SHA } from './git.js';
 import { pathText, splitZ } from './gitpath.js';
 import { compileTerms, hasUnusualLetter, scanText, scanUnusualLetters, termsDigest } from './identity.js';
@@ -1015,17 +1015,13 @@ export class Runner {
       throw new RunnerError(503, `the kernel lets a process read the memory of another of its user (kernel.yama.ptrace_scope is ${scope === null ? 'missing' : JSON.stringify(scope)}), so a test could read the nonce`, 'ptrace_unrestricted');
     }
     const started = Date.now();
+    // Each run of the suite and the type check run under the one verify slot the check holds (D-160).
     const suite = async (commit: string): Promise<{ files: ReportFile[] } | { error: string }> => {
       const vid = newId('v');
-      await this.#verifySlots.acquire(vid);
-      try {
-        // A nonce for this run of the suite alone. A block of output counts as the report only with it (D-100).
-        const nonce = randomBytes(32).toString('hex');
-        const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, nonce });
-        return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), stdout: r.stdout ?? null, nonce });
-      } finally {
-        this.#verifySlots.release();
-      }
+      // A nonce for this run of the suite alone. A block of output counts as the report only with it (D-100).
+      const nonce = randomBytes(32).toString('hex');
+      const r = await this.#verify(ws, vid, { command: [...TESTS_COMMAND], timeout_s: req.timeout_s }, { commit, nonce });
+      return suiteOutcome({ exit_code: r.exit_code, timed_out: r.timed_out, ...(r.cause === undefined ? {} : { cause: r.cause }), stdout: r.stdout ?? null, nonce });
     };
     // Only the set may differ from the default branch, so that nothing of it can run before the reporter takes the nonce
     // (D-100). A head that changes anything else is refused before any suite runs.
@@ -1035,22 +1031,35 @@ export class Runner {
       this.#log('tests_before_done', { workspace_id: id, fit: false, outside_set: outside.length, duration_ms: Date.now() - started });
       return { base_sha: base, head_sha: head, duration_ms: Date.now() - started, ...outsideTheSetAnswer(outside) };
     }
-    const before = await suite(base);
-    const after = 'files' in before ? await suite(head) : null;
-    const duration_ms = Date.now() - started;
-    const common = { base_sha: base, head_sha: head, duration_ms };
+    // The check takes one verify slot and keeps it from the first run of the suite to the end of the type check (D-160).
+    // Given up between them, the slot went to another check's run of several minutes, and the type check, which may wait
+    // 90 seconds for a slot, ended without a verdict (Run log row 837).
+    const slot = newId('v');
+    await this.#verifySlots.acquire(slot);
+    let before: { files: ReportFile[] } | { error: string };
+    let after: { files: ReportFile[] } | { error: string } | null;
+    let types: TypecheckOutcome | null = null;
+    try {
+      before = await suite(base);
+      after = 'files' in before ? await suite(head) : null;
+      // The type check of the head, in a copy of its own, since the suite has run the set's code in the other (D-108).
+      if ('files' in before && after !== null && 'files' in after) types = await this.#typecheckAt(ws, head, req.key);
+    } finally {
+      this.#verifySlots.release();
+    }
+    const common = { base_sha: base, head_sha: head, duration_ms: Date.now() - started };
     if (!('files' in before)) {
-      this.#log('tests_before_done', { workspace_id: id, error: 'base_' + before.error, duration_ms });
+      this.#log('tests_before_done', { workspace_id: id, error: 'base_' + before.error, duration_ms: common.duration_ms });
       return { ...common, error: 'base_' + before.error };
     }
     if (after === null || !('files' in after)) {
       const error = 'head_' + (after === null ? 'not_run' : after.error);
-      this.#log('tests_before_done', { workspace_id: id, error, duration_ms });
+      this.#log('tests_before_done', { workspace_id: id, error, duration_ms: common.duration_ms });
       return { ...common, error };
     }
-    // The type check of the head, in a copy of its own, since the suite has run the set's code in the other (D-108).
-    const types = await this.#typecheckAt(ws, head, req.key);
-    const total_ms = Date.now() - started;
+    // Made whenever both suites gave a report, so null here is a check that never ran, which judges nothing.
+    if (types === null) types = { kind: 'unavailable', error: 'failed' };
+    const total_ms = common.duration_ms;
     if (types.kind === 'unavailable') {
       const error = 'typecheck_' + types.error;
       this.#log('tests_before_done', { workspace_id: id, error, duration_ms: total_ms });
@@ -1061,7 +1070,10 @@ export class Runner {
     return { ...common, duration_ms: total_ms, ...answer };
   }
 
-  /** The type check of a commit of the workspace, in a fresh copy of the clean clone at that commit (D-108). */
+  /**
+   * The type check of a commit of the workspace, in a fresh copy of the clean clone at that commit (D-108), under the
+   * verify slot the check of the agreed tests already holds (D-160).
+   */
   async #typecheckAt(ws: WorkspaceRecord, commit: string, key: string): Promise<TypecheckOutcome> {
     const vid = newId('v');
     const copyRel = this.#rel(ws.id, 'verify', vid);
@@ -1077,7 +1089,7 @@ export class Runner {
       const nm = await fs.lstat(path.join(copy, 'node_modules')).catch(() => null);
       if (nm === null) await fs.mkdir(path.join(copy, 'node_modules'));
       else if (!nm.isDirectory() || nm.isSymbolicLink()) return { kind: 'unavailable', error: 'node_modules_not_a_directory' };
-      return await this.#typecheck(ws, vid, copyRel, key, Date.now() + TYPECHECK_TIMEOUT_S * 1000);
+      return await this.#typecheck(ws, vid, copyRel, key, monotonicNow() + TYPECHECK_TIMEOUT_S * 1000, true);
     } catch {
       return { kind: 'unavailable', error: 'failed' };
     } finally {
@@ -1087,23 +1099,27 @@ export class Runner {
 
   /**
    * Runs the runner's type check script over a copy, mounted read-only, with the workspace's dependencies, in a verify
-   * container (D-108). The deadline covers the wait for a verify slot and the run. The compiler reads the copy and runs
-   * nothing of it, so the one line it prints is the report. Anything else, a time-out included, is no report.
+   * container (D-108). The deadline, on the monotonic clock (D-160), covers the wait for a verify slot and the run. A
+   * caller that already holds a slot for this check says so with slotHeld, and the check neither waits for one nor gives
+   * one back. The compiler reads the copy and runs nothing of it, so the one line it prints is the report. Anything else,
+   * a time-out included, is no report.
    */
-  async #typecheck(ws: WorkspaceRecord, vid: string, copyRel: string, key: string, deadline: number): Promise<TypecheckOutcome> {
-    const late = setTimeout(() => this.#verifySlots.cancel(vid, new Error('the type check found no free slot in time')), Math.max(0, deadline - Date.now()));
-    try {
-      await this.#verifySlots.acquire(vid);
-    } catch {
-      return { kind: 'unavailable', error: 'no_slot' };
-    } finally {
-      clearTimeout(late);
+  async #typecheck(ws: WorkspaceRecord, vid: string, copyRel: string, key: string, deadline: number, slotHeld = false): Promise<TypecheckOutcome> {
+    if (!slotHeld) {
+      const late = setTimeout(() => this.#verifySlots.cancel(vid, new Error('the type check found no free slot in time')), Math.max(0, deadline - monotonicNow()));
+      try {
+        await this.#verifySlots.acquire(vid);
+      } catch {
+        return { kind: 'unavailable', error: 'no_slot' };
+      } finally {
+        clearTimeout(late);
+      }
     }
     const scriptRel = this.#rel(ws.id, 'verify', vid + '-typecheck');
     let containerId: string | null = null;
     const started = Date.now();
     try {
-      const left = Math.floor((deadline - Date.now()) / 1000);
+      const left = Math.floor((deadline - monotonicNow()) / 1000);
       if (left < 5) return { kind: 'unavailable', error: 'timed_out' };
       await fs.mkdir(path.dirname(this.#abs(scriptRel)), { recursive: true });
       await fs.mkdir(this.#abs(scriptRel), { recursive: false });
@@ -1153,7 +1169,7 @@ export class Runner {
     } finally {
       if (containerId !== null) await removeContainer(this.#docker, containerId).catch(() => undefined);
       await this.#remove(this.#abs(scriptRel)).catch(() => undefined);
-      this.#verifySlots.release();
+      if (!slotHeld) this.#verifySlots.release();
     }
   }
 
@@ -2131,7 +2147,7 @@ export class Runner {
               checker: this.#answerChecker,
               // The planner's own copy, as it stands, is type checked beside the plan, so that it is told of a type error
               // its tests have while it can still mend them (D-108). A reviewer's verdict has no tests of its own.
-              ...(planKey === null ? {} : { typecheck: () => this.#typecheck(ws, newId('v'), workRel, planKey, Date.now() + TYPECHECK_IN_RUN_S * 1000) }),
+              ...(planKey === null ? {} : { typecheck: () => this.#typecheck(ws, newId('v'), workRel, planKey, monotonicNow() + TYPECHECK_IN_RUN_S * 1000) }),
               onCheck: (record) => {
                 run.answer_checks = [...(run.answer_checks ?? []), record];
                 // Saved with the rest of the run once the agent has stopped.
@@ -2246,7 +2262,7 @@ export class Runner {
     // configuration may have run inside it. Its size is checked before
     // anything in it is read.
     const exportSize =
-      refusal === null ? await measureTrees([exportDir], { maxBytes: MAX_PATCH_BYTES + 64 * 1024, maxEntries: 16, deadline: Date.now() + this.#config.diskWalkMs }) : null;
+      refusal === null ? await measureTrees([exportDir], { maxBytes: MAX_PATCH_BYTES + 64 * 1024, maxEntries: 16, walkMs: this.#config.diskWalkMs }) : null;
     const refused =
       refusal ??
       (exportSize?.over === null || exportSize === null
@@ -2508,7 +2524,13 @@ export class Runner {
     return { runs: runs.length, ...removed };
   }
 
-  status(): { active_runs: number; queued_runs: number; slots_free: number } {
-    return { active_runs: this.#active.size, queued_runs: this.#slots.waiting, slots_free: this.#slots.free };
+  status(): { active_runs: number; queued_runs: number; slots_free: number; verify_slots_free: number; verify_waiting: number } {
+    return {
+      active_runs: this.#active.size,
+      queued_runs: this.#slots.waiting,
+      slots_free: this.#slots.free,
+      verify_slots_free: this.#verifySlots.free,
+      verify_waiting: this.#verifySlots.waiting,
+    };
   }
 }

@@ -35,7 +35,7 @@ export function watchDisk(dirs: readonly string[], limits: DiskLimits, onExceede
     try {
       // The walk checks its deadline on every step and stops there, so
       // nothing of it runs on once the time has passed.
-      over = (await measureTrees(dirs, { maxBytes: limits.capBytes, maxEntries: limits.maxEntries, deadline: Date.now() + limits.walkMs })).over;
+      over = (await measureTrees(dirs, { maxBytes: limits.capBytes, maxEntries: limits.maxEntries, walkMs: limits.walkMs })).over;
     } catch {
       over = 'unreadable';
     }

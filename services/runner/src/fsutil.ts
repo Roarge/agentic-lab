@@ -131,10 +131,10 @@ export async function removeTreeUnder(
   const rel = path.relative(path.resolve(root), full);
   if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error(`the path to remove is not inside ${root}`);
   const timeoutMs = options.timeoutMs ?? REMOVE_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = monotonicNow() + timeoutMs;
   const late = (): Error => new Error(`the removal took longer than ${String(timeoutMs)} ms`);
   const left = (): number => {
-    const ms = deadline - Date.now();
+    const ms = deadline - monotonicNow();
     if (ms <= 0) throw late();
     return ms;
   };
@@ -209,9 +209,17 @@ export const MIN_ENTRY_BYTES = 4096;
 export interface TreeLimits {
   maxBytes: number;
   maxEntries: number;
-  /** A time from Date.now() after which the walk gives up. Walks start at once, so callers set it when they call. */
-  deadline: number;
+  /** How long the walk may take, from when it starts. Walks start at once, so this is the walk's own time. */
+  walkMs: number;
+  /**
+   * The clock the walk's time is read from, in milliseconds. By default the monotonic clock, which stands still while
+   * the machine sleeps, so a jump of the wall clock on waking ends no walk (D-160). For tests.
+   */
+  clock?: () => number;
 }
+
+/** The clock of the time limits of the walks, the type checks and the removals: monotonic, so a sleep of the machine passes none of them (D-160). */
+export const monotonicNow = (): number => performance.now();
 
 /**
  * Why a walk stopped short: a limit passed, the time ran out, a directory
@@ -302,12 +310,14 @@ export async function measureTrees(roots: readonly string[], limits: TreeLimits)
 async function walk(roots: readonly string[], limits: TreeLimits): Promise<TreeSize> {
   let bytes = 0;
   let entries = 0;
+  const clock = limits.clock ?? monotonicNow;
+  const deadline = clock() + limits.walkMs;
   const stack: Frame[] = [];
   const result = (over: TreeOver | null): TreeSize => ({ bytes, entries, over });
   const over = (): TreeOver | null => {
     if (bytes > limits.maxBytes) return 'bytes';
     if (entries > limits.maxEntries) return 'entries';
-    if (Date.now() > limits.deadline) return 'time';
+    if (clock() > deadline) return 'time';
     return null;
   };
   const count = (stat: Stats): void => {

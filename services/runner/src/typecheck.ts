@@ -27,7 +27,10 @@ export const TYPECHECK_PROJECTS = ['tsconfig.typecheck.json', 'tsconfig.json'] a
 /** The script's name in the directory the runner mounts read-only at TYPECHECK_SCRIPT_MOUNT. */
 export const TYPECHECK_SCRIPT_FILE = 'typecheck.mjs';
 
-/** The time a check of the head may take in tests-before, and one during a planning run, with the wait for a slot. */
+/**
+ * The time a check of the head may take in tests-before, under the verify slot the check already holds (D-160), and one
+ * during a planning run, with the wait for a slot.
+ */
 export const TYPECHECK_TIMEOUT_S = 90;
 export const TYPECHECK_IN_RUN_S = 40;
 

@@ -147,7 +147,13 @@ services:
       # govern how many runs of the loop go side by side, and this limit is
       # the backstop.
       RUNNER_MAX_CONCURRENT_RUNS: ${RUNNER_MAX_CONCURRENT_RUNS:-3}
-      RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-1}
+      # A verify slot for each run slot and one more (D-160). An execution
+      # runs its checks one after the other, and a check of the agreed tests
+      # keeps its slot from its first run of the suite to its type check, so
+      # no execution's check waits for another's. The place above is for a
+      # check whose execution gave up on it and that runs on until its
+      # workspace is removed.
+      RUNNER_MAX_CONCURRENT_VERIFY: ${RUNNER_MAX_CONCURRENT_VERIFY:-3}
       RUNNER_MAX_CONCURRENT_DEPS: ${RUNNER_MAX_CONCURRENT_DEPS:-1}
       # The cap on what one agent run or verification may write, checked every 5 seconds.
       RUNNER_DISK_CAP_MB: ${RUNNER_DISK_CAP_MB:-2048}

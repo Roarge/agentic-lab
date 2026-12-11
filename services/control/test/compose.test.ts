@@ -91,4 +91,21 @@ describe('control in compose.yaml', () => {
     // 174), and the runner has one place more than the slots, as room for a probe or a recording, which take no slot.
     assert.ok(runs >= slots + 1, `RUNNER_MAX_CONCURRENT_RUNS ${String(runs)} is not above CONTROL_RUNS_AT_ONCE ${String(slots)}`);
   });
+
+  it('gives the runner a verify slot for every run slot and one more, so that no execution\'s check waits for another\'s (D-160)', () => {
+    // On 11 December 2026 two executions under two slots shared one verify slot. The check of one planning waited for the
+    // other's suite and gave up its type check after 90 seconds (Run log row 837), and the other's recheck waited past the
+    // 780 seconds n8n gives it (row 838). Each execution runs its checks one after the other, so one verify slot for each
+    // run slot means none waits, and the place above is for a check whose execution gave up on it and that still runs.
+    const env = control['environment'] as Record<string, string>;
+    const runner = (compose.services['runner'] ?? {})['environment'] as Record<string, string>;
+    const defaultOf = (value: string | undefined, name: string): number => {
+      const m = new RegExp(`^\\$\\{${name}:-([0-9]+)\\}$`).exec(value ?? '');
+      assert.ok(m?.[1] !== undefined, `${name} has a default in compose.yaml`);
+      return Number(m[1]);
+    };
+    const slots = defaultOf(env['CONTROL_RUNS_AT_ONCE'], 'CONTROL_RUNS_AT_ONCE');
+    const verify = defaultOf(runner['RUNNER_MAX_CONCURRENT_VERIFY'], 'RUNNER_MAX_CONCURRENT_VERIFY');
+    assert.ok(verify >= slots + 1, `RUNNER_MAX_CONCURRENT_VERIFY ${String(verify)} is not above CONTROL_RUNS_AT_ONCE ${String(slots)}`);
+  });
 });
