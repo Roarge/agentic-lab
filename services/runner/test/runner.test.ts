@@ -167,7 +167,7 @@ describe('workspace lock', () => {
 });
 
 function limits(extra: Partial<TreeLimits> = {}): TreeLimits {
-  return { maxBytes: Number.POSITIVE_INFINITY, maxEntries: Number.POSITIVE_INFINITY, deadline: Date.now() + 60_000, ...extra };
+  return { maxBytes: Number.POSITIVE_INFINITY, maxEntries: Number.POSITIVE_INFINITY, walkMs: 60_000, ...extra };
 }
 
 /** Waits until the condition holds, for at most five seconds. */
@@ -282,7 +282,7 @@ describe('disk watch', () => {
     try {
       // The case measures memory, and the walk's time is not what it is about. The default of 60 seconds ended this walk
       // as 'time' on 9 December at a load average of about 10, so the walk gets 10 minutes, a time a loaded machine keeps.
-      const size = await measureTrees([d], limits({ deadline: Date.now() + 600_000 }));
+      const size = await measureTrees([d], limits({ walkMs: 600_000 }));
       assert.equal(size.over, null);
       assert.ok(size.entries > 30_000, String(size.entries));
     } finally {
@@ -305,7 +305,7 @@ describe('disk watch', () => {
     const started = Date.now();
     const a = measureTrees([big], limits());
     // The small walk alone takes milliseconds: its 100 ms are its own, though the large walk takes longer.
-    const b = await measureTrees([small], limits({ deadline: Date.now() + 100 }));
+    const b = await measureTrees([small], limits({ walkMs: 100 }));
     assert.equal(b.over, null, JSON.stringify(b));
     assert.equal(b.entries, 101);
     assert.equal((await a).over, null);
@@ -353,26 +353,55 @@ describe('disk watch', () => {
   it('checks the time on every step, so a walk past its deadline stops at once', async () => {
     const d = tempDir();
     for (let i = 0; i < 2000; i++) mkdirSync(path.join(d, `e${String(i)}`));
-    const real = Date.now;
     let calls = 0;
-    const start = real();
-    // A clock that passes the deadline after 50 readings.
-    Date.now = () => (++calls > 50 ? start + 120_000 : start);
+    // A clock that passes the walk's 60 seconds after 50 readings.
+    const size = await measureTrees([d], limits({ walkMs: 60_000, clock: () => (++calls > 50 ? 120_000 : 0) }));
+    assert.equal(size.over, 'time');
+    assert.ok(size.entries <= 50, String(size.entries));
+  });
+
+  it('times a walk by a clock that a sleep of the machine does not move, so a jump of the wall clock ends no walk (D-160)', async () => {
+    // On 11 December 2026 the machine slept for about 23 minutes during a verification. When it woke, the wall clock
+    // had moved on and the walk under way was past its 30 seconds by it, so the runner stopped a check that was passing
+    // as disk_limit (Run log row 841). Here every reading of the wall clock is an hour after the one before.
+    const d = tempDir();
+    for (let i = 0; i < 300; i++) writeFileSync(path.join(d, `e${String(i)}`), '');
+    const real = Date.now;
+    let jumps = 0;
+    Date.now = () => real() + ++jumps * 3_600_000;
     let size;
     try {
-      size = await measureTrees([d], limits({ deadline: start + 60_000 }));
+      size = await measureTrees([d], limits({ walkMs: 30_000 }));
     } finally {
       Date.now = real;
     }
-    assert.equal(size.over, 'time');
-    assert.ok(size.entries <= 50, String(size.entries));
+    assert.equal(size.over, null, JSON.stringify(size));
+    assert.equal(size.entries, 301);
+  });
+
+  it('keeps watching through a jump of the wall clock, and stops nothing for it (D-160)', async () => {
+    const d = tempDir();
+    for (let i = 0; i < 300; i++) writeFileSync(path.join(d, `e${String(i)}`), '');
+    const real = Date.now;
+    let jumps = 0;
+    Date.now = () => real() + ++jumps * 3_600_000;
+    let calls = 0;
+    const watch = watchDisk([d], { capBytes: 1 << 30, maxEntries: 200_000, walkMs: 30_000 }, () => (calls += 1), 5);
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+    } finally {
+      watch.stop();
+      Date.now = real;
+    }
+    assert.equal(watch.reason, null);
+    assert.equal(calls, 0);
   });
 
   it('stops at the entry cap and at the time limit, and says which', async () => {
     const d = tempDir();
     for (let i = 0; i < 300; i++) writeFileSync(path.join(d, `e${String(i)}`), '');
     assert.equal((await measureTrees([d], limits({ maxEntries: 250 }))).over, 'entries');
-    assert.equal((await measureTrees([d], limits({ deadline: Date.now() - 1 }))).over, 'time');
+    assert.equal((await measureTrees([d], limits({ walkMs: -1 }))).over, 'time');
     assert.equal((await measureTrees([d], limits())).over, null);
     assert.equal((await measureTrees([path.join(d, 'missing')], limits())).bytes, 0);
   });

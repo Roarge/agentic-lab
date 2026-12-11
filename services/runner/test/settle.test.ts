@@ -47,6 +47,11 @@ after(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
 });
 
+/** Waits until the condition holds, for at most ten seconds. */
+async function until(condition: () => boolean): Promise<void> {
+  for (let i = 0; i < 500 && !condition(); i++) await new Promise((r) => setTimeout(r, 20));
+}
+
 const MERGER = { name: 'Merge Fixture', email: 'merge@example.invalid' };
 /** This repository's compiler, which a type check in these tests reads as the repository's own. */
 const TYPESCRIPT = path.dirname(createRequire(import.meta.url).resolve('typescript/package.json'));
@@ -86,6 +91,12 @@ class RunDocker implements Docker {
   typecheck: ((copy: string, script: string) => { stdout: string; code: number }) | null = null;
   withTypescript = false;
   readonly typechecks: string[] = [];
+  /** Every run of the suite and every type check, by container name, in the order they started. */
+  readonly starts: string[] = [];
+  /** While set, a run of the suite does not end until it settles, as a suite that takes minutes. */
+  suiteGate: Promise<void> | null = null;
+  /** While set, the creation of a container fails when this says so, given its name and its spec. */
+  refuseCreate: ((name: string, spec: { HostConfig?: { Mounts?: { Target: string }[] } }) => boolean) | null = null;
   /** Set to a list to have the agent wait for the check of its first answer and keep it there. */
   verdicts: string[] | null = null;
   constructor(readonly data: string) {}
@@ -123,6 +134,7 @@ class RunDocker implements Docker {
     if (method === 'GET' && p.startsWith('/containers/json?')) return answer(200, []);
     if (method === 'GET' && p.startsWith('/networks/')) return answer(200, { Name: 'x', IPAM: { Config: [] }, Containers: null, Options: { 'com.docker.network.bridge.gateway_mode_ipv4': 'isolated' } });
     if (method === 'POST' && p.startsWith('/containers/create?name=')) {
+      if (this.refuseCreate?.(decodeURIComponent(p.slice('/containers/create?name='.length)), body as never) === true) return answer(500, { message: 'refused by the test' });
       this.specs.set(decodeURIComponent(p.slice('/containers/create?name='.length)), body as never);
       return answer(201, { Id: 'c' });
     }
@@ -132,6 +144,7 @@ class RunDocker implements Docker {
         assert.ok(this.suite !== null, 'a suite was run in a test that gave none');
         const r = this.suite(this.#mount(name, '/workspace'), path.join(this.data, nonceRel, 'nonce'));
         this.suites.push(name);
+        this.starts.push(name);
         this.stdouts.set(name, r.stdout);
         this.codes.set(name, r.code);
         return answer(204);
@@ -141,6 +154,7 @@ class RunDocker implements Docker {
         const script = path.join(this.#mount(name, TYPECHECK_SCRIPT_MOUNT), 'typecheck.mjs');
         const r = this.typecheck === null ? this.#realTypecheck(copy, script) : this.typecheck(copy, script);
         this.typechecks.push(name);
+        this.starts.push(name);
         this.stdouts.set(name, r.stdout);
         this.codes.set(name, r.code);
         return answer(204);
@@ -167,6 +181,10 @@ class RunDocker implements Docker {
         verdicts.push(existsSync(file) ? readFileSync(file, 'utf8') : '');
         return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
       })();
+    }
+    if (method === 'POST' && p.includes('/wait') && this.suiteGate !== null && this.suites.includes(name)) {
+      const gate = this.suiteGate;
+      return gate.then(() => answer(200, { StatusCode: this.codes.get(name) ?? 0 }));
     }
     if (method === 'POST' && p.includes('/wait')) return answer(200, { StatusCode: this.codes.get(name) ?? 0 });
     if (method === 'GET' && p.endsWith('/json')) return answer(200, { State: { Running: false, ExitCode: this.codes.get(name) ?? 0, OOMKilled: false } });
@@ -200,9 +218,10 @@ interface Setup {
   docker: RunDocker;
 }
 
-async function setup(checker?: AnswerChecker): Promise<Setup> {
+async function setup(checker?: AnswerChecker, env: Record<string, string> = {}): Promise<Setup> {
   const data = temp();
   const config = loadConfig({
+    ...env,
     RUNNER_BIND: '127.0.0.1',
     RUNNER_DATA_DIR: data,
     RUNNER_DATA_VOLUME: 'unused',
@@ -1142,6 +1161,54 @@ describe('the type check of the agreed tests, after the planning run and during 
       const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
       assert.deepEqual('error' in answer ? answer.error : answer, error);
     }
+  });
+
+  it('keeps one verify slot from the first run of the suite to the type check, so a second check never takes it between them (D-160)', async () => {
+    // On 11 December 2026 two checks shared one verify slot. Each gave the slot up after each run of the suite, the other
+    // took it for its own run of several minutes, and the type check of the first waited for it past its 90 seconds and
+    // ended as typecheck_no_slot (Run log row 837).
+    const s = await setup(undefined, { RUNNER_MAX_CONCURRENT_VERIFY: '1' });
+    const r = remoteWith(NODE, { ...NODE, [`test/acceptance/${KEY}/a.test.mts`]: MISSING }, NODE);
+    const a = (await s.runner.createWorkspace(request(r), token())).workspace_id;
+    const b = (await s.runner.createWorkspace(request(r), token())).workspace_id;
+    s.docker.suite = suite;
+    s.docker.withTypescript = true;
+    let open = (): void => undefined;
+    s.docker.suiteGate = new Promise<void>((resolve) => (open = resolve));
+    const first = s.runner.testsBefore(a, { key: KEY, timeout_s: 60 });
+    await until(() => s.docker.suites.length === 1);
+    const second = s.runner.testsBefore(b, { key: KEY, timeout_s: 60 });
+    // The second check waits for the slot, and says so in the runner's status.
+    await until(() => s.runner.status().verify_waiting === 1);
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [0, 1]);
+    s.docker.suiteGate = null;
+    open();
+    const answers = await Promise.all([first, second]);
+    for (const answer of answers) assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    // Both runs of the suite and the type check of one check, then those of the other.
+    assert.deepEqual(
+      s.docker.starts.map((name) => (name.includes(a) ? 'a' : name.includes(b) ? 'b' : name)),
+      ['a', 'a', 'a', 'b', 'b', 'b'],
+    );
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [1, 0]);
+  });
+
+  it('gives the verify slot back when a check fails partway, as when the container of its second run of the suite cannot be made (D-160)', async () => {
+    const s = await setup(undefined, { RUNNER_MAX_CONCURRENT_VERIFY: '2' });
+    const r = remoteWith(NODE, { ...NODE, [`test/acceptance/${KEY}/a.test.mts`]: MISSING }, NODE);
+    const id = (await s.runner.createWorkspace(request(r), token())).workspace_id;
+    s.docker.suite = suite;
+    s.docker.withTypescript = true;
+    // The first run of the suite is made, and the container of the second is refused.
+    s.docker.refuseCreate = (_name, spec) => s.docker.suites.length >= 1 && spec.HostConfig?.Mounts?.some((m) => m.Target === NONCE_MOUNT) === true;
+    await assert.rejects(s.runner.testsBefore(id, { key: KEY, timeout_s: 60 }));
+    assert.equal(s.docker.suites.length, 1);
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [2, 0]);
+    // The next check on the workspace takes the slot and ends.
+    s.docker.refuseCreate = null;
+    const answer = await s.runner.testsBefore(id, { key: KEY, timeout_s: 60 });
+    assert.ok('fit' in answer && answer.fit, JSON.stringify(answer));
+    assert.deepEqual([s.runner.status().verify_slots_free, s.runner.status().verify_waiting], [2, 0]);
   });
 
   it('tells a planner in its run of a type error its tests have, from its own copy mounted read-only', async () => {

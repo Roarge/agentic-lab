@@ -49,6 +49,7 @@ More than there is time for. An idea moves to a GitHub issue when someone decide
 ## This repository
 
 - **A dashboard** generated from the run log, as a static page.
+- **A check the runner stopped for a reason of its own is not the writer's attempt.** On 11 December 2026 a sleep of the machine made the runner stop a writer's check as `disk_limit` by `time` (Run log row 841, D-160). The row counted as an attempt and its stopped output reached the next writer as a failed check. A stop by `time` or `unreadable` could end as a fault of the loop with a cause of its own that sends the issue back uncounted, as `run_no_answer` does for a provider (D-146), with a bound so that a tree that is slow to walk because of the change cannot give an issue attempts without end.
 - **Dependabot or Renovate on the loop's own services**, with the loop reviewing its own dependency updates under the same policy.
 - **A release checklist as a skill**, covering the switch to public, the rulesets script and the README additions in the node's repository.
 - **A writer that runs out of turns.** On 4 December 2026 `minimax-m3` reached the limit of 80 turns on ROA-5 with its work committed, and the change passed the check, so the attempt went on as if the writer had finished (`records/unit-costs/2026-12-04-writer-roa-5.md`). The same holds for a run stopped by its cost cap. Decide with the review stage whether such an attempt fails, or goes to review with the stop named in the evidence. Until then the `harness` column of the Run log is the only place that shows it.

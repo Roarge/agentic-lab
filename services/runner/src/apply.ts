@@ -259,7 +259,7 @@ async function applyInClone(input: ApplyInput): Promise<ApplyOutcome> {
     const size = await measureTrees([repo], {
       maxBytes: input.limits.cloneBytes,
       maxEntries: input.limits.maxEntries,
-      deadline: Date.now() + input.limits.walkMs,
+      walkMs: input.limits.walkMs,
     });
     if (size.over !== null) {
       await restore(repo, back, scratch);
