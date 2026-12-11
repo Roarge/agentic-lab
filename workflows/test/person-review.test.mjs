@@ -255,7 +255,7 @@ for (const association of ['COLLABORATOR', 'MEMBER', 'OWNER']) {
 // permission GitHub gives for the login decides: admin, maintain or write may own a file, and anything else, or no answer
 // that can be read, owns nothing.
 let reviewers = namedLogins({ revs: [reviews(review(OWNER, 'APPROVED'), review(OTHER, 'CHANGES_REQUESTED', { author_association: 'MEMBER' }))] });
-ok('the reviewers named are the logins whose approval of the head or request for changes could count, lowercased', () => (same(reviewers, [OTHER.toLowerCase(), OWNER.toLowerCase()])), () => (shown(reviewers)));
+ok('the reviewers named are the logins whose approval of the head or request for changes could count, lowercased, oldest review first', () => (same(reviewers, [OWNER.toLowerCase(), OTHER.toLowerCase()])), () => (shown(reviewers)));
 reviewers = namedLogins({ prs: [prItem(12), prItem(13)], details: [detail(12), detail(13)], revs: [reviews(review(OWNER, 'APPROVED')), reviews(review(OWNER.toUpperCase(), 'CHANGES_REQUESTED'))],
   fls: [files('a.ts', 'b.ts'), files('a.ts', 'b.ts')], written: [opened(12), opened(13)], issues: [issueNode(12), issueNode(13)] });
 ok('a login is named once in a look, however many pull requests it reviewed', () => (same(reviewers, [OWNER.toLowerCase()])), () => (shown(reviewers)));

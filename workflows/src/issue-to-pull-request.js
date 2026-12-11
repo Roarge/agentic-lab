@@ -8350,8 +8350,8 @@ return [{ json: { person, claim, detail: person === null ? 'nothing to act on' :
 // The logins whose review could count as an owner's, for which GitHub is asked the permission on the repository before the
 // reviews are weighed (D-156). The association GitHub gives with a review is the first filter, and only a person's latest
 // review that asks for changes, or that approves the head GitHub gives, names its author. A login is named once in a look,
-// 20 at most, and a login not named owns nothing. The node always gives an item, one without a login when it names none,
-// so that the reviews are weighed on either path.
+// in the order of the pull requests and of the reviews, oldest first, and 20 at most, and a login not named owns nothing.
+// The node always gives an item, one without a login when it names none, so that the reviews are weighed on either path.
 const nameTheReviewers = node({
   type: 'n8n-nodes-base.code',
   version: 2,
@@ -8396,7 +8396,7 @@ for (let i = 0; i < looked.length; i++) {
     if (r.state === 'CHANGES_REQUESTED' || (r.state === 'APPROVED' && r.commit_id === b.head.sha)) named.add(who);
   }
 }
-const logins = [...named].sort().slice(0, MOST);
+const logins = [...named].slice(0, MOST);
 return logins.length > 0 ? logins.map((login) => ({ json: { login } })) : none;`
     }
   }

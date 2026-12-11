@@ -277,10 +277,14 @@ ok('the same escape written twice passes, and the code then strips the white spa
   && small("return [{ json: { t: 'changes  \\\\n'.replace(/\\\\s+$/, '') } }];").node('Work').parameters.jsCode === "return [{ json: { t: 'changes  \\n'.replace(/\\s+$/, '') } }];");
 const kinds = ['\\d', '\\w', '\\S', '\\D', '\\W', '\\B', '\\.', '\\/', '\\(', '\\[', '\\-', '\\b'];
 const eachKind = kinds.map((k) => lostIn(`return [{ json: { ok: /a${k}z/.test('x') } }];`).length);
-ok('so is each other escape that loses its backslash, and \b, which a template reads as a backspace', eachKind.every((n) => n === 1), JSON.stringify(eachKind));
+ok('so is each other escape that loses its backslash, and \\b, which a template reads as a backspace', eachKind.every((n) => n === 1), JSON.stringify(eachKind));
+const dollar = lostIn("return [{ json: { ok: /a\\$/.test('a$') } }];");
+ok('an escaped dollar sign not followed by a brace loses its backslash too, and is found', dollar.length === 1 && says(dollar, "/a$/.test"), dollar.join(' | '));
+const backspace = lostIn("return [{ json: { ok: /\\bword/.test('a word') } }];");
+ok('a lost \\b is named with its line in the source, though the node holds a backspace there', backspace.length === 1 && says(backspace, 'small.js:4: '), backspace.join(' | '));
 ok('two such escapes on one line are one problem, and two lines two', lostIn("const a = /\\d\\w/;\nconst b = /\\s/;\nreturn [];").length === 2);
 ok('an escape that a template gives a meaning, an escaped backslash and an odd run of three are told apart',
-  lostIn('const q = "\\`"; const d = "\\$"; const s = /\\\\s/; return [];').length === 0 && lostIn('const s = /\\\\\\s/; return [];').length === 1);
+  lostIn('const q = "\\`"; const d = "\\${"; const s = /\\\\s/; return [];').length === 0 && lostIn('const s = /\\\\\\s/; return [];').length === 1);
 ok('an escape outside every template literal, in a comment or a regular expression of the source, is not counted',
   lostIn('return [];', '// a regular expression such as /\\s+$/ outside a template\nconst outside = /\\s+$/.test(" ");').length === 0);
 const loopSource = read('../src/issue-to-pull-request.js');

@@ -208,10 +208,12 @@ export function codeProblems(source, graph) {
 
 // An escape in a template literal keeps only its character unless the literal gives it a meaning: a line end, \n, \r,
 // \t, \f, \v, \0, \x, \u, a quote, a backslash, a backtick or a dollar sign. \b is counted with the escapes that
-// lose their backslash, since a template reads it as a backspace where a regular expression meant the edge of a word.
-// Only an odd run of backslashes ends in an escape.
-const LOSSY = /(?<!\\)((?:\\\\)*)\\([^nrtfv0-9xu'"\\`$\r\n\u2028\u2029])/g;
-const bare = (line) => line.replace(/\\/g, '');
+// lose their backslash, since a template reads it as a backspace where a regular expression meant the edge of a word,
+// and so is \$ when no brace follows it, which a regular expression meant as a dollar sign. Only an odd run of
+// backslashes ends in an escape.
+const LOSSY = /(?<!\\)((?:\\\\)*)\\([^nrtfv0-9xu'"\\`$\r\n\u2028\u2029]|\$(?!\{))/g;
+// A line without its backslashes, and with a backspace read back as the b it was written as, to find it in the source.
+const bare = (line) => line.replace(/\\/g, '').replace(/\x08/g, 'b');
 
 /**
  * The escapes of a source's template literals that lost their backslash in its graph. The source is built a second
