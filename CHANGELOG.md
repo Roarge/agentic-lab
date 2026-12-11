@@ -4,6 +4,11 @@ What changed in each step, newest first. The reasons behind a change are in `doc
 
 ## 2026-12-11
 
+### Added
+
+- A replay of the review stage (D-157). It applies a stored change in place of a writer's run, at the commit the change was first made on, and sends it through the checks, the scans and the review as a replay of a write. The runner takes it on `POST /workspaces/{id}/prepared-changes` and reads the patch from `subjects/met-norway/prepared/`, mounted read-only into the runner alone at `/prepared`, through the same inspection as a writer's patches. `Issue to pull request` gains `Prepared change?` and `Apply the prepared change`, holds the review alone and asks no gate, and `Run a replay set` takes rows of the stage review with `change` and `start_sha`.
+- Twelve planted faults in four merged changes and ten re-reviews of changes the old reviewer passed (D-157, D-158), listed in `subjects/met-norway/prepared-changes.yaml`, with the faults as diffs under `subjects/met-norway/faults/`. `scripts/prepared-changes.py` builds the patches, checks them against the node's history and prints the rows for the Replay set. The procedure is under "Planted faults and re-reviews" in `docs/runbook.md`. Nothing of either set has run.
+
 ### Changed
 
 - Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.
