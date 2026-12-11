@@ -128,17 +128,17 @@ for (const name of ['Give back the claim', 'Give back the claim quietly']) {
 }
 const reread = nodeOf('Read the hand-back rows');
 const filters = ((reread.parameters || {}).filters?.conditions || []).map((c) => [c.keyName, c.condition, c.keyValue]);
-ok('the rows read again are the Run log\'s rows of the stage update for the claimed issue, once, and a table that cannot be read stops nothing',
+ok('the rows read again are every row of the claimed issue in the Run log, once, and a table that cannot be read stops nothing',
   reread.type === 'n8n-nodes-base.dataTable' && reread.parameters.operation === 'get' && reread.parameters.dataTableId.value === 'p135MvJsoH33dj3t'
   && reread.parameters.returnAll === true && reread.executeOnce === true && reread.alwaysOutputData === true && reread.onError === 'continueRegularOutput'
-  && filters.some((f) => same(f, ['stage', 'eq', 'update'])) && filters.some((f) => same(f, ['issue_key', 'eq', '={{ $("Choose a hand-back").first().json.claim.issue_key }}'])),
+  && same(filters, [['issue_key', 'eq', '={{ $("Choose a hand-back").first().json.claim.issue_key }}']]),
   shown(reread.parameters));
 
 // ---------------------------------------------------------------- Check the claim
 
 const taken = (claim, extra = {}) => ({ statusCode: 200, body: { taken: true, duplicate: false, ...claim, claimed: true, slot: false, since: START, expires_at: '2026-12-09T12:02:43.597Z', held: 1, limit: 2, ...extra } });
-const check = (look, answer, rowsNow, rowsBefore = ROWS, noticesNow = [{}], noticesBefore = [{}]) => attempt(() => run(code('Check the claim'), { 'Choose a hand-back': look,
-  'Read earlier updates': rowsBefore, 'Read the stop notices': noticesBefore, 'Read the hand-back rows': rowsNow, 'Read the stop notices again': noticesNow,
+const check = (look, answer, rowsNow, rowsBefore = ROWS, noticesNow = [{}], noticesBefore = [{}], reviewsBefore = [{}]) => attempt(() => run(code('Check the claim'), { 'Choose a hand-back': look,
+  'Read earlier updates': rowsBefore, 'Read the review rows': reviewsBefore, 'Read the stop notices': noticesBefore, 'Read the hand-back rows': rowsNow, 'Read the stop notices again': noticesNow,
   ...(answer === undefined ? {} : { 'Claim the hand-back': answer }) }, noticesNow)[0].json);
 const held = check(look1, taken(look1.claim), ROWS);
 ok('a claim the service took, with no row of the issue since the look, goes on with the hand-back the look chose', held.claim_held === true && same(held.hand_back, look1.hand_back)
@@ -179,6 +179,12 @@ for (const [label, answer] of [
 const writtenSince = { id: 41, source: 'loop', issue_key: 'ROA-12', stage: 'update', outcome: 'handing_back', attempt: 1, pr_number: 12, base_sha: HEAD, merge_default_sha: MAIN, execution_id: '900' };
 ok('a claim taken after another execution wrote a row of the issue stands down, since the look read the Run log before that row',
   check(look1, taken(look1.claim), [...ROWS, writtenSince]).claim_held === false);
+// A person's review acts on the issue under the same claim (D-156), and its rows are read again with the others.
+const reviewSince = { id: 42, source: 'loop', issue_key: 'ROA-12', stage: 'person_review', outcome: 'sending_back', pr_number: 12, execution_id: '903' };
+ok('a row of a person\'s review of the issue written since the look stands the hand-back down', check(look1, taken(look1.claim), [...ROWS, reviewSince]).claim_held === false);
+ok('but not one the look had read', check(look1, taken(look1.claim), [...ROWS, reviewSince], ROWS, [{}], [{}], [reviewSince]).claim_held === true);
+ok('a row of another stage, such as the write that opened the pull request, stands nothing down', check(look1, taken(look1.claim), [...ROWS, { id: 43, source: 'loop', issue_key: 'ROA-12', stage: 'write', outcome: 'pull_request' }]).claim_held === true);
+ok('without the look\'s rows of reviews nothing is handed back', check(look1, taken(look1.claim), ROWS, ROWS, [{}], [{}], [{ error: 'x' }]).claim_held === false);
 ok('so does one whose second reading of the Run log failed', check(look1, taken(look1.claim), [{ error: 'the table could not be read' }]).claim_held === false);
 
 // ---------------------------------------------------------------- two hand-backs at once, against the control service's own slots

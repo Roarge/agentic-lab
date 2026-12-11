@@ -119,6 +119,9 @@ const readsAlways = (name) => nodeOf(name).type === 'n8n-nodes-base.dataTable' &
 ok('the review rows are read from the Run log, stage person_review, once, and always give an item', () => (readsAlways('Read the review rows') && readsAlways('Read the review rows again')
   && params('Read the review rows').dataTableId.cachedResultName === 'Run log'
   && same(params('Read the review rows').filters.conditions.map((c) => [c.keyName, c.condition, c.keyValue]), [['stage', 'eq', 'person_review']])));
+ok('once the review is claimed, every row of the issue is read again, of every stage', () => (readsAlways('Read the review rows again')
+  && same(params('Read the review rows again').filters.conditions.map((c) => [c.keyName, c.condition, c.keyValue]), [['issue_key', 'eq', '={{ $("Weigh the reviews").first().json.claim.issue_key }}']])),
+  () => (shown(params('Read the review rows again').filters)));
 ok('a look that chose no hand-back weighs the reviews, and one that chose a hand-back does not', () => (same(targets(F, 'Claim a hand-back?', 1), ['Weigh the reviews']) && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back'])));
 ok('nothing to act on goes on to choose an issue, and so does a claim not held, after its quiet release', () => (same(targets(F, 'Weigh the reviews'), ['Act on a review?'])
   && same(targets(F, 'Act on a review?', 1), ['Find ready issues']) && same(targets(F, 'Act on a review?', 0), ['Claim the review'])
@@ -171,6 +174,7 @@ ok('logins are compared as GitHub compares them, without regard to case', () => 
 ok('a file with syntax that is not read here, a negation, a range or an escape, makes nothing mergeable', () => (ownerCase('* @' + OWNER + '\n!docs/ @x', ['README.md'], [OWNER]) === null
   && ownerCase('* @' + OWNER + '\n[a-z]* @x', ['README.md'], [OWNER]) === null && ownerCase('* @' + OWNER + '\n\\#x @x', ['README.md'], [OWNER]) === null
   && ownerCase('* @' + OWNER + ' not-a-login', ['README.md'], [OWNER]) === null));
+ok('a pattern that ends in **/ makes nothing mergeable', () => (ownerCase('* @' + OWNER + '\ndocs/**/ @' + OWNER, ['README.md'], [OWNER]) === null));
 ok('no CODEOWNERS on the default branch, or an answer that cannot be read: nothing merges', () => (kindOf(weigh({ owners: { statusCode: 404, body: { message: 'Not Found' } } })) === null
   && kindOf(weigh({ owners: null })) === null && kindOf(weigh({ owners: { statusCode: 200, body: { type: 'file', encoding: 'base64', content: '%%%' } } })) === null));
 ok('a renamed file needs an owner of its old path as well', () => (ownerCase(TWO_OWNERS, [{ filename: 'nodes/Usage.ts', previous_filename: 'docs/usage.md', status: 'renamed' }], [OWNER]) === null
@@ -233,6 +237,17 @@ for (const [label, over] of [
 ]) {
   ok('no merge when ' + label, () => (kindOf(weigh(over)) === null), () => (shown(weigh(over))));
 }
+// The issue's own state: one marked as ready is an attempt or a hand-back under way, and one whose labels could not be read
+// is not known, so neither is merged.
+ok('no merge while the issue carries the ready label', () => (kindOf(weigh({ issues: [issueNode(12, states['In Review'], [READY])] })) === null
+  && kindOf(weigh({ issues: [issueNode(12, states['Todo'], [READY])] })) === null));
+ok('nor when its labels could not be read in full', () => (kindOf(weigh({ issues: [{ ...issueNode(12), labels: { nodes: [], pageInfo: { hasNextPage: true } } }] })) === null
+  && kindOf(weigh({ issues: [{ ...issueNode(12), labels: undefined }] })) === null));
+// A request for changes from any account but the App stops the merge, a bot's among them, and only an owner's sends work back.
+const botAsks = review('lint-helper[bot]', 'CHANGES_REQUESTED', { user: { login: 'lint-helper[bot]', type: 'Bot' }, author_association: 'NONE' });
+ok('a bot\'s request for changes stops the merge', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'APPROVED'), botAsks)] })) === null));
+ok('and sends nothing back', () => (kindOf(weigh({ revs: [reviews(botAsks)] })) === null));
+ok('the App\'s own request for changes stops nothing', () => (kindOf(weigh({ revs: [reviews(review(OWNER, 'APPROVED'), review(APP, 'CHANGES_REQUESTED', { user: { login: APP, type: 'Bot' } }))] })) === 'merge'));
 const updated = { id: 900, source: 'loop', stage: 'update', outcome: 'updated', cause: '', issue_key: 'ROA-12', pr_number: 12, head_sha: HEAD, base_sha: OLD };
 ok('a head an update of the loop pushed and checked counts as checked', () => (kindOf(weigh({ written: [opened(12, { head_sha: OLD })], updates: [updated] })) === 'merge'
   && kindOf(weigh({ written: [opened(12, { head_sha: OLD })], updates: [{ ...updated, outcome: 'failed', cause: 'check_failed' }] })) === null));
@@ -277,13 +292,26 @@ ok('Merge it? reads the kind the claim check passed on, and Act on a review? ask
   () => (shown([conditionOf(F, 'Merge it?'), conditionOf(F, 'Act on a review?'), conditionOf(F, 'Review claimed?')])));
 const claimOf = (w0) => w0.claim;
 const merging = weigh({ revs: [reviews(review(OWNER, 'APPROVED'))] });
-const checkClaim = (answer, before = [{}], now = [{}]) => attempt(() => run(code('Check the review claim'), { 'Weigh the reviews': merging, 'Claim the review': answer, 'Read the review rows': before }, now)[0].json);
+// The look read the issue's rows of the stages write, update and person_review. Once the claim is held every row of the
+// issue is read again, and a row of one of those stages that the look did not read was written since.
+const LOOKED_WRITE = { ...opened(12), id: 2 };
+const checkClaim = (answer, before = [{}], now = [{}], { written = [LOOKED_WRITE], updates = [{}] } = {}) => attempt(() => run(code('Check the review claim'), { 'Weigh the reviews': merging, 'Claim the review': answer,
+  'Read the opened pull requests': written, 'Read earlier updates': updates, 'Read the review rows': before }, now)[0].json);
 const takenAnswer = { statusCode: 200, body: { taken: true, ...claimOf(merging) } };
 ok('the claim is held only when the control service took it for this holder and issue, and no row of the issue was written since the look',
   () => (checkClaim(takenAnswer).claim_held === true && checkClaim({ statusCode: 409, body: { taken: false, code: 'issue_claimed' } }).claim_held === false
   && checkClaim({ statusCode: 200, body: { ...takenAnswer.body, holder: 'e1-x' } }).claim_held === false && checkClaim({}).claim_held === false
-  && checkClaim(takenAnswer, [{ id: 3 }], [{ id: 3, issue_key: 'ROA-12' }, { id: 4, issue_key: 'ROA-12' }]).claim_held === false
+  && checkClaim(takenAnswer, [{ id: 3 }], [{ id: 3, source: 'loop', stage: 'person_review', issue_key: 'ROA-12' }, { id: 4, source: 'loop', stage: 'person_review', issue_key: 'ROA-12' }]).claim_held === false
   && checkClaim(takenAnswer, [{ id: 3 }], [{ error: 'x' }]).claim_held === false), () => (shown(checkClaim(takenAnswer))));
+const rowSince = (extra) => ({ id: 9, source: 'loop', issue_key: 'ROA-12', ...extra });
+ok('a row of a write of the issue written since the look stands the claim down', () => (checkClaim(takenAnswer, [{}], [LOOKED_WRITE, rowSince({ stage: 'write', outcome: 'failed' })]).claim_held === false));
+ok('and so does a row of an update of the issue', () => (checkClaim(takenAnswer, [{}], [LOOKED_WRITE, rowSince({ stage: 'update', outcome: 'handing_back' })]).claim_held === false));
+ok('a row the look had read already stands nothing down, nor one of a replay', () => (checkClaim(takenAnswer, [{}], [LOOKED_WRITE]).claim_held === true
+  && checkClaim(takenAnswer, [{}], [LOOKED_WRITE, rowSince({ source: 'replay', stage: 'write' })]).claim_held === true));
+ok('an issue whose latest row of the loop hands a review over, or is under that review, stands the claim down', () => (checkClaim(takenAnswer, [{}], [{ ...LOOKED_WRITE, outcome: 'review_due' }]).claim_held === false
+  && checkClaim(takenAnswer, [{}], [{ ...LOOKED_WRITE, outcome: 'reviewing' }]).claim_held === false));
+ok('without the look\'s rows of writes or updates nothing goes on', () => (checkClaim(takenAnswer, [{}], [LOOKED_WRITE], { written: [{ error: 'x' }] }).claim_held === false
+  && checkClaim(takenAnswer, [{}], [LOOKED_WRITE], { updates: [{ error: 'x' }] }).claim_held === false));
 ok('and it passes on what was weighed, nothing more', () => (typeof checkClaim(takenAnswer) === 'object' && merging.person && same(checkClaim(takenAnswer).person, merging.person)));
 
 // ---------------------------------------------------------------- the merge and its rows
@@ -310,6 +338,7 @@ ok('the move is the ready label and Todo, in one request to Linear', () => (w.pe
   && w.person.move.variables.id === 'uuid-12' && w.person.move.variables.label === READY && w.person.move.variables.state === states['Todo']));
 ok('the comment on the issue says what happens, in plain words and with nothing of the review\'s text', () => (w.person.comment !== null && /commentCreate/.test(w.person.comment.query)
   && plain(w.person.comment.variables.body) && w.person.comment.variables.body.includes('https://github.com/' + repo + '/pull/12') && !w.person.comment.variables.body.includes('cache')), () => (shown(w.person.comment)));
+ok('and it says that no attempt follows once the limit on attempts is reached', () => (w.person.comment.variables.body.includes('unless the limit on attempts is reached')), () => (shown(w.person.comment)));
 ok('an issue a person has moved is left where it is', () => (kindOf(weigh({ revs: [reviews(asking)], issues: [issueNode(12, states['Backlog'])] })) === null
   && kindOf(weigh({ revs: [reviews(asking)], issues: [issueNode(12, states['In Progress'], [READY])] })) === null
   && kindOf(weigh({ revs: [reviews(asking)], issues: [issueNode(12, states['In Progress'])] })) === 'send_back'));
@@ -336,10 +365,20 @@ ok('the review\'s text and the comments on its lines are put together, each comm
   && composed.text.indexOf('docs/usage.md') < composed.text.indexOf('nodes/Forecast.ts')), () => (shown(composed.text)));
 ok('made plain: no character that hides or turns text, and no carriage return', () => (typeof composed.text === 'string' && !composed.text.includes(HIDDEN.charAt(0)) && !composed.text.includes(HIDDEN.charAt(1))
   && !composed.text.includes('\r') && composed.text.includes('Keep the cache keyed on the URL.')), () => (shown(composed.text)));
-ok('and put to the runner\'s scan in a body it takes', () => (composed.scan_body && composed.scan_body.terms === config.identity_terms && composed.scan_body.texts.review_request === composed.text
+// A person's words reach the flow, so they are held to the words kept out of everything the flow sees, as well as the names.
+const EXTRA_TERMS = ['agentic-lab', 'experiment', 'evaluation', 'being tested', 'benchmark', 'planted'];
+ok('and put to the runner\'s scan in a body it takes, with the words kept from the flow beside the names', () => (composed.scan_body && same(composed.scan_body.terms, config.identity_terms.concat(EXTRA_TERMS)) && composed.scan_body.texts.review_request === composed.text
   && attempt(() => { runnerCheck.parseIdentityScanRequest(composed.scan_body); return true; }) === true));
 ok('the scan comes from the runner, at its route', () => (params('Scan the review request').url === '={{ $("Parse configuration").first().json.config.runner.url }}/identity-scan'
   && params('Scan the review request').jsonBody === '={{ JSON.stringify($json.scan_body) }}' && nodeOf('Scan the review request').onError === 'continueRegularOutput'));
+const wordy = review(OWNER, 'CHANGES_REQUESTED', { body: 'Keep the cache keyed on the URL.\nThis is part of an experiment, so be careful.\nIt is being tested by agentic-lab.\nAdd a planted value.' });
+const wordySent = weigh({ revs: [reviews(wordy)] });
+const wordyComposed = attempt(() => run(code('Compose the review request'), { 'Parse configuration': base, 'Weigh the reviews': wordySent, 'Get the review comments': { statusCode: 200, body: [] } }, {})[0].json);
+const wordyRow = attempt(() => run(code('Note the send-back'), { 'Parse configuration': base, 'Weigh the reviews': wordySent, 'Compose the review request': wordyComposed }, scanOf(wordyComposed.scan_body), { executionId: 779 })[0].json);
+const wordyKept = attempt(() => JSON.parse(wordyRow.person_review).text.split('\n'));
+ok('a line of the review that names the experiment is left out', () => (same(wordyKept, ['Keep the cache keyed on the URL.', '[line left out]', '[line left out]', '[line left out]'])), () => (shown(wordyKept)));
+ok('and none of those words is in a prompt that quotes the review, so the scan of the note does not fire on its own text', () => (Object.entries(config.prompts).filter(([k]) => /person_review/.test(k))
+  .every(([, t]) => !EXTRA_TERMS.some((term) => t.toLowerCase().includes(term)))));
 const longReview = review(OWNER, 'CHANGES_REQUESTED', { body: Array.from({ length: 600 }, (_, i) => 'line ' + i + ' of the review').join('\n') });
 const longText = attempt(() => run(code('Compose the review request'), { 'Parse configuration': base, 'Weigh the reviews': weigh({ revs: [reviews(longReview)] }), 'Get the review comments': { statusCode: 200, body: [] } }, {})[0].json.text);
 ok('at most 4,000 characters are kept, from the start, cut at the end of a line', () => (typeof longText === 'string' && longText.length <= 4100 && longText.startsWith('line 0 of the review')
