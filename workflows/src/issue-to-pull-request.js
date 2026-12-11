@@ -1749,28 +1749,38 @@ if ($('Choose the issue').first().json.resume === true) {
   return [{ json: { ...was, ask_gate: false, mark_in_progress: markOf(issue.id), takeover: { row_id: Number(latest.id), execution_id: String(latest.execution_id), workspace_id: prep.workspace_id, review_base: prep.review_base, handover,
     refused, changed, comment, send_back: sendBack } } }];
 }
-// The newest agreed version of the issue's acceptance tests, if there is one.
+// The rows of the issue in the Run log, of every stage and every version of its tests.
+const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
+// Every version of the issue's acceptance tests that GitHub lists, with the commit its tag points at now. The runner pushes a
+// lightweight tag, so its ref names the commit. A ref that names a tag object was made some other way, and names none here.
 const prefix = 'refs/tags/tests/' + issue.key + '/v';
-let version = 0;
-let newest = null;
+const versions = [];
 for (const r of res.body) {
   const rest = r && typeof r.ref === 'string' && r.ref.startsWith(prefix) ? r.ref.slice(prefix.length) : '';
-  if (/^[0-9]{1,4}$/.test(rest) && Number(rest) > version) { version = Number(rest); newest = r; }
+  if (!/^[0-9]{1,4}$/.test(rest) || Number(rest) === 0) continue;
+  const object = r.object && typeof r.object === 'object' ? r.object : {};
+  versions.push({ version: Number(rest), tag: 'tests/' + issue.key + '/v' + Number(rest), sha: object.type === 'commit' && /^[0-9a-f]{40}$/.test(String(object.sha)) ? object.sha : '' });
 }
-const testsTag = version > 0 ? 'tests/' + issue.key + '/v' + version : '';
-// The commit the tag points at as GitHub gives it now. The runner pushes a lightweight tag, so its ref names the commit. A ref
-// that names a tag object was made some other way.
-const object = newest && newest.object ? newest.object : {};
-const testsSha = object.type === 'commit' && /^[0-9a-f]{40}$/.test(String(object.sha)) ? object.sha : '';
+// A version is agreed tests only when the Run log has the row of the planning that made it: for this issue, this tag and the
+// commit the tag points at, so that a tag deleted and made again by a later planning is agreed by that planning's row alone.
+const agreedAt = (v) => v.sha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === v.tag && r.head_sha === v.sha);
+// The highest of the versions that pass a test, the first GitHub lists of any that share a number.
+const highest = (keep) => versions.reduce((best, v) => (keep(v) && (best === null || v.version > best.version) ? v : best), null);
+// The live loop takes the newest version, agreed or not, and the check below refuses one that is not. A replay of a write or a
+// review is measured against the newest version a planning agreed, so that a version made later by other means, which no
+// planning made, neither stops it nor puts other tests into a measure that earlier replays took against the agreed ones
+// (D-161). With no version agreed it takes the newest, and is refused as the live loop is.
+const newest = highest(() => true);
+const measured = replay && (replay.stage === 'write' || replay.stage === 'review') ? highest(agreedAt) : null;
+const chosen = measured || newest;
+const testsTag = chosen ? chosen.tag : '';
+const testsSha = chosen ? chosen.sha : '';
 // An issue without agreed tests is planned first, and written in a later execution. A replay never plans.
 // An issue with an open pull request of the loop is neither planned nor written again: its branch is brought up to date.
 const stage = replay ? replay.stage : (pull ? 'update' : (testsTag ? 'write' : 'plan'));
 const update = stage === 'update';
-// A writer starts from a tag only when the Run log has the row of the planning that made it: for this issue, this tag and the
-// commit the tag points at, so that a tag deleted and made again by a later planning is agreed by that planning's row alone.
-// Any other tag, such as one whose push got no answer the loop could read and that landed all the same, ends the attempt
-// before the gate and before anything is held, and a person looks at it.
-const planned = ran('Read the planned tests') ? $('Read the planned tests').all().map((i) => i.json || {}) : [];
+// A writer starts from a tag only when it is agreed. Any other tag, such as one whose push got no answer the loop could read
+// and that landed all the same, ends the attempt before the gate and before anything is held, and a person looks at it.
 const agreed = testsSha !== '' && planned.some((r) => r.source === 'loop' && r.stage === 'plan' && r.outcome === 'planned' && r.issue_key === issue.key && r.tests_tag === testsTag && r.head_sha === testsSha);
 // A replay of the review stage is held to the agreed tests in the same way, and to some, since the reviewer reads the plan
 // behind them and the runner reads the change against their tag (D-157).

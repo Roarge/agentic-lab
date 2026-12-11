@@ -679,6 +679,56 @@ for (const [label, rows] of [['no row at all', []], ['a planner row that failed 
   ok('a tag with ' + label + ' is not used as agreed tests', p2.tests_not_agreed === true && p2.stage === 'write' && p2.tests_tag === 'tests/ROA-30/v2', JSON.stringify([p2.tests_not_agreed, p2.stage]));
 }
 ok('the same for a replay of a writer', pickWith({ tags: tagsOf('tests/ROA-30/v1'), b: replayBase, planned: [] }).tests_not_agreed === true);
+// A replay is measured against the newest version of the tests that a planning agreed, so that a version made by hand later,
+// which no planning made, neither stops it nor mixes another version into its cell (D-161). The live loop still takes the
+// newest tag and refuses it when it is not agreed.
+const v1v2 = tagsOf('tests/ROA-30/v1', 'tests/ROA-30/v2');
+const onlyV1 = [plannedRow('ROA-30', 'tests/ROA-30/v1')];
+const replayOnV1 = pickWith({ tags: v1v2, b: replayBase, planned: onlyV1 });
+ok('a replay with v1 agreed and v2 not runs on v1', replayOnV1.tests_not_agreed === false && replayOnV1.stage === 'write' && replayOnV1.tests_tag === 'tests/ROA-30/v1'
+  && replayOnV1.tests_sha === commitOf('tests/ROA-30/v1'), JSON.stringify([replayOnV1.tests_not_agreed, replayOnV1.tests_tag, replayOnV1.tests_sha]));
+ok('its workspace is made at the v1 tag as it was, with no merge', replayOnV1.workspace_body.ref === 'tests/ROA-30/v1' && replayOnV1.ref === 'tests/ROA-30/v1' && replayOnV1.workspace_body.merge === undefined,
+  JSON.stringify(replayOnV1.workspace_body));
+const v1Commit = commitOf('tests/ROA-30/v1');
+const prepOnV1 = run(code('Prepare run'), { 'Pick one issue': replayOnV1, 'Plan the spend': [{ kind: 'run', ref: 'h1', parts: [{ what: 'run' }] }] },
+  { statusCode: 201, body: { workspace_id: 'w0123456789abcdef', base_sha: v1Commit } })[0].json;
+ok('a workspace at the v1 commit is the start it asks for', prepOnV1.ok === true && prepOnV1.base_sha === v1Commit && prepOnV1.review_base === v1Commit, JSON.stringify([prepOnV1.ok, prepOnV1.cause, prepOnV1.detail]));
+const recordOnV1 = run(code('Build the record'), { 'Parse configuration': replayBase, 'Pick one issue': replayOnV1, 'Assess the budget': { ok: true, held: [] },
+  'Prepare run': { ok: true, workspace_id: 'w1', base_sha: v1Commit, merge: null }, 'Note the run': { started: true, run_id: 'r9' },
+  'Assess run': { ok: true, cause: '', head_sha: sha('a'), summary: 'Adds the client.', metrics: { cost_usd: 0.4 }, findings: '{}', harness: '{}' },
+  'Assess checks': { ok: false, cause: 'check_failed', detail: 'npm run check failed', verify_output: 'one test failed', verify_exit: 1, verify_ms: 6000 } }, {}, { executionId: 5 })[0].json;
+ok('its row in the Run log carries v1 and the v1 commit, as the replays before v2 did', recordOnV1.row.source === 'replay' && recordOnV1.row.tests_tag === 'tests/ROA-30/v1' && recordOnV1.row.base_sha === v1Commit,
+  JSON.stringify([recordOnV1.row.source, recordOnV1.row.tests_tag, recordOnV1.row.base_sha, recordOnV1.cause]));
+ok('and it counts as a first attempt and sends nothing round', replayOnV1.attempt === 1 && replayOnV1.may_return === false && replayOnV1.attempts_used === false);
+const liveOnV1 = pickWith({ tags: v1v2, planned: onlyV1 });
+ok('the live loop with the same tags takes v2 and refuses it', liveOnV1.tests_not_agreed === true && liveOnV1.stage === 'write' && liveOnV1.tests_tag === 'tests/ROA-30/v2'
+  && liveOnV1.tests_sha === commitOf('tests/ROA-30/v2'), JSON.stringify([liveOnV1.tests_not_agreed, liveOnV1.tests_tag]));
+const replayNone = pickWith({ tags: v1v2, b: replayBase, planned: [] });
+ok('a replay with nothing agreed is refused, on the newest tag as before', replayNone.tests_not_agreed === true && replayNone.tests_tag === 'tests/ROA-30/v2' && replayNone.tests_sha === commitOf('tests/ROA-30/v2'),
+  JSON.stringify([replayNone.tests_not_agreed, replayNone.tests_tag]));
+const replayNoneRecord = run(code('Build the record'), { 'Parse configuration': replayBase, 'Pick one issue': replayNone }, {}, { executionId: 4 })[0].json;
+ok('and its row says so for the newest tag', replayNoneRecord.cause === 'tests_not_agreed' && replayNoneRecord.row.tests_tag === 'tests/ROA-30/v2'
+  && replayNoneRecord.row.detail.startsWith('the tag tests/ROA-30/v2 at ' + commitOf('tests/ROA-30/v2').slice(0, 12)), JSON.stringify([replayNoneRecord.cause, replayNoneRecord.row.tests_tag, replayNoneRecord.row.detail]));
+for (const [label, rows] of [['a replay row that says planned', [plannedRow('ROA-30', 'tests/ROA-30/v1', { source: 'replay' })]],
+  ['the row of a planning for v1 that made another commit', [plannedRow('ROA-30', 'tests/ROA-30/v1', { head_sha: sha('f') })]],
+  ['a planned row of another issue', [plannedRow('ROA-31', 'tests/ROA-30/v1')]],
+  ['a planner row that failed', [plannedRow('ROA-30', 'tests/ROA-30/v1', { outcome: 'failed', cause: 'tag_not_known' })]]]) {
+  const p4 = pickWith({ tags: v1v2, b: replayBase, planned: rows });
+  ok('a replay does not take v1 on ' + label, p4.tests_not_agreed === true && p4.tests_tag === 'tests/ROA-30/v2', JSON.stringify([p4.tests_not_agreed, p4.tests_tag]));
+}
+const bothAgreed = pickWith({ tags: v1v2, b: replayBase });
+ok('a replay with both versions agreed runs on the newest', bothAgreed.tests_not_agreed === false && bothAgreed.tests_tag === 'tests/ROA-30/v2', JSON.stringify(bothAgreed.tests_tag));
+const v2Only = pickWith({ tags: v1v2, b: replayBase, planned: [plannedRow('ROA-30', 'tests/ROA-30/v2')] });
+ok('and with only v2 agreed, on v2', v2Only.tests_not_agreed === false && v2Only.tests_tag === 'tests/ROA-30/v2', JSON.stringify(v2Only.tests_tag));
+const v3Hand = tagsOf('tests/ROA-30/v3', 'tests/ROA-30/v1', 'tests/ROA-30/v2');
+const skipsTwo = pickWith({ tags: v3Hand, b: replayBase, planned: [plannedRow('ROA-30', 'tests/ROA-30/v2'), plannedRow('ROA-30', 'tests/ROA-30/v1')] });
+ok('the highest agreed version is taken whatever order GitHub lists the tags in', skipsTwo.tests_not_agreed === false && skipsTwo.tests_tag === 'tests/ROA-30/v2' && skipsTwo.tests_sha === commitOf('tests/ROA-30/v2'),
+  JSON.stringify([skipsTwo.tests_tag, skipsTwo.tests_not_agreed]));
+const annotatedV2 = { statusCode: 200, body: [tagsOf('tests/ROA-30/v1').body[0], { ref: 'refs/tags/tests/ROA-30/v2', object: { sha: commitOf('tests/ROA-30/v2'), type: 'tag' } }] };
+const pastAnnotated = pickWith({ tags: annotatedV2, b: replayBase, planned: [plannedRow('ROA-30', 'tests/ROA-30/v1'), plannedRow('ROA-30', 'tests/ROA-30/v2')] });
+ok('a newer tag that names no commit is passed over for the agreed one below it', pastAnnotated.tests_not_agreed === false && pastAnnotated.tests_tag === 'tests/ROA-30/v1', JSON.stringify(pastAnnotated.tests_tag));
+const replayGate = pickWith({ tags: v1v2, b: { ...replayBase, replay: { ...replayBase.replay, stage: 'gate' } }, planned: onlyV1 });
+ok('a replay of the gate keeps the newest tag, since it runs no tests', replayGate.tests_tag === 'tests/ROA-30/v2', JSON.stringify(replayGate.tests_tag));
 // A tag that was deleted and made again by a second planning has a row from each planning. Only the one that made the commit
 // the tag points at now agrees it, and the commit goes on to the review.
 const replanned = [plannedRow('ROA-30', 'tests/ROA-30/v1', { head_sha: sha('1') }), plannedRow('ROA-30', 'tests/ROA-30/v1')];

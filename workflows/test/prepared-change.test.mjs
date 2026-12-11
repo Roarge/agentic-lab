@@ -65,6 +65,15 @@ const notAgreed = pickOf(base, []);
 ok('tests that no planning row agreed end it before anything is held, as for a write', notAgreed.tests_not_agreed === true, shown(notAgreed.tests_not_agreed));
 const untagged = attempt(() => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue, pull_request: null }, 'Read the planned tests': [planned] }, { statusCode: 200, body: [] })[0].json);
 ok('and so does an issue with no agreed tests at all, since the reviewer would be told of none', untagged.tests_not_agreed === true, shown(untagged.tests_not_agreed));
+// A version of the tests made later by hand, which no planning made, leaves the review held to the newest agreed one (D-161).
+const TAG2 = 'tests/' + KEY + '/v2';
+const tags12 = { statusCode: 200, body: [...tags.body, { ref: 'refs/tags/' + TAG2, object: { sha: commitOf(TAG2), type: 'commit' } }] };
+const pickOn = (t, rows) => attempt(() => run(code('Pick one issue'), { 'Parse configuration': base, 'Choose the issue': { issue, pull_request: null }, 'Read the planned tests': rows }, t)[0].json);
+const onV1 = pickOn(tags12, [planned]);
+ok('a replay of the review with v1 agreed and v2 not is held to v1', onV1.tests_not_agreed === false && onV1.tests_tag === TAG && onV1.tests_sha === commitOf(TAG) && onV1.workspace_body.ref === START,
+  shown([onV1.tests_not_agreed, onV1.tests_tag, onV1.workspace_body]));
+const noneOf2 = pickOn(tags12, []);
+ok('and with neither agreed it is refused, on the newest tag', noneOf2.tests_not_agreed === true && noneOf2.tests_tag === TAG2, shown([noneOf2.tests_not_agreed, noneOf2.tests_tag]));
 ok('the replay is counted as a first attempt and sends nothing round', pick.attempt === 1 && pick.may_return === false && pick.attempts_used === false, shown([pick.attempt, pick.may_return]));
 
 // ---------------------------------------------------------------- Weigh the providers, Ask for a slot, Plan the spend
@@ -124,6 +133,12 @@ ok('the reviewer starts under the review\'s hold, at the reviewer\'s cap, on the
   && composed.start_body.reservation_ref === holds[0].ref, shown([composed.cause, composed.detail]));
 const told = composed.start_body ? JSON.stringify(composed.start_body) : '';
 ok('nothing the reviewer is sent names the prepared change or the replay', told !== '' && !/rr01|replay|planted/i.test(told), told.slice(0, 200));
+// Held to v1 while v2 is on GitHub, the review reads the plan behind v1 and the runner keeps the v1 tag (D-161).
+const composedV1 = attempt(() => run(code('Compose the review'), { 'Parse configuration': base, 'Pick one issue': onV1, 'Choose the issue': { issue }, 'Plan the spend': holds,
+  'Prepare run': prep, 'Assess run': { head_sha: sha('5') }, 'Assess checks': { ok: true }, 'Get the change for review': change }, planned)[0].json);
+ok('a review held to v1 asks the runner for the v1 tag and tells the reviewer of the tests v1 agreed', composedV1.wanted === true && !!composedV1.start_body
+  && composedV1.start_body.review.tests_tag === TAG && composedV1.start_body.review.base_sha === START
+  && composedV1.start_body.review.material['tests.md'].includes('test/acceptance/' + KEY + '/a.test.ts'), shown([composedV1.cause, composedV1.detail, composedV1.start_body && composedV1.start_body.review.tests_tag]));
 
 // ---------------------------------------------------------------- the wiring
 
