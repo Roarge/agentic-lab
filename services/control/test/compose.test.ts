@@ -74,9 +74,9 @@ describe('control in compose.yaml', () => {
     assert.ok(!JSON.stringify(control).toLowerCase().includes('docker.sock'));
   });
 
-  it('sets the limit on runs at once, 1 unless the environment says otherwise, and below the limit of the runner', () => {
+  it('sets the limit on runs at once, 2 unless the environment says otherwise, and below the limit of the runner', () => {
     const env = control['environment'] as Record<string, string>;
-    assert.equal(env['CONTROL_RUNS_AT_ONCE'], '${CONTROL_RUNS_AT_ONCE:-1}');
+    assert.equal(env['CONTROL_RUNS_AT_ONCE'], '${CONTROL_RUNS_AT_ONCE:-2}');
     const runner = (compose.services['runner'] ?? {})['environment'] as Record<string, string>;
     const defaultOf = (value: string | undefined, name: string): number => {
       const m = new RegExp(`^\\$\\{${name}:-([0-9]+)\\}$`).exec(value ?? '');
@@ -85,7 +85,7 @@ describe('control in compose.yaml', () => {
     };
     const slots = defaultOf(env['CONTROL_RUNS_AT_ONCE'], 'CONTROL_RUNS_AT_ONCE');
     const runs = defaultOf(runner['RUNNER_MAX_CONCURRENT_RUNS'], 'RUNNER_MAX_CONCURRENT_RUNS');
-    assert.equal(slots, 1);
+    assert.equal(slots, 2);
     // An execution that holds a slot runs one run at a time, writer then reviewer, so a run under a slot never waits
     // in the runner's queue while it holds its reservation. The workflow takes slots (the second part of GitHub issue
     // 174), and the runner has one place more than the slots, as room for a probe or a recording, which take no slot.

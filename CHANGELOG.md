@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-11
+
+### Changed
+
+- Two run slots (D-155). `compose.yaml` sets `CONTROL_RUNS_AT_ONCE` to 2 and the runner's `RUNNER_MAX_CONCURRENT_RUNS` to 3, one above it, so that a replay runs beside a live issue, and two slots hold at most two executions' reservations, USD 7 when both are replays of a write at the ceiling of a replay's cost cap. The compose check pins the new default, and `CLAUDE.md`, the README, the runbook and the READMEs of the control service and the runner say two.
+
 ## 2026-12-10
 
 ### Fixed
