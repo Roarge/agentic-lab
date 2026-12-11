@@ -72,6 +72,7 @@ const ranForLook = (rows, notices = [{}]) => ({
   'Get the default branch head': { statusCode: 200, body: { object: { sha: MAIN } } },
   'Find their issues': { data: { issues: { nodes: [{ id: 'uuid-12', identifier: 'ROA-12', state: { id: states['In Review'], type: 'started' }, labels: { nodes: [], pageInfo: { hasNextPage: false } } }] } } },
   'Read earlier updates': rows,
+  'Read the review rows': [{}],
   'Read the stop notices': notices,
 });
 const chooseHandBack = (rows, executionId) => attempt(() => run(code('Choose a hand-back'), ranForLook(rows), looked[0].json, { executionId })[0].json);
@@ -98,8 +99,10 @@ ok('a look that notices a stopped hand-back claims the issue as well, since it w
 
 // ---------------------------------------------------------------- the wiring of the claim
 
-ok('the look goes on to the claim, and a look with nothing to claim goes straight to the ready issues', same(targets(F, 'Choose a hand-back'), ['Claim a hand-back?'])
-  && cond('Claim a hand-back?') === '$json.claim !== null' && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back']) && same(targets(F, 'Claim a hand-back?', 1), ['Find ready issues']),
+// A look with nothing to claim weighs the reviews of persons (D-156), which go on to the ready issues when they have nothing to act on.
+ok('the look goes on to the claim, and a look with nothing to claim goes on to the ready issues through the reviews', same(targets(F, 'Choose a hand-back'), ['Claim a hand-back?'])
+  && cond('Claim a hand-back?') === '$json.claim !== null' && same(targets(F, 'Claim a hand-back?', 0), ['Claim the hand-back']) && same(targets(F, 'Claim a hand-back?', 1), ['Weigh the reviews'])
+  && same(targets(F, 'Act on a review?', 1), ['Find ready issues']),
   shown([targets(F, 'Choose a hand-back'), cond('Claim a hand-back?'), targets(F, 'Claim a hand-back?', 0), targets(F, 'Claim a hand-back?', 1)]));
 ok('the claim is taken, the issue\'s rows read again and the claim checked, before anything of the hand-back', same(targets(F, 'Claim the hand-back'), ['Read the hand-back rows'])
   && same(targets(F, 'Read the hand-back rows'), ['Read the stop notices again']) && same(targets(F, 'Read the stop notices again'), ['Check the claim'])

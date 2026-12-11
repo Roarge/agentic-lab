@@ -32,6 +32,16 @@ const BANDS = [
         [null, null, null, null, null, null, null, null, 'Read the stop notices', 'Move asked?', 'Hand back the issue', 'Read the move', 'Comment now?', 'Comment on the hand-back', 'Note what Linear did'],
         [null, null, null, null, null, null, null, null, 'Stopped unnoticed?', 'Hand-back stopped?', 'Note the stopped hand-back', 'Write the hand-back notice', 'Check the notice', 'Write what Linear did', 'Check what was written', 'Give back the claim']
       ]
+    },
+    {
+      title: 'Person review',
+      text: 'Reads, for each pull request of the loop that the look reads, the reviews on it and the files it changes, and once the code owners in .github/CODEOWNERS on the default branch at the head the look read. Only a named user owns a file here, and a file of the code owners that this reading does not take owns nothing at all. A look that chose no hand-back does one thing at most, for the oldest pull request that has one. A request for changes by an owner of a file the change touches sends the issue back for another attempt, which starts again from the agreed tests, counts towards the limit on attempts and is told what the review asked for, made plain and scanned for names. Its row is written first, the issue goes back to Todo with the ready label, the pull request is closed only once Linear has confirmed both and the comment goes once it is closed. A pull request whose every changed file has an owner who approved its current head, at a head the loop\'s own check passed, with no request for changes standing and that GitHub says merges, is merged at that head once its row is written. Nothing a model wrote is read for either. The issue is claimed in the control service before anything is written, and the claim is given back before an issue is chosen. A person may merge at any time.',
+      rows: [
+        ['Get the reviews', 'Get the changed files', 'Get the code owners', 'Read the review rows', 'Weigh the reviews', 'Act on a review?', 'Claim the review', 'Read the review rows again', 'Check the review claim', 'Review claimed?', 'Give back the review claim quietly'],
+        [null, null, null, null, null, null, null, null, null, 'Merge it?', 'Note the merge', 'Write the merge row', 'Check the merge row', 'Merge the pull request', 'Note what the merge did', 'Write what the merge did', 'Give back the review claim'],
+        [null, null, null, null, null, null, null, null, null, 'Get the review comments', 'Compose the review request', 'Scan the review request', 'Note the send-back', 'Write the send-back', 'Check the send-back row', 'Move it back?', 'Send the issue back'],
+        [null, null, null, null, null, null, null, null, null, 'Read the send-back move', 'Close it now?', 'Close the sent-back pull request', 'Read the close', 'Comment on the send-back now?', 'Comment on the send-back', 'Note what the send-back did', 'Write what the send-back did']
+      ]
     }
   ],
   [
@@ -125,7 +135,7 @@ const BANDS = [
     },
     {
       title: 'Pull request',
-      text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person does that.',
+      text: 'Opens the pull request as the GitHub App, in a live run only. Nothing here merges. A person merges it, or the look merges it once the owners of every file it changes have approved its head.',
       rows: [['Compose pull request', 'Open pull request', 'Check the pull request head', 'Head moved?', 'Make the pull request a draft', 'Made a draft?', 'Say why it closes', 'Close the pull request']]
     }
   ],
@@ -728,7 +738,15 @@ let defaultSha = '';
 let hand = null;
 let stopped = null;
 const notKnown = [];
-if (read.known === true && read.none !== true && ran('Get each pull request')) {
+// The pull requests a person's request for changes sent back (D-156). One of them is never handed back to be brought up to
+// date, and its issue is written again from its agreed tests. Without these rows nothing is handed back, and Choose the
+// issue takes no issue that has an open pull request.
+const reviewItems = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;
+const reviewRowsRead = reviewItems !== null && !reviewItems.some((r) => r.error !== undefined);
+const sentBack = new Set((reviewRowsRead ? reviewItems : []).filter((r) => r.source === 'loop' && r.stage === 'person_review' && r.outcome === 'sending_back')
+  .map((r) => r.issue_key + '#' + Number(r.pr_number)));
+const wasSentBack = (p) => sentBack.has(p.key + '#' + Number(p.number));
+if (read.known === true && read.none !== true && ran('Get each pull request') && reviewRowsRead) {
   const looked = $('Read the open pull requests').all().map((i) => i.json.pr);
   const details = $('Get each pull request').all().map((i) => i.json);
   const ref = ran('Get the default branch head') ? $('Get the default branch head').first().json : {};
@@ -771,6 +789,7 @@ if (read.known === true && read.none !== true && ran('Get each pull request')) {
     const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
     const b = d.statusCode === 200 && d.body && typeof d.body === 'object' ? d.body : null;
     if (!b || b.number !== p.number || b.state !== 'open') { notKnown.push(p.number); continue; }
+    if (wasSentBack(p)) continue;
     // null is GitHub's way of saying it has not worked it out yet. It is asked again by the next execution.
     if (b.mergeable === null || b.mergeable === undefined) { notKnown.push(p.number); continue; }
     if (b.mergeable !== false) continue;
@@ -886,8 +905,10 @@ return [{ json: {
   limit,
   at_limit: atLimit,
   default_sha: defaultSha,
-  // Every open pull request of the loop, drafts included, by the key of its issue.
-  pull_requests: read.known === true ? read.all.map((p) => ({ ...p, default_sha: defaultSha })) : [],
+  // Every open pull request of the loop, drafts included, by the key of its issue, and whether a request for changes sent
+  // it back.
+  pull_requests: read.known === true ? read.all.map((p) => ({ ...p, default_sha: defaultSha, sent_back: wasSentBack(p) })) : [],
+  review_rows_known: read.known === true && (read.none === true || reviewRowsRead),
   not_known: notKnown,
   hand_back: hand,
   stopped,
@@ -1538,9 +1559,15 @@ if (replay) {
   // Without the loop's open pull requests an issue that has one would be written again, so nothing is taken until GitHub answers.
   const look = ran('Choose a hand-back') ? $('Choose a hand-back').first().json : null;
   if (!look || look.known !== true) return [];
-  const open = new Map(look.pull_requests.map((p) => [p.key, p]));
+  // A pull request that a person's request for changes sent back, in an earlier look or in this one, is not brought up to
+  // date: its issue is written again from its agreed tests (D-156). Without the rows that say which were sent back, an
+  // issue with an open pull request is not taken.
+  const review = ran('Check the review claim') ? $('Check the review claim').first().json : null;
+  const sentNow = review && review.claim_held === true && review.person && review.person.kind === 'send_back' ? review.person.key : '';
+  const open = new Map(look.pull_requests.filter((p) => p.sent_back !== true && p.key !== sentNow).map((p) => [p.key, p]));
+  const withPull = new Set(look.pull_requests.map((p) => p.key));
   const blocked = (i) => i.inverseRelations.nodes.some((r) => r.type === 'blocks' && r.issue.state.type !== 'completed');
-  let ready = res.data.ready.nodes.filter((i) => !blocked(i) && !claimedKeys.has(i.identifier));
+  let ready = res.data.ready.nodes.filter((i) => !blocked(i) && !claimedKeys.has(i.identifier) && !(look.review_rows_known === false && withPull.has(i.identifier)));
   // A live execution that holds a slot to write, or to review a write, opens a pull request at its end, so it counts with
   // those open already (D-154, GitHub issue 182). One for an issue whose pull request is open is counted once, as open: an
   // update, the review of an update, and a write between the opening of its pull request and the release of its slot. A
@@ -1911,6 +1938,22 @@ if (lastRow !== null && (lastRow.cause === 'check_failed' || lastRow.cause === '
   const result = lastRow.cause === 'check_timed_out' ? 'did not finish in the time it is given' : 'failed';
   notes.push({ name: 'earlier_check', shown: output !== '' ? fillWith(config.prompts.writer_earlier_check.trim(), { check_result: result, check_output: output, marker: markerFor([output]) }) : null,
     unshown: fillWith(config.prompts.writer_earlier_check_unshown.trim(), { check_result: result }) });
+}
+// What a person asked for in a review of the pull request that an earlier attempt at these tests opened, when an owner's
+// request for changes sent the issue back (D-156). The text is the one its row kept, made plain and scanned when it was
+// read from GitHub, and it is quoted only once Scan the earlier notes has found it clean as well.
+const openedHere = new Set(earlier.map((r) => Number(r.pr_number)).filter((n) => Number.isSafeInteger(n) && n > 0));
+const requestRow = latestOf(planned.filter((r) => r.source === 'loop' && r.stage === 'person_review' && r.outcome === 'sending_back' && r.issue_key === issue.key
+  && openedHere.has(Number(r.pr_number))));
+if (requestRow !== null) {
+  if (typeof config.prompts.writer_earlier_person_review !== 'string' || typeof config.prompts.writer_earlier_person_review_unshown !== 'string') {
+    throw new Error('the stored configuration has no prompt for a request for changes: push the loop configuration again');
+  }
+  let asked = '';
+  try { const v = JSON.parse(String(requestRow.person_review || '')); asked = v && typeof v.text === 'string' ? v.text : ''; } catch (e) { asked = ''; }
+  asked = cut(clean(asked).replace(/\s+$/, ''), 4100);
+  notes.push({ name: 'earlier_person_review', shown: asked !== '' ? fillWith(config.prompts.writer_earlier_person_review.trim(), { review_text: asked, marker: markerFor([asked]) }) : null,
+    unshown: config.prompts.writer_earlier_person_review_unshown.trim() });
 }
 // The task for every choice of the notes to quote, under the names of those quoted, sorted and joined by commas. A writer who
 // settles a merge gets its task once the files in conflict are known, after the workspace is made.
@@ -7812,11 +7855,808 @@ const afterReview = assessTheReview.to(
     .onFalse(openAPullRequest.onTrue(composePullRequest.to(openPullRequest).to(checkThePullRequestHead).to(headMoved.onTrue(makeThePullRequestADraft.to(madeADraft.onTrue(buildTheRecord).onFalse(sayWhyItCloses.to(closeThePullRequest).to(buildTheRecord)))).onFalse(buildTheRecord))).onFalse(buildTheRecord))
 );
 
+// A person's review of the loop's pull requests (D-051, D-156, GitHub issue 62). The look reads, for each pull request it
+// looks at, the reviews on it and the files it changes, and once the code owners from the default branch. Only when the
+// look chose no hand-back does Weigh the reviews decide, and it does one thing at most: an owner's request for changes
+// sends the issue back for a fresh attempt, and approvals of the owners of every changed file at the head the loop's own
+// check passed merge the pull request at that head. A person may merge at any time, and nothing here stops it.
+const githubGet = (name, url, once) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name,
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at(name),
+    onError: 'continueRegularOutput',
+    ...(once ? { executeOnce: true } : {}),
+    parameters: {
+      method: 'GET',
+      url: expr(url),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+const REPOSITORY = 'https://api.github.com/repos/{{ $("Parse configuration").first().json.config.target.repository }}';
+// One request for each pull request the look looks at, by its number, since this node's items are the answers of Get each
+// pull request. A page holds 100, and Weigh the reviews takes a full page as not known.
+const getTheReviews = githubGet('Get the reviews', REPOSITORY + "/pulls/{{ $('Read the open pull requests').all()[$itemIndex].json.pr.number }}/reviews?per_page=100", false);
+const getTheChangedFiles = githubGet('Get the changed files', REPOSITORY + "/pulls/{{ $('Read the open pull requests').all()[$itemIndex].json.pr.number }}/files?per_page=100", false);
+// The code owners as they are on the default branch, at the head the look read. A writer's change cannot alter them for
+// its own pull request, since only the default branch is read.
+const getTheCodeOwners = githubGet('Get the code owners', REPOSITORY + '/contents/.github/CODEOWNERS?ref={{ $("Get the default branch head").first().json.body.object.sha }}', true);
+
+const runLogRows = (name, conditions) => node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name, position: at(name),
+    alwaysOutputData: true,
+    executeOnce: true,
+    onError: 'continueRegularOutput',
+    parameters: {
+      resource: 'row',
+      operation: 'get',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      matchType: 'allConditions',
+      filters: { conditions },
+      returnAll: true
+    }
+  }
+});
+// The rows of the stage person_review: every merge and send-back tried, so that none is done twice.
+const readTheReviewRows = runLogRows('Read the review rows', [{ keyName: 'stage', condition: 'eq', keyValue: 'person_review' }]);
+// The issue's rows of the stage as they are once the claim is held. A row the look did not read was written since.
+const readTheReviewRowsAgain = runLogRows('Read the review rows again', [
+  { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Weigh the reviews").first().json.claim.issue_key }}') },
+  { keyName: 'stage', condition: 'eq', keyValue: 'person_review' }
+]);
+
+const ifNode = (name, condition) => ifElse({
+  version: 2.2,
+  config: {
+    name, position: at(name),
+    parameters: {
+      conditions: {
+        options: { caseSensitive: true, leftValue: '', typeValidation: 'strict' },
+        conditions: [{ leftValue: expr('{{ ' + condition + ' }}'), operator: { type: 'boolean', operation: 'true', singleValue: true } }],
+        combinator: 'and'
+      }
+    }
+  }
+});
+const runLogInsert = (name) => node({
+  type: 'n8n-nodes-base.dataTable',
+  version: 1.1,
+  config: {
+    name, position: at(name),
+    alwaysOutputData: true,
+    parameters: {
+      resource: 'row',
+      operation: 'insert',
+      dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
+      columns: { mappingMode: 'autoMapInputData', value: null }
+    }
+  }
+});
+const linearAsk = (name, body) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name,
+    credentials: { linearApi: newCredential('Linear account') }, position: at(name),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: 'https://api.linear.app/graphql',
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'linearApi',
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify(' + body + ') }}'),
+      options: { response: { response: { neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+const githubSend = (name, method, url, body) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name,
+    credentials: { githubAppApi: newCredential('GitHub App account') }, position: at(name),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method,
+      url: expr(url),
+      authentication: 'predefinedCredentialType',
+      nodeCredentialType: 'githubAppApi',
+      sendHeaders: true,
+      specifyHeaders: 'keypair',
+      headerParameters: { parameters: [{ name: 'Accept', value: 'application/vnd.github+json' }, { name: 'X-GitHub-Api-Version', value: '2022-11-28' }] },
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ ' + body + ' }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 }
+    }
+  }
+});
+
+const weighTheReviews = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Weigh the reviews', position: at('Weigh the reviews'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// A person's review of the loop's open pull requests (D-051, D-156). One action at most in a look, for the oldest pull
+// request that has one. An owner's request for changes sends the issue back for another attempt from the agreed tests.
+// A pull request whose every changed file has an owner who approved its current head is merged at that head, when the
+// loop's own check passed that head and GitHub says it merges. A person may merge at any time, and nothing here stops it.
+// Nothing a model wrote is read: the reviews, the files and the owners come from GitHub, the heads from the Run log.
+const base = $('Parse configuration').first().json;
+const config = base.config;
+const look = $input.first().json;
+const read = $('Read the open pull requests').first().json;
+const nothing = (detail) => [{ json: { person: null, claim: null, detail, not_known: [] } }];
+const isSha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+if (read.known !== true || read.none === true || !ran('Get each pull request') || !ran('Get the reviews') || !ran('Get the changed files')) return nothing('no pull request of the loop to look at');
+const defaultSha = look.default_sha;
+if (!isSha(defaultSha)) return nothing('the head of the default branch is not known');
+const rowsOf = (name) => {
+  if (!ran(name)) return null;
+  const rows = $(name).all().map((i) => i.json || {});
+  return rows.some((r) => r.error !== undefined) ? null : rows;
+};
+const written = rowsOf('Read the opened pull requests');
+const updates = rowsOf('Read earlier updates');
+const reviewRows = rowsOf('Read the review rows');
+if (written === null || updates === null || reviewRows === null) return nothing('the Run log could not be read');
+const linear = ran('Find their issues') ? $('Find their issues').first().json : {};
+const issues = linear && linear.data && linear.data.issues && Array.isArray(linear.data.issues.nodes) ? linear.data.issues.nodes : null;
+if (issues === null) return nothing('Linear did not answer the query of the issues');
+
+// A pattern of CODEOWNERS as GitHub reads one: a leading slash, or a slash inside, anchors it at the top, and one without
+// matches at any depth. * stays within a folder and ** crosses folders. A trailing slash owns everything in the folder,
+// and a last part that is a single * owns the files in that folder and not those further down. Any other pattern owns
+// what it names and everything inside it, as gitignore reads it.
+const patternOf = (p) => {
+  if (typeof p !== 'string' || p === '') return null;
+  const dirOnly = p.endsWith('/');
+  const body = p.replace(/^\\/+/, '').replace(/\\/+$/, '');
+  if (body === '') return null;
+  const anchored = p.startsWith('/') || body.includes('/');
+  const lastStar = /(^|\\/)\\*$/.test(body);
+  let out = '';
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c === '*' && body[i + 1] === '*') {
+      const after = body[i + 2];
+      if (!(i === 0 || body[i - 1] === '/') || (after !== undefined && after !== '/')) return null;
+      if (after === '/') { out += '(?:.*/)?'; i += 2; } else { out += '.*'; i += 1; }
+      continue;
+    }
+    if (c === '*') { out += '[^/]*'; continue; }
+    if (c === '?') { out += '[^/]'; continue; }
+    out += /[A-Za-z0-9_/-]/.test(c) ? c : '\\\\' + c;
+  }
+  try { return new RegExp((anchored ? '^' : '^(?:.*/)?') + out + (dirOnly ? '/.*$' : (lastStar ? '$' : '(?:/.*)?$'))); } catch (e) { return null; }
+};
+// The code owners, from .github/CODEOWNERS on the default branch at the head the look read. Only named users own a file
+// here: a team would need the App to read the organisation's members, and an address names no account. A file with a
+// line this reading does not take, a negation, a range of characters or an escape among them, owns nothing at all, and
+// so does a file GitHub did not give.
+const owners = (() => {
+  const res = ran('Get the code owners') ? ($('Get the code owners').first().json || {}) : {};
+  const b = res.statusCode === 200 && res.body && typeof res.body === 'object' ? res.body : null;
+  if (!b || b.type !== 'file' || b.encoding !== 'base64' || typeof b.content !== 'string') return null;
+  const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const s = b.content.replace(/\\s+/g, '');
+  if (s.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(s)) return null;
+  const bytes = [];
+  for (let i = 0; i < s.length; i += 4) {
+    const n = [0, 1, 2, 3].map((k) => (s[i + k] === '=' ? 0 : ABC.indexOf(s[i + k])));
+    const v = (n[0] << 18) | (n[1] << 12) | (n[2] << 6) | n[3];
+    bytes.push((v >> 16) & 255);
+    if (s[i + 2] !== '=') bytes.push((v >> 8) & 255);
+    if (s[i + 3] !== '=') bytes.push(v & 255);
+  }
+  let text = '';
+  try { text = decodeURIComponent(bytes.map((x) => '%' + (x < 16 ? '0' : '') + x.toString(16)).join('')); } catch (e) { return null; }
+  const rules = [];
+  for (const raw of text.split('\\n')) {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('#')) continue;
+    if ([String.fromCharCode(92), '[', ']', '!'].some((c) => line.includes(c))) return null;
+    const words = line.split(/\\s+/);
+    const end = words.findIndex((x, k) => k > 0 && x.startsWith('#'));
+    const kept = end < 0 ? words : words.filter((x, k) => k < end);
+    const users = [];
+    for (const o of kept.slice(1)) {
+      if (/^@[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(o)) users.push(o.slice(1).toLowerCase());
+      else if (!/^@[A-Za-z0-9][A-Za-z0-9-]*\\/[A-Za-z0-9._-]+$/.test(o) && !/^[^@\\s]+@[^@\\s]+$/.test(o)) return null;
+    }
+    const re = patternOf(kept[0]);
+    if (re === null) return null;
+    rules.push({ re, users });
+  }
+  return rules;
+})();
+// The last line that matches a path names its owners, and a line without owners leaves the path with none.
+const ownersOf = (path) => {
+  let found = [];
+  for (const rule of owners || []) if (rule.re.test(path)) found = rule.users;
+  return found;
+};
+
+const app = String(config.target.app_login).toLowerCase();
+const states = config.linear.states;
+const MOST_TRIES = 3;
+const PARTS = ['move', 'close', 'comment'];
+const tick = String.fromCharCode(96);
+const jsonOf = (v) => { try { const x = JSON.parse(String(v || '')); return x && typeof x === 'object' ? x : {}; } catch (e) { return {}; } };
+const list = (v) => (Array.isArray(v) ? v.filter((x) => PARTS.includes(x)) : []);
+const byId = (a, b) => (Number(a.id) || 0) - (Number(b.id) || 0);
+// The send-back: the ready label and the move to Todo in one request to Linear, the close of the pull request on GitHub once
+// Linear has confirmed both, and a comment on the issue once the pull request is closed. The comment holds nothing of the
+// review's text.
+const sendBack = (p, head, issue, review, by, body, attemptNo, asked, done) => ({
+  kind: 'send_back',
+  key: p.key,
+  number: p.number,
+  url: p.url,
+  branch: p.head_ref,
+  head_sha: head,
+  default_sha: defaultSha,
+  attempt: attemptNo,
+  review_id: review,
+  by,
+  review_body: typeof body === 'string' ? body : '',
+  asked,
+  done_before: done,
+  move: !asked.includes('move') ? null : {
+    query: 'mutation SendBack($id: String!, $label: String!, $state: String!) { issueAddLabel(id: $id, labelId: $label) { success } issueUpdate(id: $id, input: { stateId: $state }) { success } }',
+    variables: { id: issue.id, label: config.linear.label_ready, state: states['Todo'] },
+  },
+  comment: !asked.includes('comment') ? null : {
+    query: 'mutation SendBackComment($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }',
+    variables: { id: issue.id, body: 'A review of the pull request ' + p.url + ' asked for changes. The pull request is closed, and its branch ' + tick + p.head_ref + tick
+      + ' stays on GitHub. The issue is back in Todo and marked as ready for another attempt, which starts again from the agreed tests and counts towards the limit on attempts.' },
+  },
+});
+
+const looked = $('Read the open pull requests').all().map((i) => i.json.pr);
+const details = $('Get each pull request').all().map((i) => i.json);
+const reviewAnswers = $('Get the reviews').all().map((i) => i.json);
+const fileAnswers = $('Get the changed files').all().map((i) => i.json);
+const notKnown = [];
+let person = null;
+for (let i = 0; i < looked.length && person === null; i++) {
+  const p = looked[i];
+  const d = details[i] && typeof details[i] === 'object' ? details[i] : {};
+  const b = d.statusCode === 200 && d.body && typeof d.body === 'object' ? d.body : null;
+  if (!b || b.number !== p.number || b.state !== 'open' || b.draft === true || !b.head || !isSha(b.head.sha)) { notKnown.push(p.number); continue; }
+  const head = b.head.sha;
+  const ra = reviewAnswers[i] && typeof reviewAnswers[i] === 'object' ? reviewAnswers[i] : {};
+  const fa = fileAnswers[i] && typeof fileAnswers[i] === 'object' ? fileAnswers[i] : {};
+  // A page of 100 may have more behind it, and a list of files that GitHub's count does not match is not the whole change.
+  const given = ra.statusCode === 200 && Array.isArray(ra.body) && ra.body.length < 100 ? ra.body.filter((r) => r && typeof r === 'object') : null;
+  const changed = fa.statusCode === 200 && Array.isArray(fa.body) && fa.body.length < 100 && Number.isInteger(b.changed_files) && fa.body.length === b.changed_files ? fa.body : null;
+  if (given === null || changed === null) { notKnown.push(p.number); continue; }
+  // A renamed file changes its old path as well, and needs an owner of both.
+  const paths = changed.flatMap((f) => [f && f.filename].concat(f && typeof f.previous_filename === 'string' ? [f.previous_filename] : []));
+  if (paths.length === 0 || paths.some((x) => typeof x !== 'string' || x === '')) { notKnown.push(p.number); continue; }
+  const issue = issues.find((x) => x && x.identifier === p.key && typeof x.id === 'string' && x.state && typeof x.state.id === 'string') || null;
+  const lb = issue && issue.labels && typeof issue.labels === 'object' ? issue.labels : null;
+  const labelsRead = lb !== null && Array.isArray(lb.nodes) && lb.nodes.every((l) => l && typeof l.id === 'string') && !!lb.pageInfo && lb.pageInfo.hasNextPage === false;
+  const ready = labelsRead && lb.nodes.some((l) => l.id === config.linear.label_ready);
+  const state = issue ? issue.state.id : '';
+  // The issue waits on its pull request: In Review, or In Progress without the ready label, as for a hand-back. One marked
+  // as ready in Todo or In Progress was moved back already, by an earlier try or by a person.
+  const waits = state === states['In Review'] || (state === states['In Progress'] && labelsRead && !ready);
+  const movedBack = labelsRead && ready && (state === states['Todo'] || state === states['In Progress']);
+  // Each person's latest review that approves, asks for changes or was dismissed. A comment changes nothing, and a review by
+  // the App or by any account that is not a person's is never read.
+  const latest = new Map();
+  for (const r of given.slice().sort(byId)) {
+    if (!r.user || r.user.type !== 'User' || typeof r.user.login !== 'string') continue;
+    const who = r.user.login.toLowerCase();
+    if (who === app) continue;
+    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED') latest.set(who, r);
+  }
+  // An issue whose latest row of the loop hands the review of a change over waits for the execution that takes it up, and
+  // nothing is done to it here until that review has ended.
+  const ownRows = written.concat(updates).filter((r) => r.source === 'loop' && r.issue_key === p.key).sort(byId);
+  const lastOwn = ownRows.length > 0 ? ownRows[ownRows.length - 1] : null;
+  if (lastOwn !== null && lastOwn.outcome === 'review_due') { notKnown.push(p.number); continue; }
+  const rows = reviewRows.filter((r) => r.source === 'loop' && r.stage === 'person_review' && Number(r.pr_number) === p.number && r.issue_key === p.key);
+  // A send-back under way: its pull request is still open, so a part is not done. It is tried again for the parts not
+  // done, for the same review, three tries at most, and the pull request is never merged after it.
+  const firsts = rows.filter((r) => r.outcome === 'sending_back').sort(byId);
+  if (firsts.length > 0) {
+    const seconds = rows.filter((r) => r.outcome !== 'sending_back' && jsonOf(r.person_review).kind === 'send_back');
+    if (firsts.length >= MOST_TRIES || seconds.some((r) => r.outcome === 'sent_back' || r.cause === 'send_back_stopped')) continue;
+    const doneRows = PARTS.filter((part) => seconds.some((r) => list(jsonOf(r.hand_back_parts).done).includes(part)));
+    // A write of the issue after the first try means the issue went back and was taken up again, so it is not moved twice.
+    const writtenSince = written.some((r) => r.source === 'loop' && r.issue_key === p.key && Number(r.id) > Number(firsts[0].id));
+    const done = PARTS.filter((part) => doneRows.includes(part) || (part === 'move' && (movedBack || writtenSince)));
+    const asked = PARTS.filter((part) => !done.includes(part));
+    if (!issue || (asked.includes('move') && !waits)) { notKnown.push(p.number); continue; }
+    const was = jsonOf(firsts[0].person_review);
+    const r0 = given.find((x) => Number(x.id) === Number(was.review));
+    person = sendBack(p, head, issue, Number(was.review), String(was.by || ''), r0 ? r0.body : '', firsts.length + 1, asked, done);
+    continue;
+  }
+  if (owners === null) { notKnown.push(p.number); continue; }
+  const owning = new Set(paths.flatMap(ownersOf));
+  const requests = [...latest.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
+  // An owner of a file the change touches asks for changes: the latest such request sends the issue back. A request from
+  // anyone else sends nothing back, and any request stops the merge.
+  const fromOwners = requests.filter((r) => owning.has(r.user.login.toLowerCase()));
+  if (fromOwners.length > 0) {
+    if (!issue || !waits) { notKnown.push(p.number); continue; }
+    const r = fromOwners.reduce((a, x) => (Number(x.id) > Number(a.id) ? x : a));
+    person = sendBack(p, head, issue, Number(r.id), r.user.login.toLowerCase(), r.body, 1, PARTS.slice(), []);
+    continue;
+  }
+  if (requests.length > 0 || b.mergeable !== true) continue;
+  if (rows.some((r) => r.outcome === 'merged')) continue;
+  const tries = rows.filter((r) => r.outcome === 'merging' && r.base_sha === head).length;
+  if (tries >= MOST_TRIES) continue;
+  if (!issue || issue.state.type === 'canceled' || issue.state.type === 'completed') continue;
+  // The head is one the loop's own check passed: the head of the attempt that opened the pull request, as reviewed, or
+  // the head an update of the loop pushed after its check.
+  const checked = written.some((r) => r.source === 'loop' && r.stage === 'write' && r.outcome === 'pull_request' && Number(r.pr_number) === p.number && r.issue_key === p.key && r.head_sha === head)
+    || updates.some((r) => r.source === 'loop' && r.stage === 'update' && r.outcome === 'updated' && Number(r.pr_number) === p.number && r.issue_key === p.key && r.head_sha === head);
+  if (!checked) continue;
+  // An approval counts for the head it was given on, and only while it is its author's latest review.
+  const approvals = [...latest.values()].filter((r) => r.state === 'APPROVED' && r.commit_id === head);
+  const approvers = new Set(approvals.map((r) => r.user.login.toLowerCase()));
+  if (!paths.every((path) => ownersOf(path).some((o) => approvers.has(o)))) continue;
+  person = {
+    kind: 'merge',
+    key: p.key,
+    number: p.number,
+    url: p.url,
+    branch: p.head_ref,
+    head_sha: head,
+    default_sha: defaultSha,
+    attempt: tries + 1,
+    approved_by: [...approvers].sort(),
+    reviews: approvals.map((r) => Number(r.id)).sort((x, y) => x - y),
+    files: changed.length,
+    // GitHub merges only while the head is this one, so a push after the look is never merged unread.
+    merge: { sha: head, merge_method: 'merge' },
+  };
+}
+// The claim of the issue in the control service, taken before anything is written or changed, under the holder this
+// execution takes its slot under, as for a hand-back (D-154).
+const claim = person === null ? null : {
+  holder: 'e' + $execution.id + '-' + String(base.started_at).replace(/[^0-9T]/g, '').slice(0, 15),
+  issue_key: person.key,
+  stage: 'hand_back',
+  source: 'loop',
+};
+return [{ json: { person, claim, detail: person === null ? 'nothing to act on' : '', not_known: notKnown } }];`
+    }
+  }
+});
+const actOnAReview = ifNode('Act on a review?', '$json.person !== null');
+
+// The claim of the issue, as a hand-back claims it (D-154): one step in the control service that holds no run slot.
+const claimTheReview = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Claim the review', position: at('Claim the review'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/slots/take'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($("Weigh the reviews").first().json.claim) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const checkTheReviewClaim = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the review claim', position: at('Check the review claim'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// The merge or the send-back goes on only when the control service took this claim, for this holder and issue, and the
+// issue has no review row that the look did not read. Any other answer, none included, changes nothing: another
+// execution holds the issue, or acted on it since the look, and the next look decides again.
+const w = $('Weigh the reviews').first().json;
+const c = w.claim;
+const a = ran('Claim the review') ? ($('Claim the review').first().json || {}) : {};
+const b = a.body && typeof a.body === 'object' ? a.body : {};
+const taken = a.statusCode === 200 && b.taken === true && b.holder === c.holder && b.issue_key === c.issue_key && b.stage === c.stage && b.source === c.source;
+const before = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;
+const now = $input.all().map((i) => i.json || {});
+const read = before !== null && !before.some((r) => r.error !== undefined) && !now.some((r) => r.error !== undefined);
+const seen = new Set((before || []).map((r) => String(r.id)));
+const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && !seen.has(String(r.id))) : [];
+const detail = !taken ? 'not claimed: ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode + (typeof b.code === 'string' ? ' ' + b.code : '') : 'no answer')
+  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' review row(s) of the issue written since the look' : ''));
+return [{ json: { person: w.person, claim_held: detail === '', claim_detail: detail } }];`
+    }
+  }
+});
+const reviewClaimed = ifNode('Review claimed?', '$json.claim_held === true');
+const mergeIt = ifNode('Merge it?', '$json.person !== null && $json.person.kind === "merge"');
+// The claim is given back by its holder before an issue is chosen, as the claim of a hand-back is.
+const reviewClaimReleaseOf = (name) => node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name, position: at(name),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.control.url }}/slots/release'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify({ holder: $("Weigh the reviews").first().json.claim.holder }) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 }
+    }
+  }
+});
+const giveBackTheReviewClaimQuietly = reviewClaimReleaseOf('Give back the review claim quietly');
+const giveBackTheReviewClaim = reviewClaimReleaseOf('Give back the review claim');
+
+// The merge. Its row is written and checked first, and GitHub merges only while the head is the one weighed.
+const noteTheMerge = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the merge', position: at('Note the merge'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The row of the merge, written before GitHub is asked, so that a merge that gets no answer is still in the Run log.
+const base = $('Parse configuration').first().json;
+const m = $('Weigh the reviews').first().json.person;
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: m.key,
+  stage: 'person_review',
+  attempt: m.attempt,
+  outcome: 'merging',
+  cause: '',
+  detail: 'approvals of owners cover every changed file',
+  person_review: JSON.stringify({ kind: m.kind, approved_by: m.approved_by, reviews: m.reviews, files: m.files }),
+  branch: m.branch,
+  base_sha: m.head_sha,
+  pr_number: m.number,
+  pr_url: m.url,
+  merge_default_sha: m.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+const writeTheMergeRow = runLogInsert('Write the merge row');
+const checkTheMergeRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the merge row', position: at('Check the merge row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+// The table answers an insert with the row it took, under the id it gave it. Without that the row is not taken as written.
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row of the merge, so nothing was changed on GitHub or in Linear and no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
+}
+return [{ json: { row_id: id } }];`
+    }
+  }
+});
+const mergeThePullRequest = githubSend('Merge the pull request', 'PUT', REPOSITORY + '/pulls/{{ $("Weigh the reviews").first().json.person.number }}/merge',
+  'JSON.stringify($("Weigh the reviews").first().json.person.merge)');
+const noteWhatTheMergeDid = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note what the merge did', position: at('Note what the merge did'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// What GitHub did, in a second row. GitHub's own words are not kept.
+const base = $('Parse configuration').first().json;
+const m = $('Weigh the reviews').first().json.person;
+const res = ran('Merge the pull request') ? ($('Merge the pull request').first().json || {}) : {};
+const made = res.statusCode === 200 && res.body && res.body.merged === true && typeof res.body.sha === 'string' && /^[0-9a-f]{40}$/.test(res.body.sha) ? res.body.sha : '';
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: m.key,
+  stage: 'person_review',
+  attempt: m.attempt,
+  outcome: made !== '' ? 'merged' : 'failed',
+  cause: made !== '' ? '' : 'merge_refused',
+  detail: made !== '' ? 'merged as ' + made : 'GitHub answered ' + (typeof res.statusCode === 'number' ? 'status ' + res.statusCode : 'nothing'),
+  person_review: JSON.stringify({ kind: m.kind, approved_by: m.approved_by, reviews: m.reviews, files: m.files }),
+  branch: m.branch,
+  base_sha: m.head_sha,
+  head_sha: made,
+  pr_number: m.number,
+  pr_url: m.url,
+  merge_default_sha: m.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+const writeWhatTheMergeDid = runLogInsert('Write what the merge did');
+
+// The send-back. What the review asked for is read, made plain and scanned before its row keeps any of it.
+const getTheReviewComments = githubGet('Get the review comments',
+  REPOSITORY + '/pulls/{{ $("Weigh the reviews").first().json.person.number }}/reviews/{{ $("Weigh the reviews").first().json.person.review_id }}/comments?per_page=100', true);
+const composeTheReviewRequest = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Compose the review request', position: at('Compose the review request'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+// text.js: clean
+// text.js: ran
+// What the review asked for, for the next writer: the review's own text and the comments on the lines of the diff that
+// belong to it, each with its file and line. A person's words reach a writer only made plain and scanned for names, as a
+// failed check's output does (D-069, D-156). Every character that hides or turns text is taken out here, and the text is
+// put to the runner's scan before anything keeps it. At most the first 4,000 characters, to the end of a line.
+const config = $('Parse configuration').first().json.config;
+const p = $('Weigh the reviews').first().json.person;
+const tick = String.fromCharCode(96);
+const plain = (t) => clean(typeof t === 'string' ? t : '').split('\\n').map((l) => l.replace(/\\s+$/, '')).join('\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+const res = ran('Get the review comments') ? ($('Get the review comments').first().json || {}) : {};
+const comments = res.statusCode === 200 && Array.isArray(res.body)
+  ? res.body.filter((c) => c && typeof c.body === 'string' && Number(c.pull_request_review_id) === Number(p.review_id)) : [];
+const parts = [];
+const body = plain(p.review_body);
+if (body !== '') parts.push(body);
+for (const c of comments.slice().sort((a, b) => (Number(a.id) || 0) - (Number(b.id) || 0))) {
+  const t = plain(c.body);
+  if (t === '') continue;
+  const path = typeof c.path === 'string' ? cut(plain(c.path).replace(/\\s+/g, ' ').split(tick).join("'"), 200) : '';
+  parts.push((path !== '' ? 'On ' + tick + path + tick + (Number.isInteger(c.line) ? ' at line ' + c.line : '') : 'On the change') + ':\\n' + t);
+}
+let text = parts.join('\\n\\n');
+const MOST = 4000;
+if (text.length > MOST) {
+  const lines = cut(text, MOST).split('\\n');
+  // The last line is left out whole, since the cut may have ended it in the middle.
+  if (lines.length > 1) lines.pop();
+  text = lines.join('\\n').replace(/\\s+$/, '') + '\\n(cut at 4,000 characters)';
+}
+return [{ json: { text, comments_read: res.statusCode === 200, scan_body: { terms: config.identity_terms, texts: { review_request: text } } } }];`
+    }
+  }
+});
+const scanTheReviewRequest = node({
+  type: 'n8n-nodes-base.httpRequest',
+  version: 4.5,
+  config: {
+    name: 'Scan the review request', position: at('Scan the review request'),
+    onError: 'continueRegularOutput',
+    executeOnce: true,
+    parameters: {
+      method: 'POST',
+      url: expr('{{ $("Parse configuration").first().json.config.runner.url }}/identity-scan'),
+      sendBody: true,
+      contentType: 'json',
+      specifyBody: 'json',
+      jsonBody: expr('{{ JSON.stringify($json.scan_body) }}'),
+      options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 }
+    }
+  }
+});
+const noteTheSendBack = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note the send-back', position: at('Note the send-back'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// The first row of a send-back, written before anything is changed in Linear or on GitHub. It keeps what the review asked
+// for without the lines the scan flagged, a name of a model or a vendor or a letter from outside the alphabets, and
+// nothing of it when the scan gave no answer. The next writer of the issue is told it from this row and nowhere else.
+const base = $('Parse configuration').first().json;
+const p = $('Weigh the reviews').first().json.person;
+const composed = $('Compose the review request').first().json;
+const scan = $input.first().json || {};
+const s = scan.body && typeof scan.body === 'object' ? scan.body : {};
+let kept = '';
+if (typeof composed.text === 'string' && composed.text !== '' && scan.statusCode === 200 && Array.isArray(s.findings) && Array.isArray(s.mixed_script)) {
+  const flagged = new Set(s.findings.concat(s.mixed_script).filter((f) => f && f.name === 'review_request').map((f) => f.line));
+  kept = composed.text.split('\\n').map((l, i) => (flagged.has(i + 1) ? '[line left out]' : l)).join('\\n');
+}
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: p.key,
+  stage: 'person_review',
+  attempt: p.attempt,
+  outcome: 'sending_back',
+  cause: '',
+  detail: 'a review asked for changes',
+  hand_back_parts: JSON.stringify({ asked: p.asked }),
+  person_review: JSON.stringify({ kind: p.kind, review: p.review_id, by: p.by, text: kept }),
+  branch: p.branch,
+  base_sha: p.head_sha,
+  pr_number: p.number,
+  pr_url: p.url,
+  merge_default_sha: p.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+const writeTheSendBack = runLogInsert('Write the send-back');
+const checkTheSendBackRow = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Check the send-back row', position: at('Check the send-back row'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+// The table answers an insert with the row it took, under the id it gave it. Without that the row is not taken as written.
+const written = $input.all().map((i) => i.json || {});
+const id = written.length === 1 ? written[0].id : undefined;
+if (typeof id !== 'number' || !Number.isFinite(id)) {
+  throw new Error('The Run log did not take the row of the send-back, so nothing was changed on GitHub or in Linear and no issue was taken in this execution. The answer: ' + cut(JSON.stringify(written), 200));
+}
+return [{ json: { row_id: id } }];`
+    }
+  }
+});
+const moveItBack = ifNode('Move it back?', '$("Weigh the reviews").first().json.person.move !== null');
+const sendTheIssueBack = linearAsk('Send the issue back', '$("Weigh the reviews").first().json.person.move');
+const readTheSendBackMove = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the send-back move', position: at('Read the send-back move'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// The pull request is closed only once Linear has confirmed the ready label and the move to Todo, in this try or an
+// earlier one, so that the report of closed pull requests finds the issue marked as ready and leaves it alone.
+const p = $('Weigh the reviews').first().json.person;
+const res = ran('Send the issue back') ? ($('Send the issue back').first().json || {}) : null;
+const data = res !== null && res.data && typeof res.data === 'object' ? res.data : null;
+const yes = (f) => data !== null && !!data[f] && data[f].success === true;
+const moved = p.done_before.includes('move') || (yes('issueAddLabel') && yes('issueUpdate'));
+return [{ json: { moved, close_now: moved && p.asked.includes('close') } }];`
+    }
+  }
+});
+const closeItNow = ifNode('Close it now?', '$json.close_now === true');
+const closeTheSentBackPullRequest = githubSend('Close the sent-back pull request', 'PATCH', REPOSITORY + '/pulls/{{ $("Weigh the reviews").first().json.person.number }}',
+  'JSON.stringify({ state: "closed" })');
+const readTheClose = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Read the close', position: at('Read the close'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: ran
+// The comment says the pull request is closed, so it waits until GitHub has said so.
+const p = $('Weigh the reviews').first().json.person;
+const mv = $('Read the send-back move').first().json;
+const res = ran('Close the sent-back pull request') ? ($('Close the sent-back pull request').first().json || {}) : null;
+const closed = p.done_before.includes('close') || (res !== null && res.statusCode === 200 && !!res.body && res.body.state === 'closed');
+return [{ json: { moved: mv.moved === true, closed, comment_now: mv.moved === true && closed && p.comment !== null } }];`
+    }
+  }
+});
+const commentOnTheSendBackNow = ifNode('Comment on the send-back now?', '$json.comment_now === true');
+const commentOnTheSendBack = linearAsk('Comment on the send-back', '$("Weigh the reviews").first().json.person.comment');
+const noteWhatTheSendBackDid = node({
+  type: 'n8n-nodes-base.code',
+  version: 2,
+  config: {
+    name: 'Note what the send-back did', position: at('Note what the send-back did'),
+    parameters: {
+      mode: 'runOnceForAllItems',
+      language: 'javaScript',
+      jsCode: `// text.js: cut
+// text.js: ran
+// What Linear and GitHub did, in a second row. The first is never written again. A send-back that is not done is tried
+// again by the next look for the parts not done, while its pull request is open, three tries at most.
+const base = $('Parse configuration').first().json;
+const p = $('Weigh the reviews').first().json.person;
+const PARTS = ['move', 'close', 'comment'];
+const MOST_TRIES = 3;
+const answerOf = (name) => (ran(name) ? ($(name).first().json || {}) : null);
+const move = answerOf('Send the issue back');
+const close = answerOf('Close the sent-back pull request');
+const said = answerOf('Comment on the send-back');
+const yes = (res, f) => res !== null && !!res.data && typeof res.data === 'object' && !!res.data[f] && res.data[f].success === true;
+const now = [];
+if (yes(move, 'issueAddLabel') && yes(move, 'issueUpdate')) now.push('move');
+if (close !== null && close.statusCode === 200 && !!close.body && close.body.state === 'closed') now.push('close');
+if (yes(said, 'commentCreate')) now.push('comment');
+const done = PARTS.filter((part) => p.done_before.includes(part) || now.includes(part));
+const sent = PARTS.filter((part) => (part === 'move' ? move !== null : (part === 'close' ? close !== null : said !== null)));
+// The comment is asked for in the try that closes the pull request and in no later one, since a closed pull request is not
+// looked at again. One that was sent counts as made unless Linear confirmed nothing of it.
+const commentSettled = done.includes('comment') || sent.includes('comment');
+const complete = done.includes('move') && done.includes('close') && commentSettled;
+const missing = PARTS.filter((part) => !done.includes(part));
+const why = [move !== null && !done.includes('move') ? 'linear: ' + (Array.isArray(move.errors) ? JSON.stringify(move.errors) : 'the move was not confirmed') : '',
+  close !== null && !done.includes('close') ? 'github: ' + (typeof close.statusCode === 'number' ? 'status ' + close.statusCode : 'no answer') : '',
+  p.asked.includes('close') && close === null && !done.includes('close') ? 'the pull request was not closed, since Linear did not confirm the move' : ''].filter((x) => x !== '').join(', ');
+return [{ json: {
+  started_at: base.started_at,
+  finished_at: new Date().toISOString(),
+  source: 'loop',
+  issue_key: p.key,
+  stage: 'person_review',
+  attempt: p.attempt,
+  outcome: complete ? 'sent_back' : 'failed',
+  cause: complete ? '' : (p.attempt >= MOST_TRIES ? 'send_back_stopped' : 'send_back_failed'),
+  detail: complete ? 'a review asked for changes' + (done.includes('comment') ? '' : '. Linear did not confirm the comment, which is not asked for again')
+    : cut('not done: ' + missing.join(', ') + (why !== '' ? '. ' + why : ''), 300),
+  hand_back_parts: JSON.stringify({ asked: p.asked, sent, done }),
+  person_review: JSON.stringify({ kind: p.kind, review: p.review_id, by: p.by }),
+  branch: p.branch,
+  base_sha: p.head_sha,
+  pr_number: p.number,
+  pr_url: p.url,
+  merge_default_sha: p.default_sha,
+  config_sha: base.config_sha,
+  execution_id: String($execution.id),
+} }];`
+    }
+  }
+});
+const writeWhatTheSendBackDid = runLogInsert('Write what the send-back did');
+
 // The look at the loop's open pull requests, in a live run, before an issue is taken.
 const lookLane = lookAtOpenPullRequests
   .onTrue(listOpenPullRequests.to(readTheOpenedPullRequests).to(readTheOpenPullRequests).to(
     anyToLookAt
-      .onTrue(getEachPullRequest.to(getTheDefaultBranchHead).to(findTheirIssues).to(readEarlierUpdates).to(readTheStopNotices).to(chooseAHandBack))
+      .onTrue(getEachPullRequest.to(getTheReviews).to(getTheChangedFiles).to(getTheDefaultBranchHead).to(getTheCodeOwners).to(findTheirIssues).to(readEarlierUpdates)
+        .to(readTheReviewRows).to(readTheStopNotices).to(chooseAHandBack))
       .onFalse(chooseAHandBack)
   ))
   .onFalse(findReadyIssues);
@@ -7832,8 +8672,21 @@ const afterLook = chooseAHandBack.to(
       .onTrue(handBack.onTrue(noteTheHandBack.to(writeTheHandBack).to(checkTheHandBackRow).to(moveAsked.onTrue(handBackTheIssue.to(readTheMove)).onFalse(readTheMove)))
         .onFalse(stoppedUnnoticed.onTrue(noteTheStoppedHandBack).onFalse(giveBackTheClaim)))
       .onFalse(giveBackTheClaimQuietly.to(findReadyIssues))))
-    .onFalse(findReadyIssues)
+    .onFalse(weighTheReviews)
 );
+// A person's review, weighed only when the look chose no hand-back. Nothing of a merge or a send-back is written before the
+// issue is claimed and its rows of the stage are read again, and the claim is given back before an issue is chosen.
+const reviewLook = weighTheReviews.to(actOnAReview
+  .onTrue(claimTheReview.to(readTheReviewRowsAgain).to(checkTheReviewClaim).to(reviewClaimed
+    .onTrue(mergeIt
+      .onTrue(noteTheMerge.to(writeTheMergeRow).to(checkTheMergeRow).to(mergeThePullRequest).to(noteWhatTheMergeDid).to(writeWhatTheMergeDid).to(giveBackTheReviewClaim))
+      .onFalse(getTheReviewComments.to(composeTheReviewRequest).to(scanTheReviewRequest).to(noteTheSendBack).to(writeTheSendBack).to(checkTheSendBackRow)
+        .to(moveItBack.onTrue(sendTheIssueBack.to(readTheSendBackMove)).onFalse(readTheSendBackMove))))
+    .onFalse(giveBackTheReviewClaimQuietly.to(findReadyIssues))))
+  .onFalse(findReadyIssues));
+const afterSendBackMove = readTheSendBackMove.to(closeItNow.onTrue(closeTheSentBackPullRequest.to(readTheClose)).onFalse(readTheClose));
+const afterSendBackClose = readTheClose.to(commentOnTheSendBackNow.onTrue(commentOnTheSendBack.to(noteWhatTheSendBackDid)).onFalse(noteWhatTheSendBackDid));
+const afterSendBack = noteWhatTheSendBackDid.to(writeWhatTheSendBackDid).to(giveBackTheReviewClaim).to(findReadyIssues);
 const afterMove = readTheMove.to(commentNow.onTrue(commentOnTheHandBack.to(noteWhatLinearDid)).onFalse(noteWhatLinearDid));
 const afterHandBack = noteWhatLinearDid.to(
   handBackStopped.onTrue(noteTheStoppedHandBack.to(writeTheHandBackNotice).to(checkTheNotice).to(writeWhatLinearDid)).onFalse(writeWhatLinearDid)
@@ -7925,6 +8778,10 @@ const flow = workflow('issue-to-pull-request', 'Issue to pull request', { execut
   .add(afterMove)
   .add(afterHandBack)
   .add(afterSecondRow)
+  .add(reviewLook)
+  .add(afterSendBackMove)
+  .add(afterSendBackClose)
+  .add(afterSendBack)
   .add(findReadyIssues)
   .to(readTheRunSlots)
   .to(chooseTheIssue)
