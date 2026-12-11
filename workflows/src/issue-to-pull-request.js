@@ -964,8 +964,8 @@ const claimTheHandBack = node({
   }
 });
 
-// The issue's rows of the stage update as they are once the claim is held. A row the look did not read was written by
-// another execution since, which holds or held the claim before this one.
+// Every row of the issue as it is once the claim is held. A row of an update, or of a person's review (D-156), that the look
+// did not read was written by another execution since, which holds or held the claim before this one.
 const readTheHandBackRows = node({
   type: 'n8n-nodes-base.dataTable',
   version: 1.1,
@@ -980,8 +980,7 @@ const readTheHandBackRows = node({
       dataTableId: { __rl: true, mode: 'id', value: 'p135MvJsoH33dj3t', cachedResultName: 'Run log' },
       matchType: 'allConditions',
       filters: { conditions: [
-        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose a hand-back").first().json.claim.issue_key }}') },
-        { keyName: 'stage', condition: 'eq', keyValue: 'update' }
+        { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Choose a hand-back").first().json.claim.issue_key }}') }
       ] },
       returnAll: true
     }
@@ -1019,7 +1018,7 @@ const checkTheClaim = node({
       language: 'javaScript',
       jsCode: `// text.js: ran
 // The hand-back goes on only when the control service took this claim, for this holder and issue, and the issue has no row
-// of the stage update that the look did not read. Any other answer, none included, writes nothing of the hand-back: another
+// of the stage update, or of a person's review, that the look did not read. Any other answer, none included, writes nothing of the hand-back: another
 // execution holds the issue, or handed it back since the look, and the next look decides again. A stop the look noticed
 // stands down as well on a notice of its pull request that the look did not read, written by a look whose row was refused.
 const look = $('Choose a hand-back').first().json;
@@ -1027,11 +1026,13 @@ const c = look.claim;
 const a = ran('Claim the hand-back') ? ($('Claim the hand-back').first().json || {}) : {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const taken = a.statusCode === 200 && b.taken === true && b.holder === c.holder && b.issue_key === c.issue_key && b.stage === c.stage && b.source === c.source;
-const before = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
+const updatesBefore = ran('Read earlier updates') ? $('Read earlier updates').all().map((i) => i.json || {}) : null;
+const reviewsBefore = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;
+const before = updatesBefore === null || reviewsBefore === null ? null : updatesBefore.concat(reviewsBefore);
 const now = ran('Read the hand-back rows') ? $('Read the hand-back rows').all().map((i) => i.json || {}) : [{ error: 'not read' }];
 const read = before !== null && !before.some((r) => r.error !== undefined) && !now.some((r) => r.error !== undefined);
 const seen = new Set((before || []).map((r) => String(r.id)));
-const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && !seen.has(String(r.id))) : [];
+const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && (r.stage === 'update' || r.stage === 'person_review') && !seen.has(String(r.id))) : [];
 let noticed = 0;
 let noticesRead = true;
 if (look.stopped) {
@@ -7909,10 +7910,10 @@ const runLogRows = (name, conditions) => node({
 });
 // The rows of the stage person_review: every merge and send-back tried, so that none is done twice.
 const readTheReviewRows = runLogRows('Read the review rows', [{ keyName: 'stage', condition: 'eq', keyValue: 'person_review' }]);
-// The issue's rows of the stage as they are once the claim is held. A row the look did not read was written since.
+// Every row of the issue as it is once the claim is held. A row of a write, an update or a review that the look did not read
+// was written since, and the latest row says whether a review of a change is handed over or under way.
 const readTheReviewRowsAgain = runLogRows('Read the review rows again', [
-  { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Weigh the reviews").first().json.claim.issue_key }}') },
-  { keyName: 'stage', condition: 'eq', keyValue: 'person_review' }
+  { keyName: 'issue_key', condition: 'eq', keyValue: expr('{{ $("Weigh the reviews").first().json.claim.issue_key }}') }
 ]);
 
 const ifNode = (name, condition) => ifElse({
@@ -8030,6 +8031,8 @@ if (issues === null) return nothing('Linear did not answer the query of the issu
 // what it names and everything inside it, as gitignore reads it.
 const patternOf = (p) => {
   if (typeof p !== 'string' || p === '') return null;
+  // GitHub's reading of a pattern that ends in **/ is not one this reading can be sure of, so the file owns nothing.
+  if (p.endsWith('**/')) return null;
   const dirOnly = p.endsWith('/');
   const body = p.replace(/^\\/+/, '').replace(/\\/+$/, '');
   if (body === '') return null;
@@ -8135,7 +8138,7 @@ const sendBack = (p, head, issue, review, by, body, attemptNo, asked, done) => (
   comment: !asked.includes('comment') ? null : {
     query: 'mutation SendBackComment($id: String!, $body: String!) { commentCreate(input: { issueId: $id, body: $body }) { success } }',
     variables: { id: issue.id, body: 'A review of the pull request ' + p.url + ' asked for changes. The pull request is closed, and its branch ' + tick + p.head_ref + tick
-      + ' stays on GitHub. The issue is back in Todo and marked as ready for another attempt, which starts again from the agreed tests and counts towards the limit on attempts.' },
+      + ' stays on GitHub. The issue is back in Todo and marked as ready for another attempt, unless the limit on attempts is reached. Another attempt starts again from the agreed tests and counts towards that limit.' },
   },
 });
 
@@ -8204,6 +8207,14 @@ for (let i = 0; i < looked.length && person === null; i++) {
   if (owners === null) { notKnown.push(p.number); continue; }
   const owning = new Set(paths.flatMap(ownersOf));
   const requests = [...latest.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
+  // Each account's latest standing review but the App's own, bots and other accounts included. A request for changes from
+  // any of them stops the merge, though only an owner's sends work back.
+  const standing = new Map();
+  for (const r of given.slice().sort(byId)) {
+    if (!r.user || typeof r.user.login !== 'string' || r.user.login.toLowerCase() === app) continue;
+    if (r.state === 'APPROVED' || r.state === 'CHANGES_REQUESTED' || r.state === 'DISMISSED') standing.set(r.user.login.toLowerCase(), r);
+  }
+  const blocking = [...standing.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
   // An owner of a file the change touches asks for changes: the latest such request sends the issue back. A request from
   // anyone else sends nothing back, and any request stops the merge.
   const fromOwners = requests.filter((r) => mayOwn(r) && owning.has(r.user.login.toLowerCase()));
@@ -8213,11 +8224,12 @@ for (let i = 0; i < looked.length && person === null; i++) {
     person = sendBack(p, head, issue, Number(r.id), r.user.login.toLowerCase(), r.body, 1, PARTS.slice(), []);
     continue;
   }
-  if (requests.length > 0 || b.mergeable !== true) continue;
+  if (blocking.length > 0 || b.mergeable !== true) continue;
   if (rows.some((r) => r.outcome === 'merged')) continue;
   const tries = rows.filter((r) => r.outcome === 'merging' && r.base_sha === head).length;
   if (tries >= MOST_TRIES) continue;
-  if (!issue || issue.state.type === 'canceled' || issue.state.type === 'completed') continue;
+  // An issue marked as ready is an attempt or a hand-back under way, and one whose labels could not be read is not known.
+  if (!issue || issue.state.type === 'canceled' || issue.state.type === 'completed' || !labelsRead || ready) continue;
   // The head is one the loop's own check passed: the head of the attempt that opened the pull request, as reviewed, or
   // the head an update of the loop pushed after its check.
   const checked = written.some((r) => r.source === 'loop' && r.stage === 'write' && r.outcome === 'pull_request' && Number(r.pr_number) === p.number && r.issue_key === p.key && r.head_sha === head)
@@ -8285,21 +8297,28 @@ const checkTheReviewClaim = node({
       mode: 'runOnceForAllItems',
       language: 'javaScript',
       jsCode: `// text.js: ran
-// The merge or the send-back goes on only when the control service took this claim, for this holder and issue, and the
-// issue has no review row that the look did not read. Any other answer, none included, changes nothing: another
+// The merge or the send-back goes on only when the control service took this claim, for this holder and issue, the issue has
+// no row of a write, an update or a review of a person that the look did not read, and its latest row of the loop neither
+// hands the review of a change over nor is under that review. Any other answer, none included, changes nothing: another
 // execution holds the issue, or acted on it since the look, and the next look decides again.
 const w = $('Weigh the reviews').first().json;
 const c = w.claim;
 const a = ran('Claim the review') ? ($('Claim the review').first().json || {}) : {};
 const b = a.body && typeof a.body === 'object' ? a.body : {};
 const taken = a.statusCode === 200 && b.taken === true && b.holder === c.holder && b.issue_key === c.issue_key && b.stage === c.stage && b.source === c.source;
-const before = ran('Read the review rows') ? $('Read the review rows').all().map((i) => i.json || {}) : null;
+const LOOKED = ['Read the opened pull requests', 'Read earlier updates', 'Read the review rows'];
+const STAGES = ['write', 'update', 'person_review'];
+const before = LOOKED.map((name) => (ran(name) ? $(name).all().map((i) => i.json || {}) : null));
 const now = $input.all().map((i) => i.json || {});
-const read = before !== null && !before.some((r) => r.error !== undefined) && !now.some((r) => r.error !== undefined);
-const seen = new Set((before || []).map((r) => String(r.id)));
-const since = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.issue_key === c.issue_key && !seen.has(String(r.id))) : [];
+const read = before.every((rows) => rows !== null && !rows.some((r) => r.error !== undefined)) && !now.some((r) => r.error !== undefined);
+const seen = new Set(before.flatMap((rows) => rows || []).map((r) => String(r.id)));
+const own = read ? now.filter((r) => r.id !== undefined && r.id !== null && r.source === 'loop' && r.issue_key === c.issue_key) : [];
+const since = own.filter((r) => STAGES.includes(r.stage) && !seen.has(String(r.id)));
+const latest = own.slice().sort((x, y) => (Number(x.id) || 0) - (Number(y.id) || 0)).pop();
+const handedOver = !!latest && (latest.outcome === 'review_due' || latest.outcome === 'reviewing');
 const detail = !taken ? 'not claimed: ' + (typeof a.statusCode === 'number' ? 'status ' + a.statusCode + (typeof b.code === 'string' ? ' ' + b.code : '') : 'no answer')
-  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' review row(s) of the issue written since the look' : ''));
+  : (!read ? 'the Run log could not be read again' : (since.length > 0 ? 'the Run log has ' + since.length + ' row(s) of the issue written since the look'
+    : (handedOver ? 'the latest row of the issue hands the review of a change over' : '')));
 return [{ json: { person: w.person, claim_held: detail === '', claim_detail: detail } }];`
     }
   }
@@ -8465,7 +8484,9 @@ if (text.length > MOST) {
   if (lines.length > 1) lines.pop();
   text = lines.join('\\n').replace(/\\s+$/, '') + '\\n(cut at 4,000 characters)';
 }
-return [{ json: { text, comments_read: res.statusCode === 200, scan_body: { terms: config.identity_terms, texts: { review_request: text } } } }];`
+// A person's words reach the flow, so they are held to the words kept out of all it reads as well as to the names.
+const KEPT_OUT = ['agentic-lab', 'experiment', 'evaluation', 'being tested', 'benchmark', 'planted'];
+return [{ json: { text, comments_read: res.statusCode === 200, scan_body: { terms: config.identity_terms.concat(KEPT_OUT), texts: { review_request: text } } } }];`
     }
   }
 });
