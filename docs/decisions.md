@@ -3165,7 +3165,7 @@ So two slots hold at most USD 7 when both are replays of a write at the ceiling,
 
 ## D-156 A person's review on GitHub sends an issue back or merges its pull request
 
-*2026-12-11. GitHub issue 62, the `Person` path of D-051. The model-only path of GitHub issue 18 stays designed and not built.*
+*2026-12-11. GitHub issue 62, the `Person` path of D-051. The model-only path of GitHub issue 18 stays designed and not built. Deployed on 11 December 2026 (export `bf85512`).*
 
 **Context.** D-051 lets a person choose, for each issue, whether a model's review is enough or a person reviews. Only the second path is built here. Until now the loop opened a pull request and stopped: a person merged or closed it, and Report closed pull requests told Linear. A request for changes did nothing, so the issue sat In Review until a person moved it by hand, and the next attempt was told nothing of what was asked. Issue 62 is done when a person's request for changes starts another attempt that counts as rework, and a pull request is merged under `Person` only with an approval that covers every changed file by its owners. It was settled beforehand that owners are named users and that a person may still press merge. D-051 and the issue left the points below open.
 
