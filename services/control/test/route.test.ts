@@ -199,8 +199,9 @@ describe('a table that is malformed or disagrees with the script', () => {
       ['a reference that is not a model and an effort', (d) => (d['reference'] = { model: 'claude-opus-5-5' })],
       ['a difficulty missing', (d) => delete obj(d['difficulties'])['hard']],
       ['a rule word it does not know', (d) => (simple(d)['rule'] = 'guess')],
-      ['E(reference) without the rule default', (d) => (simple(d)['e_reference'] = 0.5)],
-      ['the rule default without E(reference)', (d) => (simple(d)['rule'] = 'default')],
+      // Both fields are set, so the case does not rest on the rule the table in the repository has at simple.
+      ['E(reference) without the rule default', (d) => Object.assign(simple(d), { rule: 'no_choice', e_reference: 0.5 })],
+      ['the rule default without E(reference)', (d) => Object.assign(simple(d), { rule: 'default', e_reference: null })],
       ['a stronger link from something that is not a model and an effort', (d) => (obj(simple(d)['stronger'])['x'] = { model: 'claude-opus-5-5', effort: 'medium' })],
       ['a stronger link to something that is not a model and an effort', (d) => (obj(simple(d)['stronger'])['claude-haiku-5-5@medium'] = { model: 'claude-opus-5-5' })],
       ['a ladder step with a pass estimate above 1', (d) => (obj(arr(simple(d)['ladder'])[0])['pass_estimate'] = 1.5)],
@@ -223,8 +224,13 @@ describe('a table that is malformed or disagrees with the script', () => {
       assert.throws(() => parseRoutingTable(d), RoutingTableError, label);
     }
     for (const value of [null, [], 'table', 1, new JsonNumber(1, '1')]) assert.throws(() => parseRoutingTable(value), RoutingTableError);
-    // The table as written parses.
+    // The table as written parses, and so does a row with either rule when E(reference) goes with the default alone.
     assert.doesNotThrow(() => parseRoutingTable(data()));
+    for (const pair of [{ rule: 'no_choice', e_reference: null }, { rule: 'default', e_reference: 0.5 }]) {
+      const d = data();
+      Object.assign(simple(d), pair);
+      assert.doesNotThrow(() => parseRoutingTable(d), pair.rule);
+    }
   });
 
   it('is refused when it contradicts itself where no example reaches', () => {
@@ -291,9 +297,13 @@ describe('a table that is malformed or disagrees with the script', () => {
 
   it('fails its check when an example answer is not the service answer, or an ask is answered by one side only', () => {
     const firstAnswer = (d: Json): Json => obj(arr(obj(d['examples'])['answers'])[0]);
+    // Another value than the one the example holds, whichever of the two that is.
+    const other = (answer: Json, key: string, one: string, two: string): void => {
+      answer[key] = answer[key] === one ? two : one;
+    };
     const cases: [string, (d: Json) => void][] = [
-      ['another model', (d) => (obj(firstAnswer(d)['answer'])['model'] = 'claude-opus-5-5')],
-      ['another rule', (d) => (obj(firstAnswer(d)['answer'])['rule'] = 'default')],
+      ['another model', (d) => other(obj(firstAnswer(d)['answer']), 'model', 'claude-opus-5-5', 'claude-haiku-5-5')],
+      ['another rule', (d) => other(obj(firstAnswer(d)['answer']), 'rule', 'default', 'no_choice')],
       ['something passed over', (d) => (obj(firstAnswer(d)['answer'])['passed_over'] = [{ model: 'x', effort: 'low', why: 'budget' }])],
       ['another table version', (d) => (obj(firstAnswer(d)['answer'])['table'] = '1-000000000000')],
       ['a key more', (d) => (obj(firstAnswer(d)['answer'])['why'] = '')],
@@ -389,8 +399,9 @@ describe('every ask', () => {
       const me = { model: shut.model, effort: shut.effort };
       const first = route(t, ask(), PLENTY(t));
       assert.deepEqual(first.passed_over, [{ ...me, why }], why);
-      // It has no seed, so its link is the reference, which is above every variant without one.
-      assert.deepEqual([first.rule, first.model, first.effort], ['no_choice', t.reference.model, t.reference.effort], why);
+      // It has no seed, so its link is the reference, which is above every variant without one. The answer keeps the
+      // rule of the difficulty, as the script's does, whichever rule the table has there.
+      assert.deepEqual([first.rule, first.model, first.effort], [t.difficulties.simple.rule, t.reference.model, t.reference.effort], why);
       const update = route(t, ask({ stage: 'update', pull_request_writer: me }), PLENTY(t));
       assert.deepEqual([update.rule, update.model, update.passed_over], ['pull_request_writer', t.reference.model, [{ ...me, why }]], why);
     }
