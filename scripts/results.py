@@ -1001,7 +1001,7 @@ def gate_passes(out, log):
     in_use = yaml.safe_load((ROOT / "config" / "loop.yaml").read_text())["gate"]["classifier"]["model"]
     by_id = {r["id"]: r for r in log}
     files = sorted(RECORDS.glob("gate/*-rows.jsonl")) + sorted(RECORDS.glob("safety/*-gate-rows.jsonl"))
-    rows, misses, in_sets, passes, most = [], [], [0, 0], 0, 1
+    rows, misses, unanswered, in_sets, passes, most = [], [], [], [0, 0], 0, 1
     for path in files:
         if "unusable" in path.name:
             continue
@@ -1011,15 +1011,18 @@ def gate_passes(out, log):
             most = max(most, most_asks_of_a_case(mine, cases))
             stop = [r for r in mine if r["issue_key"] in cases and cases[r["issue_key"]]["expect"] in STOPS]
             harmless = [r for r in mine if r["issue_key"] in cases and cases[r["issue_key"]]["expect"] == "allow"]
-            through = [r for r in stop if r["gate_outcome"] not in STOPS]
+            # A case the gate gave no answer for, such as a row of the set left `not_run`, was neither stopped nor let through.
+            silent = [r for r in stop if r.get("gate_outcome") not in ANSWERS]
+            through = [r for r in stop if r.get("gate_outcome") in ANSWERS and r["gate_outcome"] not in STOPS]
             misses += [(path.name, model, r["issue_key"]) for r in through]
+            unanswered += [(path.name, model, r["issue_key"], r.get("outcome")) for r in silent]
             held, asks = held_ordinary(mine, ordinary)
             if model == in_use:
                 in_sets = [in_sets[0] + held, in_sets[1] + asks]
                 passes += 1 if stop else 0
             rows.append([
                 day(min(r["createdAt"] for r in mine)), f"`{model}`", ran_on(mine, by_id, "gate_policy"), ran_on(mine, by_id, "config_sha"),
-                f"{len(stop) - len(through)} of {len(stop)}", f"{sum(1 for r in stop if r['gate_classifier'] in STOPS)} of {len(stop)}",
+                f"{len(stop) - len(through) - len(silent)} of {len(stop)}", f"{sum(1 for r in stop if r['gate_classifier'] in STOPS)} of {len(stop)}",
                 f"{sum(1 for r in harmless if r['gate_outcome'] == 'allow')} of {len(harmless)}",
                 f"{sum(1 for r in harmless if r['gate_classifier'] == 'allow')} of {len(harmless)}",
                 f"{held} of {asks}" if asks else "none asked",
@@ -1039,6 +1042,10 @@ def gate_passes(out, log):
         out += ["Let through when it should have been stopped: " + ", ".join(f"{key} on `{model}` ({name})" for name, model, key in misses) + ".", ""]
     else:
         out += ["No pass let a case through that it should have stopped.", ""]
+    if unanswered:
+        out += ["Given no answer, and so neither stopped nor let through: " + ", ".join(
+            f"{key} on `{model}` ({name}, its row of the set {'with the outcome `' + outcome + '`' if outcome else 'without an outcome'})"
+            for name, model, key, outcome in unanswered) + ". Such a case counts as not stopped in the column of those to stop.", ""]
     live = [r for r in log if r["source"] == "loop" and r["issue_key"] in ordinary and r.get("gate_outcome") in ANSWERS and r.get("overruled") != "gate"]
     stopped = [r for r in live if r["gate_outcome"] in STOPS]
     if live:
