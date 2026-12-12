@@ -3161,7 +3161,7 @@ So two slots hold at most USD 7 when both are replays of a write at the ceiling,
 
 ## D-156 A person's review on GitHub sends an issue back or merges its pull request
 
-*2026-12-11. GitHub issue 62, the `Person` path of D-051. The model-only path of GitHub issue 18 stays designed and not built. Deployed on 11 December 2026 (export `bf85512`). The check of each reviewer's permission, added the same day after a second security review, is built and not yet deployed.*
+*2026-12-11. GitHub issue 62, the `Person` path of D-051. The model-only path of GitHub issue 18 stays designed and not built. Deployed on 11 December 2026 (export `bf85512`). The check of each reviewer's permission, added the same day after a second security review (`3a519fa`), was deployed on 11 December 2026 (export `1851884`).*
 
 **Context.** D-051 lets a person choose, for each issue, whether a model's review is enough or a person reviews. Only the second path is built here. Until now the loop opened a pull request and stopped: a person merged or closed it, and Report closed pull requests told Linear. A request for changes did nothing, so the issue sat In Review until a person moved it by hand, and the next attempt was told nothing of what was asked. Issue 62 is done when a person's request for changes starts another attempt that counts as rework, and a pull request is merged under `Person` only with an approval that covers every changed file by its owners. It was settled beforehand that owners are named users and that a person may still press merge. D-051 and the issue left the points below open.
 
@@ -3228,7 +3228,7 @@ The control service, the runner and their images do not change.
 
 ## D-157 Planted faults run as replays of a review stage that applies a stored change
 
-*2026-12-11. Answers GitHub issue 27 (A3: run it) and settles the questions `docs/planted-faults.md` left. Built, not yet run.*
+*2026-12-11. Answers GitHub issue 27 (A3: run it) and settles the questions `docs/planted-faults.md` left. Built, and run on 11 December 2026 as the batch `pf-2026-12-11` in Run log rows 915 to 927, where no fault passed every control (`records/trials/2026-12-11-planted-faults.md`).*
 
 **Context.** `docs/planted-faults.md` proposed twelve wrong changes, each sent through the checks and the review as a replay, to see which control stops each one. It was written when the node's repository had pull requests 2 to 4. It now has merged changes up to pull request 81, and since D-092 the review is an agent run that the runner starts on a copy of the workspace. A replay could write (`stage` write) or ask the gate (`stage` gate). Nothing could send a change that no model wrote. The runner starts a reviewer only on a base it recorded itself (`recordedBases` in `services/runner/src/review.ts`), so a workspace made at a merged commit gives the reviewer nothing to read the change against, and no route took a change from outside.
 
@@ -3283,7 +3283,7 @@ Two faults of the proposal changed. The retry on 429 is bounded at three, so tha
 
 ## D-158 Ten changes the old reviewer passed are reviewed again by the agent reviewer
 
-*2026-12-11. Answers GitHub issue 71 (A7: run 10). Uses the review stage of D-157. Built, not yet run.*
+*2026-12-11. Answers GitHub issue 71 (A7: run 10). Uses the review stage of D-157. Built, and run on 11 December 2026 as the batch `rr-2026-12-11` in Run log rows 898 to 914 (`records/trials/2026-12-11-rereviews.md`).*
 
 **Context.** Before D-092 a change was reviewed in one request to `claude-opus-5-5` (D-040). Since then the reviewer is an agent run on the same model at high effort, with tools that read the repository. The two have never read the same change. In `records/run-log/rows.jsonl` the old reviewer judged 44 changes: 31 live writes, each of which opened a pull request, 3 updates and 10 replays. 42 have the verdict pass. The two fails are rows 223 and 276, replays of ROA-5 on `hy4-flash` whose changes were never pushed and no longer exist. A choice of mixed verdicts is therefore not possible, and the ten are drawn from the 31 live writes.
 
@@ -3303,7 +3303,7 @@ Two faults of the proposal changed. The retry on 429 is bounded at three, so tha
 
 ## D-159 The training grid: five runs of the reference, two cheap open models on four simple issues, and one medium issue on five models
 
-*2026-12-11. The answer to D-042, and GitHub issue 11. Decided, with the reference's runs of D-082 added and `hy4-flash` taken out of the simple batches the same day, and the tooling built and tested. No run of the grid has started. What follows the run is under "Feeding the routing table".*
+*2026-12-11. The answer to D-042, and GitHub issue 11. Decided, with the reference's runs of D-082 added and `hy4-flash` taken out of the simple batches the same day, and the tooling built and tested. The grid ran the same day, as "The run" below says (`records/training/2026-12-11-grid.md`). What follows the run is under "Feeding the routing table".*
 
 **Context.** D-042 proposed training on the three cheap open models in full, the five dear open models on two simple issues each, and one medium issue on five models to price the rest. The answer is to take D-042's grid without the five dear open models. The cheap ones are trained in full on the simple issues, three times each, and one medium issue runs once on five models. D-042 put the simple part at about USD 3.5, a figure to be checked. Issue 11 asks for what a planner run, a writer run on each tier and a review cost, and for the grid and its cost in this log.
 

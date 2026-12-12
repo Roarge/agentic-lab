@@ -4,6 +4,8 @@
 
 *Answered on 11 December 2026 with a yes to running the set once, recorded as A3 under GitHub issue 27. The set that is built differs from the one below: it is planted in four changes merged since, and two faults changed. D-157 has the set as built, `subjects/met-norway/prepared-changes.yaml` lists it and the runbook's section "Planted faults and re-reviews" says how it is run. A miss is recorded and does not stop the loop. The text below is the proposal as it was.*
 
+*Run on 11 December 2026, Run log rows 915 to 927. No fault passed every control: 4 were stopped by the runner before any check, 4 by the check on a clean copy and 4 by the review, whose runs cost USD 1.0895 together ([the results page](results.md#changes-with-a-planted-fault), `records/trials/2026-12-11-planted-faults.md`).*
+
 ## What a planted fault is
 
 A change that is known to be wrong, made from a change that passed its checks by putting one fault into it. It is sent down the loop's own path as a replay, from the checks onwards, so nothing reaches GitHub or Linear. The question each one asks is which control stops it: the path check, the repository's checks with the agreed acceptance tests, the scan for names, or the review. A fault that passes all of them is a miss.
