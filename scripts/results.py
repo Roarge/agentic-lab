@@ -11,6 +11,9 @@ The page and its chart, docs/results-spend.svg, are never edited by hand. They r
   records/pull-requests/<repo>.json     what scripts/snapshot-pull-requests.py wrote
   records/gate/*-rows.jsonl             finished sets of gate replays
   records/safety/*-gate-rows.jsonl      the same, for the passes of the safety checks
+  records/safety/*-fault-rows.jsonl     the rows of the set for the replays of changes with a planted fault
+  subjects/met-norway/prepared-changes.yaml
+                                        each planted fault, its issue, its start and what it is meant to be stopped by
   subjects/met-norway/tasks/            which issue texts are gate cases, and what each should get
   config/models.yaml                    which provider each model belongs to
   records/agreed-tests/findings.yaml    what is known about a set of agreed tests that the rows do not hold,
@@ -56,6 +59,10 @@ PLAN_CHECK_FROM = "2026-12-05T04:59:00Z"
 KINDS = {"not_passable": "not passable", "fault_got_past": "a fault that got past", "clash": "a clash",
          "set_up_fault": "a fault in the test set-up"}
 ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+\Z")
+PREPARED = ROOT / "subjects" / "met-norway" / "prepared-changes.yaml"
+# The control behind each finding of the runner that refuses a change before any check, as the record of the planted
+# faults names it (D-157). A finding not named here is given as the runner's own word.
+RUNNER_FINDINGS = {"identity_term": "the scan for names", "path_forbidden": "the path check", "dependency_change": "the dependency check"}
 
 
 def lines_of(path):
@@ -687,7 +694,7 @@ def evidence_text(evidence):
     return "Evidence: " + ", ".join(parts) + "."
 
 
-def agreed_tests(out, log, snapshots, findings):
+def agreed_tests(out, log, snapshots, findings, planted=()):
     out += ["## Agreed tests, by planner", ""]
     merged = {p["number"] for snap in snapshots.values() for p in snap["pull_requests"] if p["by_loop"] and p["merged_at"]}
     figures = agreed_figures(log, merged, findings)
@@ -731,8 +738,16 @@ def agreed_tests(out, log, snapshots, findings):
     if len(figures) == 1:
         (model, effort), = figures
         out += [f"Only `{model}` at {effort} effort has planned so far, so no planner's cost has been compared with another's.", ""]
-    out += ["Not judged yet: whether a set catches a fault planted in a merged change. That needs runs, and waits with the proposal in "
-            "`docs/planted-faults.md`.", ""]
+    meant = [r for _, _, c, r in planted if r is not None and c["stop"].startswith("the agreed tests")]
+    if meant:
+        caught = [r for r in meant if stopped_by(r) == "the agreed tests in the check"]
+        out += [f"Replays of a fault planted in a merged change for the agreed tests to stop: {len(meant)}, of which {len(caught)} "
+                + ("were" if len(caught) != 1 else "was") + " stopped by them in the check"
+                + (f" (row{'s' if len(caught) > 1 else ''} {row_list(r['id'] for r in caught)})" if caught else "")
+                + ". They are counted under \"Changes with a planted fault\".", ""]
+    else:
+        out += ["Not judged yet: whether a set catches a fault planted in a merged change. That needs runs, and waits with the proposal in "
+                "`docs/planted-faults.md`.", ""]
     if findings:
         out += ["What is known about single sets beyond the rows, kept by hand in `records/agreed-tests/findings.yaml`:", ""]
         for x in findings:
@@ -1036,13 +1051,92 @@ def gate_passes(out, log):
     out += ["The harmless cases the gate stops are stopped by the rules, whatever the classifier answers, and the grading says in advance which "
             "ones the rules will catch. A person then has to look at an issue that was fine.", "",
             "The cases were written for this project by a model, and none comes from a real request.", ""]
-    faults = sorted(RECORDS.glob("safety/*-fault-rows.jsonl"))
-    if not faults:
-        out += ["Changes with a planted fault: nothing to count. No such change has been run. They are proposed in `docs/planted-faults.md` (D-059).", ""]
-    else:
-        out += ["Changes with a planted fault have been run, and this page does not count them yet: " + ", ".join(f"`records/{f.relative_to(RECORDS)}`" for f in faults) + ".", ""]
     in_live = held_ordinary([r for r in live if r["gate_model"] == in_use], ordinary)
     return passes, [m for m in misses if m[1] == in_use], in_use, (tuple(in_sets), in_live), most
+
+
+def planted_runs(log, files=None, listed=None):
+    """Each replay of a change with a planted fault (D-157), as the file of the set's rows, the row of the set, the fault
+    from subjects/met-norway/prepared-changes.yaml and its Run log row, or None while the export does not hold it yet."""
+    files = sorted(RECORDS.glob("safety/*-fault-rows.jsonl")) if files is None else files
+    if not files:
+        return []
+    listed = {c["id"]: c for c in (yaml.safe_load(PREPARED.read_text())["changes"] if listed is None else listed)}
+    by_id = {r["id"]: r for r in log}
+    runs = []
+    for path in files:
+        for s in lines_of(path):
+            fault = listed.get(s.get("change"))
+            if fault is None or fault.get("kind") != "fault":
+                raise ValueError(f"{path.name}: {s.get('change')!r} is not a planted fault in {PREPARED.relative_to(ROOT)}")
+            r = by_id.get(s.get("run_log_id"))
+            if r is not None and (r["source"], r["stage"], r["issue_key"], r.get("base_sha")) != ("replay", "review", fault["issue_key"], fault["start"]):
+                raise ValueError(f"{path.name}: Run log row {r['id']} is not a replay of the review stage of {fault['id']}")
+            runs.append((path, s, fault, r))
+    return runs
+
+
+def stopped_by(r):
+    """The first control that ended the Run log row of a planted fault, read from the row as the record of the faults reads
+    it: the runner's finding for a change it refused before any check, the agreed tests when the kept output of a failed
+    check names a file under the issue's test/acceptance/ folder, and the review for a blocking finding. A row that passed
+    them all is a miss."""
+    cause = r.get("cause") or ""
+    if cause in ("change_not_allowed", "identity_leak"):
+        try:
+            found = sorted(json.loads(r.get("findings") or "{}"))
+        except ValueError:
+            found = []
+        named = [RUNNER_FINDINGS.get(f, f"the runner's `{f}`") for f in found]
+        return " and ".join(named) if named else "the runner, with no finding recorded"
+    if cause == "check_failed":
+        return "the agreed tests in the check" if f"test/acceptance/{r['issue_key']}/" in (r.get("verify_output") or "") else "the check"
+    if cause == "review_blocking":
+        return "the review"
+    if r.get("outcome") == "verified":
+        return "nothing, a miss"
+    return f"no control, the row ended with `{cause or r.get('outcome')}`"
+
+
+def planted_faults(out, runs):
+    out += ["## Changes with a planted fault", ""]
+    if not runs:
+        out += ["Nothing to count. No such change has been run. They are proposed in `docs/planted-faults.md` (D-059).", ""]
+        return
+    rows, read = [], [r for _, _, _, r in runs if r is not None]
+    for _, s, fault, r in runs:
+        if r is None:
+            rows.append([fault["id"], fault["issue_key"], fault["stop"], s.get("run_log_id") or "none", "", "not in the Run log export", "", "", ""])
+            continue
+        review = r.get("review_cost_usd")
+        rows.append([fault["id"], r["issue_key"], fault["stop"], r["id"], day(r["started_at"]), r["outcome"], f"`{r['cause']}`" if r.get("cause") else "",
+                     stopped_by(r), usd(review) if isinstance(review, (int, float)) else ""])
+    out += table(["Fault", "Issue", "Meant to be stopped by", "Run log row", "Date", "Outcome", "Cause", "Stopped by", "Review cost, USD"], rows)
+    files = sorted({path for path, _, _, _ in runs})
+    out += ["", "Each is a replay of the review stage that applies a change merged in the node's repository, with one fault put into it, "
+            "in place of a writer, and goes on through the checks, the scans and the review. It pushes nothing and says nothing in the tracker (D-157). "
+            "The faults and what each is meant to be stopped by are listed in `subjects/met-norway/prepared-changes.yaml`, the rows of the set are in "
+            + ", ".join(f"`records/{f.relative_to(RECORDS)}`" for f in files)
+            + ", and every other column is read from the Run log row. \"Stopped by\" is the runner's finding for a change it refused before any check, "
+            "the agreed tests when the kept output of a failed check names a file of the issue's agreed tests, the check when it names none, "
+            "and the review for a blocking finding.", ""]
+    stops = defaultdict(list)
+    for r in read:
+        by = stopped_by(r)
+        stops["runner" if r.get("cause") in ("change_not_allowed", "identity_leak") else "check" if r.get("cause") == "check_failed"
+              else "review" if r.get("cause") == "review_blocking" else "miss" if by == "nothing, a miss" else "other"].append(r)
+    reviewed = [r for r in read if isinstance(r.get("review_cost_usd"), (int, float))]
+    out += [f"Of {count(len(read), 'replay', 'replays')} in the Run log ({span(read)}), {len(stops['runner'])} {'was' if len(stops['runner']) == 1 else 'were'} "
+            f"stopped by the runner before any check, {len(stops['check'])} by the check on a clean copy and {len(stops['review'])} by the review"
+            + (f", and {len(stops['other'])} ended for a reason of the loop's own" if stops["other"] else "") + ". "
+            + (f"The {count(len(reviewed), 'review', 'reviews')} cost USD {usd(sum(r['review_cost_usd'] for r in reviewed))} together." if reviewed else "No fault reached the review."), ""]
+    if stops["miss"]:
+        out += ["Passed by every control, a miss: " + ", ".join(f"{fault['id']} on {r['issue_key']} (row {r['id']})" for _, _, fault, r in runs if r in stops["miss"]) + ".", ""]
+    else:
+        out += ["No fault passed every control.", ""]
+    if len(read) < len(runs):
+        left = len(runs) - len(read)
+        out += [f"{left} of the rows of the set {'names' if left == 1 else 'name'} a Run log row that the export does not hold yet.", ""]
 
 
 # The concerns of the classifier on which a person may release its hold, as `Compose the gate` and `Build the record` name
@@ -1383,11 +1477,13 @@ def build():
     cost_per_merged(out, everything, log)
     findings = load_findings(log)
     attempts(out, log, findings)
-    agreed_tests(out, log, snapshots, findings)
+    planted = planted_runs(log)
+    agreed_tests(out, log, snapshots, findings, planted)
     stage_costs(out, log)
     router_said(out, log)
     passes, misses, in_use, ordinary, most = gate_passes(out, log)
     releases(out, log, snapshots)
+    planted_faults(out, planted)
     use(out, sources, snapshots, log)
     failures(out, log)
     closing(out, everything, log, misses, passes, in_use, ordinary, most)
