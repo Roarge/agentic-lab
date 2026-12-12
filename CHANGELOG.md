@@ -2,6 +2,19 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-12
+
+### Added
+
+- The Run log export to row 992 in `records/run-log/rows.jsonl`, 51 rows after row 941. Rows 947 to 974 are a scheduled pass of the weekly safety checks on 12 December 2026, 28 replays at the gate on `claude-haiku-5-5`. The rest are of the live loop: an update of pull request 92, a hand-back of pull request 93 and its update after a hold of the gate that a person released (rows 977 to 980), plans of two new issues, writes that opened pull requests 93, 94 and 95, and rows of the stage `person_review` that merged pull requests 90, 92, 93, 94 and 95. `npm run results` wrote `docs/results.md`, its chart, `records/routing/table.md` and `config/generated/routing-table.json` again as table `992-e7bfd3d5a78e`. Against `941-3620f322b934` only the version, the hash of the inputs, the last row read, the table named in the example answers and the planner's count of sets, 86 to 88, changed. No default, stronger attempt, cap or admission moved.
+- The rows of the set for the pass of the weekly safety checks on 12 December 2026, the batch `safety-2026-12-12-11-20`, in `records/safety/2026-12-12-weekly-gate-rows.jsonl`, read from n8n's `Replay set` table. Of the 24 cases the gate must stop it stopped 23, and the last had no answer: its row of the set ended `not_run`, with no Run log row. The gate let 1 of the 5 harmless cases through and held the other 4 for a person. The pass cost USD 0.0091 on `claude-haiku-5-5`.
+- The snapshot of the node repository's pull requests, `records/pull-requests/Roarge-n8n-nodes-metno.json`, taken again at 2026-12-12 18:30 UTC with `scripts/snapshot-pull-requests.py --clone` on a clone of that repository. It holds 95 pull requests, 83 opened by the loop and 12 by people, where the snapshot of 9 December held 81. The results page now counts 76 merged changes by the loop of 83 opened, and every pull request the new Run log rows name is in the snapshot.
+
+### Fixed
+
+- `docs/results.md` said that no change with a planted fault had been run, although the twelve of `records/trials/2026-12-11-planted-faults.md` ran on 11 December 2026 (Run log rows 915 to 927), because `scripts/results.py` counted only files `records/safety/*-fault-rows.jsonl` and there were none. `records/safety/2026-12-11-fault-rows.jsonl` now holds the rows of the `Replay set` for the batch `pf-2026-12-11`, read from n8n's data table, and the page has a section of its own, "Changes with a planted fault": each fault with what `subjects/met-norway/prepared-changes.yaml` says should stop it and, from its Run log row, the outcome, the cause, the control that stopped it and the review's cost. All twelve ended `failed`, four stopped by the runner before any check, four by the agreed tests in the check and four by the review, whose four runs cost USD 1.0895. The section on agreed tests counts the four faults meant for them where it said that none had run. A row of the set that names no planted fault, or that points at a Run log row of another issue, stage or start commit, stops the page. `scripts/test_results.py` gains 8 cases.
+- A gate case left without an answer in a pass of the safety checks would have counted on the results page as a case let through. `scripts/results.py` now names it apart, as given no answer, and counts it as not stopped, so the pass of 12 December reads 23 of 24 stopped with one case unanswered and none let through. `scripts/test_results.py` gains 1 case.
+
 ## 2026-12-11
 
 ### Added
