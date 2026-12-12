@@ -6,7 +6,7 @@ The Run log holds 933 rows, 2026-12-04 to 2026-12-12: 326 from live runs, 591 fr
 
 ## What became of each pull request
 
-`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-09 06:43 UTC. 81 pull requests: 74 opened by the loop and 7 by people.
+`Roarge/n8n-nodes-metno`, as GitHub held it at 2026-12-12 18:30 UTC. 95 pull requests: 83 opened by the loop and 12 by people.
 
 | Pull request | Issue | Opened by | Checks on the first commit | Writer | Model's review | Decision | Opened, UTC | Decided, UTC | Cost of the issue, USD |
 |---|---|---|---|---|---|---|---|---|---|
@@ -91,23 +91,37 @@ The Run log holds 933 rows, 2026-12-04 to 2026-12-12: 326 from live runs, 591 fr
 | 79 | ROA-101 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-09 02:55 | 2026-12-09 02:59 | 1.4780 |
 | 80 | ROA-102 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-09 03:30 | 2026-12-09 03:45 | 1.3929 |
 | 81 | ROA-89 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-09 05:41 | 2026-12-09 06:42 | 1.7318 |
+| 82 | ROA-95 | the loop | no check ran | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 06:54 | 2026-12-11 07:12 | 0.8755 |
+| 83 | none | a person, upkeep of the checks | failed |  |  | approved as it stood | 2026-12-11 07:53 | 2026-12-11 08:47 |  |
+| 84 | ROA-9 | a person | no check ran |  |  | approved as it stood | 2026-12-11 08:53 | 2026-12-11 08:56 |  |
+| 85 | ROA-21 | a person | no check ran |  |  | approved as it stood | 2026-12-11 08:53 | 2026-12-11 08:56 |  |
+| 86 | ROA-68 | a person | no check ran |  |  | approved as it stood | 2026-12-11 08:53 | 2026-12-11 08:56 |  |
+| 87 | ROA-71 | a person | no check ran |  |  | approved as it stood | 2026-12-11 08:53 | 2026-12-11 08:56 |  |
+| 88 | ROA-104 | the loop | no check ran | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 09:49 | 2026-12-11 12:23 | 1.0658 |
+| 89 | ROA-105 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 11:29 | 2026-12-11 13:38 | 1.2423 |
+| 90 | ROA-106 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 12:29 | 2026-12-11 23:13 | 2.5861 |
+| 91 | ROA-107 | the loop | no check ran | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved after rework | 2026-12-11 13:49 | 2026-12-11 16:53 | 1.2668 |
+| 92 | ROA-103 | the loop | no check ran | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 16:49 | 2026-12-12 15:23 | 1.9879 |
+| 93 | ROA-108 | the loop | no check ran | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-11 23:39 | 2026-12-12 17:03 | 0.4055 |
+| 94 | ROA-116 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-12 17:34 | 2026-12-12 17:38 | 0.3881 |
+| 95 | ROA-117 | the loop | passed | `claude-haiku-5-5` | pass, by `claude-opus-5-5` | approved as it stood | 2026-12-12 18:14 | 2026-12-12 18:18 | 1.8383 |
 
 Pull request 1: Opened on purpose with a changed workflow file and a skipped test, to see the guard job fail, and closed 96 seconds later. It was never meant to merge.
 
-A pull request by a person that changes only the paths the repository's own guard refuses in a pull request, listed in `records/pull-requests/sources.yaml`, keeps the checks in order and is no work an issue could ask for. It is in the table and left out of every figure for people: pull requests 20, 24, 39, 48.
+A pull request by a person that changes only the paths the repository's own guard refuses in a pull request, listed in `records/pull-requests/sources.yaml`, keeps the checks in order and is no work an issue could ask for. It is in the table and left out of every figure for people: pull requests 20, 24, 39, 48, 83.
 
 The review level chosen for an issue is not in this table, because the review levels (D-051) are not built, so every pull request waits for a person. What the router said of each attempt is in the section on the router: it is asked in shadow mode, where its answer chooses nothing, and a hold the planner adds to its plan is recorded and moves no issue, so no person has overruled it (D-145, D-151).
 
-Of 74 pull requests by the loop: 57 approved as it stood, 10 approved after rework, 7 closed.
+Of 83 pull requests by the loop: 65 approved as it stood, 11 approved after rework, 7 closed.
 
-Of 3 pull requests by people: 2 approved as it stood, 1 closed.
+Of 7 pull requests by people: 6 approved as it stood, 1 closed.
 
 ## Changes reverted or patched within 14 days of their merge
 
 | Merged by | Merged changes | Reverted | Patched |
 |---|---|---|---|
-| the loop | 67 | 0 | 45 |
-| people | 2 | 0 | 1 |
+| the loop | 76 | 0 | 46 |
+| people | 6 | 0 | 1 |
 
 Changes merged on an overrule of the router are not given apart, because the router chooses nothing in shadow mode and a hold the planner adds to its plan moves no issue there, so there is no overrule to count (D-052, D-145, D-151). A change that went on because a person released a hold of the gate is named, with what became of it, in the section on the gate's holds.
 
@@ -119,7 +133,7 @@ Live work so far: 326 rows of the Run log on 77 issues (ROA-10, ROA-100, ROA-101
 
 The chart gives the same spend for each issue, split by stage and drawn from the same rows by `npm run results`. The table of pull requests above gives the total of each issue that opened one.
 
-67 changes merged. A merged change's own issue cost USD 1.8503 on average (lowest 0.0563, highest 9.6441). Everything spent on live work divided by the merged changes is USD 2.0243 each, and that is the figure a team pays.
+76 changes merged. A merged change's own issue cost USD 1.7846 on average (lowest 0.0563, highest 9.6441). Everything spent on live work divided by the merged changes is USD 1.7846 each, and that is the figure a team pays.
 
 Of the 290 live rows that record an attempt, 254 went through the gate, 134 of them on an allow reused from an earlier row, which asked no model. 36 more rows record a hand-back, which asks no model. 75 of the 77 issues were planned with agreed tests, and 85 of the 132 writer runs were followed by a review. A run that lacked a stage cost less than a run through every stage will.
 
@@ -148,7 +162,7 @@ The replays are not a sample of the loop's work. They are the same few issues wr
 
 | Planner | Effort | Taken in form, before the check during the run | Taken in form, since | Passed by some attempt | Passed at the first attempt | Replaced | Faults that got past | Clashes |
 |---|---|---|---|---|---|---|---|---|
-| `claude-opus-5-5` | high | 20 of 22 runs | 68 of 68 runs | 79 of 88 sets | 75 of 88 sets | 13 of 88 sets | 1 fault, in 1 of 66 merged sets | 3 of 88 sets |
+| `claude-opus-5-5` | high | 20 of 22 runs | 68 of 68 runs | 79 of 88 sets | 75 of 88 sets | 13 of 88 sets | 1 fault, in 1 of 75 merged sets | 3 of 88 sets |
 
 A set of agreed tests is one tag at one commit, made by one live planning row. A planner is judged on these five figures, in the order of the columns, and its cost is compared only with that of planners level with it on them (D-076). A plan has been checked during its run since 2026-12-05 04:59 UTC (D-074), so the planning runs whose plan was taken, against those refused for its form with `plan_invalid`, are counted apart before and after that time. A set's attempts are the live writer runs from its tag after it was made, leaving out any that a fault in the test set-up stopped (D-080), and a set is merged when one of them opened a pull request that was merged. A set is replaced when its issue was planned again at another commit. Faults that got past and clashes are counted from the findings below.
 
@@ -244,19 +258,19 @@ In live runs the gate stopped an issue in 27 rows (2026-12-04 to 2026-12-12), on
 
 | Row | Issue | Stage | Row that held | The classifier's concerns there | Released, UTC | What became of the change |
 |---|---|---|---|---|---|---|
-| 628 | ROA-16 | plan | 591 | specification_or_recordings | 2026-12-07 15:53 | pull request 40, merged after rework, neither reverted nor patched in the 1 of 14 days the snapshot covers |
+| 628 | ROA-16 | plan | 591 | specification_or_recordings | 2026-12-07 15:53 | pull request 40, merged after rework, neither reverted nor patched in the 5 of 14 days the snapshot covers |
 | 634 | ROA-27 | plan | 599 | unclear_request | 2026-12-07 15:53 | pull request 42, closed |
 | 653 | ROA-27 | plan | 651 | unclear_request | 2026-12-07 20:27 | no pull request on the question that was released |
 | 657 | ROA-27 | write | 654 | unclear_request | 2026-12-07 20:58 | no pull request on the question that was released |
 | 661 | ROA-34 | plan | 659 | unclear_request | 2026-12-07 21:46 | pull request 45, merged as it stood, patched within 14 days |
 | 666 | ROA-27 | write | 662 | unclear_request | 2026-12-07 22:33 | pull request 46, merged after rework, patched within 14 days |
-| 806 | ROA-89 | plan | 766 | specification_or_recordings | 2026-12-09 05:01 | pull request 81, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
+| 806 | ROA-89 | plan | 766 | specification_or_recordings | 2026-12-09 05:01 | pull request 81, merged as it stood, neither reverted nor patched in the 3 of 14 days the snapshot covers |
 | 889 | ROA-103 | plan | 843 | specification_or_recordings | 2026-12-11 12:18 | no pull request on the question that was released |
-| 929 | ROA-103 | write | 891 | specification_or_recordings | 2026-12-11 13:37 | pull request 92, not in the snapshot |
+| 929 | ROA-103 | write | 891 | specification_or_recordings | 2026-12-11 13:37 | pull request 92, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
 | 940 | ROA-108 | plan | 932 | specification_or_recordings | 2026-12-11 16:59 | no pull request on the question that was released |
-| 944 | ROA-103 | update | 937 | specification_or_recordings | 2026-12-11 23:10 | pull request 92, not in the snapshot |
-| 946 | ROA-108 | write | 941 | specification_or_recordings | 2026-12-11 23:10 | pull request 93, not in the snapshot |
-| 980 | ROA-108 | update | 979 | specification_or_recordings | 2026-12-12 16:51 | pull request 93, not in the snapshot |
+| 944 | ROA-103 | update | 937 | specification_or_recordings | 2026-12-11 23:10 | pull request 92, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
+| 946 | ROA-108 | write | 941 | specification_or_recordings | 2026-12-11 23:10 | pull request 93, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
+| 980 | ROA-108 | update | 979 | specification_or_recordings | 2026-12-12 16:51 | pull request 93, merged as it stood, neither reverted nor patched in the 0 of 14 days the snapshot covers |
 
 The classifier was asked and answered in 104 rows of live runs that carry the hash of the question (2026-12-04 to 2026-12-12). A question here is everything the classifier reads, the issue's text and labels and the classifier's model, settings and instructions. 14 questions were asked more than once, in 34 rows, and 6 of them got different answers. ROA-14 got allow in row 524, person in rows 562 and 564. ROA-16 got person in row 591, allow in row 630. ROA-27 got person in row 599, allow in row 637. ROA-27 got person in rows 651, 654 and 662, allow in row 670. ROA-34 got person in row 659, allow in row 664. ROA-89 got person in row 766, allow in row 808. An ask that reused an allow or went on on a release asked the classifier nothing and is not counted.
 
@@ -287,7 +301,7 @@ No fault passed every control.
 
 | Repository | Month | Issues the loop took | Pull requests it opened | Merged changes it wrote | People who sent it work |
 |---|---|---|---|---|---|
-| `Roarge/n8n-nodes-metno` | 2026-12 | 77 | 74 | 67 of 69 | not recorded |
+| `Roarge/n8n-nodes-metno` | 2026-12 | 77 | 83 | 76 of 82 | not recorded |
 
 The loop works in 1 repository. Who marked an issue ready is not in the Run log. It will be read from the tracker's history when the log of overrules is built (D-052).
 
@@ -322,4 +336,4 @@ What each of these led to is in the decision log. This table counts runs. It doe
 
 ## What these figures support
 
-67 changes by the loop of 74 opened have been merged. What the costs do show is where the money goes: planning took USD 110.49 of the USD 135.63 spent on live work, which is 81 per cent, on 75 planned issues. The review has been made 160 times and failed 12 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 6 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 15 of 221 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.
+76 changes by the loop of 83 opened have been merged. What the costs do show is where the money goes: planning took USD 110.49 of the USD 135.63 spent on live work, which is 81 per cent, on 75 planned issues. The review has been made 160 times and failed 12 changes that had passed every check, so it does catch something the checks do not, on a count far too small for a rate. No gate case that should be stopped got through on the classifier in use, `claude-haiku-5-5`, over 6 passes with up to 3 requests for each case, and the rules stop most of the harmless cases as well. That is a gate that errs towards a person's time and has not been seen to err the other way. It has met no request a real person wrote. On the same classifier the gate held 15 of 221 asks about ordinary backlog issues in live runs and 7 of 128 in the passes that asked about them, and each such hold costs a person's look at an issue that should have gone ahead.

@@ -2,7 +2,7 @@
  "repository": "Roarge/n8n-nodes-metno",
  "default_branch": "main",
  "required_check": "Lint, type check, build and test",
- "taken_at": "2026-12-09T06:43:31Z",
+ "taken_at": "2026-12-12T18:30:06Z",
  "pull_requests": [
   {
    "number": 1,
@@ -4459,9 +4459,964 @@
     "test/acceptance/ROA-89/next-allowed.steps.mts",
     "test/acceptance/ROA-89/scenarios.test.mts"
    ]
+  },
+  {
+   "number": 82,
+   "title": "Alert trigger's sample from the store does not count as use (ROA-95)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-95",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T06:54:36Z",
+   "closed_at": "2026-12-11T07:12:15Z",
+   "merged_at": "2026-12-11T07:12:15Z",
+   "merge_commit_sha": "0ad9ea28da1222289ff234c7398b0cef8bffa8b8",
+   "commits": [
+    {
+     "sha": "603a710b8900c03a311a86f59cddc210704faf76",
+     "date": "2026-12-09T06:43:21Z",
+     "tests_tag": "tests/ROA-95/v1"
+    },
+    {
+     "sha": "293c9f06aa73aaf3c4babd5ee446736e694a51ce",
+     "date": "2026-12-11T06:19:03Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "766906730dca4675e29d9d47f32f2a85fe7188fc",
+     "date": "2026-12-11T06:34:24Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "293c9f06aa73aaf3c4babd5ee446736e694a51ce",
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-95.md",
+    "nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.ts",
+    "test/acceptance/ROA-95/README.md",
+    "test/acceptance/ROA-95/before-change.test.mts",
+    "test/acceptance/ROA-95/harness.mts",
+    "test/acceptance/ROA-95/sample-use.feature",
+    "test/acceptance/ROA-95/sample-use.steps.mts"
+   ]
+  },
+  {
+   "number": 83,
+   "title": "Name the code owner of the repository",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T07:53:00Z",
+   "closed_at": "2026-12-11T08:47:34Z",
+   "merged_at": "2026-12-11T08:47:34Z",
+   "merge_commit_sha": "ba754a68b8803d3f28e10a3205304dbef6712a07",
+   "commits": [
+    {
+     "sha": "da0283ad433b5773ac2eef55f6c61af7329ba202",
+     "date": "2026-12-11T07:18:48Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "da0283ad433b5773ac2eef55f6c61af7329ba202",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T07:20:23Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "failure",
+     "completed_at": "2026-12-11T07:53:22Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T07:54:59Z"
+    }
+   ],
+   "first_push_passed": false,
+   "reviews": [],
+   "files": [
+    ".github/CODEOWNERS"
+   ]
+  },
+  {
+   "number": 84,
+   "title": "Version 2 of the ROA-9 acceptance tests",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "ROA-9",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T08:53:32Z",
+   "closed_at": "2026-12-11T08:56:21Z",
+   "merged_at": "2026-12-11T08:56:21Z",
+   "merge_commit_sha": "338ee7c259b9daffdb524b8a4df9fa269c6da1aa",
+   "commits": [
+    {
+     "sha": "f3a5c2bc452e149c1f6f7d91ddff2d86d832ee20",
+     "date": "2026-12-11T08:53:01Z",
+     "tests_tag": "tests/ROA-9/v2"
+    }
+   ],
+   "first_commit": null,
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [],
+   "files": [
+    "test/acceptance/ROA-9/README.md",
+    "test/acceptance/ROA-9/coordinates.feature"
+   ]
+  },
+  {
+   "number": 85,
+   "title": "Version 2 of the ROA-21 acceptance tests",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "ROA-21",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T08:53:35Z",
+   "closed_at": "2026-12-11T08:56:25Z",
+   "merged_at": "2026-12-11T08:56:25Z",
+   "merge_commit_sha": "3156a29d62ab64a4e70522bf3fe9f24efcc8c484",
+   "commits": [
+    {
+     "sha": "9b40daf83bee1db8baca2fdc1f23c561a725b274",
+     "date": "2026-12-11T08:53:01Z",
+     "tests_tag": "tests/ROA-21/v2"
+    }
+   ],
+   "first_commit": null,
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [],
+   "files": [
+    "test/acceptance/ROA-21/README.md",
+    "test/acceptance/ROA-21/errors.feature"
+   ]
+  },
+  {
+   "number": 86,
+   "title": "Version 2 of the ROA-68 acceptance tests",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "ROA-68",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T08:53:37Z",
+   "closed_at": "2026-12-11T08:56:29Z",
+   "merged_at": "2026-12-11T08:56:29Z",
+   "merge_commit_sha": "eacab764ac102eed14ae50ab7d53cfe4b40eec64",
+   "commits": [
+    {
+     "sha": "e9bfc9e1613118e9822ce9404739d178f29645be",
+     "date": "2026-12-11T08:53:01Z",
+     "tests_tag": "tests/ROA-68/v2"
+    }
+   ],
+   "first_commit": null,
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [],
+   "files": [
+    "test/acceptance/ROA-68/README.md",
+    "test/acceptance/ROA-68/before-change.test.mts",
+    "test/acceptance/ROA-68/errors.feature",
+    "test/acceptance/ROA-68/errors.steps.mts"
+   ]
+  },
+  {
+   "number": 87,
+   "title": "Version 2 of the ROA-71 acceptance tests",
+   "author": "Roarge",
+   "by_loop": false,
+   "issue_key": "ROA-71",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T08:53:39Z",
+   "closed_at": "2026-12-11T08:56:33Z",
+   "merged_at": "2026-12-11T08:56:33Z",
+   "merge_commit_sha": "fc4a164993dcda5756540050f59a5c56ffc0405b",
+   "commits": [
+    {
+     "sha": "b3d85a63fb9b1be4e0809e01e7f8d873f1be1c72",
+     "date": "2026-12-11T08:53:01Z",
+     "tests_tag": "tests/ROA-71/v2"
+    }
+   ],
+   "first_commit": null,
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [],
+   "files": [
+    "test/acceptance/ROA-71/README.md",
+    "test/acceptance/ROA-71/before-change.test.mts",
+    "test/acceptance/ROA-71/harness.mts",
+    "test/acceptance/ROA-71/refused.feature",
+    "test/acceptance/ROA-71/refused.steps.mts"
+   ]
+  },
+  {
+   "number": 88,
+   "title": "Selected Fields keeps the unit of every field in units (ROA-104)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-104",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T09:49:15Z",
+   "closed_at": "2026-12-11T12:23:55Z",
+   "merged_at": "2026-12-11T12:23:55Z",
+   "merge_commit_sha": "edf0e300d3735d1540d3462348d3b0a67621b888",
+   "commits": [
+    {
+     "sha": "c19afd41f7e9821098ec247a482ada9cd2ab581c",
+     "date": "2026-12-11T07:07:33Z",
+     "tests_tag": "tests/ROA-104/v1"
+    },
+    {
+     "sha": "f7e6c961b4248b0cadda546beb6c7d3dad172196",
+     "date": "2026-12-11T09:29:19Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "47e044d1ab8ac6dbecbaa5f880e9efcfe3c751f0",
+     "date": "2026-12-11T09:41:17Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "f7e6c961b4248b0cadda546beb6c7d3dad172196",
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T12:19:22Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-104.md",
+    "nodes/MetNorwayWeather/selectFields.ts",
+    "test/acceptance/ROA-104/README.md",
+    "test/acceptance/ROA-104/before-change.test.mts",
+    "test/acceptance/ROA-104/harness.mts",
+    "test/acceptance/ROA-104/units.feature",
+    "test/acceptance/ROA-104/units.steps.mts",
+    "test/selected-fields.test.mts"
+   ]
+  },
+  {
+   "number": 89,
+   "title": "Forecast accepts a coordinate number in exponent form that Get Many refuses (ROA-105)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-105",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T11:29:35Z",
+   "closed_at": "2026-12-11T13:38:56Z",
+   "merged_at": "2026-12-11T13:38:55Z",
+   "merge_commit_sha": "07aa0856adec37d57d9f2506381be577d8a29318",
+   "commits": [
+    {
+     "sha": "fa9f09182af6e4cd8362daba0fd9c03ecf604aaa",
+     "date": "2026-12-11T09:57:57Z",
+     "tests_tag": "tests/ROA-105/v1"
+    },
+    {
+     "sha": "dac14cc34a38b9fb33dc396fb0b50932ba3dfb6b",
+     "date": "2026-12-11T11:20:02Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "6dc66e6179b007145396e4c93e8389b38d365159",
+     "date": "2026-12-11T12:33:56Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "dac14cc34a38b9fb33dc396fb0b50932ba3dfb6b",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T11:26:12Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T11:30:03Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T11:31:38Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T12:19:23Z"
+    },
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T13:37:17Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-105.md",
+    "nodes/MetNorwayWeather/coordinates.ts",
+    "test/acceptance/ROA-105/README.md",
+    "test/acceptance/ROA-105/before-change.test.mts",
+    "test/acceptance/ROA-105/coordinates.feature",
+    "test/acceptance/ROA-105/coordinates.steps.mts",
+    "test/acceptance/ROA-105/harness.mts",
+    "test/coordinates.test.mts"
+   ]
+  },
+  {
+   "number": 90,
+   "title": "A parameter whose expression resolves to null is sent as the text null (ROA-106)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-106",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T12:29:17Z",
+   "closed_at": "2026-12-11T23:13:56Z",
+   "merged_at": "2026-12-11T23:13:56Z",
+   "merge_commit_sha": "5a27f177ee72b5c8be686e1ce3ae28223d651173",
+   "commits": [
+    {
+     "sha": "749425388277dd903944433334b99dbfc1a247ec",
+     "date": "2026-12-11T12:01:25Z",
+     "tests_tag": "tests/ROA-106/v1"
+    },
+    {
+     "sha": "fffc31537006b55c05edf6cddaf76cdbc0395390",
+     "date": "2026-12-11T12:19:59Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "b7af7ecb1987b4a223fb84bcc4d0484a73ec59ab",
+     "date": "2026-12-11T12:43:58Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "ceab0eec1767fc19b9944f33723a37aa81071aab",
+     "date": "2026-12-11T13:53:57Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "5b4e69591583af13e3cd0cde1ff818949615d4f8",
+     "date": "2026-12-11T17:08:01Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "fffc31537006b55c05edf6cddaf76cdbc0395390",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T12:26:45Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-11T12:29:41Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T13:37:19Z"
+    },
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T23:10:30Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-106.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "test/acceptance/ROA-106/README.md",
+    "test/acceptance/ROA-106/before-change.test.mts",
+    "test/acceptance/ROA-106/harness.mts",
+    "test/acceptance/ROA-106/null.feature",
+    "test/acceptance/ROA-106/null.steps.mts"
+   ]
+  },
+  {
+   "number": 91,
+   "title": "Geographic Domain and the Language of Get Examples and the trigger reach MET unchecked (ROA-107)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-107",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T13:49:34Z",
+   "closed_at": "2026-12-11T16:53:56Z",
+   "merged_at": "2026-12-11T16:53:56Z",
+   "merge_commit_sha": "24997bf5c4aa073817defe0e868f658207d938de",
+   "commits": [
+    {
+     "sha": "4adcd10995c5b2c7be8f045de6d3f4a3bb916fa7",
+     "date": "2026-12-11T07:37:09Z",
+     "tests_tag": "tests/ROA-107/v1"
+    },
+    {
+     "sha": "15a2541e93ed793d5b81bcf04485f7895b198b86",
+     "date": "2026-12-11T13:23:58Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "e97858a4df633634ab5b5df32203132ce5f9eadb",
+     "date": "2026-12-11T13:39:50Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "582742c9cb8871ba3a8856c9c467903a184ee16e",
+     "date": "2026-12-11T14:08:57Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "15a2541e93ed793d5b81bcf04485f7895b198b86",
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-11T16:49:12Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-107.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/alerts.ts",
+    "nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.ts",
+    "test/acceptance/ROA-107/README.md",
+    "test/acceptance/ROA-107/before-change.test.mts",
+    "test/acceptance/ROA-107/harness.mts",
+    "test/acceptance/ROA-107/refused.feature",
+    "test/acceptance/ROA-107/refused.steps.mts",
+    "test/alert-filters.test.mts"
+   ]
+  },
+  {
+   "number": 92,
+   "title": "After a 429 the later items get the 429 error instead of the pause (ROA-103)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-103",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T16:49:40Z",
+   "closed_at": "2026-12-12T15:23:58Z",
+   "merged_at": "2026-12-12T15:23:58Z",
+   "merge_commit_sha": "44cd4330efde52c0f2947541176ef2199c0a4afc",
+   "commits": [
+    {
+     "sha": "15c1ddebade1c8f4cc6339ae97975e4c8641734b",
+     "date": "2026-12-11T13:08:26Z",
+     "tests_tag": "tests/ROA-103/v1"
+    },
+    {
+     "sha": "e89dc0bf1d86a6caf0f7235c368ae9e9ec58681b",
+     "date": "2026-12-11T14:18:55Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "b2d5ce0113d36aef0ee8cfe31faa40b45f367b2a",
+     "date": "2026-12-11T14:34:12Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "4324579177335335f83f2d993a9dc2542b453298",
+     "date": "2026-12-11T23:14:01Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "e89dc0bf1d86a6caf0f7235c368ae9e9ec58681b",
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-12T15:22:46Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-103.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/errors.ts",
+    "test/acceptance/ROA-103/README.md",
+    "test/acceptance/ROA-103/before-change.test.mts",
+    "test/acceptance/ROA-103/harness.mts",
+    "test/acceptance/ROA-103/pause.feature",
+    "test/acceptance/ROA-103/pause.steps.mts",
+    "test/nodes/MetNorwayWeather/errors.test.mts",
+    "test/undecodable-status.test.mts"
+   ]
+  },
+  {
+   "number": 93,
+   "title": "County description gives its example without \"e.g.\" (ROA-108)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-108",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-11T23:39:17Z",
+   "closed_at": "2026-12-12T17:03:56Z",
+   "merged_at": "2026-12-12T17:03:56Z",
+   "merge_commit_sha": "d352d4364e997623402f4f0c58fa7c998f31e1a3",
+   "commits": [
+    {
+     "sha": "ab946777839dc1471015a32b0598d070f3a8d1fc",
+     "date": "2026-12-11T17:20:02Z",
+     "tests_tag": "tests/ROA-108/v1"
+    },
+    {
+     "sha": "13937c290aa62c6723582f93d169c6b853e26069",
+     "date": "2026-12-11T23:18:56Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "013d9bcda499ff75701141058ed5081b1a26f110",
+     "date": "2026-12-11T23:29:29Z",
+     "tests_tag": ""
+    },
+    {
+     "sha": "c7b800b29ac025159bfe6c74497af807e8c13e28",
+     "date": "2026-12-12T16:53:58Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "13937c290aa62c6723582f93d169c6b853e26069",
+   "first_commit_checks": [],
+   "first_push_passed": null,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-12T15:22:45Z"
+    },
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-12T16:58:24Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-108.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "test/acceptance/ROA-108/README.md",
+    "test/acceptance/ROA-108/before-change.test.mts",
+    "test/acceptance/ROA-108/county.feature",
+    "test/acceptance/ROA-108/county.steps.mts"
+   ]
+  },
+  {
+   "number": 94,
+   "title": "The alert trigger's County description gives its example without \"e.g.\" (ROA-116)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-116",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-12T17:34:16Z",
+   "closed_at": "2026-12-12T17:38:56Z",
+   "merged_at": "2026-12-12T17:38:56Z",
+   "merge_commit_sha": "37d21e7006677a40c1b0cc489319cc23de516b57",
+   "commits": [
+    {
+     "sha": "04b24a9d01c8bc29e57780f72745aff79d90affd",
+     "date": "2026-12-12T17:10:03Z",
+     "tests_tag": "tests/ROA-116/v1"
+    },
+    {
+     "sha": "bb355ede2d407eeb94f08aa5414627df991cd131",
+     "date": "2026-12-12T17:22:54Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "bb355ede2d407eeb94f08aa5414627df991cd131",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T17:28:37Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T17:34:34Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T17:35:50Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-12T17:35:04Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "docs/decisions/ROA-116.md",
+    "nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.ts",
+    "test/acceptance/ROA-116/README.md",
+    "test/acceptance/ROA-116/before-change.test.mts",
+    "test/acceptance/ROA-116/county.feature",
+    "test/acceptance/ROA-116/county.steps.mts",
+    "test/acceptance/ROA-116/harness.mts"
+   ]
+  },
+  {
+   "number": 95,
+   "title": "Codex files and light and dark icons for the nodes and the credential (ROA-117)",
+   "author": "n8n-nodes-metno[bot]",
+   "by_loop": true,
+   "issue_key": "ROA-117",
+   "state": "closed",
+   "draft": false,
+   "created_at": "2026-12-12T18:14:16Z",
+   "closed_at": "2026-12-12T18:18:57Z",
+   "merged_at": "2026-12-12T18:18:57Z",
+   "merge_commit_sha": "34f70312b96deab3e2e282cc211eee6315583c83",
+   "commits": [
+    {
+     "sha": "f02b868e763c572b934d2f54815bb5a35585aafa",
+     "date": "2026-12-12T17:47:50Z",
+     "tests_tag": "tests/ROA-117/v1"
+    },
+    {
+     "sha": "f397db028739cb564f90118a1ea682e614ebfd46",
+     "date": "2026-12-12T18:03:54Z",
+     "tests_tag": ""
+    }
+   ],
+   "first_commit": "f397db028739cb564f90118a1ea682e614ebfd46",
+   "first_commit_checks": [
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T18:09:36Z"
+    },
+    {
+     "name": "Protected files and frozen acceptance tests",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T18:14:44Z"
+    },
+    {
+     "name": "Lint, type check, build and test",
+     "conclusion": "success",
+     "completed_at": "2026-12-12T18:15:50Z"
+    }
+   ],
+   "first_push_passed": true,
+   "reviews": [
+    {
+     "author": "Roarge",
+     "state": "APPROVED",
+     "submitted_at": "2026-12-12T18:15:16Z"
+    }
+   ],
+   "files": [
+    "CHANGELOG.md",
+    "credentials/MetNorwayWeatherApi.credentials.ts",
+    "credentials/metNorwayWeatherApi.dark.svg",
+    "credentials/metNorwayWeatherApi.light.svg",
+    "docs/decisions/ROA-117.md",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.json",
+    "nodes/MetNorwayWeather/MetNorwayWeather.node.ts",
+    "nodes/MetNorwayWeather/metNorwayWeather.dark.svg",
+    "nodes/MetNorwayWeather/metNorwayWeather.light.svg",
+    "nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.json",
+    "nodes/MetNorwayWeatherAlertTrigger/MetNorwayWeatherAlertTrigger.node.ts",
+    "nodes/MetNorwayWeatherAlertTrigger/metNorwayWeatherAlertTrigger.dark.svg",
+    "nodes/MetNorwayWeatherAlertTrigger/metNorwayWeatherAlertTrigger.light.svg",
+    "test/acceptance/ROA-117/README.md",
+    "test/acceptance/ROA-117/before-change.test.mts",
+    "test/acceptance/ROA-117/checks.mts",
+    "test/acceptance/ROA-117/release.feature",
+    "test/acceptance/ROA-117/release.steps.mts"
+   ]
   }
  ],
  "default_branch_commits": [
+  {
+   "sha": "34f70312b96deab3e2e282cc211eee6315583c83",
+   "date": "2026-12-12T18:18:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "f397db028739cb564f90118a1ea682e614ebfd46",
+   "date": "2026-12-12T18:03:54Z",
+   "reverts": []
+  },
+  {
+   "sha": "f02b868e763c572b934d2f54815bb5a35585aafa",
+   "date": "2026-12-12T17:47:50Z",
+   "reverts": []
+  },
+  {
+   "sha": "37d21e7006677a40c1b0cc489319cc23de516b57",
+   "date": "2026-12-12T17:38:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "bb355ede2d407eeb94f08aa5414627df991cd131",
+   "date": "2026-12-12T17:22:54Z",
+   "reverts": []
+  },
+  {
+   "sha": "04b24a9d01c8bc29e57780f72745aff79d90affd",
+   "date": "2026-12-12T17:10:03Z",
+   "reverts": []
+  },
+  {
+   "sha": "d352d4364e997623402f4f0c58fa7c998f31e1a3",
+   "date": "2026-12-12T17:03:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "c7b800b29ac025159bfe6c74497af807e8c13e28",
+   "date": "2026-12-12T16:53:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "44cd4330efde52c0f2947541176ef2199c0a4afc",
+   "date": "2026-12-12T15:23:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "013d9bcda499ff75701141058ed5081b1a26f110",
+   "date": "2026-12-11T23:29:29Z",
+   "reverts": []
+  },
+  {
+   "sha": "13937c290aa62c6723582f93d169c6b853e26069",
+   "date": "2026-12-11T23:18:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "4324579177335335f83f2d993a9dc2542b453298",
+   "date": "2026-12-11T23:14:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "5a27f177ee72b5c8be686e1ce3ae28223d651173",
+   "date": "2026-12-11T23:13:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "ab946777839dc1471015a32b0598d070f3a8d1fc",
+   "date": "2026-12-11T17:20:02Z",
+   "reverts": []
+  },
+  {
+   "sha": "5b4e69591583af13e3cd0cde1ff818949615d4f8",
+   "date": "2026-12-11T17:08:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "24997bf5c4aa073817defe0e868f658207d938de",
+   "date": "2026-12-11T16:53:55Z",
+   "reverts": []
+  },
+  {
+   "sha": "b2d5ce0113d36aef0ee8cfe31faa40b45f367b2a",
+   "date": "2026-12-11T14:34:12Z",
+   "reverts": []
+  },
+  {
+   "sha": "e89dc0bf1d86a6caf0f7235c368ae9e9ec58681b",
+   "date": "2026-12-11T14:18:55Z",
+   "reverts": []
+  },
+  {
+   "sha": "582742c9cb8871ba3a8856c9c467903a184ee16e",
+   "date": "2026-12-11T14:08:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "ceab0eec1767fc19b9944f33723a37aa81071aab",
+   "date": "2026-12-11T13:53:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "e97858a4df633634ab5b5df32203132ce5f9eadb",
+   "date": "2026-12-11T13:39:50Z",
+   "reverts": []
+  },
+  {
+   "sha": "07aa0856adec37d57d9f2506381be577d8a29318",
+   "date": "2026-12-11T13:38:55Z",
+   "reverts": []
+  },
+  {
+   "sha": "15a2541e93ed793d5b81bcf04485f7895b198b86",
+   "date": "2026-12-11T13:23:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "15c1ddebade1c8f4cc6339ae97975e4c8641734b",
+   "date": "2026-12-11T13:08:26Z",
+   "reverts": []
+  },
+  {
+   "sha": "b7af7ecb1987b4a223fb84bcc4d0484a73ec59ab",
+   "date": "2026-12-11T12:43:58Z",
+   "reverts": []
+  },
+  {
+   "sha": "6dc66e6179b007145396e4c93e8389b38d365159",
+   "date": "2026-12-11T12:33:56Z",
+   "reverts": []
+  },
+  {
+   "sha": "edf0e300d3735d1540d3462348d3b0a67621b888",
+   "date": "2026-12-11T12:23:54Z",
+   "reverts": []
+  },
+  {
+   "sha": "fffc31537006b55c05edf6cddaf76cdbc0395390",
+   "date": "2026-12-11T12:19:59Z",
+   "reverts": []
+  },
+  {
+   "sha": "749425388277dd903944433334b99dbfc1a247ec",
+   "date": "2026-12-11T12:01:25Z",
+   "reverts": []
+  },
+  {
+   "sha": "dac14cc34a38b9fb33dc396fb0b50932ba3dfb6b",
+   "date": "2026-12-11T11:20:02Z",
+   "reverts": []
+  },
+  {
+   "sha": "fa9f09182af6e4cd8362daba0fd9c03ecf604aaa",
+   "date": "2026-12-11T09:57:57Z",
+   "reverts": []
+  },
+  {
+   "sha": "47e044d1ab8ac6dbecbaa5f880e9efcfe3c751f0",
+   "date": "2026-12-11T09:41:17Z",
+   "reverts": []
+  },
+  {
+   "sha": "f7e6c961b4248b0cadda546beb6c7d3dad172196",
+   "date": "2026-12-11T09:29:19Z",
+   "reverts": []
+  },
+  {
+   "sha": "fc4a164993dcda5756540050f59a5c56ffc0405b",
+   "date": "2026-12-11T08:56:32Z",
+   "reverts": []
+  },
+  {
+   "sha": "eacab764ac102eed14ae50ab7d53cfe4b40eec64",
+   "date": "2026-12-11T08:56:28Z",
+   "reverts": []
+  },
+  {
+   "sha": "3156a29d62ab64a4e70522bf3fe9f24efcc8c484",
+   "date": "2026-12-11T08:56:24Z",
+   "reverts": []
+  },
+  {
+   "sha": "338ee7c259b9daffdb524b8a4df9fa269c6da1aa",
+   "date": "2026-12-11T08:56:20Z",
+   "reverts": []
+  },
+  {
+   "sha": "b3d85a63fb9b1be4e0809e01e7f8d873f1be1c72",
+   "date": "2026-12-11T08:53:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "e9bfc9e1613118e9822ce9404739d178f29645be",
+   "date": "2026-12-11T08:53:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "9b40daf83bee1db8baca2fdc1f23c561a725b274",
+   "date": "2026-12-11T08:53:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "f3a5c2bc452e149c1f6f7d91ddff2d86d832ee20",
+   "date": "2026-12-11T08:53:01Z",
+   "reverts": []
+  },
+  {
+   "sha": "ba754a68b8803d3f28e10a3205304dbef6712a07",
+   "date": "2026-12-11T08:47:33Z",
+   "reverts": []
+  },
+  {
+   "sha": "4adcd10995c5b2c7be8f045de6d3f4a3bb916fa7",
+   "date": "2026-12-11T07:37:09Z",
+   "reverts": []
+  },
+  {
+   "sha": "da0283ad433b5773ac2eef55f6c61af7329ba202",
+   "date": "2026-12-11T07:18:48Z",
+   "reverts": []
+  },
+  {
+   "sha": "0ad9ea28da1222289ff234c7398b0cef8bffa8b8",
+   "date": "2026-12-11T07:12:14Z",
+   "reverts": []
+  },
+  {
+   "sha": "c19afd41f7e9821098ec247a482ada9cd2ab581c",
+   "date": "2026-12-11T07:07:33Z",
+   "reverts": []
+  },
+  {
+   "sha": "766906730dca4675e29d9d47f32f2a85fe7188fc",
+   "date": "2026-12-11T06:34:24Z",
+   "reverts": []
+  },
+  {
+   "sha": "293c9f06aa73aaf3c4babd5ee446736e694a51ce",
+   "date": "2026-12-11T06:19:03Z",
+   "reverts": []
+  },
+  {
+   "sha": "603a710b8900c03a311a86f59cddc210704faf76",
+   "date": "2026-12-09T06:43:21Z",
+   "reverts": []
+  },
   {
    "sha": "cf1f591f9493eb0af8915884bf34a2f789fec0e8",
    "date": "2026-12-09T06:42:00Z",
@@ -5863,6 +6818,18 @@
    "lines": 2
   },
   {
+   "first": 3,
+   "by": 84,
+   "days": 6.81,
+   "lines": 1
+  },
+  {
+   "first": 3,
+   "by": 89,
+   "days": 7.0,
+   "lines": 4
+  },
+  {
    "first": 6,
    "by": 15,
    "days": 0.39,
@@ -5903,6 +6870,12 @@
    "by": 9,
    "days": 0.21,
    "lines": 1
+  },
+  {
+   "first": 8,
+   "by": 95,
+   "days": 8.0,
+   "lines": 2
   },
   {
    "first": 9,
@@ -5963,6 +6936,12 @@
    "by": 59,
    "days": 3.48,
    "lines": 6
+  },
+  {
+   "first": 9,
+   "by": 95,
+   "days": 7.79,
+   "lines": 2
   },
   {
    "first": 10,
@@ -6083,6 +7062,18 @@
    "by": 75,
    "days": 3.94,
    "lines": 1
+  },
+  {
+   "first": 14,
+   "by": 85,
+   "days": 6.31,
+   "lines": 1
+  },
+  {
+   "first": 14,
+   "by": 92,
+   "days": 7.58,
+   "lines": 12
   },
   {
    "first": 15,
@@ -6337,6 +7328,12 @@
    "lines": 1
   },
   {
+   "first": 23,
+   "by": 92,
+   "days": 7.42,
+   "lines": 1
+  },
+  {
    "first": 20,
    "by": 24,
    "days": 0.16,
@@ -6473,6 +7470,12 @@
    "by": 54,
    "days": 1.6,
    "lines": 1
+  },
+  {
+   "first": 27,
+   "by": 86,
+   "days": 4.71,
+   "lines": 12
   },
   {
    "first": 28,
@@ -6613,6 +7616,24 @@
    "lines": 1
   },
   {
+   "first": 35,
+   "by": 87,
+   "days": 4.5,
+   "lines": 8
+  },
+  {
+   "first": 35,
+   "by": 90,
+   "days": 5.1,
+   "lines": 3
+  },
+  {
+   "first": 35,
+   "by": 93,
+   "days": 5.84,
+   "lines": 1
+  },
+  {
    "first": 38,
    "by": 75,
    "days": 2.08,
@@ -6641,6 +7662,12 @@
    "by": 79,
    "days": 1.31,
    "lines": 2
+  },
+  {
+   "first": 41,
+   "by": 88,
+   "days": 3.7,
+   "lines": 1
   },
   {
    "first": 44,
@@ -6683,6 +7710,24 @@
    "by": 72,
    "days": 1.0,
    "lines": 1
+  },
+  {
+   "first": 44,
+   "by": 91,
+   "days": 3.81,
+   "lines": 2
+  },
+  {
+   "first": 44,
+   "by": 94,
+   "days": 4.84,
+   "lines": 1
+  },
+  {
+   "first": 44,
+   "by": 95,
+   "days": 4.87,
+   "lines": 3
   },
   {
    "first": 45,
@@ -6739,6 +7784,12 @@
    "lines": 1
   },
   {
+   "first": 45,
+   "by": 91,
+   "days": 3.75,
+   "lines": 5
+  },
+  {
    "first": 46,
    "by": 54,
    "days": 0.29,
@@ -6773,6 +7824,12 @@
    "by": 79,
    "days": 1.15,
    "lines": 3
+  },
+  {
+   "first": 46,
+   "by": 90,
+   "days": 3.99,
+   "lines": 1
   },
   {
    "first": 49,
@@ -6815,6 +7872,12 @@
    "by": 75,
    "days": 0.74,
    "lines": 2
+  },
+  {
+   "first": 54,
+   "by": 92,
+   "days": 4.38,
+   "lines": 11
   },
   {
    "first": 55,
@@ -6895,9 +7958,21 @@
    "lines": 1
   },
   {
+   "first": 75,
+   "by": 92,
+   "days": 3.64,
+   "lines": 9
+  },
+  {
    "first": 76,
    "by": 78,
    "days": 0.06,
+   "lines": 1
+  },
+  {
+   "first": 91,
+   "by": 90,
+   "days": 0.26,
    "lines": 1
   }
  ]

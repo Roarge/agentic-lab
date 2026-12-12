@@ -81,7 +81,7 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The fixed period
 
-`fixed_period.merged_changes` is 10. By the snapshot of `Roarge/n8n-nodes-metno` at 2026-12-09 06:43 UTC the loop's merged pull requests number 67, written by `claude-haiku-5-5` medium (67). The writer of the period is `claude-haiku-5-5` medium. The condition is met. The router is asked in shadow mode at most, where its answer chooses nothing, so every issue still goes to the writer of the period until a person switches it on (D-082, D-145).
+`fixed_period.merged_changes` is 10. By the snapshot of `Roarge/n8n-nodes-metno` at 2026-12-12 18:30 UTC the loop's merged pull requests number 76, written by `claude-haiku-5-5` medium (76). The writer of the period is `claude-haiku-5-5` medium. The condition is met. The router is asked in shadow mode at most, where its answer chooses nothing, so every issue still goes to the writer of the period until a person switches it on (D-082, D-145).
 
 ## The planner
 
