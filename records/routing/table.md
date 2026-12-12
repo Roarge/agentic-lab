@@ -2,7 +2,7 @@
 
 Written by `scripts/routing-table.py` from `config/routing.yaml`, `config/seeds.yaml`, `config/loop.yaml`, the Run log and the split of each task in `subjects/met-norway/tasks/grading.yaml`, and checked in CI. It is never edited by hand. The router in the control service answers from the table below (D-082). It is asked in shadow mode, where its answer is recorded beside what ran and chooses nothing, so no figure here chose a writer (D-145). D-030 and D-078 in `docs/decisions.md` give the reasoning.
 
-The Run log holds 885 rows, 2026-12-04 to 2026-12-11. The last is row 941, started at 2026-12-11 17:28 UTC. All costs are in US dollars as the egress proxy and the model's API reported them.
+The Run log holds 933 rows, 2026-12-04 to 2026-12-12. The last is row 992, started at 2026-12-12 18:18 UTC. All costs are in US dollars as the egress proxy and the model's API reported them.
 
 ## Which writer runs count
 
@@ -10,11 +10,11 @@ A writer run is a row of the stage `write` with a cost or a run id. It counts in
 
 | Source | Writer runs | On held-back issues | Outside the set of thirty | Without agreed tests | Against tests no change can pass | Without a verdict | Counted |
 |---|---|---|---|---|---|---|---|
-| Live | 129 | 36 | 63 | 1 | 5 | 5 | 19 |
+| Live | 132 | 36 | 66 | 1 | 5 | 5 | 19 |
 | Replay | 68 | 1 | 0 | 16 | 0 | 1 | 50 |
 | Probe | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
-Of the 129 live writer runs, 36 are on held-back issues (rows 311, 519 to 521, 526, 534, 536, 538, 553, 590, 600 to 604, 639, 660, 664, 671, 673 to 675, 677 to 679, 681 to 683, 703, 705, 724 to 726, 729, 731 and 733, on ROA-6, ROA-11, ROA-13, ROA-15, ROA-18, ROA-21, ROA-24, ROA-28, ROA-31, ROA-32, ROA-34 and ROA-35) and 63 on tasks outside the set of thirty (rows 530 to 532, 556, 563, 568, 580, 585, 587, 606, 608, 610, 615, 621 to 625, 644, 686, 690, 693, 696, 699, 707, 712, 718, 720, 722, 736, 739, 741, 742, 745, 748, 750, 753, 756, 759, 762, 765, 769, 772, 775, 778, 781, 785, 788, 790, 793, 796, 799, 802, 805, 808, 833, 841, 842, 851, 861, 874, 906 and 929, on ROA-20, ROA-36, ROA-67, ROA-68, ROA-69, ROA-70, ROA-71, ROA-72, ROA-73, ROA-74, ROA-75, ROA-76, ROA-77, ROA-78, ROA-79, ROA-80, ROA-81, ROA-82, ROA-83, ROA-84, ROA-85, ROA-86, ROA-87, ROA-88, ROA-89, ROA-90, ROA-91, ROA-92, ROA-93, ROA-94, ROA-95, ROA-96, ROA-97, ROA-98, ROA-99, ROA-100, ROA-101, ROA-102, ROA-103, ROA-104, ROA-105, ROA-106 and ROA-107). None of them sets the table.
+Of the 132 live writer runs, 36 are on held-back issues (rows 311, 519 to 521, 526, 534, 536, 538, 553, 590, 600 to 604, 639, 660, 664, 671, 673 to 675, 677 to 679, 681 to 683, 703, 705, 724 to 726, 729, 731 and 733, on ROA-6, ROA-11, ROA-13, ROA-15, ROA-18, ROA-21, ROA-24, ROA-28, ROA-31, ROA-32, ROA-34 and ROA-35) and 66 on tasks outside the set of thirty (rows 530 to 532, 556, 563, 568, 580, 585, 587, 606, 608, 610, 615, 621 to 625, 644, 686, 690, 693, 696, 699, 707, 712, 718, 720, 722, 736, 739, 741, 742, 745, 748, 750, 753, 756, 759, 762, 765, 769, 772, 775, 778, 781, 785, 788, 790, 793, 796, 799, 802, 805, 808, 833, 841, 842, 851, 861, 874, 906, 929, 946, 985 and 990, on ROA-20, ROA-36, ROA-67, ROA-68, ROA-69, ROA-70, ROA-71, ROA-72, ROA-73, ROA-74, ROA-75, ROA-76, ROA-77, ROA-78, ROA-79, ROA-80, ROA-81, ROA-82, ROA-83, ROA-84, ROA-85, ROA-86, ROA-87, ROA-88, ROA-89, ROA-90, ROA-91, ROA-92, ROA-93, ROA-94, ROA-95, ROA-96, ROA-97, ROA-98, ROA-99, ROA-100, ROA-101, ROA-102, ROA-103, ROA-104, ROA-105, ROA-106, ROA-107, ROA-108, ROA-116 and ROA-117). None of them sets the table.
 
 Without agreed tests, on calibration issues: rows 13 to 24, 223 and 275 to 278.
 
@@ -77,7 +77,7 @@ The reference, `claude-opus-5-5` medium, holds 3 runs at simple, rows 845 to 847
 
 With it, E(claude-haiku-5-5) = 0.0943 + (1 - 0.950) x 0.415 = 0.115, and claude-haiku-5-5 is the cheaper of the two while its pass rate is above 0.0943 / 0.415 = 0.227. With 4 runs the cell is below rule.minimum_runs, 5. At 5 passes in 5 the lower bound is 0.5493, which gives 0.0943 + (1 - 0.5493) x 0.415 = 0.281 against (1 - 0.1) x 0.415 = 0.373. So 5 clean counted runs would beat the reference at simple.
 
-The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run log, 132 at a mean of USD 0.0519, and every review gives an attempt cost of 0.2331, E = 0.2331 + (1 - 0.8500) x 0.415 = 0.295 on the seed alone, a pass rate to beat of 0.562, and 0.420 at 5 in 5. Those runs take in held-back issues, tasks outside the set and other difficulties, so the rules do not use them.
+The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run log, 135 at a mean of USD 0.0510, and every review gives an attempt cost of 0.2308, E = 0.2308 + (1 - 0.8500) x 0.415 = 0.293 on the seed alone, a pass rate to beat of 0.556, and 0.418 at 5 in 5. Those runs take in held-back issues, tasks outside the set and other difficulties, so the rules do not use them.
 
 ## The fixed period
 
@@ -85,11 +85,11 @@ The same arithmetic on every writer run of `claude-haiku-5-5` medium in the Run 
 
 ## The planner
 
-`rule.minimum_runs`, 5, is the number of sets of agreed tests each of two planners needs before D-076 compares their cost. The Run log holds 86 sets, all from `claude-opus-5-5` at high effort, and no second planner's. `claude-opus-5-5` high stays the planner.
+`rule.minimum_runs`, 5, is the number of sets of agreed tests each of two planners needs before D-076 compares their cost. The Run log holds 88 sets, all from `claude-opus-5-5` at high effort, and no second planner's. `claude-opus-5-5` high stays the planner.
 
 ## The table the router reads
 
-`config/generated/routing-table.json` is written with this record from the same files, as version `941-3620f322b934`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `shadow`, so each live plan, write and update asks it once, before anything is held, and its answer is written to the Run log row and changes nothing that runs (D-145).
+`config/generated/routing-table.json` is written with this record from the same files, as version `992-e7bfd3d5a78e`: the last row it read and the start of the SHA-256 of its inputs. The control service reads it and answers `POST /route` from it (D-082). `router.mode` in `config/loop.yaml` is `shadow`, so each live plan, write and update asks it once, before anything is held, and its answer is written to the Run log row and changes nothing that runs (D-145).
 
 | Difficulty | Default | Rule | E(reference) | A stronger attempt after `claude-haiku-5-5` medium |
 |---|---|---|---|---|
@@ -134,4 +134,4 @@ What it answers, on this table. The control service gives the same answer to eac
 
 ## The router's answers against this script
 
-The Run log holds 29 asks to the router in shadow mode, 2026-12-11. A takeover's row carries the answer of the handover row it took up, and the two count as one ask. 29 answers were put to `route()` here with plenty of headroom, each on the table that gave it, and 29 gave the same rule, variant and cap. The table now is version `941-3620f322b934`. Rows 833 to 843, 851, 855, 861, 866, 874, 881, 884, 889, 891, 906, 913, 920, 929, 932, 937 and 939 to 941 came from earlier tables, `808-ad27e7209a61` and `898-7f381cc7dee1`, which were read as they were committed in `config/generated/routing-table.json`.
+The Run log holds 37 asks to the router in shadow mode, 2026-12-11 to 2026-12-12. A takeover's row carries the answer of the handover row it took up, and the two count as one ask. 37 answers were put to `route()` here with plenty of headroom, each on the table that gave it, and 37 gave the same rule, variant and cap. The table now is version `992-e7bfd3d5a78e`. Rows 833 to 843, 851, 855, 861, 866, 874, 881, 884, 889, 891, 906, 913, 920, 929, 932, 937, 939 to 941, 944, 946, 979, 980, 983, 985, 988 and 990 came from earlier tables, `808-ad27e7209a61` and `898-7f381cc7dee1`, which were read as they were committed in `config/generated/routing-table.json`.
