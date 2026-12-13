@@ -1,6 +1,6 @@
 # Plan
 
-This repository holds a loop that turns an issue into a reviewed change with evidence a person can act on, under a written safety policy, with measurement that shows which model should do which stage and what a merged change costs. n8n orchestrates it. A team can run it on repositories of its own (D-048). The first repository it works in is one the loop's agents build themselves: an n8n community node for the MET Norway Weather API.
+This repository holds a loop that turns an issue into a reviewed change with evidence a person can act on, under a written safety policy, with measurement that shows which model should do which stage and what a merged change costs. n8n orchestrates it. A team can run it on repositories of its own (D-048). The first repository it works in is one the loop's agents build themselves: an experiment built to look like an n8n community node project for the MET Norway Weather API, which is never published ([the note that opens its README](https://github.com/Roarge/n8n-nodes-metno#readme)).
 
 Three layers stay apart.
 

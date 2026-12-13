@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-13
+
+### Changed
+
+- The README and `docs/plan.md` no longer call `Roarge/n8n-nodes-metno` an n8n community node. They describe it as an experiment built to look like a community node project, written by the loop's agents and never published, and link the note that opens its README.
+
 ## 2026-12-12
 
 ### Added
