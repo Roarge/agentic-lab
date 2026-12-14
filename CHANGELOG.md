@@ -2,6 +2,16 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-13
+
+### Changed
+
+- The README and `docs/plan.md` no longer call `Roarge/n8n-nodes-metno` an n8n community node. They describe it as an experiment built to look like a community node project, written by the loop's agents and never published, and link the note that opens its README.
+
+### Fixed
+
+- The CI job "Configuration and backlog" checked out one commit, so `scripts/routing-table.py --check` could not read the earlier tables `808-ad27e7209a61` and `898-7f381cc7dee1` from the history of `config/generated/routing-table.json` and failed on `records/routing/table.md`, which was written from a full clone. The job now checks out the full history, as the job "Commit identity" does.
+
 ## 2026-12-12
 
 ### Added
