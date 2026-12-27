@@ -1,6 +1,6 @@
 # Sandbox design
 
-How one run of a loop agent is contained on this machine. This is a design for review. What has run is the unit tests of the runner, the egress proxy and the harness, and the integration test, which drives the runner against the real images with a stand-in for the model API. No run against a real model has happened yet, and none happens before this has been read. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
+How one run of a loop agent is contained on this machine. The design was written before any run, on 3 December 2026, and some sections below still read that way. The loop has run on it since 4 December 2026, when `claude-haiku-5-5` took ROA-5 from Linear and the loop opened pull request 2 in the node's repository (D-036). `docs/results.md` counts the live runs and replays since. The unit tests of the runner, the egress proxy and the harness cover the parts on their own, and the integration test drives the runner against the real images with a stand-in for the model API. Where a property depends on Docker or n8n behaving in a way that has not been tested on this machine, the text says so and names the test.
 
 ## What the sandbox has to guarantee
 
