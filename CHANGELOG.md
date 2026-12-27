@@ -2,6 +2,12 @@
 
 What changed in each step, newest first. The reasons behind a change are in `docs/decisions.md`.
 
+## 2026-12-27
+
+### Fixed
+
+- The opening of `docs/sandbox.md` said that no run against a real model had happened yet. It now says that the loop has run on this design since 4 December 2026, and links the first run (D-036) and the results page.
+
 ## 2026-12-13
 
 ### Changed
